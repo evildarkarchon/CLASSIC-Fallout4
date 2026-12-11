@@ -113,6 +113,43 @@ fn the_run_status_labels_are_the_glossary_wording() {
 }
 
 #[test]
+fn setup_result_fields_use_the_typed_scangame_vocabulary_enums() {
+    let setup = CrashLogScanSetupResult {
+        status: GameSetupIntakeStatus::ActionRequired,
+        checks: vec![CrashLogScanSetupCheck {
+            kind: GameSetupCheckKind::ExecutableVersion,
+            state: GameSetupCheckState::Failed,
+            message: "Version mismatch".to_string(),
+            details: vec!["detail".to_string()],
+        }],
+        path_updates: vec![CrashLogScanSetupPathUpdate {
+            kind: GameSetupPathUpdateKind::GameRoot,
+            path: PathBuf::from("detected-game"),
+        }],
+        configuration_issues: vec![ConfigIssue::new(
+            "Fallout4Custom.ini".to_string(),
+            Some("Display".to_string()),
+            "iPresentInterval".to_string(),
+            "1".to_string(),
+            "0".to_string(),
+            "Disable VSync".to_string(),
+            IssueSeverity::Error,
+        )],
+        actions: vec![GameSetupRequiredAction::ChooseGameVersion],
+        fatal_errors: Vec::new(),
+        message: Some("Game setup requires additional input".to_string()),
+        rendered_report: String::new(),
+    };
+
+    assert_eq!(setup.status.as_str(), "action_required");
+    assert_eq!(setup.checks[0].kind.as_str(), "executable_version");
+    assert_eq!(setup.checks[0].state.as_str(), "failed");
+    assert_eq!(setup.path_updates[0].kind.as_str(), "game_root");
+    assert_eq!(setup.configuration_issues[0].severity.as_str(), "error");
+    assert_eq!(setup.actions[0].as_str(), "choose_game_version");
+}
+
+#[test]
 fn the_two_cancellation_labels_stay_tellable_apart() {
     // The one relationship between two labels that matters to a person reading
     // them. Both statuses mean a cancelled run, and a frontend shows one line, so

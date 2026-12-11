@@ -21,5 +21,7 @@ pub use types::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanFacts,
     CrashLogScanRejectedInput, CrashLogScanRunStatus, CrashLogScanSetupCheck,
     CrashLogScanSetupContext, CrashLogScanSetupPathUpdate, CrashLogScanSetupResult,
-    StandardCrashLogScanSource, StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
+    GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus, GameSetupPathUpdateKind,
+    GameSetupRequiredAction, IssueSeverity, StandardCrashLogScanSource, StandardUnsolvedLogsIntent,
+    TargetedCrashLogScanSource,
 };

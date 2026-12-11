@@ -1,6 +1,28 @@
 use super::*;
+use classic_vocabulary::{Vocabulary, assert_vocabulary_conformance};
 use std::fs;
 use tempfile::TempDir;
+
+#[test]
+fn issue_severity_satisfies_the_vocabulary_contract() {
+    assert_vocabulary_conformance::<IssueSeverity>();
+}
+
+#[test]
+fn every_issue_severity_variant_is_listed_for_iteration() {
+    assert_eq!(IssueSeverity::VARIANTS.len(), 3);
+}
+
+#[test]
+fn issue_severity_tokens_and_labels_are_pinned() {
+    assert_eq!(IssueSeverity::Error.as_str(), "error");
+    assert_eq!(IssueSeverity::Warning.as_str(), "warning");
+    assert_eq!(IssueSeverity::Info.as_str(), "info");
+
+    assert_eq!(IssueSeverity::Error.label(), "error");
+    assert_eq!(IssueSeverity::Warning.label(), "warning");
+    assert_eq!(IssueSeverity::Info.label(), "info");
+}
 
 #[test]
 fn test_validator_creation() {

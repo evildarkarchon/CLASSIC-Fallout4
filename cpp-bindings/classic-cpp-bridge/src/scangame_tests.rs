@@ -75,3 +75,43 @@ fn test_run_game_setup_intake_from_user_settings_uses_typed_paths_without_writin
         "root-based typed intake must remain read-only"
     );
 }
+
+#[test]
+fn test_game_setup_result_to_dto_projects_typed_status_and_path_update_kinds() {
+    use classic_scangame_core::{
+        GameSetupIntakeStatus, GameSetupPathUpdate, GameSetupPathUpdateKind,
+        GameSetupResolvedPaths, GameSetupVersionFacts,
+    };
+    use classic_shared_core::GameId;
+
+    let result = GameSetupIntakeResult {
+        status: GameSetupIntakeStatus::ActionRequired,
+        game_id: GameId::Fallout4,
+        paths: GameSetupResolvedPaths::default(),
+        path_updates: vec![
+            GameSetupPathUpdate::new(
+                GameSetupPathUpdateKind::GameRoot,
+                PathBuf::from("C:/Games/Fallout 4"),
+            ),
+            GameSetupPathUpdate::new(
+                GameSetupPathUpdateKind::DocsRoot,
+                PathBuf::from("C:/Docs/Fallout4"),
+            ),
+        ],
+        version: GameSetupVersionFacts::default(),
+        checks: Vec::new(),
+        actions: Vec::new(),
+        fatal_errors: Vec::new(),
+        rendered_report: String::new(),
+    };
+
+    let dto = game_setup_result_to_dto(result);
+
+    assert_eq!(dto.status, "action_required");
+    assert_eq!(dto.path_update_count, 2);
+    assert_eq!(dto.path_updates.len(), 2);
+    assert_eq!(dto.path_updates[0].kind, "game_root");
+    assert_eq!(dto.path_updates[0].path, "C:/Games/Fallout 4");
+    assert_eq!(dto.path_updates[1].kind, "docs_root");
+    assert_eq!(dto.path_updates[1].path, "C:/Docs/Fallout4");
+}

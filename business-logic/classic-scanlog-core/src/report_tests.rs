@@ -349,10 +349,38 @@ fn autoscan_report_assembler_renders_no_suspects_footer_when_no_findings_exist()
 fn autoscan_report_assembler_renders_fcx_content_from_run_setup() {
     let mut facts = base_facts();
     facts.fcx_setup = Some(Arc::new(crate::scan_run::CrashLogScanSetupResult {
-        status: "completed".to_string(),
+        status: classic_scangame_core::GameSetupIntakeStatus::Ready,
         checks: Vec::new(),
         path_updates: Vec::new(),
-        configuration_issues: Vec::new(),
+        configuration_issues: vec![
+            crate::ConfigIssue::new(
+                "Fallout4Custom.ini".to_string(),
+                Some("Display".to_string()),
+                "iPresentInterval".to_string(),
+                "1".to_string(),
+                "0".to_string(),
+                "Disable VSync".to_string(),
+                classic_scangame_core::IssueSeverity::Error,
+            ),
+            crate::ConfigIssue::new(
+                "epo.ini".to_string(),
+                Some("Particles".to_string()),
+                "iMaxDesired".to_string(),
+                "10000".to_string(),
+                "5000".to_string(),
+                "Lower particle count".to_string(),
+                classic_scangame_core::IssueSeverity::Warning,
+            ),
+            crate::ConfigIssue::new(
+                "Buffout4.toml".to_string(),
+                None,
+                "MemoryManager".to_string(),
+                "false".to_string(),
+                "true".to_string(),
+                "Enable memory manager".to_string(),
+                classic_scangame_core::IssueSeverity::Info,
+            ),
+        ],
         actions: Vec::new(),
         fatal_errors: Vec::new(),
         message: None,
@@ -366,6 +394,15 @@ fn autoscan_report_assembler_renders_fcx_content_from_run_setup() {
     assert!(text.contains("FCX LOCAL FILE CHECKS ARE ENABLED"));
     assert!(text.contains("Use FCX only with crash logs from your own installation"));
     assert!(text.contains("Run-owned setup facts"));
+    assert!(text.contains(
+        "❌ DETECTED ISSUE: Disable VSync\n   File: Fallout4Custom.ini\n   Section: [Display]"
+    ));
+    assert!(text.contains(
+        "⚠️ DETECTED ISSUE: Lower particle count\n   File: epo.ini\n   Section: [Particles]"
+    ));
+    assert!(text.contains(
+        "ℹ️ DETECTED ISSUE: Enable memory manager\n   File: Buffout4.toml\n   Section: N/A"
+    ));
 }
 
 #[test]

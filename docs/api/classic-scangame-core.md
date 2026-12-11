@@ -86,7 +86,7 @@ agree.
 - `GameScanOrchestrator`, `GameScanConfig`, `GameScanResult`, `ModScanResult`
 - `detect_config_issues(game_path, game_name)`
 - `CrashgenCheckOrchestrator`, `CrashgenReport`
-- `GameSetupIntake`, `GameSetupIntakeResult`, `GameSetupCheck`, `game_setup_needs_path_detection()`
+- `GameSetupIntake`, `GameSetupIntakeResult`, `GameSetupCheck`, `GameSetupPathUpdate`, `GameSetupPathUpdateKind`, `GameSetupIntakeStatus`, `GameSetupCheckState`, `GameSetupCheckKind`, `GameSetupRequiredAction`, `IssueSeverity`, `game_setup_needs_path_detection()`
 - `GameIntegrityChecker`, `IntegrityConfig`
 - `XseChecker`, `GameVersion`, `ValidationResult`
 - `resolve_xse_folder_for_scan()`, `resolve_xse_folder_for_scan_in_version_registry_scope()`, `resolve_xse_folder_for_scan_in_scopes()`
@@ -282,9 +282,23 @@ Important items:
 - `total_checks()`
 - `failed_checks()`
 - `rendered_report`
+- `status: GameSetupIntakeStatus`
 - `checks: Vec<GameSetupCheck>`
 - `actions: Vec<GameSetupRequiredAction>`
-- `path_updates: Vec<GameSetupPathUpdate>`
+- `path_updates: Vec<GameSetupPathUpdate>` (where `kind: GameSetupPathUpdateKind`)
+
+### Vocabulary Tokens and Display Labels
+
+Six enums in this crate implement [`classic_vocabulary::Vocabulary`](classic-vocabulary.md#from-classic-scangame-core) with frozen snake_case Vocabulary Tokens (`as_str()`) and glossary-capitalized Display Labels (`label()`):
+
+- `GameSetupIntakeStatus` (`ready`, `action_required`, `fatal_error`)
+- `GameSetupCheckState` (`passed`, `failed`, `warning`, `skipped`, `unsupported`, `action_required`)
+- `GameSetupCheckKind` (`game_path`, `documents_path`, `registry_metadata`, `executable_version`, `executable_hash`, `installation_location`, `documents_folder`, `xse_loader`, `xse_version`, `xse_loader_version`, `address_library`, `xse_script_hashes`)
+- `GameSetupRequiredAction` (`choose_game_path`, `choose_documents_path`, `choose_game_version`)
+- `GameSetupPathUpdateKind` (`GameRoot` -> `game_root` / `game folder`, `DocsRoot` -> `docs_root` / `documents folder`)
+- `IssueSeverity` (`Error` -> `error`, `Warning` -> `warning`, `Info` -> `info`)
+
+`GameSetupPathUpdate::kind` uses `GameSetupPathUpdateKind` directly; the `classic::scangame` C++ bridge projects `kind.as_str()` so its DTO remains byte-identical.
 
 Behavior worth knowing:
 

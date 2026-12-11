@@ -29,6 +29,13 @@ pub use classic_config_core::InstalledYamlDataDiagnosticKind as InstalledYamlDat
 /// Structured attribution for one scan-run selection, fallback, or generation event.
 pub use classic_config_core::InstalledYamlDataDiagnostic as InstalledYamlDataRunDiagnostic;
 
+/// Typed Game Setup Intake and FCX configuration-issue Vocabulary enums owned by
+/// `classic-scangame-core` and exposed directly on [`CrashLogScanSetupResult`].
+pub use classic_scangame_core::{
+    GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus, GameSetupPathUpdateKind,
+    GameSetupRequiredAction, IssueSeverity,
+};
+
 /// Typed User Settings facts supplied by a Crash Log Scan adapter.
 ///
 /// Crash Log Scan Intake consumes these values but never opens or persists User
@@ -199,8 +206,8 @@ impl From<RejectedInput> for CrashLogScanRejectedInput {
 /// Structured setup validation data attached to a Crash Log Scan Run Result.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CrashLogScanSetupResult {
-    /// Adapter-facing setup status identifier.
-    pub status: String,
+    /// Top-level setup status.
+    pub status: GameSetupIntakeStatus,
     /// Typed setup checks.
     pub checks: Vec<CrashLogScanSetupCheck>,
     /// Proposed path updates that callers may persist.
@@ -208,7 +215,7 @@ pub struct CrashLogScanSetupResult {
     /// Read-only FCX configuration issues detected from game files.
     pub configuration_issues: Vec<ConfigIssue>,
     /// User actions required before setup can complete.
-    pub actions: Vec<String>,
+    pub actions: Vec<GameSetupRequiredAction>,
     /// Fatal setup errors.
     pub fatal_errors: Vec<String>,
     /// Optional concise message for adapters.
@@ -220,10 +227,10 @@ pub struct CrashLogScanSetupResult {
 /// One typed setup check attached to a Crash Log Scan Setup Result.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CrashLogScanSetupCheck {
-    /// Stable check kind identifier.
-    pub kind: String,
-    /// Stable check state identifier.
-    pub state: String,
+    /// Typed check kind.
+    pub kind: GameSetupCheckKind,
+    /// Typed check state.
+    pub state: GameSetupCheckState,
     /// Short human-readable summary.
     pub message: String,
     /// Optional detail lines.
@@ -233,8 +240,8 @@ pub struct CrashLogScanSetupCheck {
 /// Proposed setup path update.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CrashLogScanSetupPathUpdate {
-    /// Stable path kind, currently `game_root` or `docs_root`.
-    pub kind: String,
+    /// Typed proposed path kind.
+    pub kind: GameSetupPathUpdateKind,
     /// Proposed path value.
     pub path: PathBuf,
 }
