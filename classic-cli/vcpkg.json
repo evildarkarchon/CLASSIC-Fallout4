@@ -6,7 +6,6 @@
   "dependencies": [
     "fmt",
     "cli11",
-    "catch2",
-    "nlohmann-json"
+    "catch2"
   ]
 }
