@@ -2,7 +2,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "progress.h"
 #include "scan_run_cli.h"
+#include "scanner.h"
 
 #include <chrono>
 #include <cstddef>
@@ -368,47 +370,63 @@ TEST_CASE("CLI scan cancellation is actionable and has a distinct terminal resul
     REQUIRE(message_text(presentation.messages).back() == "the run stopped early");
 }
 
-TEST_CASE("CLI scan presentation explains FCX setup outcomes", "[scanner][scan-run]") {
-    // The FCX Mode setup projection is still composed by this frontend. Its check state, check kind,
-    // issue severity, and update kind belong to a subsystem that has not adopted the shared
-    // vocabulary, so Rust renders no lines for it and there is nothing here to replace yet.
+TEST_CASE("CLI scan presentation places setup display lines after run lines on setup failure",
+          "[scanner][scan-run]") {
     auto execution = execution_with_result(scanner::ScanRunContractStatus::SetupFailed);
-    push_lines(execution.display_lines, {text_line("the run could not start")});
-    execution.result.has_setup = true;
-    execution.result.setup.status = "action_required";
-    execution.result.setup.has_message = true;
-    execution.result.setup.message = "Select the Fallout 4 installation.";
-    scanner::ScanRunSetupCheckDto check{};
-    check.kind = "game_executable";
-    check.state = "missing";
-    check.message = "Fallout4.exe was not found";
-    check.details.push_back("Expected under the configured game root.");
-    execution.result.setup.checks.push_back(std::move(check));
-    execution.result.setup.actions.push_back("Configure the game path and retry.");
+    push_lines(execution.display_lines,
+               {display_line(scanner::ScanRunDisplaySeverity::Failure,
+                             {segment(scanner::ScanRunDisplaySegmentKind::Text, "run headline")})});
+    push_lines(execution.setup_display_lines,
+               {display_line(scanner::ScanRunDisplaySeverity::Warning,
+                             {segment(scanner::ScanRunDisplaySegmentKind::Text, "setup lead"),
+                              segment(scanner::ScanRunDisplaySegmentKind::Label, "unreal status")}),
+                display_line(scanner::ScanRunDisplaySeverity::Info,
+                             {segment(scanner::ScanRunDisplaySegmentKind::Text, "setup path"),
+                              path_segment("C:/Games/Fallout 4/Fallout4.ini")}),
+                display_line(scanner::ScanRunDisplaySeverity::Failure,
+                             {segment(scanner::ScanRunDisplaySegmentKind::Text, "setup detail"),
+                              segment(scanner::ScanRunDisplaySegmentKind::Emphasis, "missing exe")})});
 
     const auto presentation = present_cli_scan_run_execution(execution, 0.25);
     const auto lines = message_text(presentation.messages);
 
     REQUIRE(presentation.exit_code == 1);
-    REQUIRE(lines[0] == "the run could not start");
-    REQUIRE(lines[1] == "FCX setup: action_required");
-    REQUIRE(lines[2] == "  Select the Fallout 4 installation.");
-    REQUIRE(lines[3] == "  [missing] game_executable: Fallout4.exe was not found");
-    REQUIRE(lines[4] == "    Expected under the configured game root.");
-    REQUIRE(lines[5] == "  Action: Configure the game path and retry.");
+    REQUIRE(lines.size() == 4);
+    REQUIRE(lines[0] == "run headline");
+    REQUIRE(lines[1] == "setup lead unreal status");
+    REQUIRE(lines[2] == "setup path C:/Games/Fallout 4/Fallout4.ini");
+    REQUIRE(lines[3] == "setup detail missing exe");
+    REQUIRE(presentation.messages[0].error);
+    REQUIRE(presentation.messages[1].error);
+    REQUIRE_FALSE(presentation.messages[2].error);
+    REQUIRE(presentation.messages[3].error);
 }
 
-TEST_CASE("CLI scan presentation leads a completed run with the setup projection it still owns",
+TEST_CASE("CLI scan presentation leads completed, cancelled, and recovery-required runs with setup display lines",
           "[scanner][scan-run]") {
-    auto execution = execution_with_result(scanner::ScanRunContractStatus::Completed);
-    execution.result.has_setup = true;
-    execution.result.setup.status = "ok";
-    push_lines(execution.display_lines, {text_line("what the run says")});
+    struct Case {
+        scanner::ScanRunContractStatus status;
+        int expected_exit_code;
+    };
+    const std::vector<Case> cases = {
+        {scanner::ScanRunContractStatus::Completed, 0},
+        {scanner::ScanRunContractStatus::Cancelled, 130},
+        {scanner::ScanRunContractStatus::LocalIgnoreRecoveryRequired, 1},
+    };
 
-    const auto lines = message_text(present_cli_scan_run_execution(execution, 1.0).messages);
+    for (const auto& entry : cases) {
+        auto execution = execution_with_result(entry.status);
+        push_lines(execution.setup_display_lines, {text_line("setup summary")});
+        push_lines(execution.display_lines, {text_line("what the run says")});
 
-    REQUIRE(lines[0] == "FCX setup: ok");
-    REQUIRE(lines[1] == "what the run says");
+        const auto presentation = present_cli_scan_run_execution(execution, 1.0);
+        const auto lines = message_text(presentation.messages);
+
+        REQUIRE(presentation.exit_code == entry.expected_exit_code);
+        REQUIRE(lines.size() >= 2);
+        REQUIRE(lines[0] == "setup summary");
+        REQUIRE(lines[1] == "what the run says");
+    }
 }
 
 TEST_CASE("CLI scan presentation keeps Local Ignore recovery distinct from setup and infrastructure failures",
@@ -446,41 +464,40 @@ TEST_CASE("CLI scan presentation never exits on a failure it could not describe"
 
 TEST_CASE("CLI Local Ignore recovery description offers retained discovery and diagnostics",
           "[scanner][scan-run][local-ignore]") {
-    auto execution = execution_with_result(scanner::ScanRunContractStatus::LocalIgnoreRecoveryRequired);
-    // The rendered run already opens with why it paused and carries the Installed YAML Data block,
-    // so the description presents all of it rather than picking a sub-block back out by position.
-    push_lines(execution.display_lines,
-               {text_line("why the run paused"), text_line("what is wrong with the file")});
-    execution.result.has_discovery = true;
-    execution.result.discovery.accepted_logs.push_back("C:/one.log");
-    execution.result.discovery.accepted_logs.push_back("C:/two.log");
-    execution.result.has_installed_yaml_data = true;
-    execution.result.installed_yaml_data.local_ignore_state =
-        scanner::ScanRunLocalIgnoreYamlDataState::RecoveryRequired;
-    execution.result.installed_yaml_data.local_ignore_reset_available = false;
-    // The pending recovery's prompt this frontend renders from. Built by hand rather than derived,
-    // because `describe_cli_local_ignore_recovery` reads a projected copy of the run and cannot
-    // re-render it.
+    // The pending recovery's prompt is self-contained: `context_lines` carries the focused
+    // Installed YAML Data block and `lines` carries the pause statement, retained-discovery count,
+    // and any unavailability notice.
     scanner::ScanRunRecoveryPrompt prompt{};
-    push_lines(prompt.lines, {text_line("Rust asks the question here")});
+    push_lines(prompt.context_lines,
+               {text_line("Installed YAML Data"), text_line("what is wrong with the file")});
+    scanner::ScanRunDisplayLine retained_line{};
+    retained_line.severity = scanner::ScanRunDisplaySeverity::Info;
+    retained_line.segments.push_back(segment(scanner::ScanRunDisplaySegmentKind::Text, "Retained discovery:"));
+    scanner::ScanRunDisplaySegment count_segment{};
+    count_segment.kind = scanner::ScanRunDisplaySegmentKind::Count;
+    count_segment.count = 2;
+    count_segment.text = "crash logs";
+    retained_line.segments.push_back(std::move(count_segment));
+    retained_line.segments.push_back(
+        segment(scanner::ScanRunDisplaySegmentKind::Text, "will be scanned once you decide."));
+    prompt.lines.push_back(text_line("Rust asks the question here"));
+    prompt.lines.push_back(std::move(retained_line));
 
-    const auto recovery = describe_cli_local_ignore_recovery(execution, prompt);
+    const auto recovery = describe_cli_local_ignore_recovery(prompt);
     const auto lines = message_text(recovery.details);
 
-    REQUIRE(lines[0] == "why the run paused");
+    REQUIRE(lines.size() == 4);
+    REQUIRE(lines[0] == "Installed YAML Data");
     REQUIRE(lines[1] == "what is wrong with the file");
-    // The last sentence this frontend still writes about a run. Rust's recovery renderer reads
-    // Installed YAML Data, which carries no discovery count, so this one stays here.
-    REQUIRE(lines[2] == "  Retained discovery: 2 crash logs will be scanned once you decide.");
-    // Rust's question comes last so it sits immediately above the menu rather than at the top of a
-    // block the user has already scrolled past.
-    REQUIRE(lines.back() == "Rust asks the question here");
+    // Rust's prompt lines come last so the question and retained-discovery count sit immediately
+    // above the menu in a scrolling terminal.
+    REQUIRE(lines[2] == "Rust asks the question here");
+    REQUIRE(lines[3] == "Retained discovery: 2 crash logs will be scanned once you decide.");
 }
 
 TEST_CASE("CLI Local Ignore recovery description carries every decision Rust described",
           "[scanner][scan-run][local-ignore]") {
     SECTION("each decision arrives labelled, explained, and marked available or not") {
-        const auto execution = execution_with_result(scanner::ScanRunContractStatus::LocalIgnoreRecoveryRequired);
         scanner::ScanRunRecoveryPrompt prompt{};
         scanner::ScanRunRecoveryDecisionDescription proceed{};
         proceed.decision = scanner::ScanRunLocalIgnoreRecoveryDecision::ProceedWithoutIgnore;
@@ -495,7 +512,7 @@ TEST_CASE("CLI Local Ignore recovery description carries every decision Rust des
         prompt.decisions.push_back(std::move(proceed));
         prompt.decisions.push_back(std::move(reset));
 
-        const auto recovery = describe_cli_local_ignore_recovery(execution, prompt);
+        const auto recovery = describe_cli_local_ignore_recovery(prompt);
 
         REQUIRE(recovery.decisions.size() == 2);
         REQUIRE(recovery.decisions[0].decision == scanner::ScanRunLocalIgnoreRecoveryDecision::ProceedWithoutIgnore);
@@ -512,9 +529,7 @@ TEST_CASE("CLI Local Ignore recovery description carries every decision Rust des
         // A pending recovery always describes both decisions, so this is a broken contract rather
         // than a user-visible state. Failing closed leaves Cancel as the only answer, which is the
         // one outcome that cannot touch the user's files.
-        const auto execution = execution_with_result(scanner::ScanRunContractStatus::LocalIgnoreRecoveryRequired);
-
-        REQUIRE(describe_cli_local_ignore_recovery(execution, scanner::ScanRunRecoveryPrompt{}).decisions.empty());
+        REQUIRE(describe_cli_local_ignore_recovery(scanner::ScanRunRecoveryPrompt{}).decisions.empty());
     }
 }
 
@@ -701,6 +716,9 @@ TEST_CASE("CLI outcome presentation leads with an observer delivery failure the 
     outcome.execution = execution_with_result(scanner::ScanRunContractStatus::Cancelled);
     outcome.execution.has_observer_delivery_failure = true;
     outcome.execution.observer_delivery_failure_message = "the progress view broke";
+    push_lines(outcome.execution.observer_delivery_failure_display_lines,
+               {display_line(scanner::ScanRunDisplaySeverity::Warning,
+                             {segment(scanner::ScanRunDisplaySegmentKind::Text, "unreal delivery warning")})});
     push_lines(outcome.execution.display_lines, {text_line("the run was cancelled")});
 
     const auto direct = present_cli_scan_run_execution(outcome.execution, 0.5);
@@ -712,7 +730,7 @@ TEST_CASE("CLI outcome presentation leads with an observer delivery failure the 
     REQUIRE(presentation.exit_code == direct.exit_code);
     REQUIRE(presentation.messages.size() == direct.messages.size() + 1);
     REQUIRE(presentation.messages[0].error);
-    REQUIRE(lines[0].find("scan progress presentation failed") != std::string::npos);
+    REQUIRE(lines[0] == "unreal delivery warning");
     REQUIRE(lines.back() == "the run was cancelled");
 }
 
@@ -817,4 +835,76 @@ TEST_CASE("A real Crash Log Scan Run reaches the CLI already carrying what it sa
     const auto presentation = present_cli_scan_run_execution(execution, 0.1);
     REQUIRE_FALSE(presentation.messages.empty());
     REQUIRE_FALSE(presentation.messages[0].text.empty());
+}
+
+TEST_CASE("CLI progress consumes bridge progress_percent across phases while keeping durable stdout quiet",
+          "[scanner][scan-run][progress]") {
+    ProgressDisplay progress(2, "Fallout4");
+
+    auto make_event = [](scanner::ScanRunContractEventKind kind, scanner::ScanRunContractProgressPhase phase,
+                         std::size_t index, std::size_t completed, std::size_t total, double percent,
+                         scanner::ScanRunContractLogDisposition disposition =
+                             scanner::ScanRunContractLogDisposition::Succeeded) {
+        scanner::ScanRunContractEvent event{};
+        event.kind = kind;
+        event.phase = phase;
+        event.discovery_index = index;
+        event.completed = completed;
+        event.total = total;
+        event.crash_log = "C:/Crash Logs/crash-slow.log";
+        event.disposition = disposition;
+        event.progress_percent = percent;
+        push_lines(event.display_lines, {text_line("live event line")});
+        return event;
+    };
+
+    const auto queued =
+        make_event(scanner::ScanRunContractEventKind::LogQueued, scanner::ScanRunContractProgressPhase::Setup, 0, 0, 2,
+                   0.0);
+    REQUIRE(describe_cli_scan_run_event(queued).empty());
+    apply_cli_scan_run_progress_event(progress, queued);
+    REQUIRE(progress.progress_percent() == 0.0);
+    REQUIRE(progress.completed() == 0);
+
+    const auto started =
+        make_event(scanner::ScanRunContractEventKind::LogStarted, scanner::ScanRunContractProgressPhase::Setup, 0, 0, 2,
+                   4.0);
+    REQUIRE_FALSE(describe_cli_scan_run_event(started).empty());
+    apply_cli_scan_run_progress_event(progress, started);
+    REQUIRE(progress.progress_percent() == 4.0);
+    REQUIRE(progress.completed() == 0);
+
+    for (const auto& [phase, percent] : std::vector<std::pair<scanner::ScanRunContractProgressPhase, double>>{
+             {scanner::ScanRunContractProgressPhase::Setup, 7.5},
+             {scanner::ScanRunContractProgressPhase::Parse, 20.0},
+             {scanner::ScanRunContractProgressPhase::Analyze, 41.0},
+             {scanner::ScanRunContractProgressPhase::Finalize, 47.5},
+         }) {
+        const auto phase_event =
+            make_event(scanner::ScanRunContractEventKind::LogPhase, phase, 0, 0, 2, percent);
+        REQUIRE(describe_cli_scan_run_event(phase_event).empty());
+        apply_cli_scan_run_progress_event(progress, phase_event);
+        REQUIRE(progress.progress_percent() == percent);
+        REQUIRE(progress.completed() == 0);
+        REQUIRE(progress.format_bar_line(1.0).find("(0/2)") != std::string::npos);
+    }
+
+    const auto finished_first =
+        make_event(scanner::ScanRunContractEventKind::LogFinished, scanner::ScanRunContractProgressPhase::Finalize, 0,
+                   1, 2, 50.0);
+    REQUIRE_FALSE(describe_cli_scan_run_event(finished_first).empty());
+    apply_cli_scan_run_progress_event(progress, finished_first);
+    REQUIRE(progress.progress_percent() == 50.0);
+    REQUIRE(progress.completed() == 1);
+    REQUIRE(progress.errors() == 0);
+    REQUIRE(progress.format_bar_line(2.0).find(" 50% (1/2)") != std::string::npos);
+
+    const auto finished_failed =
+        make_event(scanner::ScanRunContractEventKind::LogFinished, scanner::ScanRunContractProgressPhase::Finalize, 1,
+                   2, 2, 100.0, scanner::ScanRunContractLogDisposition::Failed);
+    apply_cli_scan_run_progress_event(progress, finished_failed);
+    REQUIRE(progress.progress_percent() == 100.0);
+    REQUIRE(progress.completed() == 2);
+    REQUIRE(progress.errors() == 1);
+    REQUIRE(progress.format_bar_line(3.0).find("100% (2/2)") != std::string::npos);
 }

@@ -16,14 +16,14 @@
 //! and no second attempt. A binding consumer building its own frontend gets the same
 //! protection.
 //!
-//! # What this does not say
+//! # Self-contained context and retained discovery
 //!
-//! The prompt states the question, not the facts behind it. It does not name the malformed
-//! file's identity, because [`render_run_result`](crate::render_run_result) already renders
-//! that in the Installed YAML Data block — and every surface that receives a prompt receives
-//! the rendered run on the same envelope, so the identity is never missing, only stated once.
-//! Rendering it here as well put the same line on screen twice in all three interactive
-//! frontends, which is the drift this crate exists to remove, merely relocated into core.
+//! [`RecoveryPrompt::context_lines`] carries the focused Installed YAML Data block (rendered via
+//! [`crate::render_installed_yaml_data`]) when Installed YAML Data is present, so frontends show
+//! only the malformed-file facts needed to decide rather than dumping the entire paused run result
+//! (zeroed outcome tallies and searched directories). When the paused run's retained discovery
+//! count is supplied, [`RecoveryPrompt::lines`] also includes the Rust-pluralized retained-discovery
+//! sentence so CLI, GUI, and TUI report the paused work scope identically.
 //!
 //! # What is Display Layout here
 //!
@@ -46,23 +46,30 @@
 #[path = "recovery_tests.rs"]
 mod tests;
 
-use crate::display::{DisplayLine, DisplaySegment, DisplaySeverity};
+use crate::display::{
+    CRASH_LOG, DISCOVERED_CRASH_LOG, DisplayLine, DisplaySegment, DisplaySeverity, count_usize,
+};
+use crate::render::render_installed_yaml_data;
 use classic_scanlog_core::scan_run::contract::{
     InstalledYamlDataRunData, LocalIgnoreRecoveryDecision,
 };
 use classic_vocabulary::Vocabulary;
 
 use DisplaySegment::Text;
-use DisplaySeverity::{Notice, Warning};
+use DisplaySeverity::{Info, Notice, Warning};
 
 /// The core-owned content of a Local Ignore recovery prompt.
 ///
-/// `decisions` lists every decision this continuation contract accepts, each already marked
-/// available or not for this particular run. An adapter chooses the affordance; it may not
-/// offer a decision core marked unavailable.
+/// `context_lines` holds the focused Installed YAML Data block for the paused run when present;
+/// `lines` states why the run paused, how many discovered Crash Logs are retained (when known),
+/// and why any decision is withheld; `decisions` lists every decision this continuation contract
+/// accepts, each already marked available or not for this particular run. An adapter chooses the
+/// affordance; it may not offer a decision core marked unavailable.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecoveryPrompt {
-    /// Why the run paused and what the user is deciding about, in reading order.
+    /// Focused Installed YAML Data context lines for the paused run, when available.
+    pub context_lines: Vec<DisplayLine>,
+    /// Why the run paused, retained discovery (when known), and any unavailability notice, in reading order.
     pub lines: Vec<DisplayLine>,
     /// One description per recovery decision, in the contract's declared variant order.
     pub decisions: Vec<RecoveryDecisionDescription>,
@@ -109,25 +116,46 @@ pub struct RecoveryDecisionDescription {
 /// this for a run that is not paused on a recovery decision therefore reports Reset To
 /// Default as unavailable, which fails closed rather than open.
 #[must_use]
-pub fn render_local_ignore_recovery(data: Option<&InstalledYamlDataRunData>) -> RecoveryPrompt {
+pub fn render_local_ignore_recovery(
+    data: Option<&InstalledYamlDataRunData>,
+    retained_logs: Option<usize>,
+) -> RecoveryPrompt {
     // Absent Installed YAML Data resolves to available here, once, rather than in each of the
     // three frontends that used to resolve it for themselves.
-    render_recovery_prompt(data.is_none_or(|data| data.local_ignore_reset_available))
+    let mut prompt = render_recovery_prompt(
+        data.is_none_or(|data| data.local_ignore_reset_available),
+        retained_logs,
+    );
+    prompt.context_lines = data.map(render_installed_yaml_data).unwrap_or_default();
+    prompt
 }
 
-/// Renders a recovery prompt from the one fact it reads.
+/// Renders a recovery prompt from the facts it reads.
 ///
 /// `pub(crate)` and fact-taking for the reason [`crate::render::render_yaml_data_file`] is:
 /// [`InstalledYamlDataRunData`] embeds accessor-only types with no public constructor, so no
 /// test can assemble one to feed through [`render_local_ignore_recovery`]. Pinning this
-/// wording means calling the renderer with the same fact that function reads out.
-pub(crate) fn render_recovery_prompt(reset_available: bool) -> RecoveryPrompt {
+/// wording means calling the renderer with the same facts that function reads out.
+pub(crate) fn render_recovery_prompt(
+    reset_available: bool,
+    retained_logs: Option<usize>,
+) -> RecoveryPrompt {
     let mut lines = vec![DisplayLine::new(
         Warning,
         vec![Text(
             "Your Local Ignore file is malformed, so this Crash Log Scan is paused until you choose how to continue.",
         )],
     )];
+    if let Some(retained_logs) = retained_logs {
+        lines.push(DisplayLine::new(
+            Info,
+            vec![
+                Text("Retained discovery:"),
+                count_usize(retained_logs, CRASH_LOG),
+                Text("will be scanned once you decide."),
+            ],
+        ));
+    }
     if !reset_available {
         // Stated as a line rather than folded into the decision's own description, because
         // the description says what the decision *does* and stays true whether or not this
@@ -146,6 +174,7 @@ pub(crate) fn render_recovery_prompt(reset_available: bool) -> RecoveryPrompt {
     }
 
     RecoveryPrompt {
+        context_lines: Vec::new(),
         lines,
         // Built by walking the contract's own variant list rather than by naming the two
         // decisions here, so the prompt cannot offer something the contract will not accept
@@ -164,6 +193,17 @@ pub(crate) fn render_recovery_prompt(reset_available: bool) -> RecoveryPrompt {
             })
             .collect(),
     }
+}
+
+/// Renders the post-decision status line stating how many discovered Crash Logs are resuming.
+pub(crate) fn render_resuming_line(retained_logs: usize) -> DisplayLine {
+    DisplayLine::new(
+        Info,
+        vec![
+            Text("Resuming"),
+            count_usize(retained_logs, DISCOVERED_CRASH_LOG),
+        ],
+    )
 }
 
 /// Returns what choosing one decision will actually do.

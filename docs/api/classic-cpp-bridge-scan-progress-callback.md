@@ -65,9 +65,11 @@ applies the `ScanRunObserverFailurePolicy` the caller passed to
   seam
 
 Either way Rust delivers no further events to that observer and reports the
-first failure on the envelope as `has_observer_delivery_failure` and
+first failure on the envelope as `has_observer_delivery_failure`,
 `observer_delivery_failure_message` (a failure with an empty message gets a
-generic one). A failure before the run pauses for Local Ignore recovery makes
+generic one), and `observer_delivery_failure_display_lines` (rendered from
+`render_observer_delivery_failure(policy)` so frontends share the exact
+policy-matched warning; empty when no failure occurred). A failure before the run pauses for Local Ignore recovery makes
 Rust abandon the recovery, so the envelope comes back cancelled with no pending
 recovery and nothing written. An out-of-range policy throws before the run
 starts.
@@ -80,7 +82,7 @@ starts.
 
 | Kind | Meaningful fields |
 |---|---|
-| `DiscoveryCompleted` | complete `discovery` result |
+| `DiscoveryCompleted` | complete `discovery` result; `rejection_display_lines` when targeted inputs were rejected |
 | `EffectiveConcurrencySelected` | `effective_concurrency` |
 | `LogQueued` | `discovery_index`, `crash_log`, `completed`, `total` |
 | `LogStarted` | `discovery_index`, `crash_log`, `completed`, `total` |
@@ -95,15 +97,31 @@ dispositions are `Succeeded`, `Failed`, `Unsolved`, and `CancelledBeforeStart`.
 `Unsolved` (a log with no stack trace) is not a failure; the terminal result
 counts it in `unsolved`, apart from `failed`.
 
-`display_lines` is the one field the tag does not select: every event kind
-renders, so it is always populated. It carries what this event *says*, in Rust's
-words, already rendered inline on the observer callback before the event crossed
-the bridge — there is no later opportunity, because the C++ observer receives a
-projected copy and never holds the Rust event.
+`display_lines` and `progress_percent` are the two fields the tag does not select:
+every event kind populates both inline on the observer callback before the event
+crosses the bridge.
+
+- `progress_percent` (`f64`, in `0.0..=100.0`) is computed inline by a
+  `classic_scan_presentation::ScanProgressTracker` owned by `CxxObserverAdapter`
+  for both `scan_run_contract_execute` and `scan_run_pending_recovery_settle`.
+  Because `ScanProgressTracker` lazily seeds its total from `log.total` when no
+  `DiscoveryCompleted` arrives, post-discovery settlement events advance
+  monotonically from `0.0` to `100.0` without carrying a tracker handle across
+  FFI. Frontends read `event.progress_percent` directly rather than duplicating
+  phase-weight tables in C++.
+- `display_lines` carries what this event *says*, in Rust's words, already
+  rendered inline before the event crossed the bridge — there is no later
+  opportunity, because the C++ observer receives a projected copy and never
+  holds the Rust event.
 
 A single event can produce more than one line. A `DiscoveryCompleted` that
-refused some of its targeted inputs states the refusal separately, so a consumer
-can style or suppress it without losing the acceptance count.
+refused some of its targeted inputs states the refusal count separately in
+`display_lines` (so single-row live progress and status bars stay compact), and
+additionally populates `rejection_display_lines` from
+`render_discovery_rejections` with the `"Rejected N targeted inputs"` notice
+line followed by one `Rejected: <Path> - <Emphasis(reason)>` line per refusal
+for warning dialogs with clickable paths. `rejection_display_lines` is empty on
+all other event kinds and when no targeted inputs were rejected.
 
 An observer that shows only some event kinds omits whole lines, which the adapter
 contract allows; rewording the ones it keeps is what it may not do. `classic-cli`
@@ -201,14 +219,25 @@ cancellation, and per-log failure states remain result data.
 ## Active Consumers
 
 The native CLI and Qt GUI implement this observer contract. Both initialize
-from discovery and effective-concurrency events, correlate live state by
-`discovery_index`, and present typed terminal outcomes after execution returns.
+from discovery and effective-concurrency events, forward bridge-computed
+`progress_percent` directly without maintaining C++ phase-weight models, and
+present typed terminal outcomes after execution returns.
 
-The native CLI's observer reports a presentation failure only by returning a
+The native CLI feeds `event.progress_percent` into `ProgressDisplay` across
+live events (including `LogPhase`) while keeping `(done/total)` lifecycle
+counts beside the bar and omitting `LogQueued` and `LogPhase` from durable
+stdout lines. Its observer reports a presentation failure only by returning a
 failed `ScanRunObserverDelivery`; it neither cancels nor records the failure.
-The CLI executes and settles under `CancelRun`
+The native CLI executes and settles under `CancelRun`
 (`CLI_SCAN_RUN_OBSERVER_FAILURE_POLICY`) and prints its warning from the
-envelope's `has_observer_delivery_failure`.
+envelope's `observer_delivery_failure_display_lines` when
+`has_observer_delivery_failure` is true. The Qt GUI's stateless
+`GuiScanRunObserver` forwards `event.progress_percent` (cast to `float` at Qt's
+signal boundary) alongside Rust-owned discovery totals, effective concurrency,
+and completed/total counts; renders the same
+`observer_delivery_failure_display_lines` as rich text; and renders
+`DiscoveryCompleted`'s `rejection_display_lines` as rich text with clickable
+`file:` anchors while keeping its live status bar compact from `display_lines`.
 
 See:
 

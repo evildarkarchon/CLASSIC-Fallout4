@@ -175,22 +175,15 @@ inline constexpr int CLI_LOCAL_IGNORE_RECOVERY_PROMPT_ATTEMPTS = 3;
 
 /// Builds the run-level presentation explaining why Local Ignore recovery is required.
 ///
-/// The lines carry retained Installed YAML Data facts and structured diagnostics only; they never
-/// reach an Autoscan Report. Every word of them, and every word of the decision descriptions, comes
-/// from Rust: the run's rendered display lines on the envelope, and `prompt`, the Display Content
-/// the pending recovery carries (`scan_run_pending_recovery_prompt`). The CLI applies no policy of
-/// its own beyond what the run reported.
-///
-/// This takes the whole execution envelope rather than the run result, because the rendered display
-/// lines travel on the envelope. It presents all of them rather than trying to pick the Installed
-/// YAML Data block back out: Rust exposes that block only as part of the rendered run, so selecting
-/// it by position would be a structural assumption about a sequence that carries no structure. Every
-/// surrounding line describes the very run the user is being asked to decide about.
+/// Every word of the context, prompt lines, and decision descriptions comes from Rust's
+/// self-contained `prompt` (`scan_run_pending_recovery_prompt`): `prompt.context_lines` carries
+/// the focused Installed YAML Data block (without zeroed outcome tallies or searched directories),
+/// and `prompt.lines` carries the pause statement, retained-discovery count, and any
+/// unavailability notice.
 ///
 /// Rust's own prompt lines are appended last so the question sits immediately above the menu in a
 /// scrolling terminal, rather than at the top of a block the user has already scrolled past.
 CliLocalIgnoreRecoveryPresentation describe_cli_local_ignore_recovery(
-    const classic::scanner::ScanRunContractExecutionResult& execution,
     const classic::scanner::ScanRunRecoveryPrompt& prompt);
 
 /// Reads one explicit recovery choice from an interactive console stream pair.

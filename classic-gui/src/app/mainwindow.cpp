@@ -100,10 +100,9 @@ void showScanRunMessage(QWidget* parent, QMessageBox::Icon icon, const QString& 
     QMessageBox box(parent);
     box.setIcon(icon);
     box.setWindowTitle(title);
-    // Deliberately left on auto-detection rather than forced to rich text. This same warning slot
-    // also receives the plain, newline-separated targeted-rejection list, and forcing rich text
-    // would collapse its lines into one paragraph. A rendered run opens on a `<span>`, so Qt reads
-    // it as rich text on its own.
+    // Deliberately left on auto-detection rather than forced to rich text: rendered Display
+    // Content opens on a `<span>` so Qt reads it as rich text with active `file:` anchors, while
+    // plain fallback errors (such as a bare `rust::Error` string) keep newline formatting intact.
     box.setTextFormat(Qt::AutoText);
     box.setText(richText);
     box.setTextInteractionFlags(Qt::TextBrowserInteraction);

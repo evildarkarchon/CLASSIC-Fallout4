@@ -84,6 +84,32 @@ void appendDisplayLine(classic::scanner::ScanRunContractExecutionResult& executi
     execution.display_lines.push_back(std::move(line));
 }
 
+/// Appends one rendered line to an execution envelope's Installed YAML Data warning lines.
+void appendInstalledYamlDataWarningLine(classic::scanner::ScanRunContractExecutionResult& execution,
+                                        classic::scanner::ScanRunDisplaySeverity severity,
+                                        std::initializer_list<classic::scanner::ScanRunDisplaySegment> segments)
+{
+    classic::scanner::ScanRunDisplayLine line{};
+    line.severity = severity;
+    for (const auto& created : segments) {
+        line.segments.push_back(created);
+    }
+    execution.installed_yaml_data_warning_lines.push_back(std::move(line));
+}
+
+/// Appends one rendered line to an execution envelope's FCX Mode setup Display Content.
+void appendSetupDisplayLine(classic::scanner::ScanRunContractExecutionResult& execution,
+                            classic::scanner::ScanRunDisplaySeverity severity,
+                            std::initializer_list<classic::scanner::ScanRunDisplaySegment> segments)
+{
+    classic::scanner::ScanRunDisplayLine line{};
+    line.severity = severity;
+    for (const auto& created : segments) {
+        line.segments.push_back(created);
+    }
+    execution.setup_display_lines.push_back(std::move(line));
+}
+
 } // namespace
 
 class ScanRunPresentationTests : public QObject {
@@ -91,6 +117,7 @@ class ScanRunPresentationTests : public QObject {
 
 private slots:
     void targeted_rejections_preserve_paired_paths_and_reasons();
+    void observer_delivery_failure_renders_bridge_display_lines();
     void discovery_report_directories_are_deduplicated_case_insensitively();
     void terminal_logs_preserve_discovery_order_and_structured_dispositions();
     void expected_lifecycle_statuses_remain_distinct_from_infrastructure_errors();
@@ -102,7 +129,8 @@ private slots:
     void local_ignore_reset_is_offered_unless_the_run_denied_it();
     /// Verifies a run with nothing to ask carries no prompt for a frontend to show.
     void a_finished_run_carries_no_question_to_ask();
-    void setup_failure_presents_checks_updates_configuration_issues_actions_and_fatal_errors();
+    void setup_failure_appends_rich_setup_display_lines_with_clickable_paths();
+    void non_setup_failure_statuses_log_setup_display_lines_without_cluttering_dialog_rich_text();
     void installed_yaml_data_presence_preserves_generated_ignore_metadata_and_diagnostics();
     /// Verifies successful reset metadata remains typed and Qt-owned for later interaction work.
     void reset_to_default_preserves_durable_metadata_and_diagnostic();
@@ -142,23 +170,61 @@ private slots:
 
 void ScanRunPresentationTests::targeted_rejections_preserve_paired_paths_and_reasons()
 {
-    classic::scanner::ScanRunContractDiscoveryResult discovery{};
-    discovery.source = classic::scanner::ScanRunContractDiscoverySource::Targeted;
+    using Kind = classic::scanner::ScanRunDisplaySegmentKind;
+    using Severity = classic::scanner::ScanRunDisplaySeverity;
 
-    classic::scanner::ScanRunContractRejectedInput missing{};
-    missing.path = "C:/picked/missing.log";
-    missing.reason = "path does not exist";
-    discovery.rejected_inputs.push_back(std::move(missing));
+    classic::scanner::ScanRunContractEvent event{};
+    event.kind = classic::scanner::ScanRunContractEventKind::DiscoveryCompleted;
+    QVERIFY(classic::gui::formatScanRunRejections(event).isEmpty());
 
-    classic::scanner::ScanRunContractRejectedInput unsupported{};
-    unsupported.path = "C:/picked/readme.txt";
-    unsupported.reason = "unsupported Crash Log filename";
-    discovery.rejected_inputs.push_back(std::move(unsupported));
+    auto pushRejectionLine = [&event](Severity severity,
+                                      std::initializer_list<classic::scanner::ScanRunDisplaySegment> segments) {
+        classic::scanner::ScanRunDisplayLine line{};
+        line.severity = severity;
+        for (const auto& created : segments) {
+            line.segments.push_back(created);
+        }
+        event.rejection_display_lines.push_back(std::move(line));
+    };
 
-    QCOMPARE(classic::gui::formatScanRunRejections(discovery),
-             QStringLiteral("Ignored 2 targeted inputs:\n"
-                            "- C:/picked/missing.log (path does not exist)\n"
-                            "- C:/picked/readme.txt (unsupported Crash Log filename)"));
+    pushRejectionLine(Severity::Notice,
+                      {segment(Kind::Text, "Rejected"), segment(Kind::Count, "targeted inputs", "", 2)});
+    pushRejectionLine(Severity::Notice, {segment(Kind::Text, "Rejected:"),
+                                         segment(Kind::Path, "", "C:/picked/missing.log"), segment(Kind::Text, "-"),
+                                         segment(Kind::Emphasis, "path does not exist")});
+    pushRejectionLine(Severity::Notice, {segment(Kind::Text, "Rejected:"),
+                                         segment(Kind::Path, "", "C:/picked/readme.txt"), segment(Kind::Text, "-"),
+                                         segment(Kind::Emphasis, "unsupported Crash Log filename")});
+
+    const QString formatted = classic::gui::formatScanRunRejections(event);
+    QVERIFY(formatted.contains(QStringLiteral("Rejected <b>2</b> targeted inputs")));
+    QVERIFY(formatted.contains(QStringLiteral("href=\"file:///C:/picked/missing.log\"")));
+    QVERIFY(formatted.contains(QStringLiteral(">C:/picked/missing.log</a>")));
+    QVERIFY(formatted.contains(QStringLiteral("<i>path does not exist</i>")));
+    QVERIFY(formatted.contains(QStringLiteral("href=\"file:///C:/picked/readme.txt\"")));
+    QVERIFY(formatted.contains(QStringLiteral(">C:/picked/readme.txt</a>")));
+    QVERIFY(formatted.contains(QStringLiteral("<i>unsupported Crash Log filename</i>")));
+    QVERIFY(!formatted.contains(QStringLiteral("Ignored")));
+}
+
+void ScanRunPresentationTests::observer_delivery_failure_renders_bridge_display_lines()
+{
+    using Kind = classic::scanner::ScanRunDisplaySegmentKind;
+    using Severity = classic::scanner::ScanRunDisplaySeverity;
+
+    classic::scanner::ScanRunContractExecutionResult execution =
+        executionWithStatus(classic::scanner::ScanRunContractStatus::Cancelled);
+    QVERIFY(classic::gui::formatScanRunObserverDeliveryFailure(execution).isEmpty());
+
+    execution.has_observer_delivery_failure = true;
+    classic::scanner::ScanRunDisplayLine line{};
+    line.severity = Severity::Warning;
+    line.segments.push_back(segment(Kind::Text, "unreal delivery failure warning"));
+    execution.observer_delivery_failure_display_lines.push_back(std::move(line));
+
+    const QString formatted = classic::gui::formatScanRunObserverDeliveryFailure(execution);
+    QVERIFY(formatted.contains(classic::gui::scanRunSeverityColor(Severity::Warning)));
+    QVERIFY(formatted.contains(QStringLiteral("unreal delivery failure warning")));
 }
 
 void ScanRunPresentationTests::installed_yaml_data_presence_preserves_generated_ignore_metadata_and_diagnostics()
@@ -247,152 +313,137 @@ void ScanRunPresentationTests::reset_to_default_preserves_durable_metadata_and_d
 
 void ScanRunPresentationTests::fallback_and_recovery_diagnostics_become_one_run_level_warning()
 {
-    classic::gui::ScanRunInstalledYamlDataPresentation installed{};
-    installed.localIgnoreState = classic::scanner::ScanRunLocalIgnoreYamlDataState::ResetToDefault;
-
-    classic::gui::ScanRunInstalledYamlDataDiagnosticPresentation rejected{};
-    rejected.kind = classic::scanner::ScanRunInstalledYamlDataDiagnosticKind::IncompatibleSchema;
-    rejected.message = QStringLiteral("updated Main schema 9.0 is newer than this client supports");
-    rejected.hasRole = true;
-    rejected.role = classic::scanner::ScanRunInstalledYamlDataRole::Main;
-    rejected.hasCandidate = true;
-    rejected.candidate = classic::scanner::ScanRunInstalledYamlDataProvenance::Updated;
-    rejected.hasPath = true;
-    rejected.path = QStringLiteral("C:/CLASSIC/cache/CLASSIC Main.yaml");
-    installed.diagnostics.append(rejected);
-
-    // An expected first-run generation must not add noise to a warning raised for other reasons.
-    classic::gui::ScanRunInstalledYamlDataDiagnosticPresentation generated{};
-    generated.kind = classic::scanner::ScanRunInstalledYamlDataDiagnosticKind::LocalIgnoreGenerated;
-    generated.message = QStringLiteral("generated missing Local Ignore YAML Data");
-    installed.diagnostics.append(generated);
-
-    // Local Ignore diagnostics carry no role. Once the user has answered the recovery dialog they
-    // must not be restated, so neither of these two reaches the warning.
-    classic::gui::ScanRunInstalledYamlDataDiagnosticPresentation answeredParse{};
-    answeredParse.kind = classic::scanner::ScanRunInstalledYamlDataDiagnosticKind::Parse;
-    answeredParse.message = QStringLiteral("existing Local Ignore YAML Data could not be parsed");
-    installed.diagnostics.append(answeredParse);
-
-    classic::gui::ScanRunInstalledYamlDataDiagnosticPresentation reset{};
-    reset.kind = classic::scanner::ScanRunInstalledYamlDataDiagnosticKind::LocalIgnoreReset;
-    reset.message = QStringLiteral("reset malformed Local Ignore from retained defaults");
-    installed.diagnostics.append(reset);
-
-    installed.hasLocalIgnoreReset = true;
-    installed.localIgnoreReset.localIgnorePath = QStringLiteral("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml");
-    installed.localIgnoreReset.backupPath = QStringLiteral("C:/CLASSIC/CLASSIC Backup/CLASSIC Ignore.yaml");
-    installed.localIgnoreReset.backupIdentity.sha256 = QStringLiteral("malformed-hash");
-    installed.localIgnoreReset.backupIdentity.byteLength = 30;
-
-    // The body of the warning is the run's own rendered lines. It carries the whole run rather than
-    // the Installed YAML Data block alone because Rust exposes that block only as part of the
-    // rendered run, and selecting it back out by position would be a structural assumption about a
-    // sequence that deliberately carries no structure.
     using Kind = classic::scanner::ScanRunDisplaySegmentKind;
-    // One rendered line per diagnostic above, in the shape Rust renders them: the kind's Display
-    // Label, then the message as an Emphasis payload. The messages match the typed diagnostics
-    // exactly, which is how the three that must not be restated are recognised.
-    for (const auto* message : {"updated Main schema 9.0 is newer than this client supports",
-                                "generated missing Local Ignore YAML Data",
-                                "existing Local Ignore YAML Data could not be parsed",
-                                "reset malformed Local Ignore from retained defaults"}) {
-        installed.runDisplayLines.append(presentedLine(classic::scanner::ScanRunDisplaySeverity::Warning,
-                                                       {segment(Kind::Label, "unreal diagnostic kind"),
-                                                        segment(Kind::Text, "-"), segment(Kind::Emphasis, message)}));
-    }
-    installed.runDisplayLines.append(
-        presentedLine(classic::scanner::ScanRunDisplaySeverity::Info,
-                      {segment(Kind::Text, "unreal backup lead"),
-                       segment(Kind::Path, "", "C:/CLASSIC/CLASSIC Backup/CLASSIC Ignore.yaml")}));
 
-    const QString warning = classic::gui::formatInstalledYamlDataWarning(installed);
+    auto execution = executionWithStatus(classic::scanner::ScanRunContractStatus::Completed);
+    execution.result.has_installed_yaml_data = true;
+    execution.result.installed_yaml_data.local_ignore_state =
+        classic::scanner::ScanRunLocalIgnoreYamlDataState::ResetToDefault;
+    execution.result.installed_yaml_data.has_local_ignore_reset = true;
+    execution.result.installed_yaml_data.local_ignore_reset.local_ignore_path =
+        "C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml";
+    execution.result.installed_yaml_data.local_ignore_reset.backup_path =
+        "C:/CLASSIC/CLASSIC Backup/CLASSIC Ignore.yaml";
+
+    // Unrelated discovery and per-log lines live on `display_lines`, never on the warning dialog.
+    appendDisplayLine(execution, classic::scanner::ScanRunDisplaySeverity::Info,
+                      {segment(Kind::Text, "unreal discovery line"),
+                       segment(Kind::Path, "", "C:/CLASSIC/Crash Logs/crash-unrelated.log")});
+    appendDisplayLine(execution, classic::scanner::ScanRunDisplaySeverity::Success,
+                      {segment(Kind::Text, "unreal per-log outcome")});
+
+    // Rust supplies only the pre-selected actionable warning lines; the GUI renders them directly
+    // without filtering Emphasis payloads or inspecting unrelated run lines.
+    appendInstalledYamlDataWarningLine(
+        execution, classic::scanner::ScanRunDisplaySeverity::Warning,
+        {segment(Kind::Label, "unreal diagnostic kind"), segment(Kind::Text, "-"),
+         segment(Kind::Emphasis, "updated Main schema 9.0 is newer than this client supports")});
+    appendInstalledYamlDataWarningLine(
+        execution, classic::scanner::ScanRunDisplaySeverity::Info,
+        {segment(Kind::Text, "unreal backup lead"),
+         segment(Kind::Path, "", "C:/CLASSIC/CLASSIC Backup/CLASSIC Ignore.yaml")});
+    appendInstalledYamlDataWarningLine(
+        execution, classic::scanner::ScanRunDisplaySeverity::Info,
+        {segment(Kind::Text, "unreal replacement lead"),
+         segment(Kind::Path, "", "C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml")});
+
+    auto presentation = classic::gui::presentScanRunExecution(execution);
+    const QString warning = classic::gui::formatInstalledYamlDataWarning(presentation.installedYamlData);
 
     QVERIFY(!warning.isEmpty());
     // The section header is Display Layout and stays this frontend's.
     QVERIFY(warning.contains(QStringLiteral("CLASSIC could not use some of its installed YAML Data")));
     QVERIFY(warning.contains(QStringLiteral("updated Main schema 9.0 is newer than this client supports")));
-    // The durable backup location is the one fact a user needs to recover their prior edits, and it
-    // arrives as a path segment, so it is reachable rather than merely readable.
-    QVERIFY(warning.contains(QStringLiteral("file:///C:/CLASSIC/CLASSIC%20Backup/CLASSIC%20Ignore.yaml")));
-    QVERIFY2(!warning.contains(QStringLiteral("generated missing Local Ignore YAML Data")),
-             "expected-success generation must not be reported as a warning");
-    QVERIFY2(!warning.contains(QStringLiteral("could not be parsed")),
-             "a Local Ignore problem the user already answered must not be restated");
-    QVERIFY2(!warning.contains(QStringLiteral("reset malformed Local Ignore from retained defaults")),
-             "the reset diagnostic is superseded by the backup and replacement lines beside it");
+    // Durable backup and replacement paths arrive as Path segments and render as clickable links.
+    QVERIFY(warning.contains(QStringLiteral("href=\"file:///C:/CLASSIC/CLASSIC%20Backup/CLASSIC%20Ignore.yaml\"")));
+    QVERIFY(warning.contains(QStringLiteral("href=\"file:///C:/CLASSIC/CLASSIC%20Data/CLASSIC%20Ignore.yaml\"")));
+    // Unrelated discovery and per-log lines must never leak into the warning dialog.
+    QVERIFY2(!warning.contains(QStringLiteral("unreal discovery line")),
+             "unrelated discovery lines must not leak into the Installed YAML Data warning");
+    QVERIFY2(!warning.contains(QStringLiteral("unreal per-log outcome")),
+             "unrelated per-log outcome lines must not leak into the Installed YAML Data warning");
 
-    // A run whose lines never arrived says nothing rather than showing an empty dialog.
-    installed.runDisplayLines.clear();
-    QVERIFY(classic::gui::formatInstalledYamlDataWarning(installed).isEmpty());
+    // Empty warningDisplayLines stays silent rather than showing an empty dialog.
+    presentation.installedYamlData.warningDisplayLines.clear();
+    QVERIFY(classic::gui::formatInstalledYamlDataWarning(presentation.installedYamlData).isEmpty());
 }
 
 void ScanRunPresentationTests::answered_recovery_does_not_restate_the_local_ignore_problem()
 {
-    // Proceed Without Ignore leaves the malformed file in place, so its parse diagnostic survives
-    // into the resumed snapshot. The user chose that outcome in the dialog, so warning again would
-    // report a resolved question.
-    classic::gui::ScanRunInstalledYamlDataPresentation proceeded{};
-    proceeded.localIgnoreState = classic::scanner::ScanRunLocalIgnoreYamlDataState::ProceedWithoutIgnore;
-    classic::gui::ScanRunInstalledYamlDataDiagnosticPresentation answeredParse{};
-    answeredParse.kind = classic::scanner::ScanRunInstalledYamlDataDiagnosticKind::Parse;
-    answeredParse.message = QStringLiteral("existing Local Ignore YAML Data could not be parsed");
-    answeredParse.hasPath = true;
-    answeredParse.path = QStringLiteral("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml");
-    proceeded.diagnostics.append(answeredParse);
     using Kind = classic::scanner::ScanRunDisplaySegmentKind;
-    proceeded.runDisplayLines.append(presentedLine(classic::scanner::ScanRunDisplaySeverity::Warning,
-                                                   {segment(Kind::Text, "unreal rendered run")}));
 
-    QVERIFY(classic::gui::formatInstalledYamlDataWarning(proceeded).isEmpty());
+    // Rust owns the actionable-warning selection policy. When ProceedWithoutIgnore had no
+    // concurrent Main/game degradation, Rust leaves `installed_yaml_data_warning_lines` empty even
+    // though the structured parse diagnostic and full `display_lines` remain on the envelope.
+    auto proceededExecution = executionWithStatus(classic::scanner::ScanRunContractStatus::Completed);
+    proceededExecution.result.has_installed_yaml_data = true;
+    proceededExecution.result.installed_yaml_data.local_ignore_state =
+        classic::scanner::ScanRunLocalIgnoreYamlDataState::ProceedWithoutIgnore;
+    classic::scanner::ScanRunInstalledYamlDataDiagnosticDto answeredParse{};
+    answeredParse.kind = classic::scanner::ScanRunInstalledYamlDataDiagnosticKind::Parse;
+    answeredParse.message = "existing Local Ignore YAML Data could not be parsed";
+    answeredParse.has_path = true;
+    answeredParse.path = "C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml";
+    proceededExecution.result.installed_yaml_data.diagnostics.push_back(std::move(answeredParse));
+    appendDisplayLine(proceededExecution, classic::scanner::ScanRunDisplaySeverity::Warning,
+                      {segment(Kind::Text, "unreal rendered run")});
 
-    // A Main or game selection problem is unrelated to the answered question and still warns, which
-    // is what the missing role distinguishes. What changed with #178 is only the body: the decision
-    // to interrupt is still made from the typed diagnostics here, and the words are the run's.
-    classic::gui::ScanRunInstalledYamlDataDiagnosticPresentation selectionFallback{};
-    selectionFallback.kind = classic::scanner::ScanRunInstalledYamlDataDiagnosticKind::InvalidRoleData;
-    selectionFallback.message = QStringLiteral("updated game YAML Data failed role validation");
-    selectionFallback.hasRole = true;
-    selectionFallback.role = classic::scanner::ScanRunInstalledYamlDataRole::Game;
-    proceeded.diagnostics.append(selectionFallback);
+    auto proceeded = classic::gui::presentScanRunExecution(proceededExecution);
+    QVERIFY(proceeded.installedYamlData.warningDisplayLines.isEmpty());
+    QVERIFY(classic::gui::formatInstalledYamlDataWarning(proceeded.installedYamlData).isEmpty());
 
-    const QString warning = classic::gui::formatInstalledYamlDataWarning(proceeded);
-    QVERIFY(warning.contains(QStringLiteral("unreal rendered run")));
+    // When Rust emits warning lines for a concurrent Main/game fallback, the GUI renders every
+    // supplied line directly without matching Emphasis payloads against structured diagnostics.
+    proceeded.installedYamlData.warningDisplayLines.append(
+        presentedLine(classic::scanner::ScanRunDisplaySeverity::Warning,
+                      {segment(Kind::Text, "unreal concurrent degradation"),
+                       segment(Kind::Emphasis, "existing Local Ignore YAML Data could not be parsed")}));
+
+    const QString warning = classic::gui::formatInstalledYamlDataWarning(proceeded.installedYamlData);
+    QVERIFY(warning.contains(QStringLiteral("unreal concurrent degradation")));
+    QVERIFY2(warning.contains(QStringLiteral("existing Local Ignore YAML Data could not be parsed")),
+             "GUI must render pre-selected warningDisplayLines directly without Emphasis payload filtering");
 }
 
 void ScanRunPresentationTests::expected_local_ignore_generation_produces_no_run_level_warning()
 {
-    classic::gui::ScanRunInstalledYamlDataPresentation installed{};
-    installed.localIgnoreState = classic::scanner::ScanRunLocalIgnoreYamlDataState::Generated;
-
-    classic::gui::ScanRunInstalledYamlDataDiagnosticPresentation generated{};
-    generated.kind = classic::scanner::ScanRunInstalledYamlDataDiagnosticKind::LocalIgnoreGenerated;
-    generated.message = QStringLiteral("generated missing Local Ignore YAML Data");
-    generated.hasPath = true;
-    generated.path = QStringLiteral("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml");
-    installed.diagnostics.append(generated);
-    // Rendered lines are supplied throughout so each empty result below is the policy declining to
-    // interrupt, not a run that happened to have nothing to say.
     using Kind = classic::scanner::ScanRunDisplaySegmentKind;
-    installed.runDisplayLines.append(presentedLine(classic::scanner::ScanRunDisplaySeverity::Info,
-                                                   {segment(Kind::Text, "unreal rendered run")}));
 
-    // A clean first run is an expected successful path, so it must never interrupt the user.
-    QVERIFY(classic::gui::formatInstalledYamlDataWarning(installed).isEmpty());
+    // Clean first-run Local Ignore generation arrives with empty `installed_yaml_data_warning_lines`
+    // even though `display_lines` and structured `diagnostics` are populated.
+    auto generatedExecution = executionWithStatus(classic::scanner::ScanRunContractStatus::Completed);
+    generatedExecution.result.has_installed_yaml_data = true;
+    generatedExecution.result.installed_yaml_data.local_ignore_state =
+        classic::scanner::ScanRunLocalIgnoreYamlDataState::Generated;
+    classic::scanner::ScanRunInstalledYamlDataDiagnosticDto generated{};
+    generated.kind = classic::scanner::ScanRunInstalledYamlDataDiagnosticKind::LocalIgnoreGenerated;
+    generated.message = "generated missing Local Ignore YAML Data";
+    generated.has_path = true;
+    generated.path = "C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml";
+    generatedExecution.result.installed_yaml_data.diagnostics.push_back(std::move(generated));
+    appendDisplayLine(generatedExecution, classic::scanner::ScanRunDisplaySeverity::Info,
+                      {segment(Kind::Text, "unreal rendered run")});
+
+    const auto generatedPresentation = classic::gui::presentScanRunExecution(generatedExecution);
+    QVERIFY(generatedPresentation.installedYamlData.warningDisplayLines.isEmpty());
+    QVERIFY(classic::gui::formatInstalledYamlDataWarning(generatedPresentation.installedYamlData).isEmpty());
 
     // A run with nothing to report at all is likewise silent.
     QVERIFY(classic::gui::formatInstalledYamlDataWarning({}).isEmpty());
 
-    // The pre-decision snapshot is presented by the recovery choice dialog, so warning on it would
-    // both double-report the problem and interrupt the user before they can answer.
-    classic::gui::ScanRunInstalledYamlDataPresentation awaitingChoice{};
-    awaitingChoice.localIgnoreState = classic::scanner::ScanRunLocalIgnoreYamlDataState::RecoveryRequired;
-    classic::gui::ScanRunInstalledYamlDataDiagnosticPresentation malformed{};
-    malformed.kind = classic::scanner::ScanRunInstalledYamlDataDiagnosticKind::Parse;
-    malformed.message = QStringLiteral("Local Ignore YAML Data is malformed");
-    awaitingChoice.diagnostics.append(malformed);
-    awaitingChoice.runDisplayLines = installed.runDisplayLines;
-    QVERIFY(classic::gui::formatInstalledYamlDataWarning(awaitingChoice).isEmpty());
+    // A paused `RecoveryRequired` snapshot also leaves `warningDisplayLines` empty so the recovery
+    // prompt remains its sole presentation.
+    auto awaitingExecution =
+        executionWithStatus(classic::scanner::ScanRunContractStatus::LocalIgnoreRecoveryRequired);
+    awaitingExecution.result.has_installed_yaml_data = true;
+    awaitingExecution.result.installed_yaml_data.local_ignore_state =
+        classic::scanner::ScanRunLocalIgnoreYamlDataState::RecoveryRequired;
+    appendDisplayLine(awaitingExecution, classic::scanner::ScanRunDisplaySeverity::Warning,
+                      {segment(Kind::Text, "unreal paused run")});
+
+    const auto awaitingPresentation = classic::gui::presentScanRunExecution(awaitingExecution);
+    QVERIFY(awaitingPresentation.installedYamlData.warningDisplayLines.isEmpty());
+    QVERIFY(classic::gui::formatInstalledYamlDataWarning(awaitingPresentation.installedYamlData).isEmpty());
 }
 
 void ScanRunPresentationTests::discovery_report_directories_are_deduplicated_case_insensitively()
@@ -535,11 +586,36 @@ void ScanRunPresentationTests::local_ignore_reset_is_offered_unless_the_run_deni
     // this frontend's — that the described decisions cross the projection intact, availability and
     // all, so a dialog reading `available` reads what the run actually said.
     auto execution = executionWithStatus(classic::scanner::ScanRunContractStatus::LocalIgnoreRecoveryRequired);
+    classic::scanner::ScanRunDisplayLine unrelatedRunLine{};
+    unrelatedRunLine.severity = classic::scanner::ScanRunDisplaySeverity::Info;
+    unrelatedRunLine.segments.push_back(
+        segment(classic::scanner::ScanRunDisplaySegmentKind::Text, "Outcomes: 0 logs succeeded"));
+    execution.display_lines.push_back(std::move(unrelatedRunLine));
+
     execution.has_recovery_prompt = true;
+    classic::scanner::ScanRunDisplayLine contextLine{};
+    contextLine.severity = classic::scanner::ScanRunDisplaySeverity::Info;
+    contextLine.segments.push_back(
+        segment(classic::scanner::ScanRunDisplaySegmentKind::Text, "Installed YAML Data"));
+    execution.recovery_prompt.context_lines.push_back(std::move(contextLine));
+
     classic::scanner::ScanRunDisplayLine promptLine{};
     promptLine.severity = classic::scanner::ScanRunDisplaySeverity::Warning;
     promptLine.segments.push_back(segment(classic::scanner::ScanRunDisplaySegmentKind::Text, "why the run paused"));
     execution.recovery_prompt.lines.push_back(std::move(promptLine));
+
+    classic::scanner::ScanRunDisplayLine retainedLine{};
+    retainedLine.severity = classic::scanner::ScanRunDisplaySeverity::Info;
+    retainedLine.segments.push_back(
+        segment(classic::scanner::ScanRunDisplaySegmentKind::Text, "Retained discovery:"));
+    classic::scanner::ScanRunDisplaySegment countSegment{};
+    countSegment.kind = classic::scanner::ScanRunDisplaySegmentKind::Count;
+    countSegment.count = 2;
+    countSegment.text = "crash logs";
+    retainedLine.segments.push_back(std::move(countSegment));
+    retainedLine.segments.push_back(
+        segment(classic::scanner::ScanRunDisplaySegmentKind::Text, "will be scanned once you decide."));
+    execution.recovery_prompt.lines.push_back(std::move(retainedLine));
 
     classic::scanner::ScanRunRecoveryDecisionDescription proceed{};
     proceed.decision = classic::scanner::ScanRunLocalIgnoreRecoveryDecision::ProceedWithoutIgnore;
@@ -558,9 +634,12 @@ void ScanRunPresentationTests::local_ignore_reset_is_offered_unless_the_run_deni
 
     QVERIFY(presentation.hasRecoveryPrompt);
     QVERIFY(presentation.recoveryPrompt.prompt.contains(QStringLiteral("why the run paused")));
-    // The whole rendered run travels with the question, because Rust exposes the Installed YAML Data
-    // block only as part of it.
-    QCOMPARE(presentation.recoveryPrompt.message, presentation.richText);
+    QVERIFY(presentation.recoveryPrompt.prompt.contains(QStringLiteral("Retained discovery:")));
+    QVERIFY(presentation.recoveryPrompt.prompt.contains(QStringLiteral("crash logs")));
+    // Recovery message comes from focused `prompt.context_lines` rather than dumping full-run
+    // `execution.display_lines` (which include unrelated zeroed tallies and searched directories).
+    QVERIFY(presentation.recoveryPrompt.message.contains(QStringLiteral("Installed YAML Data")));
+    QVERIFY(!presentation.recoveryPrompt.message.contains(QStringLiteral("Outcomes:")));
     QCOMPARE(presentation.recoveryPrompt.decisions.size(), 2);
     QCOMPARE(presentation.recoveryPrompt.decisions[0].label, QStringLiteral("Proceed Without Ignore"));
     QVERIFY(presentation.recoveryPrompt.decisions[0].description.contains(QStringLiteral("what proceeding does")));
@@ -580,70 +659,72 @@ void ScanRunPresentationTests::a_finished_run_carries_no_question_to_ask()
 
     QVERIFY(!presentation.hasRecoveryPrompt);
     QVERIFY(presentation.recoveryPrompt.decisions.isEmpty());
+    QVERIFY(presentation.recoveryPrompt.message.isEmpty());
     QVERIFY(presentation.recoveryPrompt.prompt.isEmpty());
 }
 
-void ScanRunPresentationTests::setup_failure_presents_checks_updates_configuration_issues_actions_and_fatal_errors()
+void ScanRunPresentationTests::setup_failure_appends_rich_setup_display_lines_with_clickable_paths()
 {
+    using Kind = classic::scanner::ScanRunDisplaySegmentKind;
+    using Severity = classic::scanner::ScanRunDisplaySeverity;
+
     auto execution = executionWithStatus(classic::scanner::ScanRunContractStatus::SetupFailed);
-    execution.result.has_message = true;
-    execution.result.message = "FCX setup failed";
-    execution.result.has_setup = true;
-    execution.result.setup.status = "failed";
-    execution.result.setup.has_message = true;
-    execution.result.setup.message = "Review the setup details";
-    execution.result.setup.rendered_report = "Rendered setup report";
-
-    classic::scanner::ScanRunSetupCheckDto check{};
-    check.kind = "game_executable";
-    check.state = "failed";
-    check.message = "Executable was not found";
-    check.details.push_back("Expected Fallout4.exe under the selected game root");
-    execution.result.setup.checks.push_back(std::move(check));
-
-    classic::scanner::ScanRunSetupPathUpdateDto update{};
-    update.kind = "documents";
-    update.path = "C:/Users/Test/Documents/My Games/Fallout4";
-    execution.result.setup.path_updates.push_back(std::move(update));
-
-    classic::scanner::FcxIssueDto issue{};
-    issue.severity = "warning";
-    issue.file_path = "Fallout4.ini";
-    issue.has_section = true;
-    issue.section_or_empty = "Display";
-    issue.setting = "bEnableSomething";
-    issue.current_value = "0";
-    issue.recommended_value = "1";
-    issue.description = "The setting should be enabled";
-    execution.result.setup.configuration_issues.push_back(std::move(issue));
-    execution.result.setup.actions.push_back("Select the correct game root");
-    execution.result.setup.fatal_errors.push_back("Setup could not continue");
+    appendDisplayLine(execution, Severity::Failure, {segment(Kind::Label, "unreal run headline")});
+    appendSetupDisplayLine(execution, Severity::Warning,
+                           {segment(Kind::Text, "unreal setup lead"), segment(Kind::Label, "unreal status")});
+    appendSetupDisplayLine(
+        execution, Severity::Info,
+        {segment(Kind::Text, "unreal path lead"), segment(Kind::Path, "", "C:/Games/Fallout 4/Fallout4Custom.ini"),
+         segment(Kind::Text, "setting"), segment(Kind::Name, "iPresentInterval"), segment(Kind::Text, "-"),
+         segment(Kind::Emphasis, "unreal advice")});
 
     const auto presentation = classic::gui::presentScanRunExecution(execution);
 
     QCOMPARE(presentation.kind, classic::gui::ScanRunTerminalKind::SetupFailed);
-    // The FCX Mode setup projection is still this frontend's, because its four types have not
-    // adopted the shared vocabulary and the presentation crate deliberately does not render it. It
-    // is grouped in after the rendered lines rather than spliced into them. `FCX setup failed` — the
-    // run's own message — is absent from this list on purpose: that sentence is Rust's now.
-    //
-    // Asserted through `richText`, which is where the projection is grouped in, and separately
-    // through `setupDetails`, which is what the worker logs. `message` deliberately carries neither,
-    // so the log cannot print the block twice.
-    QCOMPARE(presentation.richText, presentation.setupDetails.toHtmlEscaped().replace(QLatin1Char('\n'),
-                                                                                      QStringLiteral("<br>")));
-    QVERIFY(presentation.message.isEmpty());
-    for (const QString& expected :
-         {QStringLiteral("Review the setup details"),
-          QStringLiteral("Rendered setup report"), QStringLiteral("game_executable"),
-          QStringLiteral("Executable was not found"), QStringLiteral("Expected Fallout4.exe"),
-          QStringLiteral("documents"), QStringLiteral("C:/Users/Test/Documents/My Games/Fallout4"),
-          QStringLiteral("warning"), QStringLiteral("Fallout4.ini"), QStringLiteral("Display"),
-          QStringLiteral("bEnableSomething"), QStringLiteral("The setting should be enabled"),
-          QStringLiteral("current: 0"), QStringLiteral("recommended: 1"),
-          QStringLiteral("Select the correct game root"), QStringLiteral("Setup could not continue")}) {
-        QVERIFY2(presentation.setupDetails.contains(expected),
-                 qPrintable(QStringLiteral("Setup presentation omitted: %1").arg(expected)));
+    QCOMPARE(presentation.setupDisplayLines.size(), 2);
+    // `message` carries only run lines while `setupDetails` carries setup lines as plain text so
+    // `ScanWorker` logs each block once.
+    QCOMPARE(presentation.message, QStringLiteral("unreal run headline"));
+    QCOMPARE(presentation.setupDetails,
+             QStringLiteral("unreal setup lead unreal status\n"
+                            "unreal path lead C:/Games/Fallout 4/Fallout4Custom.ini setting iPresentInterval - "
+                            "unreal advice"));
+
+    // On `SetupFailed`, `richText` appends setup display lines rendered through the shared rich
+    // renderer so paths become clickable `file:` anchors and severities keep their theme colours.
+    const QString expectedRich = classic::gui::renderScanRunDisplayLinesAsRichText(presentation.displayLines) +
+                                 QStringLiteral("<br>") +
+                                 classic::gui::renderScanRunDisplayLinesAsRichText(presentation.setupDisplayLines);
+    QCOMPARE(presentation.richText, expectedRich);
+    QVERIFY2(
+        presentation.richText.contains(QStringLiteral("href=\"file:///C:/Games/Fallout%204/Fallout4Custom.ini\"")),
+        qPrintable(presentation.richText));
+    QVERIFY2(presentation.richText.contains(classic::gui::scanRunSeverityColor(Severity::Warning)),
+             qPrintable(presentation.richText));
+}
+
+void ScanRunPresentationTests::
+    non_setup_failure_statuses_log_setup_display_lines_without_cluttering_dialog_rich_text()
+{
+    using Kind = classic::scanner::ScanRunDisplaySegmentKind;
+    using Severity = classic::scanner::ScanRunDisplaySeverity;
+    using Status = classic::scanner::ScanRunContractStatus;
+
+    for (const Status status : {Status::Completed, Status::Cancelled, Status::LocalIgnoreRecoveryRequired}) {
+        auto execution = executionWithStatus(status);
+        appendDisplayLine(execution, Severity::Success, {segment(Kind::Text, "unreal run line")});
+        appendSetupDisplayLine(execution, Severity::Info,
+                               {segment(Kind::Text, "unreal setup line"),
+                                segment(Kind::Path, "", "C:/Games/Fallout 4/Fallout4.ini")});
+
+        const auto presentation = classic::gui::presentScanRunExecution(execution);
+
+        QCOMPARE(presentation.setupDisplayLines.size(), 1);
+        QCOMPARE(presentation.setupDetails, QStringLiteral("unreal setup line C:/Games/Fallout 4/Fallout4.ini"));
+        QCOMPARE(presentation.message, QStringLiteral("unreal run line"));
+        QCOMPARE(presentation.richText, classic::gui::renderScanRunDisplayLinesAsRichText(presentation.displayLines));
+        QVERIFY(!presentation.richText.contains(QStringLiteral("unreal setup line")));
+        QVERIFY(!presentation.richText.contains(QStringLiteral("Fallout4.ini")));
     }
 }
 

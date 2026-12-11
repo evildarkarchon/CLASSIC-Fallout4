@@ -16,6 +16,7 @@ use classic_version_registry_core::{
     GameVersion as RegistryGameVersion, MatchConfidence, VersionInfo, VersionRegistry,
     VersionRegistryScope,
 };
+use classic_vocabulary::Vocabulary;
 use classic_xse_core::{
     XseError, XseType, detect_xse_runtime_dll_version, get_xse_info, xse_folder_name,
 };
@@ -32,14 +33,26 @@ pub enum GameSetupIntakeStatus {
     FatalError,
 }
 
-impl GameSetupIntakeStatus {
-    /// Return the stable adapter-facing status identifier.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
+impl Vocabulary for GameSetupIntakeStatus {
+    const VARIANTS: &'static [Self] = &[Self::Ready, Self::ActionRequired, Self::FatalError];
+
+    /// These tokens are frozen and are the exact strings the inherent `as_str`
+    /// this trait method replaced already published across Game Setup Intake
+    /// and Crash Log Scan Run bridges.
+    fn as_str(self) -> &'static str {
         match self {
             Self::Ready => "ready",
             Self::ActionRequired => "action_required",
             Self::FatalError => "fatal_error",
+        }
+    }
+
+    /// Human-facing Display Label for top-level Game Setup Intake status.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::ActionRequired => "action required",
+            Self::FatalError => "fatal error",
         }
     }
 }
@@ -61,10 +74,19 @@ pub enum GameSetupCheckState {
     ActionRequired,
 }
 
-impl GameSetupCheckState {
-    /// Return the stable adapter-facing state identifier.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
+impl Vocabulary for GameSetupCheckState {
+    const VARIANTS: &'static [Self] = &[
+        Self::Passed,
+        Self::Failed,
+        Self::Warning,
+        Self::Skipped,
+        Self::Unsupported,
+        Self::ActionRequired,
+    ];
+
+    /// These tokens are frozen and are the exact strings the inherent `as_str`
+    /// this trait method replaced already published in setup reports and DTOs.
+    fn as_str(self) -> &'static str {
         match self {
             Self::Passed => "passed",
             Self::Failed => "failed",
@@ -72,6 +94,18 @@ impl GameSetupCheckState {
             Self::Skipped => "skipped",
             Self::Unsupported => "unsupported",
             Self::ActionRequired => "action_required",
+        }
+    }
+
+    /// Human-facing Display Label for one Game Setup Check state.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::Warning => "warning",
+            Self::Skipped => "skipped",
+            Self::Unsupported => "unsupported",
+            Self::ActionRequired => "action required",
         }
     }
 }
@@ -108,10 +142,25 @@ pub enum GameSetupCheckKind {
     XseScriptHashes,
 }
 
-impl GameSetupCheckKind {
-    /// Return the stable adapter-facing check identifier.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
+impl Vocabulary for GameSetupCheckKind {
+    const VARIANTS: &'static [Self] = &[
+        Self::GamePath,
+        Self::DocumentsPath,
+        Self::RegistryMetadata,
+        Self::ExecutableVersion,
+        Self::ExecutableHash,
+        Self::InstallationLocation,
+        Self::DocumentsFolder,
+        Self::XseLoader,
+        Self::XseVersion,
+        Self::XseLoaderVersion,
+        Self::AddressLibrary,
+        Self::XseScriptHashes,
+    ];
+
+    /// These tokens are frozen and are the exact strings the inherent `as_str`
+    /// this trait method replaced already published in setup reports and DTOs.
+    fn as_str(self) -> &'static str {
         match self {
             Self::GamePath => "game_path",
             Self::DocumentsPath => "documents_path",
@@ -127,6 +176,28 @@ impl GameSetupCheckKind {
             Self::XseScriptHashes => "xse_script_hashes",
         }
     }
+
+    /// Glossary-capitalized Display Label for one Game Setup Check kind.
+    ///
+    /// `Version Registry`, `XSE`, and `Address Library` carry glossary domain
+    /// capitalization that cannot be derived mechanically from the snake_case
+    /// Vocabulary Tokens.
+    fn label(self) -> &'static str {
+        match self {
+            Self::GamePath => "game path",
+            Self::DocumentsPath => "documents path",
+            Self::RegistryMetadata => "Version Registry metadata",
+            Self::ExecutableVersion => "executable version",
+            Self::ExecutableHash => "executable hash",
+            Self::InstallationLocation => "installation location",
+            Self::DocumentsFolder => "documents folder",
+            Self::XseLoader => "XSE loader",
+            Self::XseVersion => "XSE version",
+            Self::XseLoaderVersion => "XSE loader version",
+            Self::AddressLibrary => "Address Library",
+            Self::XseScriptHashes => "XSE script hashes",
+        }
+    }
 }
 
 /// User action requested by a Game Setup Intake result.
@@ -140,14 +211,60 @@ pub enum GameSetupRequiredAction {
     ChooseGameVersion,
 }
 
-impl GameSetupRequiredAction {
-    /// Return the stable adapter-facing action identifier.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
+impl Vocabulary for GameSetupRequiredAction {
+    const VARIANTS: &'static [Self] = &[
+        Self::ChooseGamePath,
+        Self::ChooseDocumentsPath,
+        Self::ChooseGameVersion,
+    ];
+
+    /// These tokens are frozen and are the exact strings the inherent `as_str`
+    /// this trait method replaced already published in setup reports and DTOs.
+    fn as_str(self) -> &'static str {
         match self {
             Self::ChooseGamePath => "choose_game_path",
             Self::ChooseDocumentsPath => "choose_documents_path",
             Self::ChooseGameVersion => "choose_game_version",
+        }
+    }
+
+    /// Human-facing Display Label for a required Game Setup action.
+    fn label(self) -> &'static str {
+        match self {
+            Self::ChooseGamePath => "choose game path",
+            Self::ChooseDocumentsPath => "choose documents path",
+            Self::ChooseGameVersion => "choose game version",
+        }
+    }
+}
+
+/// Kind of path value proposed by Game Setup Intake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameSetupPathUpdateKind {
+    /// Proposed game installation folder path.
+    GameRoot,
+    /// Proposed game documents folder path.
+    DocsRoot,
+}
+
+impl Vocabulary for GameSetupPathUpdateKind {
+    const VARIANTS: &'static [Self] = &[Self::GameRoot, Self::DocsRoot];
+
+    /// These tokens are frozen and match the exact path update kind strings
+    /// published on the `classic::scangame` C++ bridge and `game-setup-intake`
+    /// conformance expectations.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::GameRoot => "game_root",
+            Self::DocsRoot => "docs_root",
+        }
+    }
+
+    /// Human-facing Display Label for a proposed Game Setup Path Update kind.
+    fn label(self) -> &'static str {
+        match self {
+            Self::GameRoot => "game folder",
+            Self::DocsRoot => "documents folder",
         }
     }
 }
@@ -155,8 +272,8 @@ impl GameSetupRequiredAction {
 /// Path value discovered by Game Setup Intake that a caller may persist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameSetupPathUpdate {
-    /// Stable path kind, currently `game_root` or `docs_root`.
-    pub kind: String,
+    /// Kind of proposed path update.
+    pub kind: GameSetupPathUpdateKind,
     /// The resolved path value.
     pub path: PathBuf,
 }
@@ -164,11 +281,8 @@ pub struct GameSetupPathUpdate {
 impl GameSetupPathUpdate {
     /// Create a new proposed path update.
     #[must_use]
-    pub fn new(kind: impl Into<String>, path: PathBuf) -> Self {
-        Self {
-            kind: kind.into(),
-            path,
-        }
+    pub const fn new(kind: GameSetupPathUpdateKind, path: PathBuf) -> Self {
+        Self { kind, path }
     }
 }
 
@@ -451,12 +565,18 @@ impl GameSetupIntake {
         if let Some(game_root) = &paths.game_root
             && self.game_root.as_ref() != Some(game_root)
         {
-            path_updates.push(GameSetupPathUpdate::new("game_root", game_root.clone()));
+            path_updates.push(GameSetupPathUpdate::new(
+                GameSetupPathUpdateKind::GameRoot,
+                game_root.clone(),
+            ));
         }
         if let Some(docs_root) = &paths.docs_root
             && self.docs_root.as_ref() != Some(docs_root)
         {
-            path_updates.push(GameSetupPathUpdate::new("docs_root", docs_root.clone()));
+            path_updates.push(GameSetupPathUpdate::new(
+                GameSetupPathUpdateKind::DocsRoot,
+                docs_root.clone(),
+            ));
         }
 
         let detected_runtime = run_executable_checks(

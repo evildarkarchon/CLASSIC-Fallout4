@@ -281,6 +281,11 @@ fn a_tui_started_scan_reaches_recovery_from_its_own_installation_root() {
     );
 
     app.accept_local_ignore_recovery(LocalIgnoreRecoveryDecision::ProceedWithoutIgnore);
+    assert_eq!(app.scan_status, "Resuming 1 discovered crash log");
+    assert_eq!(
+        app.scan_status_severity(),
+        Some(classic_scan_presentation::DisplaySeverity::Info)
+    );
     pump_until_settled(&mut app);
 
     assert_eq!(
@@ -472,6 +477,18 @@ fn recovery_overlay_presents_retained_discovery_and_installation_diagnostics() {
         text.contains("Retained discovery: 2 crash logs will be scanned once you decide."),
         "overlay text: {text}"
     );
+    assert!(
+        text.contains("Installed YAML Data"),
+        "focused Installed YAML Data context should be present.\noverlay text: {text}"
+    );
+    assert!(
+        !text.contains("Outcomes:"),
+        "recovery overlay must not dump zeroed outcome tallies.\noverlay text: {text}"
+    );
+    assert!(
+        !text.contains("Searched:"),
+        "recovery overlay must not dump searched directories.\noverlay text: {text}"
+    );
     for label in [
         InstalledYamlDataProvenance::Bundled.label(),
         LocalIgnoreRunState::RecoveryRequired.label(),
@@ -512,6 +529,11 @@ fn accepting_a_decision_closes_the_overlay_and_settles_in_the_background() {
     );
     assert_eq!(fixture.app.active_overlay, None);
     assert!(fixture.app.scan_in_progress);
+    assert_eq!(fixture.app.scan_status, "Resuming 2 discovered crash logs");
+    assert_eq!(
+        fixture.app.scan_status_severity(),
+        Some(classic_scan_presentation::DisplaySeverity::Info)
+    );
 
     pump_until_settled(&mut fixture.app);
 
@@ -573,5 +595,70 @@ fn the_pending_recovery_is_settled_exactly_once() {
     assert!(
         fixture.app.async_rx.try_recv().is_err(),
         "no second settle should have been spawned"
+    );
+}
+
+/// Verifies settling a paused run advances TUI progress monotonically across retained Crash Logs
+/// without emitting a second DiscoveryCompleted event.
+#[test]
+fn settled_run_advances_progress_monotonically_across_retained_logs() {
+    let mut fixture = awaiting_decision(&["crash-01.log", "crash-02.log"]);
+    assert_eq!(fixture.app.scan_progress, 0.0);
+
+    fixture
+        .app
+        .accept_local_ignore_recovery(LocalIgnoreRecoveryDecision::ProceedWithoutIgnore);
+    // Settling opens on the indeterminate spinner sentinel until the first settle event arrives.
+    assert_eq!(fixture.app.scan_progress, -1.0);
+
+    let mut saw_discovery = false;
+    let mut observed_progress = Vec::new();
+    loop {
+        let message = get_runtime()
+            .block_on(fixture.app.async_rx.recv())
+            .expect("the App owns its sender, so the channel stays open");
+        let settled = matches!(message, AsyncMessage::ScanSettleFinished { .. });
+        if matches!(
+            message,
+            AsyncMessage::ScanEvent(
+                classic_scanlog_core::scan_run::contract::Event::DiscoveryCompleted(_)
+            )
+        ) {
+            saw_discovery = true;
+        }
+        let is_event = matches!(message, AsyncMessage::ScanEvent(_));
+        fixture.app.handle_async_message(message);
+        if is_event {
+            observed_progress.push(fixture.app.scan_progress);
+        }
+        if settled {
+            break;
+        }
+    }
+
+    assert!(
+        !saw_discovery,
+        "settling a paused run must reuse retained discovery without emitting DiscoveryCompleted again"
+    );
+    assert!(
+        !observed_progress.is_empty(),
+        "settling two retained logs must emit live progress events"
+    );
+    for pair in observed_progress.windows(2) {
+        assert!(
+            pair[1] >= pair[0],
+            "settled progress must stay monotonic: {observed_progress:?}"
+        );
+    }
+    assert!(
+        observed_progress
+            .iter()
+            .any(|percent| *percent > 0.0 && *percent < 100.0),
+        "in-flight settle events should advance progress between 0% and 100%: {observed_progress:?}"
+    );
+    assert_eq!(fixture.app.scan_progress, 100.0);
+    assert_eq!(
+        terminal_result(&fixture.app).status,
+        CrashLogScanRunStatus::Completed
     );
 }

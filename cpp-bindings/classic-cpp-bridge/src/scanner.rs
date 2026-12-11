@@ -135,20 +135,6 @@ mod ffi {
         message: String,
     }
 
-    /// One setup check in a Crash Log Scan Setup Result.
-    struct ScanRunSetupCheckDto {
-        kind: String,
-        state: String,
-        message: String,
-        details: Vec<String>,
-    }
-
-    /// Proposed setup path update.
-    struct ScanRunSetupPathUpdateDto {
-        kind: String,
-        path: String,
-    }
-
     /// Shared configuration for the final Crash Log Scan Run contract.
     struct ScanRunConfigurationDto {
         installation_root: String,
@@ -409,19 +395,6 @@ mod ffi {
         suspect_count: usize,
     }
 
-    /// FCX setup details with explicit optional-message presence.
-    struct ScanRunContractSetupResult {
-        status: String,
-        has_message: bool,
-        message: String,
-        rendered_report: String,
-        checks: Vec<ScanRunSetupCheckDto>,
-        path_updates: Vec<ScanRunSetupPathUpdateDto>,
-        configuration_issues: Vec<FcxIssueDto>,
-        actions: Vec<String>,
-        fatal_errors: Vec<String>,
-    }
-
     /// Content identity derived from exact bytes retained by the scan run.
     struct ScanRunYamlDataContentIdentityDto {
         sha256: String,
@@ -559,16 +532,18 @@ mod ffi {
 
     /// The Rust-owned content of a Local Ignore recovery prompt.
     ///
-    /// `lines` state why the run paused and what is being decided about; `decisions` lists
-    /// every decision the continuation contract accepts. The affordance beside a description
-    /// — a bracketed letter, a key hint, a button — is the adapter's own, as is the order it
-    /// presents them in and whether the prompt is a dialog, an overlay, or a line of stdin.
-    /// The descriptions themselves are not.
+    /// `context_lines` carry the focused Installed YAML Data block for the paused run when
+    /// available; `lines` state why the run paused, retained discovery (when known), and why any
+    /// decision is withheld; `decisions` lists every decision the continuation contract accepts.
+    /// The affordance beside a description — a bracketed letter, a key hint, a button — is the
+    /// adapter's own, as is the order it presents them in and whether the prompt is a dialog, an
+    /// overlay, or a line of stdin. The descriptions themselves are not.
     ///
     /// Backing out appears nowhere here. `ScanRunLocalIgnoreRecoveryDecision` has exactly two
     /// variants by design, and abandonment is spelled as the absence of a decision when
     /// settling through `scan_run_pending_recovery_settle`.
     struct ScanRunRecoveryPrompt {
+        context_lines: Vec<ScanRunDisplayLine>,
         lines: Vec<ScanRunDisplayLine>,
         decisions: Vec<ScanRunRecoveryDecisionDescription>,
     }
@@ -578,8 +553,6 @@ mod ffi {
         status: ScanRunContractStatus,
         has_discovery: bool,
         discovery: ScanRunContractDiscoveryResult,
-        has_setup: bool,
-        setup: ScanRunContractSetupResult,
         has_installed_yaml_data: bool,
         installed_yaml_data: ScanRunInstalledYamlDataRunDataDto,
         has_effective_concurrency: bool,
@@ -647,6 +620,13 @@ mod ffi {
         /// Empty when no payload is present, which is what a moved-from envelope leaves
         /// behind.
         display_lines: Vec<ScanRunDisplayLine>,
+        /// FCX Mode setup Display Content rendered by `classic-scan-presentation`, or empty when
+        /// the run did not evaluate FCX setup (including non-FCX runs and error/empty envelopes).
+        setup_display_lines: Vec<ScanRunDisplayLine>,
+        /// Actionable Installed YAML Data warning lines rendered by `classic-scan-presentation`,
+        /// or empty when nothing in the Installed YAML Data snapshot warrants interrupting the
+        /// user.
+        installed_yaml_data_warning_lines: Vec<ScanRunDisplayLine>,
         /// Whether `recovery_prompt` below describes a decision this run is waiting on.
         ///
         /// True only when `result.status` is `LocalIgnoreRecoveryRequired`, which is also
@@ -666,6 +646,9 @@ mod ffi {
         /// The first failed delivery's message; empty when `has_observer_delivery_failure` is
         /// false.
         observer_delivery_failure_message: String,
+        /// What the observer delivery failure says, in Rust's words, rendered for the caller's
+        /// `ScanRunObserverFailurePolicy`. Empty when `has_observer_delivery_failure` is false.
+        observer_delivery_failure_display_lines: Vec<ScanRunDisplayLine>,
     }
 
     /// One serialized lifecycle event from the final contract.
@@ -681,6 +664,13 @@ mod ffi {
         total: usize,
         phase: ScanRunContractProgressPhase,
         disposition: ScanRunContractLogDisposition,
+        /// Monotonic per-log phase-weighted progress percentage in `0.0..=100.0`.
+        ///
+        /// Computed inline by `classic_scan_presentation::ScanProgressTracker` inside
+        /// `CxxObserverAdapter` across both `scan_run_contract_execute` and
+        /// `scan_run_pending_recovery_settle` (lazily seeding total from `log.total` on
+        /// post-discovery settle events). Populated for every event kind.
+        progress_percent: f64,
         /// What this event says, in Rust's words.
         ///
         /// Populated inline in the observer adapter before the event reaches C++, so an
@@ -692,6 +682,12 @@ mod ffi {
         /// renders. An adapter that shows only some kinds omits whole lines, which the
         /// adapter contract allows.
         display_lines: Vec<ScanRunDisplayLine>,
+        /// Detailed rejection lines for Targeted discovery, populated only on `DiscoveryCompleted`
+        /// when rejections exist.
+        ///
+        /// Kept separate from `display_lines` so single-row live progress and status bars stay
+        /// compact while warning dialogs receive every refused input as a `Path` + `Emphasis` line.
+        rejection_display_lines: Vec<ScanRunDisplayLine>,
     }
 
     /// Papyrus log statistics transferred across the FFI boundary.
@@ -702,33 +698,6 @@ mod ffi {
         errors: u32,
         lines_processed: u32,
         dumps_stacks_ratio: f64,
-    }
-
-    /// Run-scoped FCX configuration issue returned by the final scan-run contract.
-    ///
-    /// The single `Option<String>` field (`section`) is flattened following the
-    /// Bridge String/Path Contract from plan 02-01:
-    ///   - `section_or_empty`: the section name, or `""` when `section` was `None`
-    ///   - `has_section`: `true` when `section` was `Some(…)`, `false` when `None`
-    ///
-    /// All other fields are plain `String` copies — no `Option` wrappers (Pitfall 6 CLEAR).
-    struct FcxIssueDto {
-        /// Path to the configuration file (e.g., "Fallout4.ini")
-        file_path: String,
-        /// INI section name, or `""` when the source `section` field was `None`
-        section_or_empty: String,
-        /// `true` when `section` was `Some(…)`, `false` when it was `None`
-        has_section: bool,
-        /// Setting/key name (e.g., "iNumThreads")
-        setting: String,
-        /// Current value found in the file
-        current_value: String,
-        /// Recommended replacement value
-        recommended_value: String,
-        /// Human-readable description of the issue
-        description: String,
-        /// Severity level: "error", "warning", or "info"
-        severity: String,
     }
 
     unsafe extern "C++" {

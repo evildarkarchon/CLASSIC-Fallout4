@@ -15,7 +15,6 @@
 #include "core/guiusersettings.h"
 #include "core/rust_qt_bridge.h"
 #include "workers/scanlaunch.h"
-#include "workers/scanprogressmodel.h"
 #include "workers/scanrunpresentation.h"
 #include "workers/scanworker.h"
 
@@ -188,6 +187,12 @@ classic::gui::ScanRunLocalIgnoreRecoveryPresentation recoveryPresentation()
     runLine.severity = scanner::ScanRunDisplaySeverity::Warning;
     runLine.segments.push_back(displaySegment(scanner::ScanRunDisplaySegmentKind::Text, "receipt recovery run"));
     execution.display_lines.push_back(std::move(runLine));
+
+    scanner::ScanRunDisplayLine contextLine{};
+    contextLine.severity = scanner::ScanRunDisplaySeverity::Info;
+    contextLine.segments.push_back(
+        displaySegment(scanner::ScanRunDisplaySegmentKind::Text, "receipt recovery context"));
+    execution.recovery_prompt.context_lines.push_back(std::move(contextLine));
 
     scanner::ScanRunDisplayLine promptLine{};
     promptLine.severity = scanner::ScanRunDisplaySeverity::Warning;
@@ -427,10 +432,10 @@ QJsonArray observeRecoverySettlements(const QJsonObject& plan, const QJsonArray&
     return settlements;
 }
 
-/// Creates one serialized lifecycle event consumed by BatchProgressModel.
+/// Creates one serialized lifecycle event carrying bridge-computed progress for GUI pass-through.
 scanner::ScanRunContractEvent logEvent(scanner::ScanRunContractEventKind kind,
                                        scanner::ScanRunContractProgressPhase phase, std::size_t discoveryIndex,
-                                       std::size_t completed, std::size_t total)
+                                       std::size_t completed, std::size_t total, double progressPercent)
 {
     scanner::ScanRunContractEvent event{};
     event.kind = kind;
@@ -438,6 +443,7 @@ scanner::ScanRunContractEvent logEvent(scanner::ScanRunContractEventKind kind,
     event.discovery_index = discoveryIndex;
     event.completed = completed;
     event.total = total;
+    event.progress_percent = progressPercent;
     event.crash_log = "C:/CLASSIC/Crash Logs/crash.log";
     return event;
 }
@@ -492,34 +498,86 @@ std::pair<QJsonObject, QJsonObject> observeDisplayContent()
     return {std::move(displayObservation), std::move(linkObservation)};
 }
 
-/// Observes serialized lifecycle events updating the maintained GUI progress model.
-QJsonObject observeProgressModel()
+/// Observes `GuiScanRunObserver` passing bridge-supplied progress, totals, and concurrency to Qt signals.
+QJsonObject observeProgressPassThrough()
 {
-    BatchProgressModel model;
+    ScanWorker worker;
+    GuiScanRunObserver observer(worker);
+
+    int totalLogs = 0;
+    int effectiveConcurrency = 0;
+    std::optional<float> lastProgressPercent;
+    std::optional<float> lastDetailedPercent;
+    int lastDetailedCompleted = -1;
+    int lastDetailedTotal = -1;
+
+    QObject::connect(&worker, &ScanWorker::discoveryCompleted,
+                     [&totalLogs](int total, const QString&, const QStringList&) { totalLogs = total; });
+    QObject::connect(&worker, &ScanWorker::effectiveConcurrencySelected,
+                     [&effectiveConcurrency](int concurrency) { effectiveConcurrency = concurrency; });
+    QObject::connect(&worker, &ScanWorker::progress,
+                     [&lastProgressPercent](float percent, const QString&) { lastProgressPercent = percent; });
+    QObject::connect(&worker, &ScanWorker::progressDetailed,
+                     [&lastDetailedPercent, &lastDetailedCompleted, &lastDetailedTotal](
+                         float percent, const QString&, int completed, int total) {
+                         lastDetailedPercent = percent;
+                         lastDetailedCompleted = completed;
+                         lastDetailedTotal = total;
+                     });
+
+    auto deliver = [&](const scanner::ScanRunContractEvent& event, int expectedCompleted, int expectedTotal) -> int {
+        lastProgressPercent.reset();
+        lastDetailedPercent.reset();
+        lastDetailedCompleted = -1;
+        lastDetailedTotal = -1;
+        const auto delivery = observer.on_scan_run_event(event);
+        if (delivery.failed) {
+            throw RunnerError("GuiScanRunObserver reported a delivery failure during progress pass-through");
+        }
+        if (!lastProgressPercent.has_value() || !lastDetailedPercent.has_value()) {
+            throw RunnerError("GuiScanRunObserver did not emit both progress and progressDetailed");
+        }
+        if (*lastProgressPercent != *lastDetailedPercent) {
+            throw RunnerError("GuiScanRunObserver emitted mismatched progress and progressDetailed percentages");
+        }
+        if (lastDetailedCompleted != expectedCompleted || lastDetailedTotal != expectedTotal) {
+            throw RunnerError("GuiScanRunObserver did not pass through completed/total counts unchanged");
+        }
+        return static_cast<int>(std::lround(*lastProgressPercent));
+    };
+
     scanner::ScanRunContractEvent discovery{};
     discovery.kind = scanner::ScanRunContractEventKind::DiscoveryCompleted;
     discovery.discovery.accepted_logs.push_back("C:/CLASSIC/Crash Logs/one.log");
     discovery.discovery.accepted_logs.push_back("C:/CLASSIC/Crash Logs/two.log");
+    discovery.progress_percent = 0.0;
 
     scanner::ScanRunContractEvent concurrency{};
     concurrency.kind = scanner::ScanRunContractEventKind::EffectiveConcurrencySelected;
     concurrency.effective_concurrency = 1;
+    concurrency.progress_percent = 0.0;
 
     QJsonArray progress;
-    progress.append(static_cast<int>(std::lround(model.update(discovery))));
-    model.update(concurrency);
-    progress.append(static_cast<int>(std::lround(model.update(logEvent(
-        scanner::ScanRunContractEventKind::LogStarted, scanner::ScanRunContractProgressPhase::Setup, 0, 0, 2)))));
-    progress.append(static_cast<int>(std::lround(model.update(logEvent(
-        scanner::ScanRunContractEventKind::LogPhase, scanner::ScanRunContractProgressPhase::Analyze, 0, 0, 2)))));
-    progress.append(static_cast<int>(std::lround(model.update(logEvent(
-        scanner::ScanRunContractEventKind::LogFinished, scanner::ScanRunContractProgressPhase::Finalize, 0, 1, 2)))));
-    progress.append(static_cast<int>(std::lround(model.update(logEvent(
-        scanner::ScanRunContractEventKind::LogFinished, scanner::ScanRunContractProgressPhase::Finalize, 1, 2, 2)))));
+    progress.append(deliver(discovery, 0, 2));
+    if (deliver(concurrency, 0, 0) != 0) {
+        throw RunnerError("GuiScanRunObserver did not pass through EffectiveConcurrencySelected progress_percent");
+    }
+    progress.append(deliver(logEvent(scanner::ScanRunContractEventKind::LogStarted,
+                                     scanner::ScanRunContractProgressPhase::Setup, 0, 0, 2, 4.0),
+                            0, 2));
+    progress.append(deliver(logEvent(scanner::ScanRunContractEventKind::LogPhase,
+                                     scanner::ScanRunContractProgressPhase::Analyze, 0, 0, 2, 41.0),
+                            0, 2));
+    progress.append(deliver(logEvent(scanner::ScanRunContractEventKind::LogFinished,
+                                     scanner::ScanRunContractProgressPhase::Finalize, 0, 1, 2, 50.0),
+                            1, 2));
+    progress.append(deliver(logEvent(scanner::ScanRunContractEventKind::LogFinished,
+                                     scanner::ScanRunContractProgressPhase::Finalize, 1, 2, 2, 100.0),
+                            2, 2));
 
     return {
-        {QStringLiteral("totalLogs"), model.totalLogs()},
-        {QStringLiteral("effectiveConcurrency"), model.effectiveConcurrency()},
+        {QStringLiteral("totalLogs"), totalLogs},
+        {QStringLiteral("effectiveConcurrency"), effectiveConcurrency},
         {QStringLiteral("progress"), progress},
     };
 }
@@ -556,7 +614,7 @@ QtConsumerObservations observeQtConsumerSeams()
         {QStringLiteral("promptThread"),
          dispatch.promptDeliveredOnGuiThread ? QStringLiteral("gui") : QStringLiteral("worker")},
     };
-    observations.modelUpdates = observeProgressModel();
+    observations.modelUpdates = observeProgressPassThrough();
     observations.displayContentDelivery = displayContent;
     return observations;
 }

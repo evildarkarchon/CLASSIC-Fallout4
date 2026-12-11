@@ -47,16 +47,6 @@ std::string to_std_string(const rust::String& value) {
     return std::string(value.data(), value.size());
 }
 
-/// Chooses a noun form for the one sentence this frontend still writes.
-///
-/// Exactly one caller remains: the Local Ignore recovery prompt's retained-discovery line. That
-/// prompt's prose is still the CLI's because the recovery renderer lands with the gated recovery
-/// phase, not with this one. Every other count the CLI prints is now a `Count` segment whose noun
-/// Rust already agreed with its value. The TUI kept its own copy on the same terms.
-std::string plural(std::size_t count, std::string singular, std::string plural_value) {
-    return count == 1 ? std::move(singular) : std::move(plural_value);
-}
-
 // What a Crash Log Scan Run says is decided in Rust, by `classic-scan-presentation`, and reaches
 // this file already rendered into display lines on the execution envelope and on every observed
 // event. This file used to compose those sentences itself, next to a GUI and a TUI composing their
@@ -141,46 +131,6 @@ bool append_display_lines(const rust::Vec<scanner::ScanRunDisplayLine>& lines,
         messages.push_back({to_stderr, render_cli_display_line(line)});
     }
     return !lines.empty();
-}
-
-/// Appends all present run-scoped FCX setup facts, diagnostics, and actions.
-void append_setup_messages(const scanner::ScanRunContractRunResult& result, std::vector<CliScanRunMessage>& messages) {
-    if (!result.has_setup) {
-        return;
-    }
-
-    messages.push_back({false, fmt::format("FCX setup: {}", to_std_string(result.setup.status))});
-    if (result.setup.has_message) {
-        messages.push_back({false, fmt::format("  {}", to_std_string(result.setup.message))});
-    }
-    if (!result.setup.rendered_report.empty()) {
-        messages.push_back({false, to_std_string(result.setup.rendered_report)});
-    }
-    for (const auto& check : result.setup.checks) {
-        messages.push_back({false, fmt::format("  [{}] {}: {}", to_std_string(check.state), to_std_string(check.kind),
-                                               to_std_string(check.message))});
-        for (const auto& detail : check.details) {
-            messages.push_back({false, fmt::format("    {}", to_std_string(detail))});
-        }
-    }
-    for (const auto& update : result.setup.path_updates) {
-        messages.push_back(
-            {false, fmt::format("  Proposed {} path: {}", to_std_string(update.kind), to_std_string(update.path))});
-    }
-    for (const auto& issue : result.setup.configuration_issues) {
-        const auto section = issue.has_section ? fmt::format("/[{}]", to_std_string(issue.section_or_empty)) : "";
-        messages.push_back(
-            {false, fmt::format("  [{}] {}{} {}: {} (current: {}, recommended: {})", to_std_string(issue.severity),
-                                to_std_string(issue.file_path), section, to_std_string(issue.setting),
-                                to_std_string(issue.description), to_std_string(issue.current_value),
-                                to_std_string(issue.recommended_value))});
-    }
-    for (const auto& action : result.setup.actions) {
-        messages.push_back({false, fmt::format("  Action: {}", to_std_string(action))});
-    }
-    for (const auto& error : result.setup.fatal_errors) {
-        messages.push_back({true, fmt::format("  Setup error: {}", to_std_string(error))});
-    }
 }
 
 /// Trims surrounding whitespace and lowercases one console answer for choice matching.
@@ -446,13 +396,12 @@ CliScanRunPresentation present_cli_scan_run_execution(const scanner::ScanRunCont
         return presentation;
     }
 
-    // Section ordering, and only section ordering, is decided below. The FCX Mode setup projection
-    // is still composed locally, because its check state, check kind, issue severity, and update
-    // kind belong to a subsystem that has not adopted the shared vocabulary and so is not rendered
-    // by Rust yet. It leads for a run that reached a real outcome, where it reports on the
-    // installation rather than on the run; it follows for a setup failure, where the outcome is the
-    // headline and the setup detail explains it. Both orderings predate this change and are kept.
-    // Everything Rust does render is emitted in Rust's order, unsplit.
+    // Section ordering, and only section ordering, is decided below. Both `execution.display_lines`
+    // and `execution.setup_display_lines` arrive already rendered by Rust (`classic-scan-presentation`).
+    // Setup lines lead for `Completed`, `Cancelled`, and `LocalIgnoreRecoveryRequired`, where they
+    // report on the installation ahead of the run outcome; they follow the run lines on
+    // `SetupFailed`, where the outcome is the headline and the setup lines explain it. Both
+    // orderings are Display Layout and are preserved without rewording a segment.
     const auto& result = execution.result;
     switch (result.status) {
     case scanner::ScanRunContractStatus::NoCrashLogsFound:
@@ -461,7 +410,7 @@ CliScanRunPresentation present_cli_scan_run_execution(const scanner::ScanRunCont
     case scanner::ScanRunContractStatus::SetupFailed:
         presentation.exit_code = 1;
         append_display_lines(execution.display_lines, presentation.messages);
-        append_setup_messages(result, presentation.messages);
+        append_display_lines(execution.setup_display_lines, presentation.messages);
         return presentation;
     case scanner::ScanRunContractStatus::CancelledBeforeDiscovery:
         presentation.exit_code = 130;
@@ -469,19 +418,19 @@ CliScanRunPresentation present_cli_scan_run_execution(const scanner::ScanRunCont
         return presentation;
     case scanner::ScanRunContractStatus::Cancelled:
         presentation.exit_code = 130;
-        append_setup_messages(result, presentation.messages);
+        append_display_lines(execution.setup_display_lines, presentation.messages);
         append_display_lines(execution.display_lines, presentation.messages);
         return presentation;
     case scanner::ScanRunContractStatus::LocalIgnoreRecoveryRequired:
         presentation.exit_code = 1;
-        append_setup_messages(result, presentation.messages);
+        append_display_lines(execution.setup_display_lines, presentation.messages);
         append_display_lines(execution.display_lines, presentation.messages);
         return presentation;
     case scanner::ScanRunContractStatus::Completed:
         break;
     }
 
-    append_setup_messages(result, presentation.messages);
+    append_display_lines(execution.setup_display_lines, presentation.messages);
     append_display_lines(execution.display_lines, presentation.messages);
 
     // The four totals below are the only run-level facts this process holds that Rust never saw:
@@ -583,28 +532,14 @@ const scanner::ScanRunCancellation& CliScanRunCancellation::token() const noexce
 }
 
 CliLocalIgnoreRecoveryPresentation describe_cli_local_ignore_recovery(
-    const scanner::ScanRunContractExecutionResult& execution, const scanner::ScanRunRecoveryPrompt& prompt) {
-    const auto& result = execution.result;
+    const scanner::ScanRunRecoveryPrompt& prompt) {
     CliLocalIgnoreRecoveryPresentation recovery;
-    // The rendered run opens with why it paused and carries the Installed YAML Data block that says
-    // what is wrong, so the CLI no longer restates either. It used to lead with the run message; now
-    // that message is one of the lines below.
-    append_display_lines(execution.display_lines, recovery.details);
-    if (result.has_discovery) {
-        // The retained discovery set is the reason recovery is a choice rather than a restart:
-        // whichever decision the user makes resumes these exact Crash Logs. Still this frontend's
-        // own sentence, and the last one it writes about a run: `render_local_ignore_recovery`
-        // reads Installed YAML Data, which carries no discovery count.
-        const auto accepted = result.discovery.accepted_logs.size();
-        recovery.details.push_back({false, fmt::format("  Retained discovery: {} {} will be scanned once you decide.",
-                                                       accepted, plural(accepted, "crash log", "crash logs"))});
-    }
-    // Rust's question, last, so it sits immediately above the menu rather than at the top of a
-    // block the user has already scrolled past. This is where the CLI used to resolve absent
-    // Installed YAML Data into an availability flag for itself, next to the GUI and the TUI each
-    // resolving it for themselves; `render_local_ignore_recovery` takes that `Option` so the rule
-    // is written once. A prompt describing no decision leaves Cancel as the only offered answer —
-    // the safe reading of a contract violation.
+    // Focused Installed YAML Data context first (without zeroed outcome tallies or searched
+    // directories), followed by Rust's prompt lines (which carry the pause statement,
+    // retained-discovery count, and any unavailability notice) immediately above the menu.
+    // A prompt describing no decision leaves Cancel as the only offered answer — the safe reading
+    // of a contract violation.
+    append_display_lines(prompt.context_lines, recovery.details);
     append_display_lines(prompt.lines, recovery.details);
     for (const auto& description : prompt.decisions) {
         recovery.decisions.push_back({description.decision, to_std_string(description.label),
@@ -705,7 +640,7 @@ CliScanRunExecutionOutcome resolve_cli_local_ignore_recovery(scanner::ScanRunCon
     // never printed: settling with no decision is the only answer a cancelled run can take.
     if (!scanner::scan_run_pending_recovery_cancellation_requested(*pending)) {
         const auto choice = prompt(
-            describe_cli_local_ignore_recovery(outcome.execution, scanner::scan_run_pending_recovery_prompt(*pending)));
+            describe_cli_local_ignore_recovery(scanner::scan_run_pending_recovery_prompt(*pending)));
 
         // Cancel maps to *no decision*, which is how settling spells abandonment. The switch stays
         // exhaustive so a choice added later trips `-Wswitch` here rather than silently resolving
@@ -751,10 +686,18 @@ CliScanRunPresentation present_cli_scan_run_outcome(const CliScanRunExecutionOut
 
     // Read from the run result rather than from the CLI's own observer: Rust stops delivering after
     // the first failure and has already applied the CLI's policy, so the envelope is the one place
-    // that knows a failure happened. The sentence stays this frontend's own because Rust renders no
-    // line for it; the exit code stays the run's.
-    presentation.messages.insert(
-        presentation.messages.begin(),
-        CliScanRunMessage{true, "Warning: scan progress presentation failed; safe cancellation was requested."});
+    // that knows a failure happened. The warning line itself arrives as Rust-rendered Display
+    // Content matched to that policy; the CLI decides only its leading position and stderr
+    // routing, and leaves the exit code to the run.
+    std::vector<CliScanRunMessage> delivery_messages;
+    append_display_lines(outcome.execution.observer_delivery_failure_display_lines, delivery_messages,
+                         CliLineRouting::AllToStderr);
+    if (delivery_messages.empty() && !outcome.execution.observer_delivery_failure_message.empty()) {
+        delivery_messages.push_back({true, to_std_string(outcome.execution.observer_delivery_failure_message)});
+    }
+    if (!delivery_messages.empty()) {
+        presentation.messages.insert(presentation.messages.begin(), delivery_messages.begin(),
+                                     delivery_messages.end());
+    }
     return presentation;
 }

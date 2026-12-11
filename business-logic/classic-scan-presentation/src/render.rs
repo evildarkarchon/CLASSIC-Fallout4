@@ -11,17 +11,21 @@ use classic_config_core::{
     InstalledYamlDataProvenance, InstalledYamlDataRole, YamlDataContentIdentity,
 };
 use classic_scanlog_core::scan_run::contract::{
-    Event, InfrastructureError, InstalledYamlDataRunData, InstalledYamlDataRunDiagnosticKind,
-    LocalIgnoreResetConflictError, LocalIgnoreResetDurabilityUnknownError, LocalIgnoreResetFailure,
-    LocalIgnoreResetRunData, LocalIgnoreRunState, LogDisposition, LogEvent, LogResult, ResumeError,
+    Event, InfrastructureError, InstalledYamlDataRunData, InstalledYamlDataRunDiagnostic,
+    InstalledYamlDataRunDiagnosticKind, LocalIgnoreResetConflictError,
+    LocalIgnoreResetDurabilityUnknownError, LocalIgnoreResetFailure, LocalIgnoreResetRunData,
+    LocalIgnoreRunState, LogDisposition, LogEvent, LogResult, ObserverFailurePolicy, ResumeError,
     RunResult, RunStatus,
 };
-use classic_scanlog_core::{CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource};
+use classic_scanlog_core::{
+    CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRejectedInput,
+    CrashLogScanSetupResult, GameSetupCheckState, GameSetupIntakeStatus, IssueSeverity,
+};
 use classic_vocabulary::Vocabulary;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use DisplaySegment::{Emphasis, Label, Path as PathSegment, Text};
+use DisplaySegment::{Emphasis, Label, Name, Path as PathSegment, Text};
 use DisplaySeverity::{Failure, Info, Notice, Success, Warning};
 
 /// Renders a terminal Crash Log Scan Run Result.
@@ -43,11 +47,10 @@ use DisplaySeverity::{Failure, Info, Notice, Success, Warning};
 ///
 /// # What is not rendered
 ///
-/// The FCX Mode setup projection is deliberately absent. Its check state, check kind, issue
-/// severity, and update kind are four types in a different subsystem that have not adopted
-/// the shared vocabulary, so rendering them here would mean inventing prose for machine
-/// identifiers — the exact failure this crate exists to remove. Adapters keep their existing
-/// `Display`-based setup projection until those types adopt `Vocabulary` in their own change.
+/// The FCX Mode setup projection is rendered separately by [`render_setup_result`] so each
+/// frontend keeps its own Display Layout over setup placement (leading vs following in the CLI,
+/// logged on all statuses and appended to dialog rich text only on `SetupFailed` in the GUI,
+/// grouped after run lines in the TUI).
 #[must_use]
 pub fn render_run_result(result: &RunResult) -> Vec<DisplayLine> {
     let mut lines = vec![render_terminal_status(result)];
@@ -81,6 +84,164 @@ pub fn render_run_result(result: &RunResult) -> Vec<DisplayLine> {
     lines
 }
 
+/// Renders a Crash Log Scan Setup Result's structured FCX Mode fields as typed Display Content.
+///
+/// Renders only the structured typed setup fields (status, optional concise message, checks and
+/// detail lines, proposed path updates, configuration issues, required actions, and fatal errors)
+/// using the closed six-kind [`DisplaySegment`] taxonomy. Paths cross as [`DisplaySegment::Path`]
+/// so rich frontends can turn them into clickable links.
+///
+/// Deliberately ignores [`CrashLogScanSetupResult::rendered_report`], which remains strictly for
+/// persisted Autoscan Report Assembly so setup checks and required actions are never duplicated.
+#[must_use]
+pub fn render_setup_result(setup: &CrashLogScanSetupResult) -> Vec<DisplayLine> {
+    let mut lines = vec![DisplayLine::new(
+        severity_for_setup_status(setup.status),
+        vec![Text("FCX setup:"), Label(setup.status.label())],
+    )];
+
+    if let Some(message) = setup.message.as_deref() {
+        let severity = if setup.status == GameSetupIntakeStatus::FatalError {
+            Failure
+        } else {
+            Notice
+        };
+        lines.push(DisplayLine::new(
+            severity,
+            vec![Emphasis(message.to_string())],
+        ));
+    }
+
+    for check in &setup.checks {
+        lines.push(DisplayLine::new(
+            severity_for_check_state(check.state),
+            vec![
+                Label(check.state.label()),
+                Text("-"),
+                Label(check.kind.label()),
+                Text("-"),
+                Emphasis(check.message.clone()),
+            ],
+        ));
+        for detail in &check.details {
+            lines.push(DisplayLine::new(Info, vec![Emphasis(detail.clone())]));
+        }
+    }
+
+    for update in &setup.path_updates {
+        lines.push(DisplayLine::new(
+            Info,
+            vec![
+                Text("Proposed"),
+                Label(update.kind.label()),
+                Text("path:"),
+                PathSegment(update.path.clone()),
+            ],
+        ));
+    }
+
+    for issue in &setup.configuration_issues {
+        let mut segments = vec![
+            Label(issue.severity.label()),
+            Text("-"),
+            PathSegment(PathBuf::from(&issue.file_path)),
+        ];
+        if let Some(section) = issue.section.as_deref() {
+            segments.push(Text("section"));
+            segments.push(Name(section.to_string()));
+        }
+        segments.extend([
+            Text("setting"),
+            Name(issue.setting.clone()),
+            Text("-"),
+            Emphasis(issue.description.clone()),
+            Text("current:"),
+            Emphasis(issue.current_value.clone()),
+            Text("recommended:"),
+            Emphasis(issue.recommended_value.clone()),
+        ]);
+        lines.push(DisplayLine::new(
+            severity_for_issue_severity(issue.severity),
+            segments,
+        ));
+    }
+
+    for action in &setup.actions {
+        lines.push(DisplayLine::new(
+            Warning,
+            vec![Text("Required action:"), Label(action.label())],
+        ));
+    }
+
+    for error in &setup.fatal_errors {
+        lines.push(DisplayLine::new(
+            Failure,
+            vec![Text("Setup error:"), Emphasis(error.clone())],
+        ));
+    }
+
+    lines
+}
+
+/// Renders the standalone run-level Installed YAML Data block.
+///
+/// Shares the single internal block renderer with [`render_run_result`] so standalone callers
+/// (such as recovery prompts or diagnostics views) and full run results stay byte-identical.
+#[must_use]
+pub fn render_installed_yaml_data(data: &InstalledYamlDataRunData) -> Vec<DisplayLine> {
+    let mut lines = Vec::new();
+    append_installed_yaml_data(data, &mut lines);
+    lines
+}
+
+/// Renders the focused actionable Installed YAML Data warning block, or an empty vector when
+/// nothing warrants interrupting the user.
+///
+/// Selection policy owned here rather than in frontends:
+/// - `RecoveryRequired` returns empty (handled by the recovery prompt).
+/// - `LocalIgnoreGenerated` is excluded so clean first-run default generation stays silent.
+/// - Under `ProceedWithoutIgnore` or `ResetToDefault`, Local Ignore diagnostics (those without
+///   a Main/game role, including `LocalIgnoreReset`) are excluded because the user already
+///   answered the recovery prompt and a durable reset's backup and replacement lines carry the
+///   actionable paths.
+/// - Any remaining degraded selection diagnostic or a durable Local Ignore reset emits the
+///   focused Installed YAML Data block with only the actionable diagnostics included.
+#[must_use]
+pub fn render_installed_yaml_data_warning(data: &InstalledYamlDataRunData) -> Vec<DisplayLine> {
+    if data.local_ignore_state == LocalIgnoreRunState::RecoveryRequired {
+        return Vec::new();
+    }
+
+    let has_actionable_diagnostic = data.diagnostics.iter().any(|diagnostic| {
+        is_actionable_installed_yaml_data_warning_diagnostic(data.local_ignore_state, diagnostic)
+    });
+
+    if data.local_ignore_reset.is_none() && !has_actionable_diagnostic {
+        return Vec::new();
+    }
+
+    let mut lines = Vec::new();
+    append_installed_yaml_data_filtered(data, &mut lines, |diagnostic| {
+        is_actionable_installed_yaml_data_warning_diagnostic(data.local_ignore_state, diagnostic)
+    });
+    lines
+}
+
+/// Returns whether `diagnostic` warrants inclusion in [`render_installed_yaml_data_warning`].
+fn is_actionable_installed_yaml_data_warning_diagnostic(
+    local_ignore_state: LocalIgnoreRunState,
+    diagnostic: &InstalledYamlDataRunDiagnostic,
+) -> bool {
+    if diagnostic.kind() == InstalledYamlDataRunDiagnosticKind::LocalIgnoreGenerated {
+        return false;
+    }
+    let local_ignore_was_decided = matches!(
+        local_ignore_state,
+        LocalIgnoreRunState::ProceedWithoutIgnore | LocalIgnoreRunState::ResetToDefault
+    );
+    !(local_ignore_was_decided && diagnostic.role().is_none())
+}
+
 /// Renders one observed Crash Log Scan Run event.
 ///
 /// A single event can produce more than one line — a discovery that rejected some of its
@@ -99,10 +260,7 @@ pub fn render_event(event: &Event) -> Vec<DisplayLine> {
             )];
             let rejected = discovery.rejected_inputs.len();
             if rejected > 0 {
-                lines.push(DisplayLine::new(
-                    Notice,
-                    vec![Text("Rejected"), count_usize(rejected, TARGETED_INPUT)],
-                ));
+                lines.push(render_rejected_summary(rejected));
             }
             lines
         }
@@ -124,6 +282,47 @@ pub fn render_event(event: &Event) -> Vec<DisplayLine> {
             severity_for_disposition(*disposition),
         )],
     }
+}
+
+/// Renders detailed Targeted discovery refusals for warning dialogs.
+///
+/// Returns an empty vector when discovery rejected no targeted inputs. Otherwise opens with the
+/// same `"Rejected N targeted inputs"` notice line emitted by [`render_event`] followed by one
+/// `Rejected: <Path> - <Emphasis(reason)>` line per refusal, reusing the exact line shape used in
+/// [`render_run_result`].
+///
+/// Kept separate from [`render_event`] so single-row live progress and status bars stay compact
+/// while warning surfaces receive every refused path as an actionable `Path` segment.
+#[must_use]
+pub fn render_discovery_rejections(discovery: &CrashLogScanDiscoveryResult) -> Vec<DisplayLine> {
+    if discovery.rejected_inputs.is_empty() {
+        return Vec::new();
+    }
+
+    let mut lines = Vec::with_capacity(1 + discovery.rejected_inputs.len());
+    lines.push(render_rejected_summary(discovery.rejected_inputs.len()));
+    for rejection in &discovery.rejected_inputs {
+        lines.push(render_rejected_input(rejection));
+    }
+    lines
+}
+
+/// Renders the warning shown when scan progress observer delivery fails under `policy`.
+///
+/// The two policies state what happened after delivery failed: safe cancellation under
+/// [`ObserverFailurePolicy::CancelRun`], or continuing without further progress updates under
+/// [`ObserverFailurePolicy::ContinueRun`].
+#[must_use]
+pub fn render_observer_delivery_failure(policy: ObserverFailurePolicy) -> DisplayLine {
+    let text = match policy {
+        ObserverFailurePolicy::CancelRun => {
+            "Scan progress delivery failed; safe cancellation was requested."
+        }
+        ObserverFailurePolicy::ContinueRun => {
+            "Scan progress delivery failed; the run continued without further progress updates."
+        }
+    };
+    DisplayLine::new(Warning, vec![Text(text)])
 }
 
 /// Renders a run-wide infrastructure failure.
@@ -301,19 +500,32 @@ fn append_discovery(discovery: &CrashLogScanDiscoveryResult, lines: &mut Vec<Dis
         ],
     ));
     for rejection in &discovery.rejected_inputs {
-        lines.push(DisplayLine::new(
-            Notice,
-            vec![
-                Text("Rejected:"),
-                PathSegment(rejection.path.clone()),
-                Text("-"),
-                Emphasis(rejection.reason.clone()),
-            ],
-        ));
+        lines.push(render_rejected_input(rejection));
     }
     for location in &discovery.searched_locations {
         lines.push(path_line(Info, "Searched:", location));
     }
+}
+
+/// Renders the concise rejection count line shared by discovery events and rejection blocks.
+fn render_rejected_summary(rejected: usize) -> DisplayLine {
+    DisplayLine::new(
+        Notice,
+        vec![Text("Rejected"), count_usize(rejected, TARGETED_INPUT)],
+    )
+}
+
+/// Renders one refused Targeted discovery input with its path and reason.
+fn render_rejected_input(rejection: &CrashLogScanRejectedInput) -> DisplayLine {
+    DisplayLine::new(
+        Notice,
+        vec![
+            Text("Rejected:"),
+            PathSegment(rejection.path.clone()),
+            Text("-"),
+            Emphasis(rejection.reason.clone()),
+        ],
+    )
 }
 
 /// Appends the complete run-level Installed YAML Data block.
@@ -321,12 +533,19 @@ fn append_discovery(discovery: &CrashLogScanDiscoveryResult, lines: &mut Vec<Dis
 /// These are operational diagnostics. Nothing here reaches Autoscan Report content, which
 /// stays byte-identical for equivalent accepted data.
 ///
-/// The four line renderers below are `pub(crate)` rather than private because
-/// `InspectedYamlDataFile` and `InstalledYamlDataRunDiagnostic` are accessor-only with no
-/// public constructor: no test can assemble an [`InstalledYamlDataRunData`] to feed through
-/// [`render_run_result`], so pinning this block means calling its line renderers with the
-/// same facts this function reads out of those types.
+/// Shared between [`render_run_result`] and [`render_installed_yaml_data`] so there is only
+/// one block renderer.
 fn append_installed_yaml_data(data: &InstalledYamlDataRunData, lines: &mut Vec<DisplayLine>) {
+    append_installed_yaml_data_filtered(data, lines, |_| true);
+}
+
+/// Appends the run-level Installed YAML Data block, keeping only diagnostics matching
+/// `include_diagnostic`.
+fn append_installed_yaml_data_filtered(
+    data: &InstalledYamlDataRunData,
+    lines: &mut Vec<DisplayLine>,
+    mut include_diagnostic: impl FnMut(&InstalledYamlDataRunDiagnostic) -> bool,
+) {
     lines.push(render_installed_yaml_data_header());
     lines.push(render_yaml_data_file(
         data.main.role(),
@@ -348,13 +567,15 @@ fn append_installed_yaml_data(data: &InstalledYamlDataRunData, lines: &mut Vec<D
         lines.extend(render_local_ignore_reset(reset));
     }
     for diagnostic in &data.diagnostics {
-        lines.push(render_installed_yaml_data_diagnostic(
-            diagnostic.role(),
-            diagnostic.candidate(),
-            diagnostic.path(),
-            diagnostic.kind(),
-            diagnostic.message(),
-        ));
+        if include_diagnostic(diagnostic) {
+            lines.push(render_installed_yaml_data_diagnostic(
+                diagnostic.role(),
+                diagnostic.candidate(),
+                diagnostic.path(),
+                diagnostic.kind(),
+                diagnostic.message(),
+            ));
+        }
     }
 }
 
@@ -689,5 +910,33 @@ const fn severity_for_disposition(disposition: LogDisposition) -> DisplaySeverit
         // Nothing failed, but the log yielded no analysis, which the user should notice.
         LogDisposition::Unsolved => Warning,
         LogDisposition::CancelledBeforeStart => Notice,
+    }
+}
+
+/// Maps a top-level Game Setup Intake status onto how gravely its header line should read.
+const fn severity_for_setup_status(status: GameSetupIntakeStatus) -> DisplaySeverity {
+    match status {
+        GameSetupIntakeStatus::Ready => Info,
+        GameSetupIntakeStatus::ActionRequired => Warning,
+        GameSetupIntakeStatus::FatalError => Failure,
+    }
+}
+
+/// Maps a Game Setup Check state onto how gravely its check line should read.
+const fn severity_for_check_state(state: GameSetupCheckState) -> DisplaySeverity {
+    match state {
+        GameSetupCheckState::Passed => Success,
+        GameSetupCheckState::Failed => Failure,
+        GameSetupCheckState::Warning | GameSetupCheckState::ActionRequired => Warning,
+        GameSetupCheckState::Skipped | GameSetupCheckState::Unsupported => Notice,
+    }
+}
+
+/// Maps a configuration-issue severity onto how gravely its issue line should read.
+const fn severity_for_issue_severity(severity: IssueSeverity) -> DisplaySeverity {
+    match severity {
+        IssueSeverity::Error => Failure,
+        IssueSeverity::Warning => Warning,
+        IssueSeverity::Info => Info,
     }
 }

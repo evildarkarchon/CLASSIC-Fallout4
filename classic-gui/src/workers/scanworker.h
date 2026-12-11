@@ -4,6 +4,7 @@
 #include <QString>
 #include <QStringList>
 
+#include "classic_cxx_bridge/scan_run_observer.h"
 #include "classic_cxx_bridge/scanner.h"
 #include "rust/cxx.h"
 #include "workers/scanrunpresentation.h"
@@ -58,4 +59,26 @@ signals:
 private:
     rust::Box<classic::scanner::ScanRunCancellation> m_cancellation;
     classic::gui::ScanRunLocalIgnoreRecoveryPrompt m_localIgnoreRecoveryPrompt;
+};
+
+/// Serially projects Rust lifecycle events and bridge-computed progress to `ScanWorker` Qt signals.
+///
+/// Stateless pass-through adapter: Rust computes monotonic per-log phase-weighted `progress_percent`
+/// inline on each `ScanRunContractEvent` inside `classic-cpp-bridge`, and this observer forwards
+/// that percentage (cast to `float` at Qt's signal boundary) alongside Rust-owned discovery totals,
+/// effective concurrency, and lifecycle counts.
+class GuiScanRunObserver final : public classic::scanner::ScanRunObserver {
+public:
+    /// Borrows `worker` for the synchronous execution and settlement lifetime.
+    explicit GuiScanRunObserver(ScanWorker& worker) noexcept;
+
+    /// Presents one serialized event without allowing adapter failures to cross the CXX boundary.
+    ///
+    /// A presentation failure is returned as a failed delivery, which Rust applies under the
+    /// cancel-run policy `ScanWorker::doScan` passes.
+    classic::scanner::ScanRunObserverDelivery
+    on_scan_run_event(const classic::scanner::ScanRunContractEvent& event) const noexcept override;
+
+private:
+    ScanWorker& m_worker;
 };

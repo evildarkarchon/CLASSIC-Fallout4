@@ -902,6 +902,9 @@ TEST_CASE("Rust cancels a run whose C++ observer reports a delivery failure unde
     REQUIRE(scanner::scan_run_cancellation_is_cancelled(*cancellation));
     REQUIRE(execution.has_observer_delivery_failure);
     REQUIRE(std::string(execution.observer_delivery_failure_message) == "simulated progress view failure");
+    REQUIRE(execution.observer_delivery_failure_display_lines.size() == 1);
+    REQUIRE(execution.observer_delivery_failure_display_lines[0].severity ==
+            scanner::ScanRunDisplaySeverity::Warning);
     REQUIRE(execution.has_result);
     REQUIRE_FALSE(execution.has_error);
     REQUIRE(execution.result.status == scanner::ScanRunContractStatus::Cancelled);
@@ -926,6 +929,9 @@ TEST_CASE("A C++ observer delivery failure under the continue policy is reported
     REQUIRE(observer.event_count() == 1);
     REQUIRE_FALSE(scanner::scan_run_cancellation_is_cancelled(*cancellation));
     REQUIRE(execution.has_observer_delivery_failure);
+    REQUIRE(execution.observer_delivery_failure_display_lines.size() == 1);
+    REQUIRE(execution.observer_delivery_failure_display_lines[0].severity ==
+            scanner::ScanRunDisplaySeverity::Warning);
     REQUIRE(execution.has_result);
     REQUIRE(execution.result.status == scanner::ScanRunContractStatus::Completed);
 }
@@ -975,7 +981,7 @@ TEST_CASE("CLI Standard and Targeted scans reach recovery from one installation 
     REQUIRE(presentation.exit_code == 1);
     REQUIRE_FALSE(targeted.execution.has_error);
     REQUIRE_FALSE(targeted.execution.has_resume_error);
-    REQUIRE_FALSE(targeted.execution.result.has_setup);
+    REQUIRE(targeted.execution.setup_display_lines.empty());
     REQUIRE(read_file_bytes(temporary.path() / "CLASSIC Data" / "CLASSIC Ignore.yaml") ==
             fixture::MALFORMED_LOCAL_IGNORE);
 }
@@ -1009,8 +1015,13 @@ TEST_CASE("CLI Proceed Without Ignore settles the retained discovery once", "[cl
     // The operation-scoped choice must leave the user's malformed file available for repair.
     REQUIRE(read_file_bytes(ignore_path) == fixture::MALFORMED_LOCAL_IGNORE);
     REQUIRE_FALSE(fs::exists(temporary.path() / "CLASSIC Backup"));
-    REQUIRE(prompt.details()[0].find("Local Ignore") != std::string::npos);
-    REQUIRE(line_index(prompt.details(), "Retained discovery: 2 crash logs") < prompt.details().size());
+    REQUIRE_FALSE(prompt.details().empty());
+    REQUIRE(prompt.details()[0] == "Installed YAML Data");
+    REQUIRE(line_index(prompt.details(), "Local Ignore") < prompt.details().size());
+    REQUIRE(line_index(prompt.details(), "Retained discovery: 2 crash logs will be scanned once you decide.") <
+            prompt.details().size());
+    REQUIRE(line_index(prompt.details(), "Outcomes:") == prompt.details().size());
+    REQUIRE(line_index(prompt.details(), "Searched:") == prompt.details().size());
 
     const auto& logs = outcome.execution.result.logs;
     REQUIRE(logs.size() == fixture::TARGETED_ACCEPTED.size());
@@ -1166,6 +1177,7 @@ TEST_CASE("CLI reports observer delivery failure from the run result under its c
     REQUIRE(CLI_SCAN_RUN_OBSERVER_FAILURE_POLICY == scanner::ScanRunObserverFailurePolicy::CancelRun);
     REQUIRE(observer.event_count() == 1);
     REQUIRE(outcome.execution.has_observer_delivery_failure);
+    REQUIRE(outcome.execution.observer_delivery_failure_display_lines.size() == 1);
     REQUIRE(outcome.execution.has_result);
     REQUIRE(outcome.execution.result.status == scanner::ScanRunContractStatus::Cancelled);
     REQUIRE(scanner::scan_run_cancellation_is_cancelled(cancellation.token()));
@@ -1174,7 +1186,7 @@ TEST_CASE("CLI reports observer delivery failure from the run result under its c
     REQUIRE(presentation.exit_code == 130);
     REQUIRE_FALSE(presentation.messages.empty());
     REQUIRE(presentation.messages[0].error);
-    REQUIRE(presentation.messages[0].text.find("presentation failed") != std::string::npos);
+    REQUIRE(presentation.messages[0].text == "Scan progress delivery failed; safe cancellation was requested.");
 }
 
 TEST_CASE("CLI surfaces a typed reset conflict raised while the user decided", "[cli][scan-run][local-ignore]") {
@@ -1261,6 +1273,8 @@ TEST_CASE("CXX pending recovery carries the rendered prompt and settles each dec
 
         // The pending recovery's prompt is the one the paused envelope already carries.
         const auto prompt = scanner::scan_run_pending_recovery_prompt(*pending);
+        REQUIRE_FALSE(prompt.context_lines.empty());
+        REQUIRE(prompt.context_lines.size() == paused.initial.recovery_prompt.context_lines.size());
         REQUIRE(prompt.lines.size() == paused.initial.recovery_prompt.lines.size());
         REQUIRE(prompt.decisions.size() == paused.initial.recovery_prompt.decisions.size());
         for (std::size_t index = 0; index < prompt.decisions.size(); ++index) {
@@ -1395,6 +1409,7 @@ TEST_CASE("CXX settling applies the observer failure policy and reports the fail
         const bool cancels = policy == scanner::ScanRunObserverFailurePolicy::CancelRun;
         REQUIRE(observer.event_count() == 1);
         REQUIRE(settled.has_observer_delivery_failure);
+        REQUIRE(settled.observer_delivery_failure_display_lines.size() == 1);
         REQUIRE(settled.has_result);
         REQUIRE(settled.result.status == (cancels ? scanner::ScanRunContractStatus::Cancelled
                                                   : scanner::ScanRunContractStatus::Completed));

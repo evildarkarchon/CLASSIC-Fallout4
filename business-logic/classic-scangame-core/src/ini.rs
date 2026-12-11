@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use classic_vocabulary::Vocabulary;
 use configparser::ini::Ini;
 use thiserror::Error;
 
@@ -42,7 +43,7 @@ pub enum IniError {
 pub type Result<T> = std::result::Result<T, IniError>;
 
 /// Severity level for configuration issues
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssueSeverity {
     /// Error level issue
     Error,
@@ -50,6 +51,30 @@ pub enum IssueSeverity {
     Warning,
     /// Informational issue
     Info,
+}
+
+impl Vocabulary for IssueSeverity {
+    const VARIANTS: &'static [Self] = &[Self::Error, Self::Warning, Self::Info];
+
+    /// These tokens are frozen and are the exact severity strings published
+    /// across FCX configuration issue DTOs and scan-run adapters.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warning => "warning",
+            Self::Info => "info",
+        }
+    }
+
+    /// Every label matches its own token because `error`, `warning`, and `info`
+    /// are already the ordinary lowercase words rendered for configuration issues.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warning => "warning",
+            Self::Info => "info",
+        }
+    }
 }
 
 /// Configuration issue detected in INI file

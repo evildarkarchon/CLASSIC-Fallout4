@@ -166,8 +166,6 @@ constexpr auto AUDITED_SOURCES = std::to_array<std::string_view>({
     "src/workers/papyrusworker.h",
     "src/workers/scanlaunch.cpp",
     "src/workers/scanlaunch.h",
-    "src/workers/scanprogressmodel.cpp",
-    "src/workers/scanprogressmodel.h",
     "src/workers/scanrunpresentation.cpp",
     "src/workers/scanrunpresentation.h",
     "src/workers/scanworker.cpp",
@@ -218,10 +216,24 @@ constexpr auto RENDERED_ENUMS = std::to_array<RenderedEnum>({
     {"ScanRunContractInfrastructureErrorStage", "scanner::scan_run_infrastructure_error_stage_label", false, false},
     {"ScanRunLocalIgnoreResetFailureStage", "scanner::scan_run_local_ignore_reset_failure_stage_label", false, false},
     {"ScanRunInstalledYamlDataProvenance", "scanner::scan_run_installed_yaml_data_provenance_label", false, false},
-    {"ScanRunLocalIgnoreYamlDataState", "scanner::scan_run_local_ignore_yaml_data_state_label", false, true},
+    {"ScanRunLocalIgnoreYamlDataState", "scanner::scan_run_local_ignore_yaml_data_state_label", false, false},
     {"ScanRunInstalledYamlDataDiagnosticKind", "scanner::scan_run_installed_yaml_data_diagnostic_kind_label", false,
-     true},
+     false},
     {"ScanRunContractLogDisposition", "scanner::scan_run_log_disposition_label", false, true},
+});
+
+/// The six Game Setup Intake and configuration-issue enums that adopted `Vocabulary` in Rust and
+/// cross C++ exclusively via `ScanRunContractExecutionResult::setup_display_lines`.
+///
+/// None of the six is exposed as a bridge enum or label accessor, so auditing their names catches
+/// any attempt to introduce a local C++ mirror enum and naming table for FCX setup prose.
+constexpr auto SETUP_VOCABULARY_ENUMS = std::to_array<std::string_view>({
+    "GameSetupIntakeStatus",
+    "GameSetupCheckState",
+    "GameSetupCheckKind",
+    "GameSetupRequiredAction",
+    "GameSetupPathUpdateKind",
+    "IssueSeverity",
 });
 
 /// Every segment kind the bridge can hand this frontend.
@@ -470,9 +482,6 @@ std::size_t findBodyEnd(const std::string& source, std::size_t bodyStart)
 /// usable: a function that merely takes a diagnostic kind and formats a wider
 /// message is not a naming table and should not be counted. Note that this is a
 /// narrower exemption than it sounds — it excludes nothing in this file today.
-/// `formatInstalledYamlDataWarning` returns `QString` and would not survive the
-/// return-type filter; what actually spares it is that no audited type is named
-/// in its signature, only in its body.
 ///
 /// **Known limits.** Two shapes still escape all three detectors, and are
 /// recorded here rather than papered over. A table keyed by index —
@@ -709,6 +718,7 @@ class DisplayLabelAuditTests : public QObject {
 
 private slots:
     void no_gui_source_turns_an_audited_enum_into_a_string_literal();
+    void the_naming_detectors_catch_setup_enum_tables();
     void no_gui_source_writes_a_sentence_the_presentation_crate_owns();
     void the_shared_deny_list_is_readable_and_not_empty();
     void the_phrase_detector_catches_the_drift_it_exists_for();
@@ -733,10 +743,9 @@ void DisplayLabelAuditTests::no_gui_source_turns_an_audited_enum_into_a_string_l
             //
             // All three run under every name the type answers to, aliases
             // included. That is not hypothetical tidiness: `presentLog` spells
-            // its disposition switch `using Disposition = ...;` and
-            // `formatInstalledYamlDataWarning` spells its state comparison
-            // `using State = ...;`, so a table added beside either would name
-            // the audited type on no line but the `using` one.
+            // its disposition switch `using Disposition = ...;`, so a table
+            // added beside it would name the audited type on no line but the
+            // `using` one.
             const auto tables = countNamingTables(source, rendered.typeName);
             if (tables == 0) {
                 continue;
@@ -749,6 +758,17 @@ void DisplayLabelAuditTests::no_gui_source_turns_an_audited_enum_into_a_string_l
                     .arg(QString::fromUtf8(rendered.labelAccessor.data(),
                                            static_cast<qsizetype>(rendered.labelAccessor.size()))));
         }
+
+        for (const auto& enumName : SETUP_VOCABULARY_ENUMS) {
+            const auto tables = countNamingTables(source, enumName);
+            if (tables == 0) {
+                continue;
+            }
+            offenders.append(
+                QStringLiteral("%1 turns %2 into %3 string literal(s); render execution.setup_display_lines instead")
+                    .arg(path, QString::fromUtf8(enumName.data(), static_cast<qsizetype>(enumName.size())))
+                    .arg(static_cast<qulonglong>(tables)));
+        }
     }
 
     // One assertion over the whole sweep rather than one per file. Qt Test has
@@ -756,6 +776,36 @@ void DisplayLabelAuditTests::no_gui_source_turns_an_audited_enum_into_a_string_l
     // wrote more than one — failing on the first would report them a file at a
     // time across as many runs as they wrote.
     QVERIFY2(offenders.isEmpty(), qPrintable(offenders.join(QStringLiteral("\n"))));
+}
+
+void DisplayLabelAuditTests::the_naming_detectors_catch_setup_enum_tables()
+{
+    const std::string aliasedSwitchTable =
+        "using Kind = GameSetupCheckKind;\n"
+        "QString checkKindLabel(Kind kind)\n"
+        "{\n"
+        "    switch (kind) {\n"
+        "    case Kind::RegistryMetadata:\n"
+        "        return QStringLiteral(\"Version Registry metadata\");\n"
+        "    case Kind::AddressLibrary:\n"
+        "        return QStringLiteral(\"Address Library\");\n"
+        "    }\n"
+        "}\n";
+    QVERIFY(countNamingTables(aliasedSwitchTable, "GameSetupCheckKind") > 0);
+
+    const std::string inlineTable =
+        "QString statusLabel(GameSetupIntakeStatus status)\n"
+        "{\n"
+        "    return status == GameSetupIntakeStatus::Ready ? QStringLiteral(\"ready\") : QStringLiteral(\"action required\");\n"
+        "}\n";
+    QVERIFY(countNamingTables(inlineTable, "GameSetupIntakeStatus") > 0);
+
+    const std::string nonTable =
+        "bool isError(IssueSeverity severity)\n"
+        "{\n"
+        "    return severity == IssueSeverity::Error;\n"
+        "}\n";
+    QCOMPARE(countNamingTables(nonTable, "IssueSeverity"), static_cast<std::size_t>(0));
 }
 
 void DisplayLabelAuditTests::no_gui_source_writes_a_sentence_the_presentation_crate_owns()
@@ -807,6 +857,7 @@ void DisplayLabelAuditTests::the_shared_deny_list_is_readable_and_not_empty()
     QVERIFY2(!phrases.empty(), qPrintable(QStringLiteral("Unable to read %1").arg(coreOwnedPhrasesPath())));
     QVERIFY(phrases.size() >= 10);
     QVERIFY(std::find(phrases.begin(), phrases.end(), "Crash Log Scan Run failed during") != phrases.end());
+    QVERIFY(std::find(phrases.begin(), phrases.end(), "FCX setup:") != phrases.end());
 
     // No constraint on an entry's shape is asserted any more, and that is
     // deliberate. An earlier version required each entry to contain a space,
@@ -827,6 +878,14 @@ void DisplayLabelAuditTests::the_phrase_detector_catches_the_drift_it_exists_for
     // claim each detector was verified by planting the shape it targets.
     const std::string drift = stringLiterals(std::string(REWORDED_SENTENCE));
     QVERIFY(drift.find("Crash Log Scan Run failed during") != std::string::npos);
+
+    const std::string setupDrift = stringLiterals(
+        "const QString header = QStringLiteral(\"FCX setup: %1\").arg(status);\n"
+        "const QString update = QStringLiteral(\"Proposed %1 path: %2\").arg(kind, path);\n"
+        "const QString action = QStringLiteral(\"Required action: %1\").arg(label);\n");
+    QVERIFY(setupDrift.find("FCX setup:") != std::string::npos);
+    QVERIFY(setupDrift.find("Proposed %1 path:") != std::string::npos);
+    QVERIFY(setupDrift.find("Required action:") != std::string::npos);
 
     // A comment describing the drift is documentation, not the drift.
     const std::string commented = stringLiterals(

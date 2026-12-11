@@ -7,7 +7,7 @@ use classic_scan_launch::{
     CrashLogScanLaunchRequest, prepare_launch,
 };
 use classic_scan_presentation::{
-    DisplaySeverity, PendingRecoveryWithPrompt, take_pending_recovery,
+    DisplaySeverity, PendingRecoveryWithPrompt, ScanProgressTracker, take_pending_recovery,
 };
 use classic_scanlog_core::scan_run::contract::{
     self as scan_run_contract, Cancellation, Event as ScanRunEvent, InfrastructureError,
@@ -34,7 +34,8 @@ mod update_workflow;
 use crate::results_markdown::MarkdownLink;
 use crate::scan_run::{
     LocalIgnoreRecoveryPrompt, PresentedLine, describe_local_ignore_recovery, format_error,
-    format_event, format_launch_diagnostics, format_result, format_resume_error, join_presented,
+    format_event, format_launch_diagnostics, format_result, format_resume_error,
+    format_status_line, join_presented,
 };
 use crate::state::{
     InstallationRootNotFound, legacy_tui_state_file_path, locate_installation_root,
@@ -372,6 +373,7 @@ pub struct App {
 
     pub scan_in_progress: bool,
     pub scan_progress: f64,
+    scan_progress_tracker: ScanProgressTracker,
     pub scan_status: String,
     /// The severity core gave the status row, paired with the exact text it applied to.
     ///
@@ -512,6 +514,7 @@ impl App {
             results: ResultsState::default(),
             scan_in_progress: false,
             scan_progress: 0.0,
+            scan_progress_tracker: ScanProgressTracker::new(),
             scan_status: initial_status,
             // The startup status is this frontend's own, so it carries no core severity.
             scan_status_severity: None,
@@ -583,7 +586,7 @@ impl App {
             && Instant::now() >= clear_at
         {
             self.scan_status = "Ready".to_string();
-            self.scan_progress = 0.0;
+            self.reset_scan_progress(0.0);
             self.status_clear_at = None;
         }
 
@@ -599,8 +602,8 @@ impl App {
     pub fn handle_async_message(&mut self, message: AsyncMessage) {
         match message {
             AsyncMessage::ScanEvent(event) => {
-                let presentation = format_event(&event);
-                self.scan_progress = self.scan_progress.max(presentation.percent);
+                let presentation = format_event(&event, &mut self.scan_progress_tracker);
+                self.scan_progress = presentation.percent;
                 self.set_scan_status(presentation.status, presentation.severity);
             }
             AsyncMessage::ScanFinished(outcome) => {
@@ -623,7 +626,7 @@ impl App {
                     },
                     Err(error) => {
                         let presentation = format_error(&error);
-                        self.scan_progress = presentation.percent;
+                        self.reset_scan_progress(presentation.percent);
                         self.set_scan_status(presentation.status, presentation.severity);
                         self.status_clear_at =
                             Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
@@ -639,7 +642,7 @@ impl App {
                     Ok(settled) => self.apply_terminal_run_result(settled.into()),
                     Err(error) => {
                         let presentation = format_resume_error(&error);
-                        self.scan_progress = presentation.percent;
+                        self.reset_scan_progress(presentation.percent);
                         self.set_scan_status(presentation.status, presentation.severity);
                         // Typed recovery failures stay actionable; they never silently expire.
                         self.status_clear_at = None;
@@ -686,6 +689,12 @@ impl App {
         }
     }
 
+    /// Resets live progress tracking to a fresh tracker and sets the displayed scan progress.
+    fn reset_scan_progress(&mut self, percent: f64) {
+        self.scan_progress = percent;
+        self.scan_progress_tracker = ScanProgressTracker::new();
+    }
+
     /// Applies one meaningful terminal run result to retained TUI presentation state.
     ///
     /// Shared by an initial run and a settled one so both present identical Rust-owned facts.
@@ -697,7 +706,7 @@ impl App {
         // a resumable handle no terminal outcome will ever claim.
         drop(result.take_pending_recovery());
         let presentation = format_result(&result);
-        self.scan_progress = presentation.percent;
+        self.reset_scan_progress(presentation.percent);
         self.set_scan_status(presentation.status, presentation.severity);
         let should_switch_to_results = completed_with_scanned_logs(&result);
         self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
@@ -725,7 +734,7 @@ impl App {
     ) {
         let prompt = describe_local_ignore_recovery(&result, recovery.prompt());
         let already_cancelled = recovery.cancellation_requested();
-        self.scan_progress = 0.0;
+        self.reset_scan_progress(0.0);
         self.local_ignore_recovery_scroll = 0;
         self.pending_local_ignore_recovery = Some(PendingLocalIgnoreRecovery {
             recovery,
@@ -791,7 +800,7 @@ impl App {
     /// matches the pending recovery's own single-use contract instead of relying on the overlay
     /// closing in time. Does nothing when no run is paused.
     fn settle_local_ignore_recovery(&mut self, decision: Option<LocalIgnoreRecoveryDecision>) {
-        let Some(PendingLocalIgnoreRecovery { recovery, prompt }) =
+        let Some(PendingLocalIgnoreRecovery { recovery, .. }) =
             self.pending_local_ignore_recovery.take()
         else {
             return;
@@ -799,11 +808,16 @@ impl App {
 
         self.active_overlay = None;
         self.scan_in_progress = true;
-        self.scan_progress = -1.0;
-        self.scan_status = match decision {
-            Some(_) => prompt.resume_status(),
-            None => "Cancelling; Local Ignore will not be modified...".to_string(),
-        };
+        self.reset_scan_progress(-1.0);
+        match decision {
+            Some(_) => {
+                let resuming = format_status_line(&recovery.resuming_line());
+                self.set_scan_status(resuming.text, resuming.severity);
+            }
+            None => {
+                self.scan_status = "Cancelling; Local Ignore will not be modified...".to_string();
+            }
+        }
         self.status_clear_at = None;
         // The paused run's own control, so the scan-cancel key still reaches the settling run.
         self.scan_cancellation = Some(recovery.recovery().cancellation().clone());
@@ -1107,7 +1121,7 @@ impl App {
         self.scan_launch_diagnostics = format_launch_diagnostics(&diagnostics);
 
         self.scan_in_progress = true;
-        self.scan_progress = -1.0;
+        self.reset_scan_progress(-1.0);
         self.scan_status = "Discovering crash logs...".to_string();
         self.status_clear_at = None;
 

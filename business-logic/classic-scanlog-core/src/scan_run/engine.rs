@@ -395,7 +395,6 @@ async fn execute_validated(
 
     let (setup, setup_failed) = evaluate_setup_for_scan(
         &configuration,
-        fcx_mode,
         setup_context.as_ref(),
         &file_hash,
         &version_registry,
@@ -1380,18 +1379,12 @@ async fn discover_scan_source(
 
 fn evaluate_setup_for_scan(
     configuration: &Configuration,
-    fcx_mode: bool,
     setup_context: Option<&CrashLogScanSetupContext>,
     file_hash: &FileHashScope,
     version_registry: &VersionRegistryScope,
 ) -> Result<(Option<CrashLogScanSetupResult>, bool)> {
-    if !fcx_mode {
-        return Ok((None, false));
-    }
-
     let Some(context) = setup_context else {
-        let setup = setup_missing_context("FCX Mode requires Crash Log Scan Setup Context");
-        return Ok((Some(setup), true));
+        return Ok((None, false));
     };
 
     let mut intake = GameSetupIntake::new(configuration.game, &configuration.game_version);
@@ -1420,7 +1413,7 @@ fn evaluate_setup_for_scan(
     let setup_failed = setup
         .checks
         .iter()
-        .any(|check| check.state == GameSetupCheckState::ActionRequired.as_str())
+        .any(|check| check.state == GameSetupCheckState::ActionRequired)
         || !setup.actions.is_empty()
         || !setup.fatal_errors.is_empty();
 
@@ -1468,20 +1461,6 @@ fn detect_config_issues_for_scan(game_root: &Path, game_name: &str) -> Result<Ve
         .collect())
 }
 
-fn setup_missing_context(message: impl Into<String>) -> CrashLogScanSetupResult {
-    let message = message.into();
-    CrashLogScanSetupResult {
-        status: "action_required".to_string(),
-        checks: Vec::new(),
-        path_updates: Vec::new(),
-        configuration_issues: Vec::new(),
-        actions: vec!["provide_setup_context".to_string()],
-        fatal_errors: Vec::new(),
-        message: Some(message.clone()),
-        rendered_report: message,
-    }
-}
-
 fn setup_from_game_setup(
     value: GameSetupIntakeResult,
     configuration_issues: Vec<ConfigIssue>,
@@ -1495,13 +1474,13 @@ fn setup_from_game_setup(
     };
 
     CrashLogScanSetupResult {
-        status: value.status.as_str().to_string(),
+        status: value.status,
         checks: value
             .checks
             .into_iter()
             .map(|check| CrashLogScanSetupCheck {
-                kind: check.kind.as_str().to_string(),
-                state: check.state.as_str().to_string(),
+                kind: check.kind,
+                state: check.state,
                 message: check.message,
                 details: check.details,
             })
@@ -1515,11 +1494,7 @@ fn setup_from_game_setup(
             })
             .collect(),
         configuration_issues,
-        actions: value
-            .actions
-            .into_iter()
-            .map(|action| action.as_str().to_string())
-            .collect(),
+        actions: value.actions,
         fatal_errors: value.fatal_errors,
         message,
         rendered_report: value.rendered_report,
@@ -1534,12 +1509,7 @@ fn scangame_issue_to_scanlog_issue(issue: classic_scangame_core::ConfigIssue) ->
         issue.current_value,
         issue.recommended_value,
         issue.description,
-        match issue.severity {
-            classic_scangame_core::IssueSeverity::Error => "error",
-            classic_scangame_core::IssueSeverity::Warning => "warning",
-            classic_scangame_core::IssueSeverity::Info => "info",
-        }
-        .to_string(),
+        issue.severity,
     )
 }
 

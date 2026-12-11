@@ -5,9 +5,9 @@ use super::{
 };
 use classic_config_core::YamlDataContentIdentity;
 use classic_scan_presentation::{
-    DisplayLine, DisplaySegment, RecoveryDecisionDescription, render_event,
+    DisplayLine, DisplaySegment, RecoveryDecisionDescription, ScanProgressTracker, render_event,
     render_infrastructure_error, render_local_ignore_recovery, render_resume_error,
-    render_run_result,
+    render_run_result, render_setup_result,
 };
 use classic_scanlog_core::scan_run::contract::{
     Configuration, Event, InfrastructureError, InfrastructureErrorStage,
@@ -268,7 +268,8 @@ fn an_event_renders_cores_lines_in_cores_order() {
     // Compared case-insensitively rather than by slicing the first character off, because the
     // status row is sentence-cased and a byte slice would panic the day that character is not
     // one byte wide.
-    let status = format_event(&event).status.to_lowercase();
+    let mut tracker = ScanProgressTracker::new();
+    let status = format_event(&event, &mut tracker).status.to_lowercase();
     let accepted = status
         .find(&expected_text(&rendered[0]).to_lowercase())
         .expect("the acceptance line must reach the status row");
@@ -337,7 +338,8 @@ fn a_path_is_whole_in_the_overlay_and_shortened_in_the_status_row() {
         completed: 0,
         total: 2,
     });
-    let status = format_event(&event).status;
+    let mut tracker = ScanProgressTracker::new();
+    let status = format_event(&event, &mut tracker).status;
     assert!(
         status.contains("crash-01.log") && !status.contains("C:/Crash Logs/crash-01.log"),
         "one absolute path fills the status row; it is shortened there: {status}"
@@ -377,54 +379,63 @@ fn severity_reaches_the_frontend_without_changing_a_word() {
     );
 }
 
-/// Verifies the FCX Mode setup projection is grouped in unchanged.
-///
-/// Explicitly out of scope for this migration: its check state, check kind, issue severity, and
-/// update kind have not adopted the shared vocabulary, so the presentation crate does not render
-/// them and this frontend keeps its existing `Display`-based projection.
+/// Verifies FCX Mode setup lines are rendered via `render_setup_result` after core run lines,
+/// preserving exact text and severities and never duplicating `rendered_report`.
 #[test]
-fn the_setup_projection_is_grouped_in_unchanged() {
+fn setup_display_lines_are_rendered_through_core_without_raw_markdown_report() {
     let mut result = mixed_outcome_result();
-    result.setup = Some(CrashLogScanSetupResult {
-        status: "ready".to_string(),
+    let setup = CrashLogScanSetupResult {
+        status: classic_scanlog_core::GameSetupIntakeStatus::ActionRequired,
         checks: vec![CrashLogScanSetupCheck {
-            kind: "game_root".to_string(),
-            state: "passed".to_string(),
-            message: "Game root is valid".to_string(),
-            details: Vec::new(),
+            kind: classic_scanlog_core::GameSetupCheckKind::GamePath,
+            state: classic_scanlog_core::GameSetupCheckState::Failed,
+            message: "Game root is missing".to_string(),
+            details: vec!["Expected Fallout4.exe".to_string()],
         }],
         path_updates: Vec::new(),
         configuration_issues: Vec::new(),
-        actions: Vec::new(),
+        actions: vec![classic_scanlog_core::GameSetupRequiredAction::ChooseGamePath],
         fatal_errors: Vec::new(),
-        message: None,
-        rendered_report: String::new(),
-    });
+        message: Some("Configure paths before scanning".to_string()),
+        rendered_report: "# Duplicate Raw Markdown Setup Report".to_string(),
+    };
+    let expected_run = render_run_result(&result);
+    let expected_setup = render_setup_result(&setup);
+    result.setup = Some(setup);
 
-    let details = details_of(&format_result(&result));
-    assert!(details.contains("Setup: ready"));
-    assert!(details.contains("Setup check [passed] game_root: Game root is valid"));
+    let presentation = format_result(&result);
+    let expected_all: Vec<_> = expected_run.into_iter().chain(expected_setup).collect();
+    assert_eq!(presentation.details.len(), expected_all.len());
+    assert_renders_core_lines(&presentation.details, &expected_all);
+
+    let details = details_of(&presentation);
+    assert!(
+        !details.contains("Duplicate Raw Markdown Setup Report"),
+        "raw markdown rendered_report must never be duplicated into TUI setup details: {details}"
+    );
 }
 
 // ---------------------------------------------------------------------------
 // Display Layout the TUI still owns
 // ---------------------------------------------------------------------------
 
-/// Verifies the gauge weighting, which is this frontend's and not core's.
+/// Verifies `format_event` drives core's `ScanProgressTracker` through the canonical lifecycle.
 #[test]
 fn event_progress_weighting_advances_the_gauge_by_lifecycle_step() {
-    let crash_log = PathBuf::from("C:/Crash Logs/crash-01.log");
-    let log = |completed| LogEvent {
-        discovery_index: 0,
-        crash_log: crash_log.clone(),
+    let first_log = PathBuf::from("C:/Crash Logs/crash-01.log");
+    let second_log = PathBuf::from("C:/Crash Logs/crash-02.log");
+    let log = |index, path: &PathBuf, completed| LogEvent {
+        discovery_index: index,
+        crash_log: path.clone(),
         completed,
         total: 2,
     };
+    let mut tracker = ScanProgressTracker::new();
     let cases = [
         (
             Event::DiscoveryCompleted(CrashLogScanDiscoveryResult {
                 source: CrashLogScanDiscoverySource::Targeted,
-                accepted_logs: vec![crash_log.clone()],
+                accepted_logs: vec![first_log.clone(), second_log.clone()],
                 rejected_inputs: Vec::new(),
                 searched_locations: vec![PathBuf::from("C:/Selected")],
             }),
@@ -436,26 +447,33 @@ fn event_progress_weighting_advances_the_gauge_by_lifecycle_step() {
             },
             0.0,
         ),
-        (Event::LogQueued(log(0)), 0.0),
-        (Event::LogStarted(log(0)), 4.0),
+        (Event::LogQueued(log(0, &first_log, 0)), 0.0),
+        (Event::LogStarted(log(0, &first_log, 0)), 4.0),
         (
             Event::LogPhase {
-                log: log(0),
+                log: log(0, &first_log, 0),
                 phase: ScanProgressPhase::Analyze,
             },
             41.0,
         ),
         (
             Event::LogFinished {
-                log: log(1),
+                log: log(0, &first_log, 1),
                 disposition: LogDisposition::Succeeded,
             },
             50.0,
         ),
+        (
+            Event::LogFinished {
+                log: log(1, &second_log, 2),
+                disposition: LogDisposition::Succeeded,
+            },
+            100.0,
+        ),
     ];
 
     for (event, expected_percent) in cases {
-        assert_eq!(format_event(&event).percent, expected_percent);
+        assert_eq!(format_event(&event, &mut tracker).percent, expected_percent);
     }
 }
 
@@ -465,18 +483,23 @@ fn event_progress_weighting_advances_the_gauge_by_lifecycle_step() {
 /// would claim progress the run has not made.
 #[test]
 fn only_log_scoped_events_lead_the_status_row_with_progress() {
+    let mut tracker = ScanProgressTracker::new();
     let log_event = Event::LogStarted(LogEvent {
         discovery_index: 0,
         crash_log: PathBuf::from("C:/Crash Logs/crash-01.log"),
         completed: 0,
         total: 2,
     });
-    assert!(format_event(&log_event).status.starts_with("4% - "));
+    assert!(
+        format_event(&log_event, &mut tracker)
+            .status
+            .starts_with("4% - ")
+    );
 
     let concurrency = Event::EffectiveConcurrencySelected {
         effective_concurrency: 2,
     };
-    let status = format_event(&concurrency).status;
+    let status = format_event(&concurrency, &mut tracker).status;
     assert!(
         !status.contains('%'),
         "a concurrency selection reports no progress: {status}"
@@ -489,15 +512,19 @@ fn only_log_scoped_events_lead_the_status_row_with_progress() {
 /// upper-casing it here is a capitalization rule, not a second copy of the word.
 #[test]
 fn the_status_row_is_sentence_cased() {
-    let status = format_event(&Event::LogPhase {
-        log: LogEvent {
-            discovery_index: 0,
-            crash_log: PathBuf::from("C:/Crash Logs/crash-01.log"),
-            completed: 0,
-            total: 2,
+    let mut tracker = ScanProgressTracker::new();
+    let status = format_event(
+        &Event::LogPhase {
+            log: LogEvent {
+                discovery_index: 0,
+                crash_log: PathBuf::from("C:/Crash Logs/crash-01.log"),
+                completed: 0,
+                total: 2,
+            },
+            phase: ScanProgressPhase::Analyze,
         },
-        phase: ScanProgressPhase::Analyze,
-    })
+        &mut tracker,
+    )
     .status;
 
     assert!(status.contains(&sentence_case(ScanProgressPhase::Analyze.label())));
@@ -572,15 +599,19 @@ fn per_log_lines_stay_in_discovery_order() {
 #[test]
 fn every_scan_progress_phase_renders_its_display_label() {
     for phase in <ScanProgressPhase as Vocabulary>::VARIANTS.iter().copied() {
-        let presentation = format_event(&Event::LogPhase {
-            log: LogEvent {
-                discovery_index: 0,
-                crash_log: PathBuf::from("C:/Crash Logs/crash-01.log"),
-                completed: 0,
-                total: 2,
+        let mut tracker = ScanProgressTracker::new();
+        let presentation = format_event(
+            &Event::LogPhase {
+                log: LogEvent {
+                    discovery_index: 0,
+                    crash_log: PathBuf::from("C:/Crash Logs/crash-01.log"),
+                    completed: 0,
+                    total: 2,
+                },
+                phase,
             },
-            phase,
-        });
+            &mut tracker,
+        );
 
         // Sentence-initial in the status line, which is this frontend's capitalization rule rather
         // than part of the phase's name. Calling `sentence_case` rather than reimplementing it
@@ -694,7 +725,13 @@ fn every_terminal_run_status_renders_its_display_label() {
 /// A pending recovery cannot be fabricated, so these layout tests render its prompt the way the
 /// presentation crate does when it bundles one: from the paused run's Installed YAML Data.
 fn recovery_prompt_for(result: &RunResult) -> classic_scan_presentation::RecoveryPrompt {
-    render_local_ignore_recovery(result.installed_yaml_data.as_ref())
+    render_local_ignore_recovery(
+        result.installed_yaml_data.as_ref(),
+        result
+            .discovery
+            .as_ref()
+            .map(|discovery| discovery.accepted_logs.len()),
+    )
 }
 
 /// Builds a paused-run projection carrying retained discovery but no fabricated continuation.
@@ -734,19 +771,19 @@ fn paused_recovery_result(message: Option<&str>) -> RunResult {
 fn recovery_prompt_offers_both_decisions_and_a_non_mutating_cancel() {
     let result = paused_recovery_result(Some("Local Ignore recovery is required"));
 
-    let prompt = describe_local_ignore_recovery(&result, &recovery_prompt_for(&result));
+    let core = recovery_prompt_for(&result);
+    let prompt = describe_local_ignore_recovery(&result, &core);
     let text = join_presented(&prompt.overlay_lines());
 
-    assert_eq!(prompt.retained_logs, 2);
     assert_eq!(
         prompt.message.as_deref(),
         Some("Local Ignore recovery is required")
     );
-    assert!(text.contains("Local Ignore recovery is required"));
     assert!(text.contains("Retained discovery: 2 crash logs will be scanned once you decide."));
+    assert!(!text.contains("Outcomes:"));
+    assert!(!text.contains("Searched:"));
     assert!(text.contains(CANCEL_RECOVERY_CHOICE));
 
-    let core = render_local_ignore_recovery(result.installed_yaml_data.as_ref());
     assert_eq!(core.decisions.len(), 2);
     for description in &core.decisions {
         assert!(
@@ -773,21 +810,25 @@ fn recovery_prompt_offers_both_decisions_and_a_non_mutating_cancel() {
     assert!(text.contains("[R] Reset To Default"));
 }
 
-/// Verifies the paused run is described to the user by core rather than by this frontend.
+/// Verifies the recovery overlay carries core's focused context below the choices, not the full run.
 #[test]
-fn recovery_prompt_carries_the_run_as_core_describes_it() {
+fn recovery_prompt_carries_focused_context_lines_below_choices() {
     let result = paused_recovery_result(Some("Local Ignore recovery is required"));
-    let prompt = describe_local_ignore_recovery(&result, &recovery_prompt_for(&result));
+    let mut core = recovery_prompt_for(&result);
+    core.context_lines = vec![classic_scan_presentation::DisplayLine {
+        severity: classic_scan_presentation::DisplaySeverity::Info,
+        segments: vec![DisplaySegment::Text("Installed YAML Data")],
+    }];
+    let prompt = describe_local_ignore_recovery(&result, &core);
 
-    assert_renders_core_lines(&prompt.run_detail, &render_run_result(&result));
-    assert_renders_core_lines(
-        &prompt.prompt_lines,
-        &render_local_ignore_recovery(result.installed_yaml_data.as_ref()).lines,
-    );
-    // The detail sits below the choices, because a choice the user cannot see is not a choice they
-    // were offered and every line here wraps.
+    assert_renders_core_lines(&prompt.context_lines, &core.context_lines);
+    assert_renders_core_lines(&prompt.prompt_lines, &core.lines);
+    // The focused context sits below the choices, because a choice the user cannot see is not a
+    // choice they were offered and every line here wraps.
     let text = join_presented(&prompt.overlay_lines());
-    assert!(text.find(CANCEL_RECOVERY_CHOICE) < text.find(&prompt.run_detail[0].text));
+    assert!(text.find(CANCEL_RECOVERY_CHOICE) < text.find(&prompt.context_lines[0].text));
+    assert!(!text.contains("Outcomes:"));
+    assert!(!text.contains("Searched:"));
 }
 
 /// Verifies an unavailable Reset To Default is withheld from the overlay and from the key map.
@@ -803,8 +844,7 @@ fn recovery_prompt_carries_the_run_as_core_describes_it() {
 fn recovery_prompt_omits_reset_when_the_contract_says_it_cannot_succeed() {
     let prompt = LocalIgnoreRecoveryPrompt {
         message: Some("Local Ignore recovery is required".to_string()),
-        retained_logs: 2,
-        run_detail: Vec::new(),
+        context_lines: Vec::new(),
         prompt_lines: Vec::from([PresentedLine {
             severity: classic_scan_presentation::DisplaySeverity::Notice,
             text: "Reset To Default is unavailable: the selected Main YAML Data retains no usable \
@@ -850,26 +890,21 @@ fn recovery_prompt_omits_reset_when_the_contract_says_it_cannot_succeed() {
 
 /// Verifies a paused run without a Rust message still explains why a decision is needed.
 ///
-/// It used to explain it with a sentence written here. That sentence is gone, because core's own
-/// status line says the same thing two lines further down the same overlay and the two were free to
-/// disagree. What replaces it is not silence: the status row falls through to core's rendered
-/// status, and the overlay still opens on it.
+/// When `result.message` is absent, the status row falls back to core's first prompt line rather
+/// than a locally invented fallback sentence.
 #[test]
 fn recovery_prompt_explains_a_paused_run_that_carried_no_message() {
     let result = paused_recovery_result(None);
-    let prompt = describe_local_ignore_recovery(&result, &recovery_prompt_for(&result));
+    let core = recovery_prompt_for(&result);
+    let prompt = describe_local_ignore_recovery(&result, &core);
 
     assert_eq!(prompt.message, None);
     let status = prompt.status_line();
-    assert!(
-        status.contains(CrashLogScanRunStatus::LocalIgnoreRecoveryRequired.label()),
-        "the status row must still name why the run paused: {status}"
-    );
-    // And the overlay says it too, from core's run detail rather than from a headline written here.
+    assert_eq!(status, prompt.prompt_lines[0].text);
     let text = join_presented(&prompt.overlay_lines());
     assert!(
-        text.contains(CrashLogScanRunStatus::LocalIgnoreRecoveryRequired.label()),
-        "the overlay must still name why the run paused: {text}"
+        text.contains(&prompt.prompt_lines[0].text),
+        "the overlay must open on core's pause statement: {text}"
     );
 }
 
@@ -882,10 +917,10 @@ fn recovery_prompt_explains_a_paused_run_that_carried_no_message() {
 #[test]
 fn recovery_prompt_does_not_restate_the_run_message_above_the_choices() {
     let result = paused_recovery_result(Some("Local Ignore recovery is required"));
-    let prompt = describe_local_ignore_recovery(&result, &recovery_prompt_for(&result));
+    let core = recovery_prompt_for(&result);
+    let prompt = describe_local_ignore_recovery(&result, &core);
     let lines = prompt.overlay_lines();
 
-    let core = render_local_ignore_recovery(result.installed_yaml_data.as_ref());
     assert!(!core.lines.is_empty());
     assert_renders_core_lines(&lines[..core.lines.len()], &core.lines);
     let before_choices = lines
@@ -942,9 +977,10 @@ fn public_contract_cancellation_before_and_after_discovery_flows_through_tui_pro
         },
     );
     let mut event_statuses = Vec::new();
+    let mut tracker = ScanProgressTracker::new();
     let after = {
         let mut observer = |event| {
-            event_statuses.push(format_event(&event).status);
+            event_statuses.push(format_event(&event, &mut tracker).status);
             if matches!(event, Event::DiscoveryCompleted(_)) {
                 observer_cancellation.cancel();
             }
@@ -998,9 +1034,10 @@ fn public_contract_cancellation_after_admission_retains_durable_tui_outcomes() {
     let cancellation = classic_scanlog_core::scan_run::contract::Cancellation::new();
     let observer_cancellation = cancellation.clone();
     let mut event_statuses = Vec::new();
+    let mut tracker = ScanProgressTracker::new();
     let result = {
         let mut observer = |event| {
-            event_statuses.push(format_event(&event).status);
+            event_statuses.push(format_event(&event, &mut tracker).status);
             if matches!(event, Event::LogStarted(_)) {
                 observer_cancellation.cancel();
             }

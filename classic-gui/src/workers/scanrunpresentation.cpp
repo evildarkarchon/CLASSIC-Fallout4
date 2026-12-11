@@ -8,7 +8,6 @@
 #include <QStringList>
 #include <QUrl>
 
-#include <algorithm>
 #include <utility>
 
 namespace classic::gui {
@@ -49,59 +48,16 @@ namespace classic::gui {
 //     `presentLog` below maps the three variants onto booleans that select
 //     control flow and feed counts; the disposition a user reads arrives inside
 //     the rendered per-log line instead.
-//   * The FCX Mode setup projection keeps its `Display`-based rendering. Its
-//     four types have not adopted the shared vocabulary, so the presentation
-//     crate deliberately does not render it, and this frontend groups those
-//     lines in after the rendered ones rather than splicing into a flat sequence
-//     by guessing an index.
+//   * FCX Mode setup lines arrive already rendered by `classic-scan-presentation`
+//     as `execution.setup_display_lines` and cross the exact same segment
+//     renderers as every other line — plain text logged on every status, rich
+//     text with clickable `file:` anchors appended to dialog `richText` only on
+//     `SetupFailed`.
 //
 // That audit is what stops any of this growing back. It reads this file as
 // text, so it catches shapes the compiler cannot object to.
 
 namespace {
-
-QString setupDetails(const classic::scanner::ScanRunContractRunResult& result)
-{
-    QStringList lines;
-    if (!result.has_setup) {
-        return {};
-    }
-
-    lines.append(QStringLiteral("FCX setup: %1").arg(classic::toQString(result.setup.status)));
-    if (result.setup.has_message) {
-        lines.append(classic::toQString(result.setup.message));
-    }
-    if (!result.setup.rendered_report.empty()) {
-        lines.append(classic::toQString(result.setup.rendered_report));
-    }
-    for (const auto& check : result.setup.checks) {
-        lines.append(QStringLiteral("[%1] %2: %3")
-                         .arg(classic::toQString(check.state), classic::toQString(check.kind),
-                              classic::toQString(check.message)));
-        for (const auto& detail : check.details) {
-            lines.append(QStringLiteral("  %1").arg(classic::toQString(detail)));
-        }
-    }
-    for (const auto& update : result.setup.path_updates) {
-        lines.append(QStringLiteral("Proposed %1 path: %2")
-                         .arg(classic::toQString(update.kind), classic::toQString(update.path)));
-    }
-    for (const auto& issue : result.setup.configuration_issues) {
-        const QString section =
-            issue.has_section ? QStringLiteral("/[%1]").arg(classic::toQString(issue.section_or_empty)) : QString{};
-        lines.append(QStringLiteral("[%1] %2%3 %4: %5 (current: %6, recommended: %7)")
-                         .arg(classic::toQString(issue.severity), classic::toQString(issue.file_path), section,
-                              classic::toQString(issue.setting), classic::toQString(issue.description),
-                              classic::toQString(issue.current_value), classic::toQString(issue.recommended_value)));
-    }
-    for (const auto& action : result.setup.actions) {
-        lines.append(QStringLiteral("Action: %1").arg(classic::toQString(action)));
-    }
-    for (const auto& error : result.setup.fatal_errors) {
-        lines.append(QStringLiteral("Setup error: %1").arg(classic::toQString(error)));
-    }
-    return lines.join('\n');
-}
 
 ScanRunLogPresentation presentLog(const classic::scanner::ScanRunContractLogResult& log)
 {
@@ -345,88 +301,25 @@ QString renderScanRunDisplayLinesAsRichText(const QVector<ScanRunDisplayLinePres
 
 QString formatInstalledYamlDataWarning(const ScanRunInstalledYamlDataPresentation& installedYamlData)
 {
-    if (installedYamlData.localIgnoreState == classic::scanner::ScanRunLocalIgnoreYamlDataState::RecoveryRequired) {
-        // This is the pre-decision snapshot published while the run still awaits a recovery choice.
-        // The choice dialog is that snapshot's presentation, so a warning here would double-report it
-        // and would interrupt the user before they can answer.
+    if (installedYamlData.warningDisplayLines.isEmpty()) {
         return {};
     }
 
-    using State = classic::scanner::ScanRunLocalIgnoreYamlDataState;
-    const bool localIgnoreWasDecided = installedYamlData.localIgnoreState == State::ProceedWithoutIgnore ||
-                                       installedYamlData.localIgnoreState == State::ResetToDefault;
-
-    // Two decisions come out of this pass, both of them Display Layout. Whether to interrupt the
-    // user at all, and which diagnostics this dialog declines to restate.
-    bool worthInterrupting = installedYamlData.hasLocalIgnoreReset;
-    QSet<QString> withheldDiagnosticMessages;
-    for (const auto& diagnostic : installedYamlData.diagnostics) {
-        if (diagnostic.kind == classic::scanner::ScanRunInstalledYamlDataDiagnosticKind::LocalIgnoreGenerated) {
-            // Generating an absent Local Ignore file is an expected successful path, not a warning.
-            withheldDiagnosticMessages.insert(diagnostic.message);
-            continue;
-        }
-        if (localIgnoreWasDecided && !diagnostic.hasRole) {
-            // Local Ignore diagnostics carry no Main/Game role, which is what distinguishes them
-            // from selection fallback. The recovery dialog already showed this exact problem and the
-            // user answered it, so restating it would warn about a resolved question. What the
-            // answer did not cover — where the malformed bytes went — is stated by the durable
-            // backup and replacement lines Rust renders beside it.
-            withheldDiagnosticMessages.insert(diagnostic.message);
-            continue;
-        }
-        worthInterrupting = true;
-    }
-
-    if (!worthInterrupting || installedYamlData.runDisplayLines.isEmpty()) {
-        return {};
-    }
-
-    // Whole lines are omitted, which is what an adapter may do; nothing inside a kept line is
-    // touched. A withheld line is recognised by the diagnostic message it carries as its `Emphasis`
-    // payload — a value this frontend already holds a typed copy of, and compares rather than
-    // parses. Matching a payload is deliberately not the same as matching prose: the message is the
-    // run's own data, and nothing here reads or depends on the words around it.
-    //
-    // This does couple to *where* Rust puts that payload, which is the one assumption worth naming.
-    // It is not an unpinned one: `installed_yaml_data_pins_a_diagnostic_line` in
-    // `business-logic/classic-scan-presentation/src/lib_tests.rs` asserts the whole segment sequence
-    // for a diagnostic line, message included, so moving the message out of `Emphasis` fails there
-    // before it can silently stop this filter from matching. If that ever becomes a deliberate
-    // change, this is the call site it has to reach.
-    QVector<ScanRunDisplayLinePresentation> shown;
-    shown.reserve(installedYamlData.runDisplayLines.size());
-    for (const auto& line : installedYamlData.runDisplayLines) {
-        const bool withheld = std::any_of(line.segments.cbegin(), line.segments.cend(), [&](const auto& segment) {
-            return segment.kind == classic::scanner::ScanRunDisplaySegmentKind::Emphasis &&
-                   withheldDiagnosticMessages.contains(segment.text);
-        });
-        if (!withheld) {
-            shown.append(line);
-        }
-    }
-
-    // The header is Display Layout and stays this frontend's. The body is the run's own words: the
-    // Installed YAML Data block, the durable backup and replacement paths, and every diagnostic this
-    // dialog has not already answered — rendered once by Rust, shown here with the paths actionable.
+    // Rust owns the actionable-warning selection policy and renders only the focused Installed YAML
+    // Data warning block. The bold section header is Display Layout and stays this frontend's.
     return QStringLiteral("<b>CLASSIC could not use some of its installed YAML Data for this scan.</b><br><br>") +
-           renderScanRunDisplayLinesAsRichText(shown);
+           renderScanRunDisplayLinesAsRichText(installedYamlData.warningDisplayLines);
 }
 
-QString formatScanRunRejections(const classic::scanner::ScanRunContractDiscoveryResult& discovery)
+QString formatScanRunRejections(const classic::scanner::ScanRunContractEvent& event)
 {
-    if (discovery.rejected_inputs.empty()) {
-        return {};
-    }
+    return renderScanRunDisplayLinesAsRichText(presentScanRunDisplayLines(event.rejection_display_lines));
+}
 
-    QStringList lines;
-    const auto count = discovery.rejected_inputs.size();
-    lines.append(QStringLiteral("Ignored %1 targeted input%2:").arg(count).arg(count == 1 ? "" : "s"));
-    for (const auto& rejection : discovery.rejected_inputs) {
-        lines.append(
-            QStringLiteral("- %1 (%2)").arg(classic::toQString(rejection.path), classic::toQString(rejection.reason)));
-    }
-    return lines.join('\n');
+QString formatScanRunObserverDeliveryFailure(const classic::scanner::ScanRunContractExecutionResult& execution)
+{
+    return renderScanRunDisplayLinesAsRichText(
+        presentScanRunDisplayLines(execution.observer_delivery_failure_display_lines));
 }
 
 QStringList scanRunReportDirectories(const classic::scanner::ScanRunContractDiscoveryResult& discovery)
@@ -460,6 +353,7 @@ namespace {
 ScanRunLocalIgnoreRecoveryPresentation presentRecoveryPrompt(const classic::scanner::ScanRunRecoveryPrompt& prompt)
 {
     ScanRunLocalIgnoreRecoveryPresentation presentation;
+    presentation.message = renderScanRunDisplayLinesAsRichText(presentScanRunDisplayLines(prompt.context_lines));
     presentation.prompt = renderScanRunDisplayLinesAsRichText(presentScanRunDisplayLines(prompt.lines));
     presentation.decisions.reserve(static_cast<qsizetype>(prompt.decisions.size()));
     for (const auto& description : prompt.decisions) {
@@ -499,9 +393,6 @@ ScanRunTerminalPresentation presentScanRunExecution(const classic::scanner::Scan
     presentation.hasRecoveryPrompt = execution.has_recovery_prompt;
     if (execution.has_recovery_prompt) {
         presentation.recoveryPrompt = presentRecoveryPrompt(execution.recovery_prompt);
-        // The whole rendered run travels with the question, because Rust exposes the Installed YAML
-        // Data block — the facts this decision is about — only as part of it.
-        presentation.recoveryPrompt.message = presentation.richText;
     }
 
     if (execution.has_error || execution.has_resume_error) {
@@ -531,11 +422,13 @@ ScanRunTerminalPresentation presentScanRunExecution(const classic::scanner::Scan
     presentation.failed = static_cast<int>(result.failed);
     presentation.unsolved = static_cast<int>(result.unsolved);
     presentation.cancelled = static_cast<int>(result.cancelled);
-    presentation.setupDetails = setupDetails(result);
+    presentation.setupDisplayLines = presentScanRunDisplayLines(execution.setup_display_lines);
+    presentation.setupDetails = renderScanRunDisplayLinesAsPlainText(presentation.setupDisplayLines);
     presentation.hasInstalledYamlData = result.has_installed_yaml_data;
     if (result.has_installed_yaml_data) {
         presentation.installedYamlData = presentInstalledYamlData(result.installed_yaml_data);
-        presentation.installedYamlData.runDisplayLines = presentation.displayLines;
+        presentation.installedYamlData.warningDisplayLines =
+            presentScanRunDisplayLines(execution.installed_yaml_data_warning_lines);
     }
     presentation.logs.reserve(static_cast<qsizetype>(result.logs.size()));
     for (const auto& log : result.logs) {
@@ -555,18 +448,15 @@ ScanRunTerminalPresentation presentScanRunExecution(const classic::scanner::Scan
         break;
     case Status::SetupFailed:
         presentation.kind = ScanRunTerminalKind::SetupFailed;
-        // The FCX Mode setup projection is grouped in after the rendered lines rather than spliced
-        // into them. The presentation crate deliberately does not render it, and a flat sequence
-        // carries no structure to splice into without guessing an index.
+        // Setup Display Content arrives already rendered by Rust (`execution.setup_display_lines`).
         //
-        // Only `richText` gains it, and that asymmetry is deliberate. `richText` is what reaches the
-        // failure dialog, which is the one surface that has to state the whole failure in one place.
-        // `message` stays exactly the rendered lines, because it is what `ScanWorker` logs — and the
-        // worker logs `setupDetails` on its own line straight afterwards, for every status rather
-        // than just this one. Folding it into both would print the setup block twice in the log.
-        if (!presentation.setupDetails.isEmpty()) {
-            const QString setupHtml =
-                presentation.setupDetails.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"));
+        // Only `richText` appends it, and only on `SetupFailed`: `richText` reaches the failure
+        // dialog, which needs the full setup diagnostics with clickable `file:` anchors in one
+        // place, whereas non-setup modal dialogs stay focused on the run outcome. `message` stays
+        // strictly the run lines because `ScanWorker` logs `setupDetails` (plain text) on its own
+        // line for every status; folding setup into `message` would log the block twice.
+        if (!presentation.setupDisplayLines.isEmpty()) {
+            const QString setupHtml = renderScanRunDisplayLinesAsRichText(presentation.setupDisplayLines);
             presentation.richText.append(presentation.richText.isEmpty() ? setupHtml
                                                                          : QStringLiteral("<br>") + setupHtml);
         }

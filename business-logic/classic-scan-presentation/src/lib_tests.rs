@@ -9,40 +9,48 @@
 //! No test here runs a scan. Every render function is pure over a borrowed contract value.
 
 use super::{
-    DisplayLine, DisplaySegment, DisplaySeverity, render_event, render_infrastructure_error,
+    DisplayLine, DisplaySegment, DisplaySeverity, render_discovery_rejections, render_event,
+    render_infrastructure_error, render_installed_yaml_data, render_installed_yaml_data_warning,
     render_launch_diagnostic, render_launch_diagnostics, render_local_ignore_recovery,
-    render_resume_error, render_run_result,
+    render_observer_delivery_failure, render_resume_error, render_run_result, render_setup_result,
 };
 use crate::display::{
-    BYTE, CONCURRENT_SCAN, CRASH_LOG, CountedNoun, LOG, SEARCHED_LOCATION, TARGETED_INPUT,
+    BYTE, CONCURRENT_SCAN, CRASH_LOG, CountedNoun, DISCOVERED_CRASH_LOG, LOG, SEARCHED_LOCATION,
+    TARGETED_INPUT,
 };
-use crate::recovery::render_recovery_prompt;
+use crate::recovery::{render_recovery_prompt, render_resuming_line};
 use crate::render::{
     render_installed_yaml_data_diagnostic, render_installed_yaml_data_header, render_local_ignore,
     render_local_ignore_reset, render_yaml_data_file,
 };
 use classic_config_core::{
-    InstalledYamlDataProvenance, InstalledYamlDataRole, YamlDataContentIdentity,
+    InstalledYamlDataLoadOutcome, InstalledYamlDataLoadRequest, InstalledYamlDataProvenance,
+    InstalledYamlDataRole, LocalIgnoreResetOutcome, LocalIgnoreYamlDataState,
+    YamlDataContentIdentity, load_installed_yaml_data_with_env, yaml_cache_dir_with_env,
 };
 use classic_scan_launch::{
     CrashLogScanIntent, CrashLogScanLaunchDiagnostic, CrashLogScanLaunchOverrides,
     SavedGameSpecificValue, prepare_launch,
 };
 use classic_scanlog_core::scan_run::contract::{
-    Event, InfrastructureError, InfrastructureErrorStage, InstalledYamlDataRunDiagnosticKind,
-    LocalIgnoreResetConflictError, LocalIgnoreResetDurabilityUnknownError, LocalIgnoreResetFailure,
-    LocalIgnoreResetFailureStage, LocalIgnoreResetRunData, LocalIgnoreRunState, LogDisposition,
-    LogEvent, LogFailure, LogFailureStage, LogResult, ResumeError, RunResult, RunStatus,
+    Event, InfrastructureError, InfrastructureErrorStage, InstalledYamlDataRunData,
+    InstalledYamlDataRunDiagnosticKind, LocalIgnoreResetConflictError,
+    LocalIgnoreResetDurabilityUnknownError, LocalIgnoreResetFailure, LocalIgnoreResetFailureStage,
+    LocalIgnoreResetRunData, LocalIgnoreRunState, LogDisposition, LogEvent, LogFailure,
+    LogFailureStage, LogResult, ObserverFailurePolicy, ResumeError, RunResult, RunStatus,
     SettledRunResult,
 };
 use classic_scanlog_core::{
-    CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRejectedInput,
-    ScanProgressPhase,
+    ConfigIssue, CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource,
+    CrashLogScanRejectedInput, CrashLogScanSetupCheck, CrashLogScanSetupPathUpdate,
+    CrashLogScanSetupResult, GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus,
+    GameSetupPathUpdateKind, GameSetupRequiredAction, IssueSeverity, ScanProgressPhase,
 };
 use classic_shared_core::GameId;
+use classic_vocabulary::Vocabulary;
 use std::path::PathBuf;
 
-use DisplaySegment::{Count, Emphasis, Label, Path, Text};
+use DisplaySegment::{Count, Emphasis, Label, Name, Path, Text};
 use DisplaySeverity::{Failure, Info, Notice, Success, Warning};
 
 /// Every noun this crate is allowed to count with.
@@ -53,6 +61,7 @@ use DisplaySeverity::{Failure, Info, Notice, Success, Warning};
 const COUNTED_NOUNS: &[CountedNoun] = &[
     LOG,
     CRASH_LOG,
+    DISCOVERED_CRASH_LOG,
     TARGETED_INPUT,
     SEARCHED_LOCATION,
     CONCURRENT_SCAN,
@@ -934,6 +943,416 @@ fn installed_yaml_data_omits_absent_diagnostic_context() {
     assert_eq!(line.segments.len(), 3);
 }
 
+const SCAN_RUN_FIXTURE_ROOT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/crash_log_scan_run"
+);
+
+/// How Local Ignore is staged in a synthetic Installed YAML Data fixture.
+enum FixtureLocalIgnore {
+    Existing,
+    Missing,
+    Malformed,
+}
+
+/// Optional incompatible updated cache file staged beside bundled YAML Data.
+enum FixtureDegradedCache {
+    None,
+    IncompatibleMain,
+    IncompatibleGame,
+}
+
+/// Stages an isolated installation root and per-user cache, returning the env lookup closure
+/// and loaded `InstalledYamlDataLoadOutcome` without running a Crash Log Scan.
+fn load_fixture_installed_yaml_data(
+    local_ignore: FixtureLocalIgnore,
+    degraded_cache: FixtureDegradedCache,
+) -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    InstalledYamlDataLoadOutcome,
+) {
+    let root = tempfile::tempdir().expect("fixture installation root should be created");
+    let cache_root = tempfile::tempdir().expect("fixture cache root should be created");
+    let fixtures = std::path::Path::new(SCAN_RUN_FIXTURE_ROOT);
+    let databases = root.path().join("CLASSIC Data/databases");
+    std::fs::create_dir_all(&databases).expect("databases directory should be created");
+    for name in ["CLASSIC Main.yaml", "CLASSIC Fallout4.yaml"] {
+        std::fs::copy(
+            fixtures.join("CLASSIC Data/databases").join(name),
+            databases.join(name),
+        )
+        .expect("bundled YAML Data fixture should be copied");
+    }
+
+    match local_ignore {
+        FixtureLocalIgnore::Existing => {
+            std::fs::copy(
+                fixtures.join("CLASSIC Data/CLASSIC Ignore.yaml"),
+                root.path().join("CLASSIC Data/CLASSIC Ignore.yaml"),
+            )
+            .expect("existing Local Ignore fixture should be copied");
+        }
+        FixtureLocalIgnore::Missing => {}
+        FixtureLocalIgnore::Malformed => {
+            std::fs::copy(
+                fixtures.join("malformed-local-ignore.yaml"),
+                root.path().join("CLASSIC Data/CLASSIC Ignore.yaml"),
+            )
+            .expect("malformed Local Ignore fixture should be copied");
+        }
+    }
+
+    let cache_root_string = cache_root.path().to_string_lossy().into_owned();
+    let env = move |name: &str| match name {
+        "LOCALAPPDATA" | "XDG_CACHE_HOME" | "HOME" => Some(cache_root_string.clone()),
+        _ => None,
+    };
+    let yaml_cache = yaml_cache_dir_with_env(&env).expect("fixture cache directory should resolve");
+    match degraded_cache {
+        FixtureDegradedCache::None => {}
+        FixtureDegradedCache::IncompatibleMain => {
+            std::fs::create_dir_all(&yaml_cache).expect("cache dir should be created");
+            std::fs::write(
+                yaml_cache.join("CLASSIC Main.yaml"),
+                "schema_version: \"99.0\"\nCLASSIC_Info:\n  version: \"99.0\"\n",
+            )
+            .expect("incompatible Main cache file should be written");
+        }
+        FixtureDegradedCache::IncompatibleGame => {
+            std::fs::create_dir_all(&yaml_cache).expect("cache dir should be created");
+            std::fs::write(
+                yaml_cache.join("CLASSIC Fallout4.yaml"),
+                "schema_version: \"99.0\"\n",
+            )
+            .expect("incompatible game cache file should be written");
+        }
+    }
+
+    let outcome = load_installed_yaml_data_with_env(
+        InstalledYamlDataLoadRequest {
+            installation_root: root.path().to_path_buf(),
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        },
+        env,
+    )
+    .expect("fixture Installed YAML Data should load");
+    (root, cache_root, outcome)
+}
+
+/// Converts a config-core snapshot into the scan-run `InstalledYamlDataRunData` shape.
+fn run_data_from_snapshot(
+    snapshot: &classic_config_core::InstalledYamlDataSnapshot,
+) -> InstalledYamlDataRunData {
+    let local_ignore_state = match snapshot.local_ignore_state() {
+        LocalIgnoreYamlDataState::Existing => LocalIgnoreRunState::Existing,
+        LocalIgnoreYamlDataState::Generated => LocalIgnoreRunState::Generated,
+        LocalIgnoreYamlDataState::ProceedWithoutIgnore => LocalIgnoreRunState::ProceedWithoutIgnore,
+        LocalIgnoreYamlDataState::ResetToDefault => LocalIgnoreRunState::ResetToDefault,
+    };
+    InstalledYamlDataRunData {
+        main: snapshot.main().clone(),
+        game_file: snapshot.game_file().clone(),
+        local_ignore_state,
+        local_ignore_identity: snapshot.local_ignore_identity().clone(),
+        diagnostics: snapshot.diagnostics().to_vec(),
+        local_ignore_reset_available: false,
+        local_ignore_reset: None,
+    }
+}
+
+/// Verifies `render_installed_yaml_data` exposes the standalone block in canonical order and
+/// produces the exact same sequence embedded by `render_run_result`.
+#[test]
+fn render_installed_yaml_data_matches_run_result_embedded_block() {
+    let (_root, _cache, outcome) = load_fixture_installed_yaml_data(
+        FixtureLocalIgnore::Malformed,
+        FixtureDegradedCache::IncompatibleMain,
+    );
+    let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(plan) = outcome else {
+        panic!("malformed Local Ignore should require recovery");
+    };
+    let LocalIgnoreResetOutcome::Reset(reset_result) = plan
+        .reset_to_default()
+        .expect("fixture Main YAML should allow Reset To Default")
+    else {
+        panic!("clean fixture reset should not conflict");
+    };
+    let mut data = run_data_from_snapshot(reset_result.snapshot());
+    data.local_ignore_reset = Some(LocalIgnoreResetRunData {
+        local_ignore_path: reset_result.local_ignore_path().to_path_buf(),
+        backup_path: reset_result.backup_path().to_path_buf(),
+        malformed_identity: reset_result.malformed_local_ignore_identity().clone(),
+        backup_identity: reset_result.backup_identity().clone(),
+        replacement_identity: reset_result.replacement_identity().clone(),
+    });
+
+    let standalone = render_installed_yaml_data(&data);
+
+    let mut expected = vec![
+        render_installed_yaml_data_header(),
+        render_yaml_data_file(
+            data.main.role(),
+            data.main.provenance(),
+            data.main.schema_version(),
+            data.main.identity(),
+        ),
+        render_yaml_data_file(
+            data.game_file.role(),
+            data.game_file.provenance(),
+            data.game_file.schema_version(),
+            data.game_file.identity(),
+        ),
+        render_local_ignore(data.local_ignore_state, &data.local_ignore_identity),
+    ];
+    expected.extend(render_local_ignore_reset(
+        data.local_ignore_reset.as_ref().unwrap(),
+    ));
+    for diagnostic in &data.diagnostics {
+        expected.push(render_installed_yaml_data_diagnostic(
+            diagnostic.role(),
+            diagnostic.candidate(),
+            diagnostic.path(),
+            diagnostic.kind(),
+            diagnostic.message(),
+        ));
+    }
+    assert_eq!(standalone, expected);
+
+    // `render_run_result` embeds the exact same block between terminal status and outcomes.
+    let mut result = run_result(RunStatus::Completed);
+    result.installed_yaml_data = Some(data);
+    let full = render_run_result(&result);
+    assert_eq!(&full[1..1 + standalone.len()], standalone.as_slice());
+}
+
+/// Converts a config-core recovery plan into the paused `InstalledYamlDataRunData` shape.
+fn run_data_from_recovery_plan(
+    plan: &classic_config_core::LocalIgnoreRecoveryPlan,
+) -> InstalledYamlDataRunData {
+    InstalledYamlDataRunData {
+        main: plan.main().clone(),
+        game_file: plan.game_file().clone(),
+        local_ignore_state: LocalIgnoreRunState::RecoveryRequired,
+        local_ignore_identity: plan.malformed_local_ignore_identity().clone(),
+        diagnostics: plan.diagnostics().to_vec(),
+        local_ignore_reset_available: plan.default_local_ignore_identity().is_some(),
+        local_ignore_reset: None,
+    }
+}
+
+/// Verifies clean runs, clean first-run `LocalIgnoreGenerated`, and `RecoveryRequired` produce no
+/// actionable Installed YAML Data warning lines.
+#[test]
+fn render_installed_yaml_data_warning_is_empty_for_clean_generated_and_recovery_required() {
+    let (_root, _cache, clean_outcome) =
+        load_fixture_installed_yaml_data(FixtureLocalIgnore::Existing, FixtureDegradedCache::None);
+    let InstalledYamlDataLoadOutcome::Ready(clean_snapshot) = clean_outcome else {
+        panic!("clean fixture should be ready");
+    };
+    let clean = run_data_from_snapshot(&clean_snapshot);
+    assert!(clean.diagnostics.is_empty());
+    assert!(render_installed_yaml_data_warning(&clean).is_empty());
+
+    let (_root, _cache, generated_outcome) =
+        load_fixture_installed_yaml_data(FixtureLocalIgnore::Missing, FixtureDegradedCache::None);
+    let InstalledYamlDataLoadOutcome::Ready(generated_snapshot) = generated_outcome else {
+        panic!("missing Local Ignore fixture should generate and be ready");
+    };
+    let generated = run_data_from_snapshot(&generated_snapshot);
+    assert_eq!(generated.local_ignore_state, LocalIgnoreRunState::Generated);
+    assert!(
+        generated
+            .diagnostics
+            .iter()
+            .any(|d| d.kind() == InstalledYamlDataRunDiagnosticKind::LocalIgnoreGenerated)
+    );
+    assert!(render_installed_yaml_data_warning(&generated).is_empty());
+
+    let (_root, _cache, paused_outcome) = load_fixture_installed_yaml_data(
+        FixtureLocalIgnore::Malformed,
+        FixtureDegradedCache::IncompatibleMain,
+    );
+    let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(plan) = paused_outcome else {
+        panic!("malformed Local Ignore fixture should pause for recovery");
+    };
+    let paused = run_data_from_recovery_plan(&plan);
+    assert!(render_installed_yaml_data_warning(&paused).is_empty());
+}
+
+/// Verifies degraded Main or game fallback produces the focused Installed YAML Data warning block
+/// and still excludes expected `LocalIgnoreGenerated` diagnostics.
+#[test]
+fn render_installed_yaml_data_warning_reports_degraded_selection_and_excludes_generated_ignore() {
+    let (_root, _cache, degraded_main) = load_fixture_installed_yaml_data(
+        FixtureLocalIgnore::Existing,
+        FixtureDegradedCache::IncompatibleMain,
+    );
+    let InstalledYamlDataLoadOutcome::Ready(main_snapshot) = degraded_main else {
+        panic!("degraded Main cache should fall back to bundled Main");
+    };
+    let main_data = run_data_from_snapshot(&main_snapshot);
+    assert_eq!(
+        render_installed_yaml_data_warning(&main_data),
+        render_installed_yaml_data(&main_data)
+    );
+
+    let (_root, _cache, degraded_game_with_generated) = load_fixture_installed_yaml_data(
+        FixtureLocalIgnore::Missing,
+        FixtureDegradedCache::IncompatibleGame,
+    );
+    let InstalledYamlDataLoadOutcome::Ready(game_snapshot) = degraded_game_with_generated else {
+        panic!("degraded game cache with missing Local Ignore should fall back and generate");
+    };
+    let game_data = run_data_from_snapshot(&game_snapshot);
+    assert!(
+        game_data
+            .diagnostics
+            .iter()
+            .any(|d| d.kind() == InstalledYamlDataRunDiagnosticKind::LocalIgnoreGenerated)
+    );
+    assert!(
+        game_data
+            .diagnostics
+            .iter()
+            .any(|d| d.role() == Some(InstalledYamlDataRole::Game))
+    );
+
+    let warning = render_installed_yaml_data_warning(&game_data);
+    let expected_diagnostics: Vec<_> = game_data
+        .diagnostics
+        .iter()
+        .filter(|d| d.kind() != InstalledYamlDataRunDiagnosticKind::LocalIgnoreGenerated)
+        .map(|d| {
+            render_installed_yaml_data_diagnostic(
+                d.role(),
+                d.candidate(),
+                d.path(),
+                d.kind(),
+                d.message(),
+            )
+        })
+        .collect();
+    assert_eq!(warning.len(), 4 + expected_diagnostics.len());
+    assert_eq!(warning[0], render_installed_yaml_data_header());
+    assert_eq!(&warning[4..], expected_diagnostics.as_slice());
+}
+
+/// Verifies `ProceedWithoutIgnore` stays silent when only Local Ignore had diagnostics, and warns
+/// only about concurrent Main/game degradation without restating the answered Local Ignore error.
+#[test]
+fn render_installed_yaml_data_warning_respects_proceed_without_ignore() {
+    let (_root, _cache, local_only_outcome) =
+        load_fixture_installed_yaml_data(FixtureLocalIgnore::Malformed, FixtureDegradedCache::None);
+    let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(local_only_plan) =
+        local_only_outcome
+    else {
+        panic!("malformed Local Ignore should pause");
+    };
+    let proceeded_clean = run_data_from_snapshot(&local_only_plan.proceed_without_ignore());
+    assert_eq!(
+        proceeded_clean.local_ignore_state,
+        LocalIgnoreRunState::ProceedWithoutIgnore
+    );
+    assert!(!proceeded_clean.diagnostics.is_empty());
+    assert!(render_installed_yaml_data_warning(&proceeded_clean).is_empty());
+
+    let (_root, _cache, degraded_outcome) = load_fixture_installed_yaml_data(
+        FixtureLocalIgnore::Malformed,
+        FixtureDegradedCache::IncompatibleGame,
+    );
+    let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(degraded_plan) = degraded_outcome
+    else {
+        panic!("malformed Local Ignore with degraded game cache should pause");
+    };
+    let proceeded_degraded = run_data_from_snapshot(&degraded_plan.proceed_without_ignore());
+    let warning = render_installed_yaml_data_warning(&proceeded_degraded);
+    assert!(!warning.is_empty());
+    assert_eq!(warning[0], render_installed_yaml_data_header());
+    let expected_diagnostics: Vec<_> = proceeded_degraded
+        .diagnostics
+        .iter()
+        .filter(|d| d.role().is_some())
+        .map(|d| {
+            render_installed_yaml_data_diagnostic(
+                d.role(),
+                d.candidate(),
+                d.path(),
+                d.kind(),
+                d.message(),
+            )
+        })
+        .collect();
+    assert_eq!(expected_diagnostics.len(), 1);
+    assert_eq!(&warning[4..], expected_diagnostics.as_slice());
+}
+
+/// Verifies `ResetToDefault` always emits the warning block with clickable backup and replacement
+/// `Path` segments, excludes resolved Local Ignore diagnostics (including `LocalIgnoreReset`),
+/// and retains any concurrent Main/game fallback diagnostic.
+#[test]
+fn render_installed_yaml_data_warning_emits_durable_reset_paths_without_restating_local_ignore() {
+    for (degraded_cache, expected_extra_diagnostics) in [
+        (FixtureDegradedCache::None, 0_usize),
+        (FixtureDegradedCache::IncompatibleMain, 1_usize),
+    ] {
+        let (_root, _cache, outcome) =
+            load_fixture_installed_yaml_data(FixtureLocalIgnore::Malformed, degraded_cache);
+        let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(plan) = outcome else {
+            panic!("malformed Local Ignore should pause");
+        };
+        let LocalIgnoreResetOutcome::Reset(reset_result) = plan
+            .reset_to_default()
+            .expect("fixture Main YAML should allow Reset To Default")
+        else {
+            panic!("clean fixture reset should not conflict");
+        };
+        let mut data = run_data_from_snapshot(reset_result.snapshot());
+        let reset = LocalIgnoreResetRunData {
+            local_ignore_path: reset_result.local_ignore_path().to_path_buf(),
+            backup_path: reset_result.backup_path().to_path_buf(),
+            malformed_identity: reset_result.malformed_local_ignore_identity().clone(),
+            backup_identity: reset_result.backup_identity().clone(),
+            replacement_identity: reset_result.replacement_identity().clone(),
+        };
+        data.local_ignore_reset = Some(reset.clone());
+
+        assert!(
+            data.diagnostics
+                .iter()
+                .any(|d| d.kind() == InstalledYamlDataRunDiagnosticKind::LocalIgnoreReset)
+        );
+        assert!(data.diagnostics.iter().any(|d| d.role().is_none()
+            && d.kind() != InstalledYamlDataRunDiagnosticKind::LocalIgnoreReset));
+
+        let warning = render_installed_yaml_data_warning(&data);
+        // Header + Main + game + Local Ignore + 2 durable reset lines + any Main/game diagnostics.
+        assert_eq!(warning.len(), 6 + expected_extra_diagnostics);
+        assert_eq!(warning[0], render_installed_yaml_data_header());
+        assert_eq!(&warning[4..6], &render_local_ignore_reset(&reset));
+        assert!(warning[4].segments.contains(&Path(reset.backup_path)));
+        assert!(warning[5].segments.contains(&Path(reset.local_ignore_path)));
+        if expected_extra_diagnostics == 1 {
+            let main_diag = data
+                .diagnostics
+                .iter()
+                .find(|d| d.role() == Some(InstalledYamlDataRole::Main))
+                .expect("degraded Main diagnostic should exist");
+            assert_eq!(
+                warning[6],
+                render_installed_yaml_data_diagnostic(
+                    main_diag.role(),
+                    main_diag.candidate(),
+                    main_diag.path(),
+                    main_diag.kind(),
+                    main_diag.message(),
+                )
+            );
+        }
+    }
+}
+
 // -- per-event progress line ------------------------------------------------------------
 
 /// Verifies each log-scoped event states its action, path, and position in the run.
@@ -1046,6 +1465,486 @@ fn per_event_progress_pins_selected_concurrency() {
                 },
             ],
         }]
+    );
+}
+
+// -- targeted discovery rejections ------------------------------------------------------
+
+/// Verifies a discovery with no rejected targeted inputs produces no rejection detail lines.
+#[test]
+fn discovery_rejections_return_empty_when_nothing_was_rejected() {
+    assert!(render_discovery_rejections(&discovery(3, 0, 1)).is_empty());
+}
+
+/// Verifies a single rejected targeted input resolves the singular noun and preserves Path + Emphasis.
+#[test]
+fn discovery_rejections_pin_a_single_refusal() {
+    assert_eq!(
+        render_discovery_rejections(&discovery(1, 1, 0)),
+        vec![
+            DisplayLine {
+                severity: Notice,
+                segments: vec![
+                    Text("Rejected"),
+                    Count {
+                        value: 1,
+                        noun: "targeted input"
+                    },
+                ],
+            },
+            DisplayLine {
+                severity: Notice,
+                segments: vec![
+                    Text("Rejected:"),
+                    Path(PathBuf::from("C:/logs/rejected-0.txt")),
+                    Text("-"),
+                    Emphasis("not a Crash Log".to_string()),
+                ],
+            },
+        ]
+    );
+}
+
+/// Verifies multiple rejected targeted inputs resolve the plural noun and list every refusal in order.
+#[test]
+fn discovery_rejections_pin_multiple_refusals() {
+    assert_eq!(
+        render_discovery_rejections(&discovery(2, 2, 0)),
+        vec![
+            DisplayLine {
+                severity: Notice,
+                segments: vec![
+                    Text("Rejected"),
+                    Count {
+                        value: 2,
+                        noun: "targeted inputs"
+                    },
+                ],
+            },
+            DisplayLine {
+                severity: Notice,
+                segments: vec![
+                    Text("Rejected:"),
+                    Path(PathBuf::from("C:/logs/rejected-0.txt")),
+                    Text("-"),
+                    Emphasis("not a Crash Log".to_string()),
+                ],
+            },
+            DisplayLine {
+                severity: Notice,
+                segments: vec![
+                    Text("Rejected:"),
+                    Path(PathBuf::from("C:/logs/rejected-1.txt")),
+                    Text("-"),
+                    Emphasis("not a Crash Log".to_string()),
+                ],
+            },
+        ]
+    );
+}
+
+// -- observer delivery failure ----------------------------------------------------------
+
+/// Verifies both observer failure policies produce distinct Warning lines stating what happened.
+#[test]
+fn observer_delivery_failure_pins_both_policies() {
+    assert_eq!(
+        render_observer_delivery_failure(ObserverFailurePolicy::CancelRun),
+        DisplayLine {
+            severity: Warning,
+            segments: vec![Text(
+                "Scan progress delivery failed; safe cancellation was requested."
+            )],
+        }
+    );
+    assert_eq!(
+        render_observer_delivery_failure(ObserverFailurePolicy::ContinueRun),
+        DisplayLine {
+            severity: Warning,
+            segments: vec![Text(
+                "Scan progress delivery failed; the run continued without further progress updates."
+            )],
+        }
+    );
+}
+
+// -- FCX Mode setup result --------------------------------------------------------------
+
+/// Builds a minimal setup result with only the top-level status populated.
+fn empty_setup(status: GameSetupIntakeStatus) -> CrashLogScanSetupResult {
+    CrashLogScanSetupResult {
+        status,
+        checks: Vec::new(),
+        path_updates: Vec::new(),
+        configuration_issues: Vec::new(),
+        actions: Vec::new(),
+        fatal_errors: Vec::new(),
+        message: None,
+        rendered_report: String::new(),
+    }
+}
+
+/// Pins header severity, optional concise message severity, and omission of `rendered_report`
+/// across all three `GameSetupIntakeStatus` variants.
+#[test]
+fn setup_result_pins_status_headers_optional_messages_and_ignores_rendered_report() {
+    let cases = [
+        (GameSetupIntakeStatus::Ready, Info, "ready", Notice),
+        (
+            GameSetupIntakeStatus::ActionRequired,
+            Warning,
+            "action required",
+            Notice,
+        ),
+        (
+            GameSetupIntakeStatus::FatalError,
+            Failure,
+            "fatal error",
+            Failure,
+        ),
+    ];
+
+    assert_eq!(cases.len(), GameSetupIntakeStatus::VARIANTS.len());
+    for (status, header_severity, expected_label, message_severity) in cases {
+        let mut without_message = empty_setup(status);
+        without_message.rendered_report = "# Raw Autoscan Setup Report\n- duplicate".to_string();
+        assert_eq!(
+            render_setup_result(&without_message),
+            vec![DisplayLine {
+                severity: header_severity,
+                segments: vec![Text("FCX setup:"), Label(expected_label)],
+            }]
+        );
+
+        let mut with_message = empty_setup(status);
+        with_message.message = Some("Concise setup note".to_string());
+        with_message.rendered_report = "# Raw Autoscan Setup Report\n- duplicate".to_string();
+        assert_eq!(
+            render_setup_result(&with_message),
+            vec![
+                DisplayLine {
+                    severity: header_severity,
+                    segments: vec![Text("FCX setup:"), Label(expected_label)],
+                },
+                DisplayLine {
+                    severity: message_severity,
+                    segments: vec![Emphasis("Concise setup note".to_string())],
+                },
+            ]
+        );
+    }
+}
+
+/// Pins every `GameSetupCheckState` severity and label, every `GameSetupCheckKind` glossary
+/// Display Label, and per-check detail lines.
+#[test]
+fn setup_result_pins_all_check_states_kinds_and_details() {
+    let state_cases = [
+        (GameSetupCheckState::Passed, Success, "passed"),
+        (GameSetupCheckState::Failed, Failure, "failed"),
+        (GameSetupCheckState::Warning, Warning, "warning"),
+        (GameSetupCheckState::Skipped, Notice, "skipped"),
+        (GameSetupCheckState::Unsupported, Notice, "unsupported"),
+        (
+            GameSetupCheckState::ActionRequired,
+            Warning,
+            "action required",
+        ),
+    ];
+    assert_eq!(state_cases.len(), GameSetupCheckState::VARIANTS.len());
+
+    let mut state_setup = empty_setup(GameSetupIntakeStatus::ActionRequired);
+    state_setup.checks = state_cases
+        .iter()
+        .enumerate()
+        .map(|(index, (state, _, _))| CrashLogScanSetupCheck {
+            kind: GameSetupCheckKind::GamePath,
+            state: *state,
+            message: format!("state check {index}"),
+            details: if index == 1 {
+                vec!["first detail".to_string(), "second detail".to_string()]
+            } else {
+                Vec::new()
+            },
+        })
+        .collect();
+
+    let mut expected_state_lines = vec![DisplayLine {
+        severity: Warning,
+        segments: vec![Text("FCX setup:"), Label("action required")],
+    }];
+    for (index, (_, severity, state_label)) in state_cases.iter().enumerate() {
+        expected_state_lines.push(DisplayLine {
+            severity: *severity,
+            segments: vec![
+                Label(state_label),
+                Text("-"),
+                Label("game path"),
+                Text("-"),
+                Emphasis(format!("state check {index}")),
+            ],
+        });
+        if index == 1 {
+            expected_state_lines.push(DisplayLine {
+                severity: Info,
+                segments: vec![Emphasis("first detail".to_string())],
+            });
+            expected_state_lines.push(DisplayLine {
+                severity: Info,
+                segments: vec![Emphasis("second detail".to_string())],
+            });
+        }
+    }
+    assert_eq!(render_setup_result(&state_setup), expected_state_lines);
+
+    let kind_cases = [
+        (GameSetupCheckKind::GamePath, "game path"),
+        (GameSetupCheckKind::DocumentsPath, "documents path"),
+        (
+            GameSetupCheckKind::RegistryMetadata,
+            "Version Registry metadata",
+        ),
+        (GameSetupCheckKind::ExecutableVersion, "executable version"),
+        (GameSetupCheckKind::ExecutableHash, "executable hash"),
+        (
+            GameSetupCheckKind::InstallationLocation,
+            "installation location",
+        ),
+        (GameSetupCheckKind::DocumentsFolder, "documents folder"),
+        (GameSetupCheckKind::XseLoader, "XSE loader"),
+        (GameSetupCheckKind::XseVersion, "XSE version"),
+        (GameSetupCheckKind::XseLoaderVersion, "XSE loader version"),
+        (GameSetupCheckKind::AddressLibrary, "Address Library"),
+        (GameSetupCheckKind::XseScriptHashes, "XSE script hashes"),
+    ];
+    assert_eq!(kind_cases.len(), GameSetupCheckKind::VARIANTS.len());
+
+    let mut kind_setup = empty_setup(GameSetupIntakeStatus::Ready);
+    kind_setup.checks = kind_cases
+        .iter()
+        .map(|(kind, _)| CrashLogScanSetupCheck {
+            kind: *kind,
+            state: GameSetupCheckState::Passed,
+            message: "ok".to_string(),
+            details: Vec::new(),
+        })
+        .collect();
+
+    let mut expected_kind_lines = vec![DisplayLine {
+        severity: Info,
+        segments: vec![Text("FCX setup:"), Label("ready")],
+    }];
+    for (_, kind_label) in kind_cases {
+        expected_kind_lines.push(DisplayLine {
+            severity: Success,
+            segments: vec![
+                Label("passed"),
+                Text("-"),
+                Label(kind_label),
+                Text("-"),
+                Emphasis("ok".to_string()),
+            ],
+        });
+    }
+    assert_eq!(render_setup_result(&kind_setup), expected_kind_lines);
+}
+
+/// Pins proposed path updates, configuration issues (with and without sections across all
+/// severities), required actions, and fatal errors — verifying paths cross as `Path` segments.
+#[test]
+fn setup_result_pins_path_updates_config_issues_actions_and_fatal_errors() {
+    let update_cases = [
+        (
+            GameSetupPathUpdateKind::GameRoot,
+            "game folder",
+            "C:/Games/Fallout 4",
+        ),
+        (
+            GameSetupPathUpdateKind::DocsRoot,
+            "documents folder",
+            "C:/Users/Test/Documents/My Games/Fallout4",
+        ),
+    ];
+    assert_eq!(update_cases.len(), GameSetupPathUpdateKind::VARIANTS.len());
+
+    let severity_cases = [
+        (IssueSeverity::Error, Failure, "error"),
+        (IssueSeverity::Warning, Warning, "warning"),
+        (IssueSeverity::Info, Info, "info"),
+    ];
+    assert_eq!(severity_cases.len(), IssueSeverity::VARIANTS.len());
+
+    let action_cases = [
+        (GameSetupRequiredAction::ChooseGamePath, "choose game path"),
+        (
+            GameSetupRequiredAction::ChooseDocumentsPath,
+            "choose documents path",
+        ),
+        (
+            GameSetupRequiredAction::ChooseGameVersion,
+            "choose game version",
+        ),
+    ];
+    assert_eq!(action_cases.len(), GameSetupRequiredAction::VARIANTS.len());
+
+    let setup = CrashLogScanSetupResult {
+        status: GameSetupIntakeStatus::ActionRequired,
+        checks: Vec::new(),
+        path_updates: update_cases
+            .iter()
+            .map(|(kind, _, path)| CrashLogScanSetupPathUpdate {
+                kind: *kind,
+                path: PathBuf::from(path),
+            })
+            .collect(),
+        configuration_issues: vec![
+            ConfigIssue::new(
+                "C:/Users/Test/Documents/My Games/Fallout4/Fallout4Custom.ini".to_string(),
+                Some("Display".to_string()),
+                "iPresentInterval".to_string(),
+                "1".to_string(),
+                "0".to_string(),
+                "Disable VSync".to_string(),
+                IssueSeverity::Error,
+            ),
+            ConfigIssue::new(
+                "C:/Games/Fallout 4/Data/F4SE/Plugins/Buffout4.toml".to_string(),
+                None,
+                "MemoryManager".to_string(),
+                "false".to_string(),
+                "true".to_string(),
+                "Enable memory manager".to_string(),
+                IssueSeverity::Warning,
+            ),
+            ConfigIssue::new(
+                "C:/Users/Test/Documents/My Games/Fallout4/Fallout4Prefs.ini".to_string(),
+                Some("Launcher".to_string()),
+                "bEnableFileSelection".to_string(),
+                "0".to_string(),
+                "1".to_string(),
+                "Allow loose files".to_string(),
+                IssueSeverity::Info,
+            ),
+        ],
+        actions: action_cases.iter().map(|(action, _)| *action).collect(),
+        fatal_errors: vec![
+            "Registry lookup failed".to_string(),
+            "Unable to inspect executable".to_string(),
+        ],
+        message: None,
+        rendered_report: "## Should Never Be Rendered".to_string(),
+    };
+
+    assert_eq!(
+        render_setup_result(&setup),
+        vec![
+            DisplayLine {
+                severity: Warning,
+                segments: vec![Text("FCX setup:"), Label("action required")],
+            },
+            DisplayLine {
+                severity: Info,
+                segments: vec![
+                    Text("Proposed"),
+                    Label("game folder"),
+                    Text("path:"),
+                    Path(PathBuf::from("C:/Games/Fallout 4")),
+                ],
+            },
+            DisplayLine {
+                severity: Info,
+                segments: vec![
+                    Text("Proposed"),
+                    Label("documents folder"),
+                    Text("path:"),
+                    Path(PathBuf::from("C:/Users/Test/Documents/My Games/Fallout4")),
+                ],
+            },
+            DisplayLine {
+                severity: Failure,
+                segments: vec![
+                    Label("error"),
+                    Text("-"),
+                    Path(PathBuf::from(
+                        "C:/Users/Test/Documents/My Games/Fallout4/Fallout4Custom.ini"
+                    )),
+                    Text("section"),
+                    Name("Display".to_string()),
+                    Text("setting"),
+                    Name("iPresentInterval".to_string()),
+                    Text("-"),
+                    Emphasis("Disable VSync".to_string()),
+                    Text("current:"),
+                    Emphasis("1".to_string()),
+                    Text("recommended:"),
+                    Emphasis("0".to_string()),
+                ],
+            },
+            DisplayLine {
+                severity: Warning,
+                segments: vec![
+                    Label("warning"),
+                    Text("-"),
+                    Path(PathBuf::from(
+                        "C:/Games/Fallout 4/Data/F4SE/Plugins/Buffout4.toml"
+                    )),
+                    Text("setting"),
+                    Name("MemoryManager".to_string()),
+                    Text("-"),
+                    Emphasis("Enable memory manager".to_string()),
+                    Text("current:"),
+                    Emphasis("false".to_string()),
+                    Text("recommended:"),
+                    Emphasis("true".to_string()),
+                ],
+            },
+            DisplayLine {
+                severity: Info,
+                segments: vec![
+                    Label("info"),
+                    Text("-"),
+                    Path(PathBuf::from(
+                        "C:/Users/Test/Documents/My Games/Fallout4/Fallout4Prefs.ini"
+                    )),
+                    Text("section"),
+                    Name("Launcher".to_string()),
+                    Text("setting"),
+                    Name("bEnableFileSelection".to_string()),
+                    Text("-"),
+                    Emphasis("Allow loose files".to_string()),
+                    Text("current:"),
+                    Emphasis("0".to_string()),
+                    Text("recommended:"),
+                    Emphasis("1".to_string()),
+                ],
+            },
+            DisplayLine {
+                severity: Warning,
+                segments: vec![Text("Required action:"), Label("choose game path")],
+            },
+            DisplayLine {
+                severity: Warning,
+                segments: vec![Text("Required action:"), Label("choose documents path")],
+            },
+            DisplayLine {
+                severity: Warning,
+                segments: vec![Text("Required action:"), Label("choose game version")],
+            },
+            DisplayLine {
+                severity: Failure,
+                segments: vec![
+                    Text("Setup error:"),
+                    Emphasis("Registry lookup failed".to_string()),
+                ],
+            },
+            DisplayLine {
+                severity: Failure,
+                segments: vec![
+                    Text("Setup error:"),
+                    Emphasis("Unable to inspect executable".to_string()),
+                ],
+            },
+        ]
     );
 }
 
@@ -1372,16 +2271,22 @@ fn rendered_corpus() -> Vec<DisplayLine> {
     // What this adds is coverage by the crate-wide invariants, which no per-module test file
     // can give it — a description that grew a placeholder or a re-derived plural would escape
     // every check in this crate if the prompt were absent from this corpus.
-    let mut prompts = vec![render_local_ignore_recovery(None)];
+    let mut prompts = vec![render_local_ignore_recovery(None, None)];
     for reset_available in [true, false] {
-        prompts.push(render_recovery_prompt(reset_available));
+        for retained_logs in [None, Some(1), Some(2)] {
+            prompts.push(render_recovery_prompt(reset_available, retained_logs));
+        }
     }
     for prompt in prompts {
+        lines.extend(prompt.context_lines);
         lines.extend(prompt.lines);
         lines.extend(prompt.decisions.into_iter().map(|description| DisplayLine {
             severity: Notice,
             segments: description.description,
         }));
+    }
+    for retained_logs in [1, 2] {
+        lines.push(render_resuming_line(retained_logs));
     }
 
     for value in [
@@ -1395,6 +2300,57 @@ fn rendered_corpus() -> Vec<DisplayLine> {
     lines.extend(render_launch_diagnostics(
         &malformed_settings_launch_diagnostics(),
     ));
+
+    for rejected in [0, 1, 2] {
+        lines.extend(render_discovery_rejections(&discovery(1, rejected, 0)));
+    }
+    for policy in [
+        ObserverFailurePolicy::CancelRun,
+        ObserverFailurePolicy::ContinueRun,
+    ] {
+        lines.push(render_observer_delivery_failure(policy));
+    }
+
+    for &status in GameSetupIntakeStatus::VARIANTS {
+        let mut setup = empty_setup(status);
+        setup.message = Some("a setup message".to_string());
+        setup.checks = GameSetupCheckState::VARIANTS
+            .iter()
+            .zip(GameSetupCheckKind::VARIANTS.iter().cycle())
+            .map(|(&state, &kind)| CrashLogScanSetupCheck {
+                kind,
+                state,
+                message: "a check message".to_string(),
+                details: vec!["a check detail".to_string()],
+            })
+            .collect();
+        setup.path_updates = GameSetupPathUpdateKind::VARIANTS
+            .iter()
+            .map(|&kind| CrashLogScanSetupPathUpdate {
+                kind,
+                path: PathBuf::from("C:/Games/Fallout 4"),
+            })
+            .collect();
+        setup.configuration_issues = IssueSeverity::VARIANTS
+            .iter()
+            .enumerate()
+            .map(|(index, &severity)| {
+                ConfigIssue::new(
+                    "C:/Games/Fallout 4/Fallout4.ini".to_string(),
+                    (index % 2 == 0).then(|| "Display".to_string()),
+                    "iPresentInterval".to_string(),
+                    "1".to_string(),
+                    "0".to_string(),
+                    "Disable VSync".to_string(),
+                    severity,
+                )
+            })
+            .collect();
+        setup.actions = GameSetupRequiredAction::VARIANTS.to_vec();
+        setup.fatal_errors = vec!["a fatal setup error".to_string()];
+        setup.rendered_report = "# raw markdown report".to_string();
+        lines.extend(render_setup_result(&setup));
+    }
 
     lines
 }

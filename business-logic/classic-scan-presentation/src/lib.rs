@@ -1,13 +1,14 @@
-//! Crash Log Scan Run Display Content.
+//! Crash Log Scan Run Display Content and live progress tracking.
 //!
-//! This crate decides *what a Crash Log Scan Run says*. It turns a run result, a single run
-//! event, a run-wide infrastructure failure, a resume failure, or the diagnostics a Crash Log
-//! Scan Launch reported ([`render_launch_diagnostics`]) into an ordered sequence of
-//! [`DisplayLine`]s. Each line is a [`DisplaySeverity`] plus an ordered list of typed
-//! [`DisplaySegment`]s, so a frontend can style a path as a clickable link or emphasise a
-//! number without re-deciding the words around it. It also renders the one interactive
-//! surface a run has — the Local Ignore [`RecoveryPrompt`], whose decisions each carry their
-//! own availability so a frontend cannot offer one that would fail.
+//! This crate decides *what a Crash Log Scan Run says* and *how its monotonic phase-weighted
+//! progress advances*. It turns a run result, a single run event, a run-wide infrastructure
+//! failure, a resume failure, or the diagnostics a Crash Log Scan Launch reported
+//! ([`render_launch_diagnostics`]) into an ordered sequence of [`DisplayLine`]s, and tracks
+//! concurrent per-log progress through [`ScanProgressTracker`]. Each line is a [`DisplaySeverity`]
+//! plus an ordered list of typed [`DisplaySegment`]s, so a frontend can style a path as a
+//! clickable link or emphasise a number without re-deciding the words around it. It also renders
+//! the one interactive surface a run has — the Local Ignore [`RecoveryPrompt`], whose decisions
+//! each carry their own availability so a frontend cannot offer one that would fail.
 //!
 //! Frontends keep Display Layout: what order to show lines in, what to group, what to
 //! colour, what to truncate, which widget to use, and which key or button offers a choice.
@@ -63,15 +64,19 @@
 mod display;
 mod launch;
 mod pending;
+mod progress;
 mod recovery;
 mod render;
 
 pub use display::{DisplayLine, DisplaySegment, DisplaySeverity};
 pub use launch::{render_launch_diagnostic, render_launch_diagnostics};
 pub use pending::{PendingRecoveryWithPrompt, take_pending_recovery};
+pub use progress::ScanProgressTracker;
 pub use recovery::{RecoveryDecisionDescription, RecoveryPrompt, render_local_ignore_recovery};
 pub use render::{
-    render_event, render_infrastructure_error, render_resume_error, render_run_result,
+    render_discovery_rejections, render_event, render_infrastructure_error,
+    render_installed_yaml_data, render_installed_yaml_data_warning,
+    render_observer_delivery_failure, render_resume_error, render_run_result, render_setup_result,
 };
 
 #[cfg(test)]

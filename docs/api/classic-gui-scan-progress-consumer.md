@@ -4,7 +4,6 @@ Contributor-facing documentation for how the active Qt frontend consumes the fin
 
 - [`classic-gui/src/workers/scanlaunch.cpp`](../../classic-gui/src/workers/scanlaunch.cpp)
 - [`classic-gui/src/workers/scanworker.cpp`](../../classic-gui/src/workers/scanworker.cpp)
-- [`classic-gui/src/workers/scanprogressmodel.cpp`](../../classic-gui/src/workers/scanprogressmodel.cpp)
 - [`classic-gui/src/workers/scanrunpresentation.cpp`](../../classic-gui/src/workers/scanrunpresentation.cpp)
 - [`classic-gui/src/controllers/scancontroller.cpp`](../../classic-gui/src/controllers/scancontroller.cpp)
 - [`classic-gui/src/app/localignorerecoveryprompt.cpp`](../../classic-gui/src/app/localignorerecoveryprompt.cpp)
@@ -22,7 +21,7 @@ Use this page to understand:
 
 - how Qt launches a Standard or Targeted scan through Rust's Crash Log Scan Launch
 - where Rust-owned discovery, concurrency, and lifecycle events enter Qt
-- how `BatchProgressModel` projects serialized final-contract events into visible progress
+- how `GuiScanRunObserver` forwards bridge-computed `progress_percent` and serialized final-contract events into Qt signals
 - how cancellation and terminal statuses become Qt signals
 - which policies remain in Rust and which transformations are presentation-only
 
@@ -75,13 +74,13 @@ The `gui.recovery-interaction` consumer obligation runs a real paused scan throu
 
 ## Where Events Enter Qt
 
-The local `GuiScanRunObserver` in [`scanworker.cpp`](../../classic-gui/src/workers/scanworker.cpp) implements `classic::scanner::ScanRunObserver`.
+The `GuiScanRunObserver` class in [`scanworker.h`](../../classic-gui/src/workers/scanworker.h) / [`scanworker.cpp`](../../classic-gui/src/workers/scanworker.cpp) implements `classic::scanner::ScanRunObserver`.
 
 The observer:
 
 - receives `ScanRunContractEvent` values serially in execution order
-- owns a mutable `BatchProgressModel`
-- emits worker Qt signals from the synchronous worker-thread call
+- is stateless — Rust computes monotonic per-log phase-weighted `progress_percent` inline in `classic-cpp-bridge` via `classic_scan_presentation::ScanProgressTracker`
+- forwards `event.progress_percent` (cast to `float` at Qt's signal boundary) alongside Rust-owned discovery totals, effective concurrency, and completed/total counts as worker Qt signals from the synchronous worker-thread call
 - is `noexcept`, catches every Qt-side presentation exception, and returns a failed `ScanRunObserverDelivery`; it records nothing and cancels nothing itself
 
 Observer delivery is non-controlling. A presentation failure does not become a Rust scan failure and no exception crosses CXX. `ScanWorker` executes and settles with `ScanRunObserverFailurePolicy::CancelRun`, so Rust itself cancels at the first failed delivery, stops delivering, reports it on the envelope (`has_observer_delivery_failure`), and abandons a pending recovery the failure preceded instead of handing it back. The worker reads that envelope fact, from the settled envelope when the run paused, and emits an adapter-local error instead of presenting a possibly incomplete event stream as a successful run. It keeps no delivery-failure state of its own.
@@ -94,19 +93,19 @@ The worker owns one monotonic `ScanRunCancellation`. `requestCancel()` calls `sc
 
 ### `DiscoveryCompleted`
 
-`BatchProgressModel` sets its total from `event.discovery.accepted_logs.size()`. The worker then emits:
+`GuiScanRunObserver` reads `total = static_cast<int>(event.discovery.accepted_logs.size())` and `percent = static_cast<float>(event.progress_percent)` directly from the event. The worker then emits:
 
 - `discoveryCompleted(total, rejectionWarning, reportDirectories)`
-- `progress(0, "Found ...")`
-- `progressDetailed(0, "Found ...", 0, total)`
+- `progress(percent, status)`
+- `progressDetailed(percent, status, 0, total)`
 
-`formatScanRunRejections(...)` preserves every Rust-provided Targeted `{path, reason}` pair. It formats a warning but does not reapply rejection policy. `scanRunReportDirectories(...)` derives case-insensitively de-duplicated directories from the Rust-accepted logs.
+`formatScanRunRejections(...)` renders Rust-supplied `event.rejection_display_lines` as rich text with clickable `file:` anchors without reapplying rejection policy. `scanRunReportDirectories(...)` derives case-insensitively de-duplicated directories from the Rust-accepted logs.
 
 `ScanController` receives discovery through a `Qt::BlockingQueuedConnection`, then emits `scanDiscovered`, optional `scanWarning`, and `scanReportDirectoriesResolved`. This lets the UI install report-directory watching and session baselines before the worker continues into report-producing scan work.
 
 ### `EffectiveConcurrencySelected`
 
-The model stores `event.effective_concurrency`. The worker emits:
+`GuiScanRunObserver` forwards `static_cast<int>(event.effective_concurrency)` and `static_cast<float>(event.progress_percent)`. The worker emits:
 
 - `effectiveConcurrencySelected(...)`
 - `progress(...)`
@@ -116,7 +115,7 @@ The value is informational: Qt reports the exact Rust-selected admission limit a
 
 ### Per-log events
 
-`LogQueued`, `LogStarted`, `LogPhase`, and `LogFinished` update the progress model and emit both progress signals.
+`LogQueued`, `LogStarted`, `LogPhase`, and `LogFinished` forward `static_cast<float>(event.progress_percent)`, `eventStatus(event)`, `static_cast<int>(event.completed)`, and `static_cast<int>(event.total)` through both progress signals.
 
 Status presentation is no longer event-aware, because it is no longer this frontend's to compose. `eventStatus(...)` renders `ScanRunContractEvent::display_lines`, which `classic-cpp-bridge` populates inline on the observer callback — before the event reaches C++, because this process receives a projected copy and never holds the Rust event. Every event kind renders, including the two the GUI used to phrase itself.
 
@@ -128,30 +127,17 @@ The observer does not turn `LogFinished.disposition` into success/error UI state
 
 ---
 
-## Visible Progress Model
+## Bridge-Computed Progress Pass-Through
 
-`BatchProgressModel` is initialized by `DiscoveryCompleted`, not by a GUI-collected input count. It stores per-log state in a `QHash<quint64, LogProgressState>` keyed by `discovery_index`.
+Qt keeps no C++ progress model or phase-weight table. `classic-scan-presentation`'s `ScanProgressTracker` owns the canonical monotonic per-log rank and weight ladder (see [`classic-scan-presentation.md`](classic-scan-presentation.md)), and `classic-cpp-bridge` stamps `ScanRunContractEvent::progress_percent` inline on every observed event across both initial execution and post-pause recovery settlement.
 
-Current rank and contribution ladder:
+`GuiScanRunObserver` casts `event.progress_percent` to `float` at Qt's signal boundary and forwards it unchanged:
 
-| Event | Rank | Contribution |
-|---|---:|---:|
-| `LogQueued` | 0 | 0.00 |
-| `LogStarted` | 1 | 0.08 |
-| `LogPhase(Setup)` | 2 | 0.15 |
-| `LogPhase(Parse)` | 3 | 0.40 |
-| `LogPhase(Analyze)` | 4 | 0.82 |
-| `LogPhase(Finalize)` | 5 | 0.95 |
-| `LogFinished` | 6 | 1.00 |
-
-`DiscoveryCompleted` and `EffectiveConcurrencySelected` initialize run state without adding per-log contribution.
-
-For each log, only an event at the same or a later rank may replace stored state. The model sums contributions, divides by the discovered total, and applies `std::max(m_percent, computedPercent)`. Therefore:
-
-- interleaved serialized events can advance different logs independently
-- a late lower-rank event cannot regress a finished log
-- failed and successful `LogFinished` events both represent completed work and contribute `1.00`
-- visible percent is a weighted presentation estimate, while completed/total are separate Rust lifecycle counts
+- interleaved serialized events advance per-log contributions in Rust keyed by `discovery_index`
+- late lower-rank events cannot regress `progress_percent`
+- failed, Unsolved, and succeeded `LogFinished` events all contribute full work (`1.00`)
+- post-pause settlement lazily seeds `total` from `log.total` inside the bridge's `ScanProgressTracker` so resumed scans advance smoothly from `0%` to `100%` without carrying tracker state across FFI
+- visible percent is a Rust-computed phase-weighted progress value, while `completed`/`total` remain separate Rust lifecycle counts
 
 ---
 
@@ -186,7 +172,7 @@ Terminal mapping:
 - `Cancelled` emits `cancelled(...)` with completed and not-started counts
 - `NoCrashLogsFound` emits the dedicated `noLogsFound(...)` signal with searched locations when available; the controller relays `scanNoLogsFound(...)`, and MainWindow restores idle state without presenting an error dialog
 - `SetupFailed` emits `error(...)` with structured setup details
-- `LocalIgnoreRecoveryRequired` calls `promptLocalIgnoreRecoveryChoice(parent, recovery)`, a warning prompt whose buttons are built from `recovery.decisions` — one per decision, labelled with Rust's Display Label — plus a Cancel this frontend owns. `recovery.message` is the paused run rendered as rich text rather than a sentence about it, because Rust exposes the Installed YAML Data block this decision is about only as part of the rendered run — the same call the native CLI and the TUI made. `recovery.prompt` is Rust's own question, and each decision's `description` says what choosing it will do; the dialog writes neither. What stays the GUI's: that this is a modal dialog, that the descriptions sit under the question rather than on the buttons, and Cancel's affordance and wording. The dialog sets `Qt::TextBrowserInteraction` so the paths it shows can be opened. The worker settles the pending recovery with the chosen decision, or with no decision for Cancel, so Rust returns the ordinary cancelled lifecycle without touching Local Ignore. Cancel is both the default and the escape button, so Return, Escape, and closing the window are all non-destructive
+- `LocalIgnoreRecoveryRequired` calls `promptLocalIgnoreRecoveryChoice(parent, recovery)`, a warning prompt whose buttons are built from `recovery.decisions` — one per decision, labelled with Rust's Display Label — plus a Cancel this frontend owns. `recovery.message` is populated from `prompt.context_lines` (the focused Installed YAML Data block rendered by Rust's `render_installed_yaml_data`) rendered as rich text, and `recovery.prompt` is populated from `prompt.lines` (Rust's pause statement, the retained-discovery Crash Log count, and any unavailable-decision notice) rendered as rich text, while each decision's `description` says what choosing it will do; the dialog writes none of those words. What stays the GUI's: that this is a modal dialog, that the descriptions sit under the question rather than on the buttons, and Cancel's affordance and wording. The dialog sets `Qt::TextBrowserInteraction` so the paths it shows can be opened. The worker settles the pending recovery with the chosen decision, or with no decision for Cancel, so Rust returns the ordinary cancelled lifecycle without touching Local Ignore. Cancel is both the default and the escape button, so Return, Escape, and closing the window are all non-destructive
   - `ScanRunLocalIgnoreRecoveryPresentation` is projected by `presentScanRunExecution` on the **worker thread**, from `execution.recovery_prompt` behind `has_recovery_prompt`. It holds only Qt-owned copies and no `rust::Box`, which is what makes the `Qt::BlockingQueuedConnection` hop in `ScanController::makeLocalIgnoreRecoveryPrompt` legal — the bridged envelope cannot cross that hop and cannot be re-rendered on the far side
   - A decision whose `available` is false gets no button. Settling claims the single-use continuation before validating the decision and then fails with a typed reset error: nothing on disk changes, but the run cannot be retried without starting over. Availability travels *on* the decision rather than as a separate flag, which is what makes offering an unavailable one impossible without ignoring a field already in hand — the shape that replaced `offersLocalIgnoreResetToDefault`, whose "silence is not a denial" rule now lives once in Rust's `render_local_ignore_recovery`. Why a decision is missing is stated among `recovery.prompt`'s lines, so the dialog explains no absence of its own
   - The window stays responsive throughout. `BlockingQueuedConnection` parks the *worker* thread while `QMessageBox::exec()` runs a *nested* loop on the GUI thread rather than suspending it; `classic-gui/tests/test_recoverypromptnonblocking.cpp` pins that with heartbeat, repaint, and input probes
@@ -200,7 +186,7 @@ Cancellation after discovery does not interrupt admitted work. Rust finishes dur
 The presentation layer projects:
 
 - the envelope's `display_lines` into Qt-owned `ScanRunDisplayLinePresentation` values, plus the same sequence rendered as plain text (`message`) and as rich text (`richText`). One field covers all three payloads, because `scan_run_contract_execute` and `scan_run_pending_recovery_settle` return the same envelope and the lines describe whichever payload the presence flags select
-- the run-scoped FCX setup status, message, rendered report, checks, proposed path updates, complete configuration-issue severity/file/section/setting/current/recommended/description data, actions, and fatal errors. This projection stays this frontend's, because the FCX Mode setup types have not adopted the shared vocabulary and `classic-scan-presentation` deliberately does not render them. It is grouped in *after* the rendered lines rather than spliced into them
+- the envelope's `setup_display_lines` (rendered by `classic_scan_presentation::render_setup_result`) into Qt-owned `ScanRunDisplayLinePresentation` values (`setupDisplayLines`) plus plain text (`setupDetails`) logged by `ScanWorker` on every status; on `SetupFailed` only, `setupDisplayLines` are also appended as rich text (preserving severity colours and clickable `file:` anchors for `Path` segments) to `richText` so the failure dialog stays complete while non-setup modal dialogs stay uncluttered
 - optional Installed YAML Data presence plus selected Main/game role, provenance, schema, SHA-256 and byte length; `Existing`, `Generated`, `RecoveryRequired`, or `ProceedWithoutIgnore` Local Ignore state and exact identity; whether Reset To Default can succeed for this run; and diagnostic role/candidate/path/kind/message context
 - per-log `Succeeded`, `Failed`, `Unsolved`, and `CancelledBeforeStart` dispositions
 - Autoscan Report paths and movement state
@@ -230,46 +216,33 @@ one run-level warning, which `MainWindow::onScanInstalledYamlDataResolved(...)`
 hands to `onScanWarning(...)` — the same presentation Targeted discovery
 rejections reach through `ScanController::scanWarning`.
 
-What that warning *says* is no longer this frontend's. Its body is the run's
-rendered lines under a GUI-owned section header, carried on
-`ScanRunInstalledYamlDataPresentation::runDisplayLines`. It carries the whole run
-rather than the Installed YAML Data block alone because Rust exposes that block
-only as part of `render_run_result`, and selecting it back out by position would
-be a structural assumption about a sequence that deliberately carries no
-structure — the same call the native CLI and the TUI made for their recovery
-prompts.
-
-Which lines the dialog withholds is still deliberately selective, and still this
-frontend's, because omitting whole lines is what an adapter may do. A withheld
-line is recognised by the diagnostic message it carries as its `Emphasis`
-payload, a value this frontend already holds a typed copy of and compares rather
-than parses:
+What that warning *says* — and whether one is shown at all — is owned by Rust.
+`presentScanRunExecution(...)` projects `execution.installed_yaml_data_warning_lines`
+(rendered by `classic_scan_presentation::render_installed_yaml_data_warning`)
+onto `ScanRunInstalledYamlDataPresentation::warningDisplayLines`, retiring the
+former `runDisplayLines` carry-through and GUI-side `Emphasis` payload matching.
+`formatInstalledYamlDataWarning(...)` returns an empty string when
+`warningDisplayLines` is empty; otherwise it renders only those focused lines as
+rich text (preserving severity colours and clickable `file:` anchors) under the
+GUI-owned bold section header (`CLASSIC could not use some of its installed YAML Data for this scan.`):
 
 - degraded selection diagnostics (cache unavailable, missing, read, invalid
   UTF-8, parse, invalid/incompatible schema, invalid role data) are shown with
-  their role, candidate provenance, and path, all of which Rust already renders
-  onto the diagnostic's line
+  their role, candidate provenance, and path
 - a durable Local Ignore reset is shown with its byte-exact backup location and
-  identity, because that is the only way a user recovers the replaced edits.
-  Those are Rust's `Local Ignore backup:` and `Local Ignore replacement:` lines,
-  and their paths are actionable in the dialog
-- `LocalIgnoreGenerated` is excluded: generating an absent Local Ignore file from
-  the selected Main defaults is an expected successful path, so a clean first run
-  never interrupts the user
-- the pre-decision `RecoveryRequired` snapshot is excluded, because the choice
-  dialog is that snapshot's presentation; warning there would double-report the
-  problem and interrupt the user before they can answer
-- once the run state is `ProceedWithoutIgnore` or `ResetToDefault`, Local Ignore
-  diagnostics are excluded as well. Rust attributes a role to Main and game
-  selection diagnostics but not to Local Ignore ones, so the absent role is what
-  separates the two. Both decisions leave the original diagnostic in the resumed
-  snapshot — `ProceedWithoutIgnore` leaves the malformed file in place entirely —
-  and re-reporting it would warn about a question the user just answered. A reset
-  still warns, because its durable backup location is information the dialog
-  could not have given
-- the `LocalIgnoreReset` diagnostic line itself is withheld under those same two
-  states, because the backup and replacement lines beside it say the same thing
-  with the paths attached
+  identity (`Local Ignore backup:` and `Local Ignore replacement:` lines, with
+  actionable `Path` segments)
+- `LocalIgnoreGenerated` is excluded by Rust: generating an absent Local Ignore
+  file from the selected Main defaults is an expected successful path, so a
+  clean first run never interrupts the user
+- the pre-decision `RecoveryRequired` snapshot produces no warning lines,
+  because the choice dialog is that snapshot's presentation; warning there would
+  double-report the problem and interrupt the user before they can answer
+- once the run state is `ProceedWithoutIgnore` or `ResetToDefault`, Rust
+  excludes Local Ignore diagnostics (those without a Main/game role, including
+  `LocalIgnoreReset`) so the user is not re-warned about the question they just
+  answered; a reset still produces warning lines because its durable backup and
+  replacement paths are information the dialog could not have given
 
 These diagnostics are run-level only. Nothing in this path contributes to
 Autoscan Report content.
@@ -280,7 +253,7 @@ Autoscan Report content.
 
 What a launch builds is pinned in Rust and by the `crash-log-scan-launch` conformance family; the GUI's `gui.scan-launch` consumer obligation (run by `run_gui_consumer_conformance.ps1 -Family crash-log-scan-launch`) observes `launchScanRun` itself: the Installation Root as Standard base folder, dropped inputs becoming a Targeted intent in order, an FCX launch with missing saved folders still launching, and degraded settings producing warning lines. [`test_scanworker_launch.cpp`](../../classic-gui/tests/test_scanworker_launch.cpp) runs real scans through the worker: a Standard scan discovers Crash Logs under the Installation Root, an FCX scan with missing folders runs and reports its Crash Log Scan Setup Result instead of being refused, and launch diagnostics are published as a warning while the run continues.
 
-[`test_scan_progress_model.cpp`](../../classic-gui/tests/test_scan_progress_model.cpp) uses `ScanRunContractEvent` directly. It verifies discovery/concurrency initialization, monotonic serialized lifecycle progress, interleaved per-log advancement, late-phase suppression, and full work contribution for a failed `LogFinished` event.
+[`classic_gui_consumer_conformance.cpp`](../../classic-gui/tests/conformance/classic_gui_consumer_conformance.cpp) exercises `gui.model-updates` by driving `GuiScanRunObserver` on a real `ScanWorker` and asserting exact pass-through of bridge-supplied `progress_percent`, `total`, `completed`, and `effective_concurrency`. [`test_scanworker_launch.cpp`](../../classic-gui/tests/test_scanworker_launch.cpp) additionally verifies real end-to-end monotonic bridge-computed progress across intermediate phases. Phase-weight arithmetic and monotonic rank rules are pinned once in Rust (`classic-scan-presentation` and `classic-cpp-bridge` unit tests).
 
 [`test_scanrunpresentation.cpp`](../../classic-gui/tests/test_scanrunpresentation.cpp) verifies paired Targeted rejections, report-directory de-duplication, discovery-ordered typed dispositions and failure stages, every expected lifecycle status including Local Ignore Recovery Required, complete FCX setup presentation including configuration-issue current/recommended values, Installed YAML Data presence/identity/generated-Ignore diagnostics, consumed-resume and structured reset/infrastructure error preservation, and invalid-envelope handling. It additionally pins the canonical Display Label for **every** variant of the five enums the presentation layer renders one for — Local Ignore state, Installed YAML Data provenance and diagnostic kind, infrastructure error stage, and Local Ignore reset failure stage. Quoting those strings as literals is deliberate: it is how a wording the Rust core settled is held across the binding boundary, so a core-side reword surfaces as a decision rather than as silently changed GUI output.
 
@@ -311,6 +284,6 @@ What a launch builds is pinned in Rust and by the `crash-log-scan-launch` confor
 ## Contributor Rule Of Thumb
 
 - Change request policy in Rust's Crash Log Scan Launch, not by adding GUI flag combinations or GUI-side settings reads.
-- When final observer tags or fields change, update the bridge observer documentation, `BatchProgressModel`, presentation tests, and this page together.
+- When final observer tags or fields change, update the bridge observer documentation, `GuiScanRunObserver`, presentation/conformance tests, and this page together.
 - Debug totals and accepted paths from `DiscoveryCompleted`; debug concurrency from `EffectiveConcurrencySelected`; debug success/failure details from the terminal execution result.
 - Do not add a second progress DTO, caller-input correlation, completion-order result reconstruction, GUI discovery, or GUI-owned durable finalization to this flow.

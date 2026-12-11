@@ -1,8 +1,10 @@
 # classic-scan-presentation
 
-`business-logic/classic-scan-presentation` decides **what a Crash Log Scan Run says**. It turns a
-Crash Log Scan Run Result, a single run event, a run-wide infrastructure failure, or a resume failure
-into an ordered sequence of display lines. Each frontend decides only **how it looks**.
+`business-logic/classic-scan-presentation` decides **what a Crash Log Scan Run says** and **how its
+live progress advances**. It turns a Crash Log Scan Run Result, a single run event, a run-wide
+infrastructure failure, or a resume failure into an ordered sequence of display lines, and tracks
+monotonic per-log phase-weighted progress through `ScanProgressTracker`. Each frontend decides only
+**how it looks**.
 
 `GLOSSARY.md` defines **Display Content** and **Display Layout**;
 [`../adr/0007-rust-owns-crash-log-scan-run-display-content.md`](../adr/0007-rust-owns-crash-log-scan-run-display-content.md)
@@ -60,6 +62,7 @@ pub struct DisplayLine {
 }
 
 pub struct RecoveryPrompt {
+    pub context_lines: Vec<DisplayLine>,
     pub lines: Vec<DisplayLine>,
     pub decisions: Vec<RecoveryDecisionDescription>,
 }
@@ -72,16 +75,88 @@ pub struct RecoveryDecisionDescription {
 }
 
 pub fn render_run_result(result: &RunResult) -> Vec<DisplayLine>;
+pub fn render_setup_result(setup: &CrashLogScanSetupResult) -> Vec<DisplayLine>;
+pub fn render_installed_yaml_data(data: &InstalledYamlDataRunData) -> Vec<DisplayLine>;
+pub fn render_installed_yaml_data_warning(data: &InstalledYamlDataRunData) -> Vec<DisplayLine>;
 pub fn render_event(event: &Event) -> Vec<DisplayLine>;
+pub fn render_discovery_rejections(discovery: &CrashLogScanDiscoveryResult) -> Vec<DisplayLine>;
+pub fn render_observer_delivery_failure(policy: ObserverFailurePolicy) -> DisplayLine;
 pub fn render_infrastructure_error(error: &InfrastructureError) -> Vec<DisplayLine>;
 pub fn render_resume_error(error: &ResumeError) -> Vec<DisplayLine>;
-pub fn render_local_ignore_recovery(data: Option<&InstalledYamlDataRunData>) -> RecoveryPrompt;
+pub fn render_local_ignore_recovery(
+    data: Option<&InstalledYamlDataRunData>,
+    retained_logs: Option<usize>,
+) -> RecoveryPrompt;
 pub fn render_launch_diagnostics(diagnostics: &[CrashLogScanLaunchDiagnostic]) -> Vec<DisplayLine>;
 pub fn render_launch_diagnostic(diagnostic: &CrashLogScanLaunchDiagnostic) -> DisplayLine;
+
+pub struct ScanProgressTracker { /* ... */ }
+
+impl ScanProgressTracker {
+    pub fn new() -> Self;
+    pub fn observe(&mut self, event: &Event) -> f64;
+    pub fn progress_percent(&self) -> f64;
+    pub fn total_logs(&self) -> usize;
+    pub fn effective_concurrency(&self) -> Option<usize>;
+    pub fn terminal_percent(result: &RunResult) -> f64;
+}
 ```
 
-All of these entry points are pure over a borrowed value, so wording can be pinned without running
-a scan.
+All render entry points are pure over a borrowed value, so wording can be pinned without running a
+scan; `ScanProgressTracker` is pure over observed contract events and terminal results, so progress
+weighting is pinned once here too.
+
+### FCX Mode setup Display Content
+
+`render_setup_result` renders a `CrashLogScanSetupResult`'s structured typed FCX Mode fields using
+the closed six-kind `DisplaySegment` taxonomy: top-level status (`GameSetupIntakeStatus`), optional
+concise message, per-check state/kind/message and detail lines (`GameSetupCheckState`,
+`GameSetupCheckKind`), proposed path updates (`GameSetupPathUpdateKind` + `Path`), configuration
+issues (`IssueSeverity` + `Path` + optional `Name(section)` + `Name(setting)` + description/current/recommended),
+required actions (`GameSetupRequiredAction`), and fatal errors.
+
+It deliberately ignores `CrashLogScanSetupResult::rendered_report`, which remains strictly for
+persisted Autoscan Report Assembly so setup checks and required actions are never duplicated. It
+also stays separate from `render_run_result` so each frontend keeps its own Display Layout over
+setup placement (leading vs following in the CLI, logged on all statuses and appended to dialog
+rich text only on `SetupFailed` in the GUI, grouped after run lines in the TUI).
+
+### Standalone Installed YAML Data and actionable warnings
+
+`render_installed_yaml_data` exposes the run-level Installed YAML Data block on its own (header,
+selected Main and game files, Local Ignore state and identity, optional durable reset backup and
+replacement lines, and diagnostics), sharing the single internal block renderer with
+`render_run_result` so standalone callers and full run results stay byte-identical.
+
+`render_installed_yaml_data_warning` owns the actionable-warning selection policy in Rust and
+returns only the focused Installed YAML Data warning block — never discovery or per-log outcomes —
+or an empty vector when nothing warrants interrupting the user:
+
+- Returns empty for `RecoveryRequired` (handled by the recovery prompt).
+- Excludes `LocalIgnoreGenerated` so clean first-run default generation stays silent.
+- Under `ProceedWithoutIgnore` or `ResetToDefault`, excludes Local Ignore diagnostics (those with
+  no Main/game role, including `LocalIgnoreReset`, because the durable backup and replacement lines
+  already carry those facts with `Path` segments attached).
+- Returns the focused warning block when any remaining degraded selection diagnostic exists or a
+  durable Local Ignore reset occurred, preserving `Path` segments for durable backup and
+  replacement files.
+
+Whether and how to present the returned lines (for example, inside a modal dialog under a bold
+section header) remains frontend Display Layout.
+
+### Targeted discovery rejections and observer delivery failures
+
+`render_discovery_rejections` renders detailed Targeted discovery refusals for warning dialogs:
+it returns an empty vector when nothing was rejected, and otherwise emits the same `"Rejected N
+targeted inputs"` notice line produced by `render_event` followed by one `Rejected: <Path> -
+<Emphasis(reason)>` line per refused input (the exact line shape `render_run_result` uses). Keeping
+this separate from `render_event` lets single-row live progress and status bars stay compact while
+warning dialogs receive clickable `Path` segments.
+
+`render_observer_delivery_failure` renders the policy-matched `Warning` line shown when scan
+progress observer delivery fails: `ObserverFailurePolicy::CancelRun` states that safe cancellation
+was requested, and `ObserverFailurePolicy::ContinueRun` states that the run continued without
+further progress updates.
 
 ### Launch diagnostics
 
@@ -116,14 +191,16 @@ behind it stop the crate compiling if a third variant is ever added.
 list is simply empty for this operation — so no run can withdraw it. That the two answers differ is
 exactly why availability is a per-decision field rather than one flag.
 
-**`lines` states the question, not the facts behind it.** It does not name the malformed file's
-identity: `render_run_result` already renders that in the Installed YAML Data block, and every
-surface receiving a prompt receives the rendered run on the same envelope — so the identity is never
-missing, only stated once. Rendering it in both put the same line on screen twice in all three
-interactive frontends, which is the drift this crate exists to remove, merely relocated into core.
-So `lines` holds the pause statement, plus a `Notice` explaining any decision being withheld. That
-second line is a prompt line rather than part of the withheld decision's `description`, because a
-description says what a decision *does* and stays true whether or not this run can honor it.
+**`context_lines` and `lines` make the prompt self-contained.** `context_lines` carries the
+focused Installed YAML Data block rendered via `render_installed_yaml_data` whenever
+`InstalledYamlDataRunData` is present (and is empty otherwise), so CLI, GUI, and TUI show only the
+malformed-file facts needed to decide rather than dumping the entire paused `RunResult` (including
+zeroed outcome tallies and searched directories). `lines` holds the pause statement, the
+Rust-pluralized retained-discovery line (`Retained discovery: <Count(crash log / crash logs)> will
+be scanned once you decide.`) whenever `retained_logs` is supplied, and a `Notice` explaining any
+decision being withheld. That unavailability line is a prompt line rather than part of the
+withheld decision's `description`, because a description says what a decision *does* and stays true
+whether or not this run can honor it.
 
 **Backing out is not a decision.** `LocalIgnoreRecoveryDecision` has exactly two variants by design;
 abandonment is spelled as the *absence* of a decision and reaches the contract by settling a pending
@@ -135,6 +212,29 @@ each frontend's.
 the same thing — a run that reported nothing has not reported a denial, so withdrawing an option on
 silence would regress the behaviour that shipped before the fact existed — and each wrote that rule
 for itself. Taking the `Option` here makes it one rule rather than three.
+
+### Live scan progress
+
+`ScanProgressTracker` owns the canonical monotonic per-log phase-weighted progress model so
+frontends never duplicate phase weights or under-count concurrent in-flight Crash Logs:
+
+- **Canonical rank and weight ladder:** `LogQueued` (`0.00`), `LogStarted` (`0.08`), `Setup`
+  (`0.15`), `Parse` (`0.40`), `Analyze` (`0.82`), `Finalize` (`0.95`), and `LogFinished` (`1.00`
+  across every terminal log disposition, including failed and Unsolved Logs).
+- **Concurrent per-log tracking and monotonic clamping:** per-log stage state is keyed by
+  `discovery_index` and only accepts same-or-higher rank transitions, suppressing late or
+  out-of-order phase regressions. Overall progress sums all tracked per-log contributions divided
+  by `total_logs` and clamps monotonically via `max`.
+- **Pause-to-settle continuity:** `total_logs` initializes from `DiscoveryCompleted` and lazily
+  seeds from `log.total` whenever `total_logs == 0`, so a fresh tracker created for post-discovery
+  Local Ignore recovery settlement advances smoothly from `0%` across retained Crash Logs even
+  though discovery is not emitted a second time.
+- **Terminal completion:** `ScanProgressTracker::terminal_percent(&RunResult)` computes
+  `(succeeded + failed + unsolved) / total * 100.0`, returning `0.0` when `total == 0`.
+
+Frontend Display Layout around progress — such as `classic-tui`'s `-1.0` pre-discovery
+indeterminate spinner sentinel, status-line formatting, and gauge widget styling — stays in each
+frontend.
 
 ### The segment taxonomy is closed
 
@@ -186,6 +286,7 @@ pub fn take_pending_recovery(result: &mut RunResult) -> Option<PendingRecoveryWi
 impl PendingRecoveryWithPrompt {
     pub fn new(recovery: PendingRecovery) -> Self;
     pub fn prompt(&self) -> &RecoveryPrompt;
+    pub fn resuming_line(&self) -> DisplayLine;
     pub fn cancellation_requested(&self) -> bool;
     pub fn recovery(&self) -> &PendingRecovery;
     pub async fn settle(
@@ -196,6 +297,15 @@ impl PendingRecoveryWithPrompt {
     ) -> Result<SettledRunResult, ResumeError>;
 }
 ```
+
+`PendingRecovery` captures `retained_log_count` from the paused run's discovery when taken from a
+`RunResult`. `PendingRecoveryWithPrompt::new` passes both `recovery.installed_yaml_data()` and
+`Some(recovery.retained_log_count())` into `render_local_ignore_recovery`, so every frontend's
+pending recovery carries both the focused `context_lines` and the retained-discovery line in
+`lines`. Rust-direct consumers (such as `classic-tui`) also call
+`PendingRecoveryWithPrompt::resuming_line()` for the post-decision resuming status row
+(`Resuming <Count(discovered crash log / discovered crash logs)>`); it is intentionally not
+exported on the C++ bridge under the consumer-driven bridge rule.
 
 `observer_failure_policy` is passed straight through to `PendingRecovery::settle`; see the
 [observer delivery failure policy](classic-scanlog-core.md#observer-delivery-failure-policy).
@@ -229,15 +339,18 @@ prompt against
 
 ## Locked versus free
 
-**Locked** — byte-identical everywhere, pinned by the tests in `src/lib_tests.rs`: terminal status
-prose, infrastructure error prose, resume error prose, the per-log outcome line, the Installed YAML
-Data block, the per-event progress line, the Local Ignore recovery decision descriptions, and the
-launch diagnostic lines.
+**Locked** — byte-identical everywhere, pinned by the tests in `src/lib_tests.rs`,
+`src/recovery_tests.rs`, and `src/progress_tests.rs`: terminal status prose, FCX Mode setup lines,
+infrastructure error prose, resume error prose, the per-log outcome line, the Installed YAML Data
+block, the per-event progress line, Targeted discovery rejection lines, observer delivery failure
+warnings, the Local Ignore recovery decision descriptions, the launch diagnostic lines, and the
+canonical phase-weighted progress ladder.
 
 **Free, and expected to differ** — line ordering and grouping, section headers, colour and emphasis
-mapping, truncation and wrapping, widget choice, collapsibility, and whether a section is shown at
-all. A CLI's bracketed letters and a TUI's key hints are Display Layout, and so is the affordance
-beside a recovery decision — a button, a key, a menu letter. The description next to it is not.
+mapping, truncation and wrapping, widget choice, collapsibility, pre-discovery indeterminate
+spinner sentinels, and whether a section is shown at all. A CLI's bracketed letters and a TUI's key
+hints are Display Layout, and so is the affordance beside a recovery decision — a button, a key, a
+menu letter. The description next to it is not.
 
 Two consequences worth naming, because they look like omissions:
 
@@ -252,17 +365,6 @@ Two consequences worth naming, because they look like omissions:
 
 ## What this crate does not render
 
-- **The FCX Mode setup projection.** Its check state, check kind, issue severity, and update kind are
-  four types in a different subsystem that have not adopted `Vocabulary`, so rendering them here
-  would mean inventing prose for machine identifiers — the exact failure this crate exists to
-  remove. Adapters keep their existing `Display`-based setup projection until those types adopt
-  `Vocabulary` in their own change.
-- **The retained-discovery sentence beside a recovery prompt.** How much work an accepted decision
-  resumes is a count the prompt's own input does not carry — `render_local_ignore_recovery` reads
-  Installed YAML Data, not the run's discovery. It stays each frontend's, and is the one remaining
-  caller of the local `plural` helper the TUI and the native CLI each kept.
-  Moving it means the prompt taking a `RunResult`; that is a deliberate change, not a fix to make in
-  passing.
 - **The resume error's stable code.** `ResumeErrorKind` is token-only by decision: it is an error
   code, not prose, and labelling it invites rendering a code where a sentence belongs. Each resume
   category is instead distinguished by prose, because the distinctions are what a user acts on.
@@ -285,11 +387,11 @@ it does not re-export. `classic-tui` carries the same dependency for the same re
 
 `classic-tui` is the worked example. `ui-applications/classic-tui/src/scan_run.rs` concatenates each
 line's segments into one string, keeps the whole path in the scrollable overlay and shortens it to a
-filename in the one-row status line, groups the FCX Mode setup projection in after the rendered
-lines, and hands the severity through to `theme::severity_color`. It composes no sentence about a
-run and keeps a `plural` helper for one caller only — the Local Ignore recovery overlay. That
-overlay still writes its own choice text; `render_local_ignore_recovery` now exists and reaches
-every binding, and the frontends adopt it in their own change.
+filename in the one-row status line, groups `render_setup_result` lines in after the rendered run
+lines, renders its Local Ignore recovery overlay from `RecoveryPrompt::context_lines` and
+`RecoveryPrompt::lines` and its post-decision status row from
+`PendingRecoveryWithPrompt::resuming_line()`, and hands the severity through to
+`theme::severity_color`. It composes no sentence about a run and keeps no local `plural` helper.
 
 Its handling of severity on the shared status row is worth copying. That row is written from around
 sixty places, most of them nothing to do with a scan run and carrying no severity, so the TUI stores
@@ -316,10 +418,23 @@ core-resolved noun. Any seam consumes that one flattening, which is what lets a 
 every consumer without separate readings of the same segment.
 
 The bridge has one execution envelope with presence flags, so a single `display_lines` on it covers
-the run result, the infrastructure error, and the resume error.
+the run result, the infrastructure error, and the resume error. Beside `display_lines`, the
+envelope carries `setup_display_lines` populated from `render_setup_result` whenever `result.setup`
+is present (and empty otherwise) — retiring the four display-only FCX setup DTOs
+(`ScanRunContractSetupResult`, `ScanRunSetupCheckDto`, `ScanRunSetupPathUpdateDto`, `FcxIssueDto`)
+and `has_setup`/`setup` from the bridge under the consumer-driven rule. The same envelope also carries
+`installed_yaml_data_warning_lines` populated from `render_installed_yaml_data_warning` whenever
+`result.installed_yaml_data` is present (and empty otherwise), so C++ frontends render actionable
+Installed YAML Data warnings directly without filtering whole-run display lines. When
+`has_observer_delivery_failure` is true, the envelope also carries
+`observer_delivery_failure_display_lines` rendered for the caller's
+`ScanRunObserverFailurePolicy` (empty otherwise).
 
-Events carry it too, and so does a launch: the bridge's `ScanRunLaunchRequestDto.display_lines`
-holds one line per launch diagnostic, in the same order as the typed `diagnostics` beside it.
+Events carry `display_lines` too, and `DiscoveryCompleted` additionally populates
+`rejection_display_lines` from `render_discovery_rejections` when targeted inputs were rejected
+(keeping `display_lines` compact for single-row progress/status bars). Launches carry
+`ScanRunLaunchRequestDto.display_lines` with one line per launch diagnostic, in the same order as
+the typed `diagnostics` beside it.
 
 The recovery prompt rides the same seam and is rendered under the same rule — while the Rust value
 is live — but only for a run whose status is Local Ignore Recovery Required, which is exactly when
@@ -346,8 +461,9 @@ the tag's spelling.
 cargo test -p classic-scan-presentation
 ```
 
-Rust unit tests live in `src/lib_tests.rs`, declared from `src/lib.rs` with
-`#[cfg(test)] #[path = "lib_tests.rs"] mod tests;`.
+Rust unit tests live in sibling `*_tests.rs` modules (`src/lib_tests.rs`, `src/recovery_tests.rs`,
+and `src/progress_tests.rs`), declared from their parent files with
+`#[cfg(test)] #[path = "<name>_tests.rs"] mod tests;`.
 
 Wording is pinned once, here. Per-frontend golden suites are deliberately not used: they would assert
 the same wording four times, so one rewording would produce four diffs and four chances to disagree —
@@ -363,12 +479,7 @@ Beyond one exact-sequence test per locked item, three tests guard the crate's in
 - Every registered noun reaches the test corpus in **both** grammatical numbers, so a fixture that
   stops covering the singular fails loudly instead of leaving the agreement test checking nothing.
 
-The Installed YAML Data line renderers are `pub(crate)` rather than private, and its header is a
-function rather than an inline literal, for one reason: `InspectedYamlDataFile` and
-`InstalledYamlDataRunDiagnostic` are accessor-only with no public constructor, so no test can
-assemble an `InstalledYamlDataRunData` to feed through `render_run_result`. Pinning that block means
-calling its line renderers with the same facts `render_run_result` reads out of those types.
-
-What that leaves untested is the block's assembly order — the six-line sequence inside
-`append_installed_yaml_data`. Every line it emits is pinned individually; only their order is not,
-and closing that would mean widening `classic-config-core`'s public API purely for a test.
+The Installed YAML Data line renderers remain `pub(crate)` so individual line shapes stay pinned
+directly in `src/lib_tests.rs`, while `render_installed_yaml_data` and
+`render_installed_yaml_data_warning` are also pinned end-to-end (including full block assembly order
+and actionable warning filtering) using isolated `classic-config-core` fixtures.

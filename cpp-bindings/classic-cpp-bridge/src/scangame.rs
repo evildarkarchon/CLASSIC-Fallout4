@@ -6,6 +6,7 @@
 
 use classic_scangame_core::{GameSetupIntake, GameSetupIntakeResult};
 use classic_user_settings_core::UserSettings;
+use classic_vocabulary::Vocabulary;
 use std::path::{Path, PathBuf};
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -40,7 +41,7 @@ fn game_setup_result_to_dto(result: GameSetupIntakeResult) -> ffi::GameSetupInta
         .path_updates
         .iter()
         .map(|update| ffi::GameSetupPathUpdateDto {
-            kind: update.kind.clone(),
+            kind: update.kind.as_str().to_string(),
             path: update.path.to_string_lossy().into_owned(),
         })
         .collect::<Vec<_>>();

@@ -15,7 +15,8 @@
 //! decision. When [`PendingRecoveryWithPrompt::cancellation_requested`] is `true` a frontend
 //! does not prompt at all: it settles with no decision.
 
-use crate::recovery::{RecoveryPrompt, render_local_ignore_recovery};
+use crate::display::DisplayLine;
+use crate::recovery::{RecoveryPrompt, render_local_ignore_recovery, render_resuming_line};
 use classic_scanlog_core::scan_run::contract::{
     LocalIgnoreRecoveryDecision, Observer, ObserverFailurePolicy, PendingRecovery, ResumeError,
     RunResult, SettledRunResult,
@@ -35,7 +36,10 @@ impl PendingRecoveryWithPrompt {
     /// Bundles a contract pending recovery with the prompt rendered from its facts.
     #[must_use]
     pub fn new(recovery: PendingRecovery) -> Self {
-        let prompt = render_local_ignore_recovery(Some(recovery.installed_yaml_data()));
+        let prompt = render_local_ignore_recovery(
+            Some(recovery.installed_yaml_data()),
+            Some(recovery.retained_log_count()),
+        );
         Self { recovery, prompt }
     }
 
@@ -43,6 +47,15 @@ impl PendingRecoveryWithPrompt {
     #[must_use]
     pub const fn prompt(&self) -> &RecoveryPrompt {
         &self.prompt
+    }
+
+    /// Returns the post-decision status line stating how many discovered Crash Logs are resuming.
+    ///
+    /// Intended for Rust-direct consumers (such as `classic-tui`); not exported on the C++ bridge
+    /// under the consumer-driven bridge rule.
+    #[must_use]
+    pub fn resuming_line(&self) -> DisplayLine {
+        render_resuming_line(self.recovery.retained_log_count())
     }
 
     /// Returns whether cancellation of the paused run was already requested.

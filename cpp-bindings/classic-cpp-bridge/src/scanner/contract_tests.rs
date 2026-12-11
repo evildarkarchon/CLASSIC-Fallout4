@@ -6,8 +6,8 @@ use classic_scan_presentation::RecoveryDecisionDescription;
 // The request fixtures below build core requests directly, so they name the core
 // source and setup types `contract.rs` no longer needs.
 use classic_scanlog_core::{
-    CrashLogScanFacts, CrashLogScanSetupContext, StandardCrashLogScanSource,
-    StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
+    CrashLogScanFacts, CrashLogScanSetupContext, CrashLogScanSetupResult,
+    StandardCrashLogScanSource, StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
 };
 use tempfile::tempdir;
 
@@ -499,7 +499,6 @@ fn structured_result_mapping_preserves_pairs_options_failures_and_paths() {
     assert_eq!(dto.discovery.rejected_inputs.len(), 1);
     assert_eq!(dto.discovery.rejected_inputs[0].path, "rejected.log");
     assert_eq!(dto.discovery.rejected_inputs[0].reason, "unsupported");
-    assert!(!dto.has_setup);
     assert!(!dto.has_installed_yaml_data);
     assert!(dto.has_effective_concurrency);
     assert_eq!(dto.effective_concurrency, 2);
@@ -678,6 +677,10 @@ fn event_mapping_covers_discovery_concurrency_and_every_log_variant() {
         ffi::ScanRunContractEventKind::DiscoveryCompleted
     );
     assert_eq!(discovery_event.discovery.accepted_logs, vec!["one.log"]);
+    assert!(
+        discovery_event.rejection_display_lines.is_empty(),
+        "discovery with no rejections should emit no rejection_display_lines"
+    );
 
     let concurrency = event_to_dto(contract::Event::EffectiveConcurrencySelected {
         effective_concurrency: 3,
@@ -687,6 +690,7 @@ fn event_mapping_covers_discovery_concurrency_and_every_log_variant() {
         ffi::ScanRunContractEventKind::EffectiveConcurrencySelected
     );
     assert_eq!(concurrency.effective_concurrency, 3);
+    assert!(concurrency.rejection_display_lines.is_empty());
 
     let log = contract::LogEvent {
         discovery_index: 7,
@@ -698,9 +702,11 @@ fn event_mapping_covers_discovery_concurrency_and_every_log_variant() {
     assert_eq!(queued.kind, ffi::ScanRunContractEventKind::LogQueued);
     assert_eq!(queued.discovery_index, 7);
     assert_eq!(queued.crash_log, "one.log");
+    assert!(queued.rejection_display_lines.is_empty());
 
     let started = event_to_dto(contract::Event::LogStarted(log.clone()));
     assert_eq!(started.kind, ffi::ScanRunContractEventKind::LogStarted);
+    assert!(started.rejection_display_lines.is_empty());
 
     let phase = event_to_dto(contract::Event::LogPhase {
         log: log.clone(),
@@ -708,6 +714,7 @@ fn event_mapping_covers_discovery_concurrency_and_every_log_variant() {
     });
     assert_eq!(phase.kind, ffi::ScanRunContractEventKind::LogPhase);
     assert_eq!(phase.phase, ffi::ScanRunContractProgressPhase::Analyze);
+    assert!(phase.rejection_display_lines.is_empty());
 
     for (disposition, expected) in [
         (
@@ -729,7 +736,42 @@ fn event_mapping_covers_discovery_concurrency_and_every_log_variant() {
         });
         assert_eq!(finished.kind, ffi::ScanRunContractEventKind::LogFinished);
         assert_eq!(finished.disposition, expected);
+        assert!(finished.rejection_display_lines.is_empty());
     }
+}
+
+#[test]
+fn discovery_event_populates_rejection_display_lines_while_keeping_display_lines_compact() {
+    let discovery = CrashLogScanDiscoveryResult {
+        source: CrashLogScanDiscoverySource::Targeted,
+        accepted_logs: vec![PathBuf::from("C:/logs/crash-1.log")],
+        rejected_inputs: vec![
+            classic_scanlog_core::CrashLogScanRejectedInput {
+                path: PathBuf::from("C:/picked/missing.log"),
+                reason: "path does not exist".to_string(),
+            },
+            classic_scanlog_core::CrashLogScanRejectedInput {
+                path: PathBuf::from("C:/picked/readme.txt"),
+                reason: "unsupported Crash Log filename".to_string(),
+            },
+        ],
+        searched_locations: Vec::new(),
+    };
+    let expected_compact = display_lines_to_dto(&render_event(&contract::Event::DiscoveryCompleted(
+        discovery.clone(),
+    )));
+    let expected_rejections = display_lines_to_dto(&render_discovery_rejections(&discovery));
+
+    let event = event_to_dto(contract::Event::DiscoveryCompleted(discovery));
+
+    assert_eq!(event.kind, ffi::ScanRunContractEventKind::DiscoveryCompleted);
+    assert_eq!(
+        event.display_lines.len(),
+        2,
+        "live status bar display_lines must stay compact (accepted count + rejected count)"
+    );
+    assert_display_lines_match(&event.display_lines, &expected_compact);
+    assert_display_lines_match(&event.rejection_display_lines, &expected_rejections);
 }
 
 #[test]
@@ -832,17 +874,17 @@ fn execute_covers_standard_no_logs_and_cancellation_before_discovery() {
 }
 
 #[test]
-fn setup_mapping_preserves_optional_message_checks_updates_and_configuration_issues() {
+fn setup_display_lines_project_render_setup_result_and_stay_empty_without_setup() {
     let setup = CrashLogScanSetupResult {
-        status: "action_required".to_string(),
+        status: classic_scanlog_core::GameSetupIntakeStatus::ActionRequired,
         checks: vec![classic_scanlog_core::CrashLogScanSetupCheck {
-            kind: "game_executable".to_string(),
-            state: "failed".to_string(),
+            kind: classic_scanlog_core::GameSetupCheckKind::ExecutableVersion,
+            state: classic_scanlog_core::GameSetupCheckState::Failed,
             message: "Executable mismatch".to_string(),
             details: vec!["detail".to_string()],
         }],
         path_updates: vec![classic_scanlog_core::CrashLogScanSetupPathUpdate {
-            kind: "game_root".to_string(),
+            kind: classic_scanlog_core::GameSetupPathUpdateKind::GameRoot,
             path: PathBuf::from("detected-game"),
         }],
         configuration_issues: vec![
@@ -853,7 +895,7 @@ fn setup_mapping_preserves_optional_message_checks_updates_and_configuration_iss
                 "0".to_string(),
                 "1".to_string(),
                 "description".to_string(),
-                "warning".to_string(),
+                classic_scanlog_core::IssueSeverity::Warning,
             ),
             classic_scanlog_core::ConfigIssue::new(
                 "Fallout4Custom.ini".to_string(),
@@ -862,38 +904,88 @@ fn setup_mapping_preserves_optional_message_checks_updates_and_configuration_iss
                 "1".to_string(),
                 "0".to_string(),
                 "Disable VSync".to_string(),
-                "error".to_string(),
+                classic_scanlog_core::IssueSeverity::Error,
             ),
         ],
-        actions: vec!["Fix the executable".to_string()],
-        fatal_errors: Vec::new(),
+        actions: vec![classic_scanlog_core::GameSetupRequiredAction::ChooseGameVersion],
+        fatal_errors: vec!["fatal setup failure".to_string()],
         message: Some("Setup needs attention".to_string()),
         rendered_report: "# Setup".to_string(),
     };
+    let expected = display_lines_to_dto(&render_setup_result(&setup));
 
-    let dto = setup_to_dto(setup);
+    let with_setup = success_execution_result_dto(
+        contract::RunResult::from(contract::SettledRunResult {
+            status: CrashLogScanRunStatus::SetupFailed,
+            discovery: None,
+            setup: Some(setup),
+            installed_yaml_data: None,
+            effective_concurrency: None,
+            message: None,
+            total: 0,
+            succeeded: 0,
+            failed: 0,
+            unsolved: 0,
+            cancelled: 0,
+            logs: Vec::new(),
+            observer_delivery_failure: None,
+        }),
+        contract::ObserverFailurePolicy::ContinueRun,
+        None,
+    );
+    assert_display_lines_match(&with_setup.setup_display_lines, &expected);
+    assert!(
+        with_setup.setup_display_lines.iter().all(|line| {
+            line.segments
+                .iter()
+                .all(|segment| !segment.text.contains("# Setup"))
+        }),
+        "raw rendered_report must never be projected into setup_display_lines"
+    );
 
-    assert_eq!(dto.status, "action_required");
-    assert!(dto.has_message);
-    assert_eq!(dto.message, "Setup needs attention");
-    assert_eq!(dto.checks[0].kind, "game_executable");
-    assert_eq!(dto.path_updates[0].path, "detected-game");
-    assert!(!dto.configuration_issues[0].has_section);
-    assert_eq!(dto.configuration_issues[0].section_or_empty, "");
-    assert!(dto.configuration_issues[1].has_section);
-    assert_eq!(dto.configuration_issues[1].section_or_empty, "Display");
-    assert_eq!(dto.configuration_issues[1].file_path, "Fallout4Custom.ini");
-    assert_eq!(dto.configuration_issues[1].setting, "iPresentInterval");
-    assert_eq!(dto.configuration_issues[1].current_value, "1");
-    assert_eq!(dto.configuration_issues[1].recommended_value, "0");
-    assert_eq!(dto.configuration_issues[1].description, "Disable VSync");
-    assert_eq!(dto.configuration_issues[1].severity, "error");
-    assert_eq!(dto.actions, vec!["Fix the executable"]);
+    let without_setup = success_execution_result_dto(
+        contract::RunResult::from(contract::SettledRunResult {
+            status: CrashLogScanRunStatus::Completed,
+            discovery: None,
+            setup: None,
+            installed_yaml_data: None,
+            effective_concurrency: None,
+            message: None,
+            total: 0,
+            succeeded: 0,
+            failed: 0,
+            unsolved: 0,
+            cancelled: 0,
+            logs: Vec::new(),
+            observer_delivery_failure: None,
+        }),
+        contract::ObserverFailurePolicy::ContinueRun,
+        None,
+    );
+    assert!(without_setup.setup_display_lines.is_empty());
+
+    let infra_error = infrastructure_execution_result_dto(
+        contract::InfrastructureError {
+            stage: contract::InfrastructureErrorStage::Intake,
+            message: "intake error".to_string(),
+            path: None,
+            observer_delivery_failure: None,
+        },
+        contract::ObserverFailurePolicy::ContinueRun,
+    );
+    assert!(infra_error.setup_display_lines.is_empty());
+
+    let resume_error = execution_result_from_settled(
+        Err(contract::ResumeError::ContinuationConsumed),
+        contract::ObserverFailurePolicy::ContinueRun,
+    );
+    assert!(resume_error.setup_display_lines.is_empty());
+    assert!(empty_execution_result_dto().setup_display_lines.is_empty());
 }
 
 #[test]
-/// Verifies FCX execution preserves structured setup data with host-independent path fixtures.
-fn execute_retains_structured_setup_result_data() {
+/// Verifies FCX execution projects setup Display Content with host-independent path fixtures.
+fn execute_projects_setup_display_lines_for_fcx_runs() {
     let temp = tempdir().unwrap();
     let data = temp.path().join("CLASSIC Data");
     write_minimal_scan_yaml_tree(temp.path(), &data);
@@ -935,8 +1027,21 @@ fn execute_retains_structured_setup_result_data() {
         execution.result.status,
         ffi::ScanRunContractStatus::Completed
     );
-    assert!(execution.result.has_setup);
-    assert!(!execution.result.setup.status.is_empty());
+    assert!(!execution.setup_display_lines.is_empty());
+    assert_eq!(execution.setup_display_lines[0].segments.len(), 2);
+    assert_eq!(
+        execution.setup_display_lines[0].segments[0].kind,
+        ffi::ScanRunDisplaySegmentKind::Text
+    );
+    assert_eq!(
+        execution.setup_display_lines[0].segments[0].text,
+        "FCX setup:"
+    );
+    assert_eq!(
+        execution.setup_display_lines[0].segments[1].kind,
+        ffi::ScanRunDisplaySegmentKind::Label
+    );
+    assert!(!execution.setup_display_lines[0].segments[1].text.is_empty());
     assert!(execution.result.has_installed_yaml_data);
     assert_eq!(
         execution.result.installed_yaml_data.local_ignore_state,
@@ -1069,6 +1174,11 @@ fn cxx_settlement_resumes_retained_recovery_once_and_projects_typed_replay_failu
     // the withheld case is proven in the Rust renderer's own tests, which can vary that
     // fact without needing a second scan fixture.
     assert!(initial.has_recovery_prompt);
+    assert!(!initial.recovery_prompt.context_lines.is_empty());
+    assert_eq!(
+        initial.recovery_prompt.context_lines[0].segments[0].text,
+        "Installed YAML Data"
+    );
     assert!(!initial.recovery_prompt.lines.is_empty());
     assert_eq!(
         initial
@@ -1420,7 +1530,8 @@ fn an_infrastructure_error_envelope_carries_the_lines_core_rendered() {
         observer_delivery_failure: None,
     };
     let expected = display_lines_to_dto(&render_infrastructure_error(&build()));
-    let envelope = infrastructure_execution_result_dto(build());
+    let envelope =
+        infrastructure_execution_result_dto(build(), contract::ObserverFailurePolicy::CancelRun);
 
     assert!(envelope.has_error);
     assert_display_lines_match(&envelope.display_lines, &expected);
@@ -1482,9 +1593,11 @@ fn every_resume_error_envelope_carries_the_lines_core_rendered_without_the_code(
     for error in every_resume_failure() {
         let code = error.kind().as_str();
         let expected = display_lines_to_dto(&render_resume_error(&error));
-        let envelope = execution_result_from_settled(Err(error));
+        let envelope =
+            execution_result_from_settled(Err(error), contract::ObserverFailurePolicy::CancelRun);
 
         assert!(envelope.has_resume_error, "{code} lost its payload");
+        assert!(envelope.observer_delivery_failure_display_lines.is_empty());
         assert_eq!(envelope.resume_error.code, code);
         assert!(
             !envelope.display_lines.is_empty(),
@@ -1576,43 +1689,90 @@ fn a_recovery_required_envelope_carries_the_prompt_core_rendered() {
         logs: Vec::new(),
         observer_delivery_failure: None,
     });
-    let expected = recovery_prompt_to_dto(&render_local_ignore_recovery(None));
-    let envelope = success_execution_result_dto(build());
+    let expected = recovery_prompt_to_dto(&render_local_ignore_recovery(None, None));
+    let envelope = success_execution_result_dto(
+        build(),
+        contract::ObserverFailurePolicy::CancelRun,
+        None,
+    );
 
     assert!(envelope.has_recovery_prompt);
+    assert_display_lines_match(
+        &envelope.recovery_prompt.context_lines,
+        &expected.context_lines,
+    );
     assert_display_lines_match(&envelope.recovery_prompt.lines, &expected.lines);
     assert_decisions_match(&envelope.recovery_prompt.decisions, &expected.decisions);
+
+    // When a pending recovery was taken, the envelope reuses its prompt verbatim — preserving
+    // its retained-discovery count even when `discovery` is `None`.
+    let pending_prompt = render_local_ignore_recovery(None, Some(3));
+    let expected_from_pending = recovery_prompt_to_dto(&pending_prompt);
+    let envelope_from_pending = success_execution_result_dto(
+        build(),
+        contract::ObserverFailurePolicy::CancelRun,
+        Some(&pending_prompt),
+    );
+    assert!(envelope_from_pending.has_recovery_prompt);
+    assert_display_lines_match(
+        &envelope_from_pending.recovery_prompt.context_lines,
+        &expected_from_pending.context_lines,
+    );
+    assert_display_lines_match(
+        &envelope_from_pending.recovery_prompt.lines,
+        &expected_from_pending.lines,
+    );
+    assert_decisions_match(
+        &envelope_from_pending.recovery_prompt.decisions,
+        &expected_from_pending.decisions,
+    );
+    assert!(
+        envelope_from_pending
+            .recovery_prompt
+            .lines
+            .iter()
+            .any(|line| line.segments.iter().any(|seg| seg.count == 3)),
+        "envelope should preserve the pending prompt's retained-discovery count verbatim"
+    );
 }
 
 #[test]
 /// A run that is not waiting on a decision carries no prompt for a frontend to show.
 fn a_terminal_envelope_carries_no_recovery_prompt() {
-    let result = success_execution_result_dto(contract::RunResult::from(contract::SettledRunResult {
-        status: CrashLogScanRunStatus::Completed,
-        discovery: None,
-        setup: None,
-        installed_yaml_data: None,
-        effective_concurrency: None,
-        message: None,
-        total: 0,
-        succeeded: 0,
-        failed: 0,
-        unsolved: 0,
-        cancelled: 0,
-        logs: Vec::new(),
-        observer_delivery_failure: None,
-    }));
+    let result = success_execution_result_dto(
+        contract::RunResult::from(contract::SettledRunResult {
+            status: CrashLogScanRunStatus::Completed,
+            discovery: None,
+            setup: None,
+            installed_yaml_data: None,
+            effective_concurrency: None,
+            message: None,
+            total: 0,
+            succeeded: 0,
+            failed: 0,
+            unsolved: 0,
+            cancelled: 0,
+            logs: Vec::new(),
+            observer_delivery_failure: None,
+        }),
+        contract::ObserverFailurePolicy::CancelRun,
+        None,
+    );
 
     assert!(!result.has_recovery_prompt);
+    assert!(result.recovery_prompt.context_lines.is_empty());
     assert!(result.recovery_prompt.lines.is_empty());
     assert!(result.recovery_prompt.decisions.is_empty());
 
-    let failed = infrastructure_execution_result_dto(contract::InfrastructureError {
-        stage: contract::InfrastructureErrorStage::Discovery,
-        message: "discovery failed".to_string(),
-        path: None,
-        observer_delivery_failure: None,
-    });
+    let failed = infrastructure_execution_result_dto(
+        contract::InfrastructureError {
+            stage: contract::InfrastructureErrorStage::Discovery,
+            message: "discovery failed".to_string(),
+            path: None,
+            observer_delivery_failure: None,
+        },
+        contract::ObserverFailurePolicy::CancelRun,
+    );
     assert!(!failed.has_recovery_prompt);
     assert!(!empty_execution_result_dto().has_recovery_prompt);
 }
@@ -1625,6 +1785,10 @@ fn a_terminal_envelope_carries_no_recovery_prompt() {
 /// prompt and two frontends never looked at it.
 fn each_recovery_decision_crosses_with_its_own_availability() {
     let prompt = recovery_prompt_to_dto(&RecoveryPrompt {
+        context_lines: vec![DisplayLine {
+            severity: DisplaySeverity::Info,
+            segments: vec![DisplaySegment::Text("Installed YAML Data")],
+        }],
         lines: Vec::new(),
         decisions: vec![
             RecoveryDecisionDescription {
@@ -1641,6 +1805,9 @@ fn each_recovery_decision_crosses_with_its_own_availability() {
             },
         ],
     });
+
+    assert_eq!(prompt.context_lines.len(), 1);
+    assert_eq!(prompt.context_lines[0].segments[0].text, "Installed YAML Data");
 
     assert_eq!(prompt.decisions.len(), 2);
     assert_eq!(
@@ -1661,6 +1828,7 @@ fn each_recovery_decision_crosses_with_its_own_availability() {
 /// A decision's description crosses with the same segment flattening its lines use.
 fn a_recovery_decision_description_flattens_like_any_other_segments() {
     let prompt = recovery_prompt_to_dto(&RecoveryPrompt {
+        context_lines: Vec::new(),
         lines: Vec::new(),
         decisions: vec![RecoveryDecisionDescription {
             decision: contract::LocalIgnoreRecoveryDecision::ResetToDefault,
@@ -1879,8 +2047,20 @@ fn cxx_pending_recovery_carries_the_rendered_prompt() {
 
     let prompt = scan_run_pending_recovery_prompt(&pending);
     assert!(paused.initial.has_recovery_prompt);
+    assert!(!prompt.context_lines.is_empty());
+    assert_display_lines_match(
+        &prompt.context_lines,
+        &paused.initial.recovery_prompt.context_lines,
+    );
     assert_display_lines_match(&prompt.lines, &paused.initial.recovery_prompt.lines);
     assert_decisions_match(&prompt.decisions, &paused.initial.recovery_prompt.decisions);
+    assert!(
+        prompt.lines.iter().any(|line| line
+            .segments
+            .iter()
+            .any(|segment| segment.text == "Retained discovery:")),
+        "pending recovery prompt should carry the retained-discovery line"
+    );
     assert!(!scan_run_pending_recovery_cancellation_requested(&pending));
 }
 
@@ -2048,42 +2228,64 @@ fn cxx_settling_rejects_an_out_of_range_decision_without_claiming() {
 // end-to-end delivery tests. These pin the envelope projection and the policy mapping.
 
 #[test]
-/// A delivery failure Rust reports crosses on the envelope, whatever its payload.
+/// A delivery failure Rust reports crosses on the envelope, whatever its payload, with Display Content matched to policy.
 fn the_envelope_reports_a_delivery_failure_from_a_result_or_an_infrastructure_error() {
     let failure = || Some(contract::ObserverDeliveryFailure::new("progress view lost"));
-    let completed = success_execution_result_dto(contract::RunResult::from(contract::SettledRunResult {
-        status: CrashLogScanRunStatus::Completed,
-        discovery: None,
-        setup: None,
-        installed_yaml_data: None,
-        effective_concurrency: None,
-        message: None,
-        total: 0,
-        succeeded: 0,
-        failed: 0,
-        unsolved: 0,
-        cancelled: 0,
-        logs: Vec::new(),
-        observer_delivery_failure: failure(),
-    }));
-    assert!(completed.has_observer_delivery_failure);
-    assert_eq!(
-        completed.observer_delivery_failure_message,
-        "progress view lost"
-    );
+    for policy in [
+        contract::ObserverFailurePolicy::CancelRun,
+        contract::ObserverFailurePolicy::ContinueRun,
+    ] {
+        let expected_lines = display_lines_to_dto(&[render_observer_delivery_failure(policy)]);
+        let completed = success_execution_result_dto(
+            contract::RunResult::from(contract::SettledRunResult {
+                status: CrashLogScanRunStatus::Completed,
+                discovery: None,
+                setup: None,
+                installed_yaml_data: None,
+                effective_concurrency: None,
+                message: None,
+                total: 0,
+                succeeded: 0,
+                failed: 0,
+                unsolved: 0,
+                cancelled: 0,
+                logs: Vec::new(),
+                observer_delivery_failure: failure(),
+            }),
+            policy,
+            None,
+        );
+        assert!(completed.has_observer_delivery_failure);
+        assert_eq!(
+            completed.observer_delivery_failure_message,
+            "progress view lost"
+        );
+        assert_display_lines_match(
+            &completed.observer_delivery_failure_display_lines,
+            &expected_lines,
+        );
 
-    let failed = infrastructure_execution_result_dto(contract::InfrastructureError {
-        stage: contract::InfrastructureErrorStage::Intake,
-        message: "intake failed".to_string(),
-        path: None,
-        observer_delivery_failure: failure(),
-    });
-    assert!(failed.has_observer_delivery_failure);
-    assert_eq!(failed.observer_delivery_failure_message, "progress view lost");
+        let failed = infrastructure_execution_result_dto(
+            contract::InfrastructureError {
+                stage: contract::InfrastructureErrorStage::Intake,
+                message: "intake failed".to_string(),
+                path: None,
+                observer_delivery_failure: failure(),
+            },
+            policy,
+        );
+        assert!(failed.has_observer_delivery_failure);
+        assert_eq!(failed.observer_delivery_failure_message, "progress view lost");
+        assert_display_lines_match(
+            &failed.observer_delivery_failure_display_lines,
+            &expected_lines,
+        );
+    }
 
     let empty = empty_execution_result_dto();
     assert!(!empty.has_observer_delivery_failure);
     assert!(empty.observer_delivery_failure_message.is_empty());
+    assert!(empty.observer_delivery_failure_display_lines.is_empty());
 }
 
 #[test]
@@ -2106,6 +2308,7 @@ fn the_envelope_reports_no_delivery_failure_when_none_happened() {
     let envelope = scan_run_contract_execution_take_result(&mut operation);
     assert!(!envelope.has_observer_delivery_failure);
     assert!(envelope.observer_delivery_failure_message.is_empty());
+    assert!(envelope.observer_delivery_failure_display_lines.is_empty());
 }
 
 #[test]
@@ -2152,4 +2355,343 @@ fn an_out_of_range_observer_failure_policy_is_rejected_before_anything_runs() {
     }
     .expect("a valid policy should settle");
     assert_eq!(settled.result.status, ffi::ScanRunContractStatus::Cancelled);
+}
+
+// --- Installed YAML Data warning lines -------------------------------------------------
+
+#[test]
+/// Clean first-run Local Ignore generation leaves `installed_yaml_data_warning_lines` empty
+/// while keeping the structured `ScanRunInstalledYamlDataRunDataDto` intact.
+fn clean_generated_local_ignore_emits_no_installed_yaml_data_warning_lines() {
+    let temp = tempdir().expect("create generated Local Ignore fixture root");
+    let data = temp.path().join("CLASSIC Data");
+    write_minimal_scan_yaml_tree(temp.path(), &data);
+    std::fs::remove_file(data.join("CLASSIC Ignore.yaml"))
+        .expect("fixture Local Ignore should be removable");
+    let log = temp.path().join("crash-bridge-warning-clean-generated.log");
+    std::fs::write(&log, FIXTURE_LOG_SMALL).expect("write accepted Crash Log fixture");
+    let mut configuration = sample_configuration();
+    configuration.installation_root = temp.path().to_string_lossy().into_owned();
+    configuration.game_version = "Original".to_string();
+    let source = ffi::ScanRunTargetedSourceDto {
+        inputs: vec![log.to_string_lossy().into_owned()],
+    };
+    let request = targeted_request(&configuration, &source)
+        .expect("valid generated-ignore request should be constructible");
+
+    // SAFETY: null is the documented representation of an omitted observer.
+    let mut operation = unsafe {
+        scan_run_contract_execute(
+            &request,
+            &scan_run_cancellation_new(),
+            std::ptr::null(),
+            ffi::ScanRunObserverFailurePolicy::ContinueRun,
+        )
+        .expect("a valid observer failure policy should run")
+    };
+    let execution = scan_run_contract_execution_take_result(&mut operation);
+
+    assert!(execution.has_result, "{}", execution.error.message);
+    assert!(execution.result.has_installed_yaml_data);
+    assert_eq!(
+        execution.result.installed_yaml_data.local_ignore_state,
+        ffi::ScanRunLocalIgnoreYamlDataState::Generated
+    );
+    assert!(execution.installed_yaml_data_warning_lines.is_empty());
+}
+
+#[test]
+/// Paused recovery and `ProceedWithoutIgnore` emit no warning lines, while `ResetToDefault`
+/// projects the focused actionable warning block with durable backup/replacement paths and
+/// retains structured `ScanRunInstalledYamlDataRunDataDto`.
+fn recovery_and_reset_project_installed_yaml_data_warning_lines_without_dropping_structured_dto() {
+    let mut paused_proceed = paused_cxx_run("crash-bridge-warning-proceed.log");
+    assert!(paused_proceed.initial.installed_yaml_data_warning_lines.is_empty());
+    let pending_proceed =
+        scan_run_contract_execution_take_pending_recovery(&mut paused_proceed.execution)
+            .expect("paused run should offer pending recovery");
+    let proceeded = settle(
+        &pending_proceed,
+        Some(ffi::ScanRunLocalIgnoreRecoveryDecision::ProceedWithoutIgnore),
+    );
+    assert!(proceeded.has_result, "{}", proceeded.error.message);
+    assert!(proceeded.result.has_installed_yaml_data);
+    assert_eq!(
+        proceeded.result.installed_yaml_data.local_ignore_state,
+        ffi::ScanRunLocalIgnoreYamlDataState::ProceedWithoutIgnore
+    );
+    assert!(proceeded.installed_yaml_data_warning_lines.is_empty());
+
+    let mut paused_reset = paused_cxx_run("crash-bridge-warning-reset.log");
+    assert!(paused_reset.initial.installed_yaml_data_warning_lines.is_empty());
+    let pending_reset =
+        scan_run_contract_execution_take_pending_recovery(&mut paused_reset.execution)
+            .expect("paused run should offer pending recovery");
+    let reset = settle(
+        &pending_reset,
+        Some(ffi::ScanRunLocalIgnoreRecoveryDecision::ResetToDefault),
+    );
+    assert!(reset.has_result, "{}", reset.error.message);
+    assert!(reset.result.has_installed_yaml_data);
+    assert_eq!(
+        reset.result.installed_yaml_data.local_ignore_state,
+        ffi::ScanRunLocalIgnoreYamlDataState::ResetToDefault
+    );
+    assert!(reset.result.installed_yaml_data.has_local_ignore_reset);
+
+    let backup_path = &reset.result.installed_yaml_data.local_ignore_reset.backup_path;
+    let replacement_path = &reset
+        .result
+        .installed_yaml_data
+        .local_ignore_reset
+        .local_ignore_path;
+    assert!(!backup_path.is_empty());
+    assert!(!replacement_path.is_empty());
+    assert!(!reset.installed_yaml_data_warning_lines.is_empty());
+
+    let paths: Vec<&str> = reset
+        .installed_yaml_data_warning_lines
+        .iter()
+        .flat_map(|line| line.segments.iter())
+        .filter(|segment| segment.kind == ffi::ScanRunDisplaySegmentKind::Path)
+        .map(|segment| segment.path.as_str())
+        .collect();
+    assert!(paths.contains(&backup_path.as_str()));
+    assert!(paths.contains(&replacement_path.as_str()));
+    // Must never leak unrelated per-log or discovery lines into the warning block.
+    assert!(
+        !paths
+            .iter()
+            .any(|path| path.contains("crash-bridge-warning-reset.log"))
+    );
+
+    let empty = empty_execution_result_dto();
+    assert!(empty.installed_yaml_data_warning_lines.is_empty());
+}
+
+// --- Inline monotonic progress_percent on ScanRunContractEvent -------------------------
+
+struct RecordingEventSink {
+    events: std::sync::Mutex<Vec<(ffi::ScanRunContractEventKind, f64, usize, usize)>>,
+}
+
+impl RecordingEventSink {
+    fn new() -> Self {
+        Self {
+            events: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn snapshot(&self) -> Vec<(ffi::ScanRunContractEventKind, f64, usize, usize)> {
+        self.events
+            .lock()
+            .expect("recording sink lock should not be poisoned")
+            .clone()
+    }
+}
+
+impl ScanRunEventSink for &RecordingEventSink {
+    fn deliver_scan_run_event(
+        &self,
+        event: &ffi::ScanRunContractEvent,
+    ) -> ffi::ScanRunObserverDelivery {
+        self.events
+            .lock()
+            .expect("recording sink lock should not be poisoned")
+            .push((event.kind, event.progress_percent, event.completed, event.total));
+        ffi::ScanRunObserverDelivery {
+            failed: false,
+            message: String::new(),
+        }
+    }
+}
+
+#[test]
+/// Inline observer projection stamps canonical monotonic `progress_percent` values across
+/// discovery, concurrency, lifecycle phases, and lazy post-discovery settle events.
+fn observe_event_to_dto_stamps_canonical_monotonic_progress_percent() {
+    let mut tracker = ScanProgressTracker::new();
+    let discovery = observe_event_to_dto(
+        &mut tracker,
+        contract::Event::DiscoveryCompleted(CrashLogScanDiscoveryResult {
+            source: CrashLogScanDiscoverySource::Targeted,
+            accepted_logs: vec![PathBuf::from("one.log"), PathBuf::from("two.log")],
+            rejected_inputs: Vec::new(),
+            searched_locations: Vec::new(),
+        }),
+    );
+    let concurrency = observe_event_to_dto(
+        &mut tracker,
+        contract::Event::EffectiveConcurrencySelected {
+            effective_concurrency: 1,
+        },
+    );
+    let log0 = contract::LogEvent {
+        discovery_index: 0,
+        crash_log: PathBuf::from("one.log"),
+        completed: 0,
+        total: 2,
+    };
+    let log1 = contract::LogEvent {
+        discovery_index: 1,
+        crash_log: PathBuf::from("two.log"),
+        completed: 2,
+        total: 2,
+    };
+    let started = observe_event_to_dto(&mut tracker, contract::Event::LogStarted(log0.clone()));
+    let analyze = observe_event_to_dto(
+        &mut tracker,
+        contract::Event::LogPhase {
+            log: log0.clone(),
+            phase: ScanProgressPhase::Analyze,
+        },
+    );
+    let finished0 = observe_event_to_dto(
+        &mut tracker,
+        contract::Event::LogFinished {
+            log: contract::LogEvent {
+                completed: 1,
+                ..log0
+            },
+            disposition: contract::LogDisposition::Succeeded,
+        },
+    );
+    let finished1 = observe_event_to_dto(
+        &mut tracker,
+        contract::Event::LogFinished {
+            log: log1,
+            disposition: contract::LogDisposition::Succeeded,
+        },
+    );
+
+    assert_eq!(discovery.progress_percent, 0.0);
+    assert_eq!(concurrency.progress_percent, 0.0);
+    assert_eq!(started.progress_percent, 4.0);
+    assert_eq!(analyze.progress_percent, 41.0);
+    assert_eq!(finished0.progress_percent, 50.0);
+    assert_eq!(finished1.progress_percent, 100.0);
+
+    // A fresh tracker (as created for `scan_run_pending_recovery_settle`) lazily seeds total
+    // from `log.total` when no `DiscoveryCompleted` arrives.
+    let mut settle_tracker = ScanProgressTracker::new();
+    let settle_started = observe_event_to_dto(
+        &mut settle_tracker,
+        contract::Event::LogStarted(contract::LogEvent {
+            discovery_index: 0,
+            crash_log: PathBuf::from("one.log"),
+            completed: 0,
+            total: 2,
+        }),
+    );
+    assert_eq!(settle_started.progress_percent, 4.0);
+}
+
+#[test]
+/// Initial execution streams monotonic bridge-computed `progress_percent` from `0.0` through
+/// intermediate phases to `100.0`.
+fn execute_streams_monotonic_progress_percent_across_live_events() {
+    let temp = tempdir().expect("create progress execute fixture root");
+    let data = temp.path().join("CLASSIC Data");
+    write_minimal_scan_yaml_tree(temp.path(), &data);
+    let log_one = temp.path().join("crash-progress-exec-1.log");
+    let log_two = temp.path().join("crash-progress-exec-2.log");
+    std::fs::write(&log_one, FIXTURE_LOG_SMALL).expect("write first Crash Log fixture");
+    std::fs::write(&log_two, FIXTURE_LOG_SMALL).expect("write second Crash Log fixture");
+
+    let mut configuration = sample_configuration();
+    configuration.installation_root = temp.path().to_string_lossy().into_owned();
+    configuration.game_version = "Original".to_string();
+    configuration.has_max_concurrent = true;
+    configuration.max_concurrent = 1;
+    let source = ffi::ScanRunTargetedSourceDto {
+        inputs: vec![
+            log_one.to_string_lossy().into_owned(),
+            log_two.to_string_lossy().into_owned(),
+        ],
+    };
+    let request = targeted_request(&configuration, &source)
+        .expect("valid execute progress request should be constructible");
+    let cancellation = scan_run_cancellation_new();
+    let sink = RecordingEventSink::new();
+
+    let mut operation = execute_with_observer(
+        &request,
+        &cancellation,
+        Some(&sink),
+        contract::ObserverFailurePolicy::ContinueRun,
+    );
+    let execution = scan_run_contract_execution_take_result(&mut operation);
+
+    assert!(execution.has_result, "{}", execution.error.message);
+    assert_eq!(execution.result.status, ffi::ScanRunContractStatus::Completed);
+
+    let events = sink.snapshot();
+    assert!(!events.is_empty());
+    assert_eq!(events[0].0, ffi::ScanRunContractEventKind::DiscoveryCompleted);
+    assert_eq!(events[0].1, 0.0);
+
+    let mut previous = -1.0_f64;
+    for (_, percent, _, _) in &events {
+        assert!(
+            *percent >= previous && (0.0..=100.0).contains(percent),
+            "progress_percent must remain monotonic in 0.0..=100.0 (saw {percent} after {previous})"
+        );
+        previous = *percent;
+    }
+    assert!(
+        events
+            .iter()
+            .any(|(kind, percent, _, _)| *kind == ffi::ScanRunContractEventKind::LogPhase
+                && *percent > 0.0
+                && *percent < 100.0),
+        "phase events should report intermediate progress between 0% and 100%: {events:?}"
+    );
+    assert_eq!(events.last().expect("final event").1, 100.0);
+}
+
+#[test]
+/// Recovery settlement streams monotonic bridge-computed `progress_percent` without a second
+/// `DiscoveryCompleted`, lazily seeding total from `log.total` inside `CxxObserverAdapter`.
+fn settle_streams_monotonic_progress_percent_without_second_discovery() {
+    let mut paused = paused_cxx_run("crash-progress-settle.log");
+    let pending = scan_run_contract_execution_take_pending_recovery(&mut paused.execution)
+        .expect("paused run should offer pending recovery");
+    let sink = RecordingEventSink::new();
+
+    let settled = settle_with_observer(
+        &pending,
+        Some(contract::LocalIgnoreRecoveryDecision::ProceedWithoutIgnore),
+        Some(&sink),
+        contract::ObserverFailurePolicy::ContinueRun,
+    );
+
+    assert!(settled.has_result, "{}", settled.error.message);
+    assert_eq!(settled.result.status, ffi::ScanRunContractStatus::Completed);
+
+    let events = sink.snapshot();
+    assert!(!events.is_empty());
+    assert!(
+        !events
+            .iter()
+            .any(|(kind, _, _, _)| *kind == ffi::ScanRunContractEventKind::DiscoveryCompleted),
+        "settlement must emit post-discovery events only"
+    );
+
+    let mut previous = -1.0_f64;
+    for (_, percent, _, _) in &events {
+        assert!(
+            *percent >= previous && (0.0..=100.0).contains(percent),
+            "settle progress_percent must remain monotonic in 0.0..=100.0 (saw {percent} after {previous})"
+        );
+        previous = *percent;
+    }
+    assert!(
+        events
+            .iter()
+            .any(|(kind, percent, _, _)| *kind == ffi::ScanRunContractEventKind::LogPhase
+                && *percent > 0.0
+                && *percent < 100.0),
+        "settle phase events should lazily seed total and advance between 0% and 100%: {events:?}"
+    );
+    assert_eq!(events.last().expect("final settle event").1, 100.0);
 }

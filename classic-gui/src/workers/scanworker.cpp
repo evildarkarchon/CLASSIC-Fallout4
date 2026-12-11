@@ -2,7 +2,6 @@
 
 #include "core/rust_qt_bridge.h"
 #include "scanlaunch.h"
-#include "scanprogressmodel.h"
 #include "scanrunpresentation.h"
 
 #include "classic_cxx_bridge/scanner.h"
@@ -55,63 +54,6 @@ QStringList terminalReportDirectories(const classic::gui::ScanRunTerminalPresent
     return directories;
 }
 
-/// Serially projects Rust lifecycle events to the worker's Qt signals.
-class GuiScanRunObserver final : public scanner::ScanRunObserver {
-public:
-    /// Borrows the worker for the synchronous execution and settlement lifetime.
-    explicit GuiScanRunObserver(ScanWorker& worker) noexcept
-        : m_worker(worker)
-    {
-    }
-
-    /// Presents one serialized event without allowing adapter failures to cross the CXX boundary.
-    ///
-    /// A presentation failure is returned as a failed delivery, which Rust applies under the
-    /// cancel-run policy `doScan` passes: Rust cancels the run, stops delivering, abandons a
-    /// recovery the run had not yet paused for, and reports the failure in the envelope. Nothing
-    /// is recorded here, so the envelope is the one place the worker learns a delivery failed.
-    scanner::ScanRunObserverDelivery on_scan_run_event(const scanner::ScanRunContractEvent& event) const noexcept override
-    {
-        try {
-            const float percent = m_progress.update(event);
-            using EventKind = scanner::ScanRunContractEventKind;
-            switch (event.kind) {
-            case EventKind::DiscoveryCompleted: {
-                const int total = m_progress.totalLogs();
-                Q_EMIT m_worker.discoveryCompleted(total, classic::gui::formatScanRunRejections(event.discovery),
-                                                   classic::gui::scanRunReportDirectories(event.discovery));
-                Q_EMIT m_worker.progress(0.0F, eventStatus(event));
-                Q_EMIT m_worker.progressDetailed(0.0F, eventStatus(event), 0, total);
-                break;
-            }
-            case EventKind::EffectiveConcurrencySelected:
-                Q_EMIT m_worker.effectiveConcurrencySelected(m_progress.effectiveConcurrency());
-                Q_EMIT m_worker.progress(percent, eventStatus(event));
-                Q_EMIT m_worker.progressDetailed(percent, eventStatus(event), static_cast<int>(event.completed),
-                                                 static_cast<int>(event.total));
-                break;
-            case EventKind::LogQueued:
-            case EventKind::LogStarted:
-            case EventKind::LogPhase:
-            case EventKind::LogFinished:
-                Q_EMIT m_worker.progress(percent, eventStatus(event));
-                Q_EMIT m_worker.progressDetailed(percent, eventStatus(event), static_cast<int>(event.completed),
-                                                 static_cast<int>(event.total));
-                break;
-            }
-            return {};
-        } catch (...) {
-            // Qt presentation failure is adapter-local; Rust's cancel-run policy stops the run at
-            // its next safe seam.
-            return {true, "Qt scan progress presentation failed"};
-        }
-    }
-
-private:
-    ScanWorker& m_worker;
-    mutable BatchProgressModel m_progress;
-};
-
 /// Maps the GUI prompt's answer onto the decision passed to settling; dismissal is no decision.
 ///
 /// The switch stays exhaustive so a choice added later trips `-Wswitch` here rather than silently
@@ -135,6 +77,46 @@ settlementDecision(classic::gui::ScanRunLocalIgnoreRecoveryChoice choice) noexce
 }
 
 } // namespace
+
+GuiScanRunObserver::GuiScanRunObserver(ScanWorker& worker) noexcept
+    : m_worker(worker)
+{
+}
+
+classic::scanner::ScanRunObserverDelivery
+GuiScanRunObserver::on_scan_run_event(const classic::scanner::ScanRunContractEvent& event) const noexcept
+{
+    try {
+        const float percent = static_cast<float>(event.progress_percent);
+        const QString status = eventStatus(event);
+        int completed = static_cast<int>(event.completed);
+        int total = static_cast<int>(event.total);
+        using EventKind = scanner::ScanRunContractEventKind;
+        switch (event.kind) {
+        case EventKind::DiscoveryCompleted:
+            completed = 0;
+            total = static_cast<int>(event.discovery.accepted_logs.size());
+            Q_EMIT m_worker.discoveryCompleted(total, classic::gui::formatScanRunRejections(event),
+                                               classic::gui::scanRunReportDirectories(event.discovery));
+            break;
+        case EventKind::EffectiveConcurrencySelected:
+            Q_EMIT m_worker.effectiveConcurrencySelected(static_cast<int>(event.effective_concurrency));
+            break;
+        case EventKind::LogQueued:
+        case EventKind::LogStarted:
+        case EventKind::LogPhase:
+        case EventKind::LogFinished:
+            break;
+        }
+        Q_EMIT m_worker.progress(percent, status);
+        Q_EMIT m_worker.progressDetailed(percent, status, completed, total);
+        return {};
+    } catch (...) {
+        // Qt presentation failure is adapter-local; Rust's cancel-run policy stops the run at
+        // its next safe seam.
+        return {true, "Qt scan progress presentation failed"};
+    }
+}
 
 ScanWorker::ScanWorker(QObject* parent)
     : ScanWorker({}, parent)
@@ -198,11 +180,9 @@ void ScanWorker::doScan(const QString& installationRoot, const QStringList& targ
             std::optional<scanner::ScanRunLocalIgnoreRecoveryDecision> decision;
             std::exception_ptr promptFailure;
             if (!scanner::scan_run_pending_recovery_cancellation_requested(*pending) && m_localIgnoreRecoveryPrompt) {
-                // The prompt is handed the whole rendered run *and* Rust's own question, already
-                // rendered on this thread. Rust exposes the Installed YAML Data block — the facts this
-                // decision is about — only as part of the rendered run, and picking that block back
-                // out by position would be a structural assumption about a sequence that carries no
-                // structure. The native CLI and the TUI made the same call for the same reason.
+                // The prompt is handed Rust's self-contained `RecoveryPrompt` — focused Installed YAML
+                // Data context (`context_lines`), the pause question with retained-discovery count
+                // (`lines`), and available decisions — already projected into rich text on this thread.
                 //
                 // Rendering happens here rather than in the dialog because the bridged envelope
                 // cannot cross the hop to the GUI thread: `presentScanRunExecution` above has already
@@ -236,12 +216,13 @@ void ScanWorker::doScan(const QString& installationRoot, const QStringList& targ
             terminal = classic::gui::presentScanRunExecution(execution);
         }
 
-        // Rust reports a failed delivery in the envelope it applied the cancel-run policy to. A
-        // failure before the pause already abandoned the recovery inside Rust, so a run that
-        // reaches here with a failure never paused; one during settlement is reported by the
-        // settled envelope.
+        // Rust reports a failed delivery in the envelope it applied the cancel-run policy to,
+        // together with the policy-matched Display Content line. A failure before the pause
+        // already abandoned the recovery inside Rust, so a run that reaches here with a failure
+        // never paused; one during settlement is reported by the settled envelope.
         if (execution.has_observer_delivery_failure) {
-            emit error(QStringLiteral("Crash Log Scan progress delivery failed; the run was cancelled safely."));
+            const QString rendered = classic::gui::formatScanRunObserverDeliveryFailure(execution);
+            emit error(rendered.isEmpty() ? classic::toQString(execution.observer_delivery_failure_message) : rendered);
             return;
         }
 
@@ -251,8 +232,9 @@ void ScanWorker::doScan(const QString& installationRoot, const QStringList& targ
         // per-log warnings this worker used to compose: every fact they carried — the Crash Log
         // path, its outcome, the Autoscan Report, movement to Unsolved Logs, and each structured
         // failure's stage and message — is a line in the rendered run, stated once by Rust rather
-        // than twice in two frontends able to disagree. The FCX setup projection still follows,
-        // because the presentation crate deliberately does not render it.
+        // than twice in two frontends able to disagree. Rust-rendered FCX setup lines follow as
+        // plain text on every status when present, while only `SetupFailed` appends them to the
+        // modal dialog's rich text.
         qInfo().noquote() << terminal.message;
         if (!terminal.setupDetails.isEmpty()) {
             qInfo().noquote() << terminal.setupDetails;

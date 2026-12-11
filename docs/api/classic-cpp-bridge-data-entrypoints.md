@@ -313,8 +313,10 @@ a `ScanRunObserverFailurePolicy` — `ContinueRun` or `CancelRun` — that decid
 whether Rust cancels the run at the first failed delivery; out-of-range values
 throw before anything runs. Under either policy Rust stops delivering to that
 observer, and the envelope reports the failure in
-`has_observer_delivery_failure` / `observer_delivery_failure_message`, so an
-adapter no longer tracks it in its observer. A failure before the run pauses
+`has_observer_delivery_failure` / `observer_delivery_failure_message` along
+with policy-matched `observer_delivery_failure_display_lines` (rendered from
+`render_observer_delivery_failure(policy)`, empty when no failure occurred), so
+an adapter no longer tracks or rephrases it locally. A failure before the run pauses
 for Local Ignore recovery makes Rust abandon the recovery: the envelope is
 cancelled after discovery, `scan_run_contract_execution_has_pending_recovery`
 is false, and nothing on disk changed.
@@ -339,7 +341,7 @@ continue to use the typed infrastructure envelope.
 The result retains:
 
 - typed lifecycle status
-- optional complete discovery and FCX setup results
+- optional complete discovery result (FCX Mode setup details cross as Display Content on the execution envelope's `setup_display_lines` rather than display-only setup DTOs)
 - optional Installed YAML Data metadata when intake was reached
 - optional Rust-selected effective concurrency
 - aggregate counts
@@ -382,8 +384,31 @@ one field covers the initial run, a settled run, and an abandoned run alike, and
 it is populated for a result, an infrastructure error, and a resume error
 equally. An abandoned run is an ordinary
 cancelled one, so it describes itself here like any other; a frontend never has
-to write the cancellation sentence. A moved-from envelope leaves it empty, as it
+to write the cancellation sentence. When `has_observer_delivery_failure` is
+true, `observer_delivery_failure_display_lines` carries the Rust-rendered
+warning matched to the caller's `ScanRunObserverFailurePolicy` (empty otherwise).
+A moved-from envelope leaves it empty, as it
 does every other field.
+
+Beside `display_lines`, the envelope carries `setup_display_lines`: FCX Mode
+setup Display Content rendered by `classic_scan_presentation::render_setup_result`
+whenever `result.setup` is present, and empty for non-FCX runs and error/empty
+envelopes. The four display-only FCX setup DTOs (`ScanRunContractSetupResult`,
+`ScanRunSetupCheckDto`, `ScanRunSetupPathUpdateDto`, and `FcxIssueDto`) and
+`has_setup`/`setup` on `ScanRunContractRunResult` were retired under the
+consumer-driven bridge rule (#330); `CrashLogScanSetupResult::rendered_report`
+stays strictly inside Rust Autoscan Report Assembly.
+
+The envelope also carries `installed_yaml_data_warning_lines`:
+the focused actionable Installed YAML Data warning block rendered by
+`classic_scan_presentation::render_installed_yaml_data_warning` when
+`result.installed_yaml_data` is present, and empty when nothing in the Installed
+YAML Data snapshot warrants interrupting the user (clean runs,
+`RecoveryRequired`, clean first-run `LocalIgnoreGenerated`,
+`ProceedWithoutIgnore` without concurrent Main/game degradation, and
+error/empty envelopes). Structured `result.installed_yaml_data`
+(`ScanRunInstalledYamlDataRunDataDto`) stays intact on the result for
+non-display metadata consumers.
 
 Rendering happens on the Rust side while the run value is still live, because
 C++ receives a projected copy and cannot render from the Rust value later. The
@@ -437,12 +462,17 @@ carries no prompt rather than an empty one. It follows the presence-flag
 convention `has_local_ignore_reset` already uses, because CXX has no optional
 struct.
 
-`ScanRunRecoveryPrompt` is two vectors:
+`ScanRunRecoveryPrompt` is three vectors:
 
 | Field | Contents |
 |---|---|
-| `lines` | Why the run paused and what is being decided about, as ordinary `ScanRunDisplayLine`s |
+| `context_lines` | Focused Installed YAML Data block for the paused run, rendered via `render_installed_yaml_data` when available (without zeroed outcome tallies or searched directories), as ordinary `ScanRunDisplayLine`s |
+| `lines` | Why the run paused, the Rust-pluralized retained-discovery count (when discovery completed), and any unavailability notice, as ordinary `ScanRunDisplayLine`s |
 | `decisions` | One `ScanRunRecoveryDecisionDescription` per decision the continuation contract accepts |
+
+Populated identically on both the execution envelope (`recovery_prompt`) and
+`scan_run_pending_recovery_prompt`. Rust-only `PendingRecoveryWithPrompt::resuming_line()` is not
+exported on the C++ bridge under the consumer-driven bridge rule because no C++ frontend calls it.
 
 Each `ScanRunRecoveryDecisionDescription` carries the
 `ScanRunLocalIgnoreRecoveryDecision` to hand back to
@@ -507,8 +537,8 @@ For a complete scan:
    worker count
 4. correlate live events by `discovery_index`
 5. inspect terminal logs directly in discovery order
-6. use structured setup, per-log failure, and infrastructure stage fields
-   instead of parsing messages
+6. use structured per-log failure and infrastructure stage fields and
+   Rust-rendered `setup_display_lines` instead of parsing messages
 
 For data helpers, debug the owning namespace first. Do not work around a final
 scan result by invoking generic file or collector helpers around the execution

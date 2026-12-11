@@ -4,6 +4,7 @@ use classic_user_settings_core::{
     UserSettings, UserSettingsUpdate, UserSettingsUpdateField, UserSettingsUpdatePreview,
 };
 use classic_version_registry_core::get_version_registry;
+use classic_vocabulary::{Vocabulary, assert_vocabulary_conformance};
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
@@ -195,7 +196,7 @@ fn discovered_path_update_requires_caller_conversion_before_settings_preview() {
     let discovered_game_root = result
         .path_updates
         .iter()
-        .find(|update| update.kind == "game_root")
+        .find(|update| update.kind == GameSetupPathUpdateKind::GameRoot)
         .expect("configured executable should discover its game root");
     assert_eq!(discovered_game_root.path, game_root);
     assert_eq!(settings.game_setup_settings().game_root(), None);
@@ -766,5 +767,178 @@ fn ae_xse_checks_for_an_unrecorded_runtime_fall_back_to_the_runtime_dll() {
             .contains("does not match f4se_1_11_250.dll version 0.7.10"),
         "{}",
         checks.loader_version.message
+    );
+}
+
+#[test]
+fn game_setup_intake_status_satisfies_the_vocabulary_contract() {
+    assert_vocabulary_conformance::<GameSetupIntakeStatus>();
+    assert_eq!(GameSetupIntakeStatus::VARIANTS.len(), 3);
+
+    assert_eq!(GameSetupIntakeStatus::Ready.as_str(), "ready");
+    assert_eq!(
+        GameSetupIntakeStatus::ActionRequired.as_str(),
+        "action_required"
+    );
+    assert_eq!(GameSetupIntakeStatus::FatalError.as_str(), "fatal_error");
+
+    assert_eq!(GameSetupIntakeStatus::Ready.label(), "ready");
+    assert_eq!(
+        GameSetupIntakeStatus::ActionRequired.label(),
+        "action required"
+    );
+    assert_eq!(GameSetupIntakeStatus::FatalError.label(), "fatal error");
+}
+
+#[test]
+fn game_setup_check_state_satisfies_the_vocabulary_contract() {
+    assert_vocabulary_conformance::<GameSetupCheckState>();
+    assert_eq!(GameSetupCheckState::VARIANTS.len(), 6);
+
+    assert_eq!(GameSetupCheckState::Passed.as_str(), "passed");
+    assert_eq!(GameSetupCheckState::Failed.as_str(), "failed");
+    assert_eq!(GameSetupCheckState::Warning.as_str(), "warning");
+    assert_eq!(GameSetupCheckState::Skipped.as_str(), "skipped");
+    assert_eq!(GameSetupCheckState::Unsupported.as_str(), "unsupported");
+    assert_eq!(
+        GameSetupCheckState::ActionRequired.as_str(),
+        "action_required"
+    );
+
+    assert_eq!(GameSetupCheckState::Passed.label(), "passed");
+    assert_eq!(GameSetupCheckState::Failed.label(), "failed");
+    assert_eq!(GameSetupCheckState::Warning.label(), "warning");
+    assert_eq!(GameSetupCheckState::Skipped.label(), "skipped");
+    assert_eq!(GameSetupCheckState::Unsupported.label(), "unsupported");
+    assert_eq!(
+        GameSetupCheckState::ActionRequired.label(),
+        "action required"
+    );
+}
+
+#[test]
+fn game_setup_check_kind_satisfies_the_vocabulary_contract() {
+    assert_vocabulary_conformance::<GameSetupCheckKind>();
+    assert_eq!(GameSetupCheckKind::VARIANTS.len(), 12);
+
+    assert_eq!(GameSetupCheckKind::GamePath.as_str(), "game_path");
+    assert_eq!(GameSetupCheckKind::DocumentsPath.as_str(), "documents_path");
+    assert_eq!(
+        GameSetupCheckKind::RegistryMetadata.as_str(),
+        "registry_metadata"
+    );
+    assert_eq!(
+        GameSetupCheckKind::ExecutableVersion.as_str(),
+        "executable_version"
+    );
+    assert_eq!(
+        GameSetupCheckKind::ExecutableHash.as_str(),
+        "executable_hash"
+    );
+    assert_eq!(
+        GameSetupCheckKind::InstallationLocation.as_str(),
+        "installation_location"
+    );
+    assert_eq!(
+        GameSetupCheckKind::DocumentsFolder.as_str(),
+        "documents_folder"
+    );
+    assert_eq!(GameSetupCheckKind::XseLoader.as_str(), "xse_loader");
+    assert_eq!(GameSetupCheckKind::XseVersion.as_str(), "xse_version");
+    assert_eq!(
+        GameSetupCheckKind::XseLoaderVersion.as_str(),
+        "xse_loader_version"
+    );
+    assert_eq!(
+        GameSetupCheckKind::AddressLibrary.as_str(),
+        "address_library"
+    );
+    assert_eq!(
+        GameSetupCheckKind::XseScriptHashes.as_str(),
+        "xse_script_hashes"
+    );
+
+    assert_eq!(GameSetupCheckKind::GamePath.label(), "game path");
+    assert_eq!(GameSetupCheckKind::DocumentsPath.label(), "documents path");
+    assert_eq!(
+        GameSetupCheckKind::RegistryMetadata.label(),
+        "Version Registry metadata"
+    );
+    assert_eq!(
+        GameSetupCheckKind::ExecutableVersion.label(),
+        "executable version"
+    );
+    assert_eq!(
+        GameSetupCheckKind::ExecutableHash.label(),
+        "executable hash"
+    );
+    assert_eq!(
+        GameSetupCheckKind::InstallationLocation.label(),
+        "installation location"
+    );
+    assert_eq!(
+        GameSetupCheckKind::DocumentsFolder.label(),
+        "documents folder"
+    );
+    assert_eq!(GameSetupCheckKind::XseLoader.label(), "XSE loader");
+    assert_eq!(GameSetupCheckKind::XseVersion.label(), "XSE version");
+    assert_eq!(
+        GameSetupCheckKind::XseLoaderVersion.label(),
+        "XSE loader version"
+    );
+    assert_eq!(
+        GameSetupCheckKind::AddressLibrary.label(),
+        "Address Library"
+    );
+    assert_eq!(
+        GameSetupCheckKind::XseScriptHashes.label(),
+        "XSE script hashes"
+    );
+}
+
+#[test]
+fn game_setup_required_action_satisfies_the_vocabulary_contract() {
+    assert_vocabulary_conformance::<GameSetupRequiredAction>();
+    assert_eq!(GameSetupRequiredAction::VARIANTS.len(), 3);
+
+    assert_eq!(
+        GameSetupRequiredAction::ChooseGamePath.as_str(),
+        "choose_game_path"
+    );
+    assert_eq!(
+        GameSetupRequiredAction::ChooseDocumentsPath.as_str(),
+        "choose_documents_path"
+    );
+    assert_eq!(
+        GameSetupRequiredAction::ChooseGameVersion.as_str(),
+        "choose_game_version"
+    );
+
+    assert_eq!(
+        GameSetupRequiredAction::ChooseGamePath.label(),
+        "choose game path"
+    );
+    assert_eq!(
+        GameSetupRequiredAction::ChooseDocumentsPath.label(),
+        "choose documents path"
+    );
+    assert_eq!(
+        GameSetupRequiredAction::ChooseGameVersion.label(),
+        "choose game version"
+    );
+}
+
+#[test]
+fn game_setup_path_update_kind_satisfies_the_vocabulary_contract() {
+    assert_vocabulary_conformance::<GameSetupPathUpdateKind>();
+    assert_eq!(GameSetupPathUpdateKind::VARIANTS.len(), 2);
+
+    assert_eq!(GameSetupPathUpdateKind::GameRoot.as_str(), "game_root");
+    assert_eq!(GameSetupPathUpdateKind::DocsRoot.as_str(), "docs_root");
+
+    assert_eq!(GameSetupPathUpdateKind::GameRoot.label(), "game folder");
+    assert_eq!(
+        GameSetupPathUpdateKind::DocsRoot.label(),
+        "documents folder"
     );
 }

@@ -198,12 +198,6 @@ add_classic_gui_qt_test(classic-gui-test-scan-settings-wiring
     test_scan_settings_wiring.cpp
 )
 
-add_classic_gui_qt_test(classic-gui-test-scan-progress-model
-    test_scan_progress_model.cpp
-    ${CMAKE_SOURCE_DIR}/src/workers/scanprogressmodel.cpp
-)
-link_classic_gui_rust_bridge(classic-gui-test-scan-progress-model)
-
 add_classic_gui_qt_test(classic-gui-test-scan-run-presentation
     test_scanrunpresentation.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanrunpresentation.cpp
@@ -228,7 +222,6 @@ add_classic_gui_qt_test(classic-gui-test-scancontroller-recovery
     ${CMAKE_SOURCE_DIR}/src/core/threadmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanworker.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanlaunch.cpp
-    ${CMAKE_SOURCE_DIR}/src/workers/scanprogressmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanrunpresentation.cpp
 )
 link_classic_gui_rust_bridge(classic-gui-test-scancontroller-recovery)
@@ -245,7 +238,6 @@ add_classic_gui_qt_test(classic-gui-test-recovery-prompt-nonblocking
     ${CMAKE_SOURCE_DIR}/src/core/threadmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanworker.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanlaunch.cpp
-    ${CMAKE_SOURCE_DIR}/src/workers/scanprogressmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanrunpresentation.cpp
 )
 link_classic_gui_rust_bridge(classic-gui-test-recovery-prompt-nonblocking)
@@ -254,7 +246,6 @@ add_classic_gui_qt_test(classic-gui-test-scanworker-cancellation
     test_scanworker_cancellation.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanworker.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanlaunch.cpp
-    ${CMAKE_SOURCE_DIR}/src/workers/scanprogressmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanrunpresentation.cpp
 )
 link_classic_gui_rust_bridge(classic-gui-test-scanworker-cancellation)
@@ -265,14 +256,13 @@ add_classic_gui_qt_test(classic-gui-test-scanworker-launch
     test_scanworker_launch.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanworker.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanlaunch.cpp
-    ${CMAKE_SOURCE_DIR}/src/workers/scanprogressmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanrunpresentation.cpp
 )
 link_classic_gui_rust_bridge(classic-gui-test-scanworker-launch)
 
 # Executable consumer evidence for the maintained Qt Crash Log Scan Run seam. The runner is a
-# separate consumer participant: it observes worker dispatch, recovery marshalling, progress-model
-# updates, and Display Content layout without granting CXX semantic-adapter coverage.
+# separate consumer participant: it observes worker dispatch, recovery marshalling, bridge progress
+# pass-through, and Display Content layout without granting CXX semantic-adapter coverage.
 add_classic_gui_qt_test(classic-gui-consumer-conformance
     conformance/classic_gui_consumer_conformance.cpp
     ${CMAKE_SOURCE_DIR}/src/core/guiusersettings.cpp
@@ -281,7 +271,6 @@ add_classic_gui_qt_test(classic-gui-consumer-conformance
     ${CMAKE_SOURCE_DIR}/src/core/threadmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanworker.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanlaunch.cpp
-    ${CMAKE_SOURCE_DIR}/src/workers/scanprogressmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanrunpresentation.cpp
 )
 link_classic_gui_rust_bridge(classic-gui-consumer-conformance)

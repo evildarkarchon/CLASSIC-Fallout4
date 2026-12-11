@@ -57,14 +57,15 @@ struct ScanRunRecoveryDecisionPresentation {
 /// Rendered on the worker thread before the hop to the GUI thread, because the bridged envelope
 /// cannot cross that hop and cannot be re-rendered on the far side.
 struct ScanRunLocalIgnoreRecoveryPresentation {
-    /// The paused run rendered as rich text, not a sentence about it.
+    /// Focused Installed YAML Data context lines rendered as rich text from `prompt.context_lines`.
     ///
-    /// The whole rendered run, because Rust exposes the Installed YAML Data block — the facts this
-    /// decision is about — only as part of it. An implementation must be prepared for markup and
-    /// for more than one line.
+    /// Carries only the malformed-file facts needed to decide (without zeroed outcome tallies or
+    /// searched directories). An implementation must be prepared for markup and for more than one
+    /// line.
     QString message;
-    /// Rust's own question, rendered as rich text: why the run paused, which file is at fault, and
-    /// — when one is being withheld — why fewer decisions are about to be offered.
+    /// Rust's own prompt lines rendered as rich text from `prompt.lines`: why the run paused, how
+    /// many discovered Crash Logs are retained, and — when one is being withheld — why fewer
+    /// decisions are about to be offered.
     QString prompt;
     /// Every decision the continuation contract accepts, in Rust's declared order.
     ///
@@ -183,31 +184,32 @@ struct ScanRunInstalledYamlDataPresentation {
     bool localIgnoreResetAvailable = false;
     bool hasLocalIgnoreReset = false;
     ScanRunLocalIgnoreResetPresentation localIgnoreReset;
-    /// The rendered run this Installed YAML Data snapshot belongs to.
+    /// Rust-rendered actionable Installed YAML Data warning lines for this run, or empty when
+    /// nothing in the Installed YAML Data snapshot warrants interrupting the user.
     ///
-    /// It rides on this struct rather than reaching the window by some other route because the
-    /// run-level warning is raised from the slot this struct arrives on, and the Rust core exposes
-    /// the Installed YAML Data block only as part of the whole rendered run. Picking that block back
-    /// out by position would be a structural assumption about a sequence that deliberately carries
-    /// no structure; the native CLI and the TUI resolved the same problem the same way for their
-    /// recovery prompts.
-    QVector<ScanRunDisplayLinePresentation> runDisplayLines;
+    /// Populated from `ScanRunContractExecutionResult::installed_yaml_data_warning_lines` so the
+    /// warning dialog renders only the focused Installed YAML Data warning block without dumping
+    /// unrelated discovery or per-log lines or filtering `Emphasis` payload strings in C++.
+    QVector<ScanRunDisplayLinePresentation> warningDisplayLines;
 };
 
 /// Presentation-ready terminal state without flattening typed counts or per-log dispositions.
 ///
-/// `displayLines` is what the run says; every other field is what this frontend needs as data.
-/// `message` and `richText` are those lines in the two shapes Qt surfaces want — one for a plain
-/// single-string sink, one for a widget that can style and link.
+/// `displayLines` and `setupDisplayLines` are what the run and its FCX Mode setup evaluation say;
+/// every other field is what this frontend needs as data. `message` and `richText` are those lines
+/// in the two shapes Qt surfaces want — one for a plain single-string sink, one for a widget that
+/// can style and link.
 ///
-/// The two are not always identical, and the one place they differ is deliberate: on a setup
-/// failure `richText` also carries the FCX Mode setup projection, because it reaches the failure
-/// dialog and that dialog has to state the whole failure in one place. `message` stays exactly the
-/// rendered lines, because it is what the worker logs — and the worker logs `setupDetails` on its
-/// own line for every status, so folding it into both would print that block twice.
+/// The two are not always identical, and the one place they differ is deliberate: on `SetupFailed`
+/// only, `richText` also appends `setupDisplayLines` rendered as rich text (preserving severity
+/// colours and clickable `file:` anchors for `Path` segments), because the failure dialog has to
+/// state the whole failure in one place while non-setup modal dialogs stay uncluttered. `message`
+/// stays strictly `displayLines` as plain text, and `setupDetails` is `setupDisplayLines` as plain
+/// text logged by `ScanWorker` on every status so the setup block is never logged twice.
 struct ScanRunTerminalPresentation {
     ScanRunTerminalKind kind = ScanRunTerminalKind::InfrastructureError;
     QVector<ScanRunDisplayLinePresentation> displayLines;
+    QVector<ScanRunDisplayLinePresentation> setupDisplayLines;
     QString message;
     QString richText;
     QString setupDetails;
@@ -266,28 +268,28 @@ QString renderScanRunDisplayLineAsRichText(const ScanRunDisplayLinePresentation&
 /// Joins every line's rich text with `<br>`, preserving Rust's line order.
 QString renderScanRunDisplayLinesAsRichText(const QVector<ScanRunDisplayLinePresentation>& lines);
 
-/// Aggregates degraded Installed YAML Data selection and durable Local Ignore recovery into one
-/// run-level warning, or returns an empty string when the run has nothing the user must act on.
+/// Renders Rust's pre-selected actionable Installed YAML Data warning lines under the GUI's bold
+/// warning header, or returns an empty string when `warningDisplayLines` is empty.
 ///
-/// Which situations are worth interrupting the user is Display Layout and stays here.
-/// `LocalIgnoreGenerated` is deliberately excluded: generating a missing Local Ignore file from the
-/// selected Main defaults is an expected successful path, so a clean first run stays silent. The
-/// result is run-level only and never contributes to Autoscan Report content.
-///
-/// What the warning *says* is no longer this frontend's. Once the decision to warn is made, the body
-/// is the run's rendered lines under a GUI-owned section header. It carries the whole run rather
-/// than the Installed YAML Data block alone because that block is only reachable as part of the
-/// rendered run, and every surrounding line describes the very run whose YAML Data went wrong.
-///
-/// Two classes of line are withheld, both of them whole-line omissions the adapter contract allows:
-/// an expected first-run Local Ignore generation, and any Local Ignore problem the recovery dialog
-/// already asked the user about. A withheld line is recognised by the diagnostic message it carries,
-/// which this frontend already holds a typed copy of — it compares that payload rather than reading
-/// the prose around it.
+/// Rust owns the actionable-warning selection policy (`render_installed_yaml_data_warning`): clean
+/// runs, `RecoveryRequired` snapshots, clean first-run `LocalIgnoreGenerated`, and already-answered
+/// Local Ignore diagnostics arrive with empty `warningDisplayLines`, while degraded selection
+/// fallbacks and durable Local Ignore resets arrive as the focused warning block with clickable
+/// `Path` segments preserved. The result is run-level only and never contributes to Autoscan Report
+/// content.
 QString formatInstalledYamlDataWarning(const ScanRunInstalledYamlDataPresentation& installedYamlData);
 
-/// Formats Targeted discovery rejections without reapplying GUI-owned rejection policy.
-QString formatScanRunRejections(const classic::scanner::ScanRunContractDiscoveryResult& discovery);
+/// Renders Targeted discovery rejections as rich text with clickable `file:` anchors, or returns
+/// an empty string when Rust reported no rejections.
+///
+/// The words come from Rust (`event.rejection_display_lines`, populated only on
+/// `DiscoveryCompleted` when rejections exist), keeping `event.display_lines` compact for the
+/// single-row live progress bar while the warning dialog receives clickable paths.
+QString formatScanRunRejections(const classic::scanner::ScanRunContractEvent& event);
+
+/// Renders an observer delivery failure as rich text from Rust's policy-matched Display Content,
+/// or returns an empty string when the execution envelope carries no delivery failure lines.
+QString formatScanRunObserverDeliveryFailure(const classic::scanner::ScanRunContractExecutionResult& execution);
 
 /// Returns unique report directories derived from Rust-accepted Crash Logs.
 QStringList scanRunReportDirectories(const classic::scanner::ScanRunContractDiscoveryResult& discovery);

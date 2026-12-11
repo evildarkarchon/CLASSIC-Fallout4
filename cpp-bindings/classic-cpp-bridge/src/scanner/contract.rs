@@ -5,13 +5,15 @@ use classic_config_core::{
 };
 use classic_scan_presentation::{
     DisplayLine, DisplaySegment, DisplaySeverity, PendingRecoveryWithPrompt, RecoveryPrompt,
-    render_event, render_infrastructure_error, render_local_ignore_recovery, render_resume_error,
-    render_run_result, take_pending_recovery,
+    ScanProgressTracker, render_discovery_rejections, render_event, render_infrastructure_error,
+    render_installed_yaml_data_warning, render_local_ignore_recovery,
+    render_observer_delivery_failure, render_resume_error, render_run_result, render_setup_result,
+    take_pending_recovery,
 };
 use classic_scanlog_core::scan_run::contract;
 use classic_scanlog_core::{
-    ConfigIssue as CoreFcxConfigIssue, CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource,
-    CrashLogScanRunStatus, CrashLogScanSetupResult, ScanProgressPhase,
+    CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRunStatus,
+    ScanProgressPhase,
 };
 use classic_shared_core::GameId;
 use std::path::PathBuf;
@@ -89,10 +91,24 @@ pub(crate) unsafe fn scan_run_contract_execute(
     let policy = map_observer_failure_policy(observer_failure_policy)?;
     // SAFETY: the caller contract requires a non-null pointer to stay live for
     // this synchronous invocation; null explicitly means observation is disabled.
-    let observer = unsafe { observer.as_ref() };
+    let observer = unsafe { observer.as_ref() }.map(CxxScanRunObserver);
+    Ok(Box::new(execute_with_observer(
+        request,
+        cancellation,
+        observer,
+        policy,
+    )))
+}
+
+fn execute_with_observer<S: ScanRunEventSink>(
+    request: &ScanRunRequest,
+    cancellation: &ScanRunCancellation,
+    observer: Option<S>,
+    policy: contract::ObserverFailurePolicy,
+) -> ScanRunContractExecution {
     let result = match observer {
         Some(observer) => {
-            let mut adapter = CxxObserverAdapter { observer };
+            let mut adapter = CxxObserverAdapter::new(observer);
             block_on(contract::execute(
                 request.inner.clone(),
                 &cancellation.inner,
@@ -108,7 +124,7 @@ pub(crate) unsafe fn scan_run_contract_execute(
         )),
     };
 
-    Ok(Box::new(execution_from_initial_result(result)))
+    execution_from_initial_result(result, policy)
 }
 
 /// Moves the DTO envelope out while leaving an ignored default behind.
@@ -178,7 +194,7 @@ pub(crate) unsafe fn scan_run_pending_recovery_settle(
     let policy = map_observer_failure_policy(observer_failure_policy)?;
     // SAFETY: the caller contract requires a non-null pointer to stay live for
     // this synchronous invocation; null explicitly means observation is disabled.
-    let observer = unsafe { observer.as_ref() };
+    let observer = unsafe { observer.as_ref() }.map(CxxScanRunObserver);
     // `decision` is meaningful only beside `has_decision`, as with every other `has_` pair on
     // this bridge, so an out-of-range value is rejected only when a decision is claimed.
     let decision = if settlement.has_decision {
@@ -186,22 +202,30 @@ pub(crate) unsafe fn scan_run_pending_recovery_settle(
     } else {
         None
     };
+    Ok(settle_with_observer(pending, decision, observer, policy))
+}
+
+fn settle_with_observer<S: ScanRunEventSink>(
+    pending: &ScanRunPendingRecovery,
+    decision: Option<contract::LocalIgnoreRecoveryDecision>,
+    observer: Option<S>,
+    policy: contract::ObserverFailurePolicy,
+) -> ffi::ScanRunContractExecutionResult {
     let result = match observer {
         Some(observer) => {
-            let mut adapter = CxxObserverAdapter { observer };
+            let mut adapter = CxxObserverAdapter::new(observer);
             block_on(pending.inner.settle(decision, Some(&mut adapter), policy))
         }
         None => block_on(pending.inner.settle(decision, None, policy)),
     };
 
     // Widened back into a run result only to share the one projection; it has no continuation.
-    Ok(execution_result_from_settled(
-        result.map(contract::RunResult::from),
-    ))
+    execution_result_from_settled(result.map(contract::RunResult::from), policy)
 }
 
 fn execution_from_initial_result(
     result: Result<contract::RunResult, contract::InfrastructureError>,
+    policy: contract::ObserverFailurePolicy,
 ) -> ScanRunContractExecution {
     match result {
         // The pending recovery is taken out of the result before the result is projected, and
@@ -210,15 +234,21 @@ fn execution_from_initial_result(
         // out afterwards would borrow across the mutation and not compile.
         Ok(mut result) => {
             // Taken through the presentation crate so the pending recovery carries the prompt
-            // it rendered.
+            // it rendered. Reusing `pending.prompt()` when projecting the execution envelope
+            // guarantees exact parity with `scan_run_pending_recovery_prompt`.
             let pending = take_pending_recovery(&mut result);
+            let result_dto = success_execution_result_dto(
+                result,
+                policy,
+                pending.as_ref().map(PendingRecoveryWithPrompt::prompt),
+            );
             ScanRunContractExecution {
                 pending_recovery: pending.map(|inner| ScanRunPendingRecovery { inner }),
-                result: success_execution_result_dto(result),
+                result: result_dto,
             }
         }
         Err(error) => ScanRunContractExecution {
-            result: infrastructure_execution_result_dto(error),
+            result: infrastructure_execution_result_dto(error, policy),
             pending_recovery: None,
         },
     }
@@ -230,11 +260,12 @@ fn execution_from_initial_result(
 /// including the consumed-continuation replay, uses the typed resume-error payload.
 fn execution_result_from_settled(
     result: Result<contract::RunResult, contract::ResumeError>,
+    policy: contract::ObserverFailurePolicy,
 ) -> ffi::ScanRunContractExecutionResult {
     match result {
-        Ok(result) => success_execution_result_dto(result),
+        Ok(result) => success_execution_result_dto(result, policy, None),
         Err(contract::ResumeError::Infrastructure(error)) => {
-            infrastructure_execution_result_dto(error)
+            infrastructure_execution_result_dto(error, policy)
         }
         Err(error) => ffi::ScanRunContractExecutionResult {
             has_result: false,
@@ -247,6 +278,8 @@ fn execution_result_from_settled(
             // code is machine-facing identity for a consumer to match on, and a sentence is
             // not where it belongs.
             display_lines: display_lines_to_dto(&render_resume_error(&error)),
+            setup_display_lines: Vec::new(),
+            installed_yaml_data_warning_lines: Vec::new(),
             resume_error: resume_error_to_dto(error),
             // A resume that failed is not waiting on a decision; it already had one.
             has_recovery_prompt: false,
@@ -255,26 +288,54 @@ fn execution_result_from_settled(
             // so no delivery can have failed yet.
             has_observer_delivery_failure: false,
             observer_delivery_failure_message: String::new(),
+            observer_delivery_failure_display_lines: Vec::new(),
         },
     }
 }
 
 fn success_execution_result_dto(
     mut result: contract::RunResult,
+    policy: contract::ObserverFailurePolicy,
+    pending_prompt: Option<&RecoveryPrompt>,
 ) -> ffi::ScanRunContractExecutionResult {
-    let (has_observer_delivery_failure, observer_delivery_failure_message) =
-        observer_delivery_failure_to_dto(result.observer_delivery_failure.take());
+    let (
+        has_observer_delivery_failure,
+        observer_delivery_failure_message,
+        observer_delivery_failure_display_lines,
+    ) = observer_delivery_failure_to_dto(result.observer_delivery_failure.take(), policy);
     // Rendered from the borrowed result before `run_result_to_dto` consumes it. The
     // caller has already taken the pending recovery out, which is what makes the borrow legal.
     let display_lines = display_lines_to_dto(&render_run_result(&result));
+    let setup_display_lines = result
+        .setup
+        .as_ref()
+        .map(render_setup_result)
+        .map(|lines| display_lines_to_dto(&lines))
+        .unwrap_or_default();
+    let installed_yaml_data_warning_lines = result
+        .installed_yaml_data
+        .as_ref()
+        .map(render_installed_yaml_data_warning)
+        .map(|lines| display_lines_to_dto(&lines))
+        .unwrap_or_default();
     // Rendered only for the one status that pauses for an answer. Every other status has
     // nothing to ask, and a prompt attached to a finished run would invite a frontend to show
-    // one. This is also exactly when the execution offers a pending recovery to answer with.
+    // one. When a pending recovery was taken, reuse its already-rendered prompt directly so the
+    // execution envelope and `scan_run_pending_recovery_prompt` stay identical even if
+    // `discovery` is absent.
     let has_recovery_prompt = result.status == contract::RunStatus::LocalIgnoreRecoveryRequired;
     let recovery_prompt = if has_recovery_prompt {
-        recovery_prompt_to_dto(&render_local_ignore_recovery(
-            result.installed_yaml_data.as_ref(),
-        ))
+        if let Some(prompt) = pending_prompt {
+            recovery_prompt_to_dto(prompt)
+        } else {
+            recovery_prompt_to_dto(&render_local_ignore_recovery(
+                result.installed_yaml_data.as_ref(),
+                result
+                    .discovery
+                    .as_ref()
+                    .map(|discovery| discovery.accepted_logs.len()),
+            ))
+        }
     } else {
         empty_recovery_prompt_dto()
     };
@@ -286,19 +347,26 @@ fn success_execution_result_dto(
         has_resume_error: false,
         resume_error: empty_resume_error_dto(),
         display_lines,
+        setup_display_lines,
+        installed_yaml_data_warning_lines,
         has_recovery_prompt,
         recovery_prompt,
         has_observer_delivery_failure,
         observer_delivery_failure_message,
+        observer_delivery_failure_display_lines,
     }
 }
 
 fn infrastructure_execution_result_dto(
     mut error: contract::InfrastructureError,
+    policy: contract::ObserverFailurePolicy,
 ) -> ffi::ScanRunContractExecutionResult {
     let display_lines = display_lines_to_dto(&render_infrastructure_error(&error));
-    let (has_observer_delivery_failure, observer_delivery_failure_message) =
-        observer_delivery_failure_to_dto(error.observer_delivery_failure.take());
+    let (
+        has_observer_delivery_failure,
+        observer_delivery_failure_message,
+        observer_delivery_failure_display_lines,
+    ) = observer_delivery_failure_to_dto(error.observer_delivery_failure.take(), policy);
     ffi::ScanRunContractExecutionResult {
         has_result: false,
         result: empty_run_result_dto(),
@@ -307,19 +375,32 @@ fn infrastructure_execution_result_dto(
         has_resume_error: false,
         resume_error: empty_resume_error_dto(),
         display_lines,
+        setup_display_lines: Vec::new(),
+        installed_yaml_data_warning_lines: Vec::new(),
         // A run that failed run-wide never reached a decision to pause on.
         has_recovery_prompt: false,
         recovery_prompt: empty_recovery_prompt_dto(),
         has_observer_delivery_failure,
         observer_delivery_failure_message,
+        observer_delivery_failure_display_lines,
     }
 }
 
-/// Flattens the Rust-reported delivery failure into the envelope's `has_` pair.
+/// Flattens the Rust-reported delivery failure into the envelope's `has_` pair and rendered line.
 fn observer_delivery_failure_to_dto(
     failure: Option<contract::ObserverDeliveryFailure>,
-) -> (bool, String) {
-    failure.map_or_else(|| (false, String::new()), |failure| (true, failure.message))
+    policy: contract::ObserverFailurePolicy,
+) -> (bool, String, Vec<ffi::ScanRunDisplayLine>) {
+    failure.map_or_else(
+        || (false, String::new(), Vec::new()),
+        |failure| {
+            (
+                true,
+                failure.message,
+                display_lines_to_dto(&[render_observer_delivery_failure(policy)]),
+            )
+        },
+    )
 }
 
 /// Flattens rendered Display Content into the CXX mirror types.
@@ -386,6 +467,7 @@ fn display_segment_to_dto(segment: &DisplaySegment) -> ffi::ScanRunDisplaySegmen
 /// beside them use, so a C++ consumer reads a description with the renderer it already has.
 fn recovery_prompt_to_dto(prompt: &RecoveryPrompt) -> ffi::ScanRunRecoveryPrompt {
     ffi::ScanRunRecoveryPrompt {
+        context_lines: display_lines_to_dto(&prompt.context_lines),
         lines: display_lines_to_dto(&prompt.lines),
         decisions: prompt
             .decisions
@@ -426,6 +508,7 @@ fn map_local_ignore_recovery_decision_to_dto(
 /// Builds the prompt an envelope carries when it is not waiting on a decision.
 fn empty_recovery_prompt_dto() -> ffi::ScanRunRecoveryPrompt {
     ffi::ScanRunRecoveryPrompt {
+        context_lines: Vec::new(),
         lines: Vec::new(),
         decisions: Vec::new(),
     }
@@ -445,20 +528,59 @@ fn map_display_severity(value: DisplaySeverity) -> ffi::ScanRunDisplaySeverity {
     }
 }
 
-struct CxxObserverAdapter<'a> {
-    observer: &'a ffi::ScanRunObserver,
+/// Receives one projected `ScanRunContractEvent` DTO.
+///
+/// Production code delivers to [`CxxScanRunObserver`]; tests substitute an in-process sink to
+/// exercise `CxxObserverAdapter` and its `ScanProgressTracker` across real execute and settle runs.
+trait ScanRunEventSink: Send {
+    fn deliver_scan_run_event(
+        &self,
+        event: &ffi::ScanRunContractEvent,
+    ) -> ffi::ScanRunObserverDelivery;
 }
 
-// The final core serializes observer calls. The C++ object is borrowed for the
-// blocking execution and its noexcept method may be called from that execution context.
-unsafe impl Send for CxxObserverAdapter<'_> {}
+/// Borrowed C++ observer handed to a blocking scan-run execution or settlement.
+///
+/// The final core serializes all observer callbacks through `&mut dyn contract::Observer`, so no
+/// two threads invoke `on_scan_run_event` concurrently even when Tokio polls the run on a worker
+/// thread.
+struct CxxScanRunObserver<'a>(&'a ffi::ScanRunObserver);
 
-impl contract::Observer for CxxObserverAdapter<'_> {
+// SAFETY: `scan_run_contract_execute` and `scan_run_pending_recovery_settle` block until the run
+// completes and borrow the C++ observer for that call; `CxxObserverAdapter` is invoked exclusively
+// through `&mut dyn contract::Observer`, so calls to `on_scan_run_event` are strictly serialized.
+unsafe impl Send for CxxScanRunObserver<'_> {}
+
+impl ScanRunEventSink for CxxScanRunObserver<'_> {
+    fn deliver_scan_run_event(
+        &self,
+        event: &ffi::ScanRunContractEvent,
+    ) -> ffi::ScanRunObserverDelivery {
+        self.0.on_scan_run_event(event)
+    }
+}
+
+struct CxxObserverAdapter<S: ScanRunEventSink> {
+    observer: S,
+    progress: ScanProgressTracker,
+}
+
+impl<S: ScanRunEventSink> CxxObserverAdapter<S> {
+    fn new(observer: S) -> Self {
+        Self {
+            observer,
+            progress: ScanProgressTracker::new(),
+        }
+    }
+}
+
+impl<S: ScanRunEventSink> contract::Observer for CxxObserverAdapter<S> {
     fn on_event(
         &mut self,
         event: contract::Event,
     ) -> Result<(), contract::ObserverDeliveryFailure> {
-        let delivery = self.observer.on_scan_run_event(&event_to_dto(event));
+        let dto = observe_event_to_dto(&mut self.progress, event);
+        let delivery = self.observer.deliver_scan_run_event(&dto);
         if !delivery.failed {
             return Ok(());
         }
@@ -609,10 +731,6 @@ fn run_result_to_dto(value: contract::RunResult) -> ffi::ScanRunContractRunResul
         .discovery
         .map(|discovery| (true, discovery_to_dto(discovery)))
         .unwrap_or_else(|| (false, empty_discovery_dto()));
-    let (has_setup, setup) = value
-        .setup
-        .map(|setup| (true, setup_to_dto(setup)))
-        .unwrap_or_else(|| (false, empty_setup_dto()));
     let (has_installed_yaml_data, installed_yaml_data) = value
         .installed_yaml_data
         .map(|installed| (true, installed_yaml_data_to_dto(installed)))
@@ -627,8 +745,6 @@ fn run_result_to_dto(value: contract::RunResult) -> ffi::ScanRunContractRunResul
         status: map_run_status(value.status),
         has_discovery,
         discovery,
-        has_setup,
-        setup,
         has_installed_yaml_data,
         installed_yaml_data,
         has_effective_concurrency,
@@ -666,63 +782,11 @@ fn empty_discovery_dto() -> ffi::ScanRunContractDiscoveryResult {
     }
 }
 
-/// Maps run-scoped setup data without collapsing an absent message into an empty present value.
-fn setup_to_dto(value: CrashLogScanSetupResult) -> ffi::ScanRunContractSetupResult {
-    let (has_message, message) = optional_string_to_dto(value.message);
-    ffi::ScanRunContractSetupResult {
-        status: value.status,
-        has_message,
-        message,
-        rendered_report: value.rendered_report,
-        checks: value
-            .checks
-            .into_iter()
-            .map(|check| ffi::ScanRunSetupCheckDto {
-                kind: check.kind,
-                state: check.state,
-                message: check.message,
-                details: check.details,
-            })
-            .collect(),
-        path_updates: value
-            .path_updates
-            .into_iter()
-            .map(|update| ffi::ScanRunSetupPathUpdateDto {
-                kind: update.kind,
-                path: path_to_string(update.path),
-            })
-            .collect(),
-        configuration_issues: value
-            .configuration_issues
-            .iter()
-            .map(fcx_issue_to_dto)
-            .collect(),
-        actions: value.actions,
-        fatal_errors: value.fatal_errors,
-    }
-}
-
-fn empty_setup_dto() -> ffi::ScanRunContractSetupResult {
-    ffi::ScanRunContractSetupResult {
-        status: String::new(),
-        has_message: false,
-        message: String::new(),
-        rendered_report: String::new(),
-        checks: Vec::new(),
-        path_updates: Vec::new(),
-        configuration_issues: Vec::new(),
-        actions: Vec::new(),
-        fatal_errors: Vec::new(),
-    }
-}
-
 fn empty_run_result_dto() -> ffi::ScanRunContractRunResult {
     ffi::ScanRunContractRunResult {
         status: ffi::ScanRunContractStatus::Completed,
         has_discovery: false,
         discovery: empty_discovery_dto(),
-        has_setup: false,
-        setup: empty_setup_dto(),
         has_installed_yaml_data: false,
         installed_yaml_data: empty_installed_yaml_data_dto(),
         has_effective_concurrency: false,
@@ -824,10 +888,13 @@ fn empty_execution_result_dto() -> ffi::ScanRunContractExecutionResult {
         resume_error: empty_resume_error_dto(),
         // No payload is present, so there is nothing for this envelope to say.
         display_lines: Vec::new(),
+        setup_display_lines: Vec::new(),
+        installed_yaml_data_warning_lines: Vec::new(),
         has_recovery_prompt: false,
         recovery_prompt: empty_recovery_prompt_dto(),
         has_observer_delivery_failure: false,
         observer_delivery_failure_message: String::new(),
+        observer_delivery_failure_display_lines: Vec::new(),
     }
 }
 
@@ -845,6 +912,18 @@ fn path_to_string(path: PathBuf) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// Projects one observed lifecycle event and stamps its inline monotonic `progress_percent`
+/// from `progress`.
+fn observe_event_to_dto(
+    progress: &mut ScanProgressTracker,
+    value: contract::Event,
+) -> ffi::ScanRunContractEvent {
+    let progress_percent = progress.observe(&value);
+    let mut event = event_to_dto(value);
+    event.progress_percent = progress_percent;
+    event
+}
+
 /// Maps every tagged lifecycle event; consumers ignore defaulted fields unrelated to the tag.
 ///
 /// Display Content is rendered here, inline on the observer path, before the event reaches
@@ -852,8 +931,15 @@ fn path_to_string(path: PathBuf) -> String {
 /// holds the Rust event.
 fn event_to_dto(value: contract::Event) -> ffi::ScanRunContractEvent {
     let display_lines = display_lines_to_dto(&render_event(&value));
+    let rejection_display_lines = match &value {
+        contract::Event::DiscoveryCompleted(discovery) => {
+            display_lines_to_dto(&render_discovery_rejections(discovery))
+        }
+        _ => Vec::new(),
+    };
     let mut event = tagged_event_to_dto(value);
     event.display_lines = display_lines;
+    event.rejection_display_lines = rejection_display_lines;
     event
 }
 
@@ -903,23 +989,11 @@ fn empty_event_dto(kind: ffi::ScanRunContractEventKind) -> ffi::ScanRunContractE
         total: 0,
         phase: ffi::ScanRunContractProgressPhase::Setup,
         disposition: ffi::ScanRunContractLogDisposition::Succeeded,
+        progress_percent: 0.0,
         // Filled by `event_to_dto` once the event has been rendered; the tag-filling
-        // helpers below never populate it.
+        // helpers below never populate them.
         display_lines: Vec::new(),
-    }
-}
-
-/// Maps one run-scoped FCX setup issue into the final CXX contract shape.
-fn fcx_issue_to_dto(issue: &CoreFcxConfigIssue) -> ffi::FcxIssueDto {
-    ffi::FcxIssueDto {
-        file_path: issue.file_path.clone(),
-        section_or_empty: issue.section.clone().unwrap_or_default(),
-        has_section: issue.section.is_some(),
-        setting: issue.setting.clone(),
-        current_value: issue.current_value.clone(),
-        recommended_value: issue.recommended_value.clone(),
-        description: issue.description.clone(),
-        severity: issue.severity.clone(),
+        rejection_display_lines: Vec::new(),
     }
 }
 
