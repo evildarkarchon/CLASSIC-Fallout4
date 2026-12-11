@@ -160,11 +160,8 @@ void ScanWorkerLaunchTests::targeted_rejections_emit_rich_text_links_while_progr
     QVERIFY(stageInstallation(root));
 
     const QString validLog = root.filePath(QStringLiteral("Crash Logs/crash-launch.log"));
-    const QString rejectedPath = root.filePath(QStringLiteral("not-a-crash-log.txt"));
-    QFile rejectedFile(rejectedPath);
-    QVERIFY(rejectedFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    QCOMPARE(rejectedFile.write("plain text"), qint64{10});
-    rejectedFile.close();
+    // Targeted discovery rejects missing paths with "path does not exist".
+    const QString rejectedPath = root.filePath(QStringLiteral("missing-crash-log.log"));
 
     ScanWorker worker;
     QSignalSpy discoverySpy(&worker, &ScanWorker::discoveryCompleted);
@@ -181,14 +178,15 @@ void ScanWorkerLaunchTests::targeted_rejections_emit_rich_text_links_while_progr
     const QString rejectionWarning = discoverySpy.at(0).at(1).toString();
     QVERIFY2(rejectionWarning.contains(QStringLiteral("Rejected")), qPrintable(rejectionWarning));
     QVERIFY2(rejectionWarning.contains(QStringLiteral("<a href=\"file:")), qPrintable(rejectionWarning));
-    QVERIFY2(rejectionWarning.contains(QStringLiteral("not-a-crash-log.txt")), qPrintable(rejectionWarning));
+    QVERIFY2(rejectionWarning.contains(QStringLiteral("missing-crash-log.log")), qPrintable(rejectionWarning));
+    QVERIFY2(rejectionWarning.contains(QStringLiteral("path does not exist")), qPrintable(rejectionWarning));
     QVERIFY2(!rejectionWarning.contains(QStringLiteral("Ignored")), qPrintable(rejectionWarning));
 
     QVERIFY(!progressSpy.isEmpty());
     const QString discoveryStatus = progressSpy.at(0).at(1).toString();
     QVERIFY2(discoveryStatus.contains(QStringLiteral("Discovered")), qPrintable(discoveryStatus));
     QVERIFY2(discoveryStatus.contains(QStringLiteral("Rejected")), qPrintable(discoveryStatus));
-    QVERIFY2(!discoveryStatus.contains(QStringLiteral("not-a-crash-log.txt")), qPrintable(discoveryStatus));
+    QVERIFY2(!discoveryStatus.contains(QStringLiteral("missing-crash-log.log")), qPrintable(discoveryStatus));
     QVERIFY2(!discoveryStatus.contains(QStringLiteral("<a href=")), qPrintable(discoveryStatus));
     QCOMPARE(finishedSpy.count(), 1);
 }
