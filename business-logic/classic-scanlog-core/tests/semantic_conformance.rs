@@ -105,8 +105,6 @@ mod registry_accessors;
 mod registry_keys;
 #[path = "semantic_conformance/settings_extended.rs"]
 mod settings_extended;
-#[path = "semantic_conformance/settings_load.rs"]
-mod settings_load;
 #[path = "semantic_conformance/shared_identity.rs"]
 mod shared_identity;
 #[path = "semantic_conformance/shared_registry.rs"]
@@ -590,11 +588,8 @@ fn execute(plan: &Value, scenario: &Value) -> RunnerResult<Value> {
         Some("registry-game" | "registry-gui" | "registry-context" | "registry-paths") => {
             return registry_accessors::execute(&text(&plan["familyId"])?, &fixture);
         }
-        Some("settings-validation" | "settings-cached-docs") => {
-            return settings_extended::execute(&text(&plan["familyId"])?, &fixture);
-        }
-        Some("settings-load" | "settings-yaml" | "settings-yaml-batch") => {
-            return settings_load::execute(&fixture);
+        Some("settings-validation") => {
+            return settings_extended::execute(&fixture);
         }
         Some("xse-folder") => return xse_folder::execute(&text(&scenario["action"])?, &fixture),
         Some("installation-paths") => {

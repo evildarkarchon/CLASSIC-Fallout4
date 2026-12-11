@@ -48,7 +48,6 @@ pub use explicit_yaml_data::{
 
 pub use game_local::{
     GameLocalFacts, game_local_yaml_path, persist_game_local_paths, read_game_local_facts,
-    read_game_local_facts_in_yaml_file_cache_scope,
 };
 // Ignore/Local YAML first-run generation (#248).
 pub use generation::{
@@ -92,8 +91,3 @@ pub use yamldata::{
 
 // Re-export get_runtime from classic-shared-core for convenience
 pub use classic_shared_core::get_runtime;
-
-// Re-export YAML cache management from its classic-shared-core owner for
-// testing. This clears the default YAML-file cache scope that config's own
-// `YamlOperations::new()` loaders use.
-pub use classic_shared_core::yaml::clear_global_yaml_cache;

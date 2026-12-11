@@ -30,11 +30,10 @@ use classic_config_core::{
 };
 use classic_database_core::DatabasePool;
 use classic_file_io_core::FileHashScope;
-use classic_scangame_core::resolve_xse_folder_for_scan_in_scopes;
+use classic_scangame_core::resolve_xse_folder_for_scan_in_version_registry_scope;
 use classic_scangame_core::{
     ConfigFileCache, GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult, ModIniScanner,
 };
-use classic_shared_core::yaml::YamlFileCacheScope;
 use classic_version_registry_core::VersionRegistryScope;
 use std::collections::VecDeque;
 use std::fmt;
@@ -270,7 +269,6 @@ pub(super) async fn execute_inner(
     request: Request,
     version_registry: VersionRegistryScope,
     file_hash: FileHashScope,
-    yaml_file_cache: YamlFileCacheScope,
     cancellation: &Cancellation,
     observer: Option<&mut dyn Observer>,
     observer_failure_policy: ObserverFailurePolicy,
@@ -297,7 +295,6 @@ pub(super) async fn execute_inner(
         request,
         version_registry,
         file_hash,
-        yaml_file_cache,
         cancellation,
         &mut dispatch,
         #[cfg(test)]
@@ -326,7 +323,6 @@ async fn execute_validated(
     request: Request,
     version_registry: VersionRegistryScope,
     file_hash: FileHashScope,
-    yaml_file_cache: YamlFileCacheScope,
     cancellation: &Cancellation,
     dispatch: &mut ObserverDispatch<'_, '_>,
     #[cfg(test)] test_hooks: ScanRunTestHooks,
@@ -346,16 +342,15 @@ async fn execute_validated(
         return Ok((cancelled_before_discovery(), None));
     }
 
-    let Some(discovery) =
-        discover_scan_source(&request, &version_registry, &yaml_file_cache, cancellation)
-            .await
-            .map_err(|error| {
-                InfrastructureError::new(
-                    InfrastructureErrorStage::Discovery,
-                    discovery_path,
-                    error.to_string(),
-                )
-            })?
+    let Some(discovery) = discover_scan_source(&request, &version_registry, cancellation)
+        .await
+        .map_err(|error| {
+            InfrastructureError::new(
+                InfrastructureErrorStage::Discovery,
+                discovery_path,
+                error.to_string(),
+            )
+        })?
     else {
         return Ok((cancelled_before_discovery(), None));
     };
@@ -1287,7 +1282,6 @@ fn disposition_from_analysis(result: &AnalysisResult) -> LogDisposition {
 async fn discover_scan_source(
     request: &Request,
     version_registry: &VersionRegistryScope,
-    yaml_file_cache: &YamlFileCacheScope,
     cancellation: &Cancellation,
 ) -> Result<Option<CrashLogScanDiscoveryResult>> {
     match request {
@@ -1295,13 +1289,12 @@ async fn discover_scan_source(
             let configuration = &standard.configuration;
             let source = &standard.source;
             let yaml_dir_data = configuration.installation_root.join("CLASSIC Data");
-            let xse_folder = resolve_xse_folder_for_scan_in_scopes(
+            let xse_folder = resolve_xse_folder_for_scan_in_version_registry_scope(
                 &yaml_dir_data,
                 configuration.game.as_str(),
                 &configuration.game_version,
                 source.configured_documents_root.as_deref(),
                 version_registry,
-                yaml_file_cache,
             );
             // Simplified Logs holds `-simple` copies whose names still match `crash-*.log`.
             // Scanning that folder would analyze each copy as a new Crash Log and

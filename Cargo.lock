@@ -1045,31 +1045,24 @@ dependencies = [
 name = "classic-shared-core"
 version = "9.1.0"
 dependencies = [
- "anyhow",
  "criterion 0.8.2",
  "dashmap",
  "dhat",
- "futures",
- "indexmap",
  "lasso",
  "log",
- "parking_lot 0.13.0",
  "pelite",
  "quick_cache",
  "rayon",
  "regex",
- "rustc-hash 2.1.3",
  "semver",
  "serde",
  "serde_json",
  "serial_test 3.5.0",
  "smartstring",
- "string_cache 0.9.0",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "xxhash-rust",
  "yaml-rust2",
 ]
 

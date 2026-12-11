@@ -73,101 +73,6 @@ fn test_cache_invalidation_on_file_modify() {
 
 #[test]
 #[serial_test::serial]
-fn test_cache_disabled_always_reads() {
-    clear_global_yaml_cache();
-    reset_yaml_cache_stats();
-
-    let mut temp_file = NamedTempFile::new().expect("Failed to create temp file");
-    writeln!(temp_file, "cached: false").expect("Write failed");
-    let file_path = temp_file.path().to_path_buf();
-
-    let mut ops = YamlOperations::new();
-    ops.set_cache_enabled(false);
-
-    let _ = ops
-        .load_yaml_file(&file_path)
-        .expect("First load should succeed");
-    let _ = ops
-        .load_yaml_file(&file_path)
-        .expect("Second load should succeed");
-
-    let stats = yaml_cache_stats();
-    assert_eq!(stats.hits, 0, "Disabled caching should not record hits");
-    assert_eq!(
-        stats.misses, 2,
-        "Disabled caching should re-read on every load"
-    );
-    assert_eq!(stats.size, 0, "Disabled caching should not retain entries");
-}
-
-#[test]
-#[serial_test::serial]
-fn test_cache_stats_empty() {
-    clear_global_yaml_cache();
-
-    let ops = YamlOperations::new();
-    let stats = ops.get_cache_stats();
-
-    assert_eq!(stats.get("cached_files"), Some(&0));
-    assert_eq!(stats.get("total_bytes"), Some(&0));
-}
-
-#[test]
-#[serial_test::serial]
-fn test_cache_stats_after_load() {
-    clear_global_yaml_cache();
-    reset_yaml_cache_stats();
-
-    let ops = YamlOperations::new();
-
-    let mut temp_file = NamedTempFile::new().expect("Failed to create temp file");
-    let content = "stats_test: true\nvalue: 123";
-    writeln!(temp_file, "{}", content).expect("Write failed");
-
-    let _ = ops
-        .load_yaml_file(temp_file.path())
-        .expect("Load should succeed");
-
-    let stats = ops.get_cache_stats();
-    assert_eq!(stats.get("cached_files"), Some(&1));
-    assert_eq!(stats.get("capacity"), Some(&128));
-    assert!(
-        stats.get("total_bytes").copied().unwrap_or_default() > 0,
-        "Cache byte count should increase after load"
-    );
-}
-
-#[test]
-#[serial_test::serial]
-fn test_clear_cache() {
-    // Clear cache at start to prevent pollution from other serial tests
-    clear_global_yaml_cache();
-
-    let mut temp_file = NamedTempFile::new().expect("Failed to create temp file");
-    writeln!(temp_file, "clear_test: true").expect("Write failed");
-
-    let ops = YamlOperations::new();
-    let _ = ops
-        .load_yaml_file(temp_file.path())
-        .expect("Load should succeed");
-
-    // Verify cache has at least one entry
-    let stats = ops.get_cache_stats();
-    assert!(
-        stats.get("cached_files").unwrap() >= &1,
-        "Cache should have at least one entry after load"
-    );
-
-    // Clear cache
-    ops.clear_cache();
-
-    // Verify cache is empty
-    let stats = ops.get_cache_stats();
-    assert_eq!(stats.get("cached_files"), Some(&0));
-}
-
-#[test]
-#[serial_test::serial]
 fn test_clear_global_yaml_cache_function() {
     // Clear cache at start to prevent pollution from other serial tests
     clear_global_yaml_cache();
@@ -180,30 +85,52 @@ fn test_clear_global_yaml_cache_function() {
     let _ = ops
         .load_yaml_file(temp_file.path())
         .expect("Load should succeed");
+    assert_eq!(yaml_cache_stats().size, 1);
 
     // Clear using global function
     clear_global_yaml_cache();
 
     // Verify cache is empty
-    let stats = ops.get_cache_stats();
-    assert_eq!(stats.get("cached_files"), Some(&0));
+    assert_eq!(yaml_cache_stats().size, 0);
 }
 
 #[test]
 #[serial_test::serial]
-fn test_cache_enabled_toggle() {
-    let mut ops = YamlOperations::new();
+fn test_save_yaml_file_invalidates_cached_entry() {
+    clear_global_yaml_cache();
+    reset_yaml_cache_stats();
 
-    // Default should be enabled
-    assert!(ops.is_cache_enabled());
+    let temp_dir = tempdir().expect("Failed to create temp dir");
+    let config_path = temp_dir.path().join("save_invalidation.yaml");
+    fs::write(&config_path, "version: 1\n").expect("Write failed");
 
-    // Disable
-    ops.set_cache_enabled(false);
-    assert!(!ops.is_cache_enabled());
+    let ops = YamlOperations::new();
+    let loaded = ops
+        .load_yaml_file(&config_path)
+        .expect("Initial load should succeed");
+    assert_eq!(ops.get_setting(&loaded, "version"), Some(Yaml::Integer(1)));
+    assert_eq!(yaml_cache_stats().size, 1);
 
-    // Re-enable
-    ops.set_cache_enabled(true);
-    assert!(ops.is_cache_enabled());
+    let updated = ops
+        .set_setting(&loaded, "version", Yaml::Integer(2))
+        .expect("Set should succeed");
+    ops.save_yaml_file(&config_path, &updated)
+        .expect("Save should succeed");
+    assert_eq!(
+        yaml_cache_stats().size,
+        0,
+        "Saving a YAML file should evict its cached entry"
+    );
+
+    let reloaded = ops
+        .load_yaml_file(&config_path)
+        .expect("Reload should succeed");
+    assert_eq!(
+        ops.get_setting(&reloaded, "version"),
+        Some(Yaml::Integer(2))
+    );
+    assert_eq!(yaml_cache_stats().hits, 0);
+    assert_eq!(yaml_cache_stats().misses, 2);
 }
 
 // ============================================================================
@@ -396,63 +323,4 @@ fn test_cache_size_is_bounded_without_assuming_evicted_key() {
         stats.size <= 128,
         "Bounded cache should never report more entries than capacity"
     );
-}
-
-// ============================================================================
-// Additional Edge Cases for set_setting / set_settings_batch
-// ============================================================================
-
-#[test]
-#[serial_test::serial]
-fn test_save_yaml_file_with_cache_disabled() {
-    clear_global_yaml_cache();
-
-    let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
-    let config_path = temp_dir.path().join("no_cache_save.yaml");
-
-    let mut ops = YamlOperations::new();
-    ops.set_cache_enabled(false);
-
-    let mut hash = yaml_rust2::yaml::Hash::new();
-    hash.insert(Yaml::String("saved".to_string()), Yaml::Boolean(true));
-    let yaml = Yaml::Hash(hash);
-
-    ops.save_yaml_file(&config_path, &yaml)
-        .expect("Save should succeed");
-
-    // File should exist and be valid
-    let content = fs::read_to_string(&config_path).expect("Should read file");
-    assert!(content.contains("saved"));
-}
-
-// ============================================================================
-// load_yaml_file cache edge cases
-// ============================================================================
-
-#[test]
-#[serial_test::serial]
-fn test_load_yaml_file_with_cache_disabled_no_cache_entry() {
-    clear_global_yaml_cache();
-    reset_yaml_cache_stats();
-
-    let mut temp_file = NamedTempFile::new().expect("Failed to create temp file");
-    writeln!(temp_file, "no_cache: true").expect("Write failed");
-    let file_path = temp_file.path().to_path_buf();
-
-    let mut ops = YamlOperations::new();
-    ops.set_cache_enabled(false);
-
-    let yaml = ops.load_yaml_file(&file_path).expect("Load should succeed");
-    assert_eq!(
-        ops.get_setting(&yaml, "no_cache"),
-        Some(Yaml::Boolean(true))
-    );
-
-    let stats = yaml_cache_stats();
-    assert_eq!(
-        stats.size, 0,
-        "Disabled cache reads should not retain entries"
-    );
-    assert_eq!(stats.hits, 0, "Disabled cache reads should not count hits");
-    assert_eq!(stats.misses, 1, "Disabled cache reads should count a miss");
 }

@@ -65,14 +65,13 @@ pub fn prepare_launch_in_scopes(
     intent: CrashLogScanIntent,
     overrides: &CrashLogScanLaunchOverrides,
     version_registry: &VersionRegistryScope,
-    yaml_file_cache: &YamlFileCacheScope,
 ) -> Result<CrashLogScanLaunchRequest, CrashLogScanLaunchError>;
 ```
 
-`prepare_launch` reads Version Registry metadata and the Game Local document through the process
-default scopes. `prepare_launch_in_scopes` reads them only through the caller's scopes, so a caller
-that executes its runs in its own scopes launches with FCX setup facts from the same snapshot. The
-scopes are read only when FCX Mode is on.
+`prepare_launch` reads Version Registry metadata through the process default scope.
+`prepare_launch_in_scopes` reads it only through the caller's scope, so a caller that executes its
+runs in its own scope launches with FCX setup facts from the same snapshot. The scope is read only
+when FCX Mode is on.
 
 | Type | Role |
 |---|---|
