@@ -1,11 +1,16 @@
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include "core/rust_qt_bridge.h"
+#include "workers/scanlaunch.h"
 #include "workers/scanworker.h"
+
+#include <optional>
 
 /// Behaviour of `ScanWorker` launching real runs through Crash Log Scan Launch.
 ///
@@ -27,6 +32,16 @@ private slots:
     void targeted_rejections_emit_rich_text_links_while_progress_stays_compact();
     /// Verifies ScanWorker forwards bridge-computed monotonic progress through intermediate phases to completion.
     void live_scan_streams_bridge_computed_monotonic_progress();
+    /// Verifies GuiScanRunObserver passes bridge-supplied progress, counts, totals, and concurrency unchanged.
+    void observer_passes_through_bridge_progress_totals_and_concurrency_unchanged();
+    /// Verifies Standard launch uses the Installation Root and saved settings with no diagnostics.
+    void launch_standard_uses_installation_root_and_saved_settings_without_warnings();
+    /// Verifies Targeted launch preserves exact caller-supplied input order.
+    void launch_targeted_preserves_exact_caller_input_order();
+    /// Verifies FCX Mode launches even when both saved setup folders are missing on disk.
+    void launch_fcx_with_missing_setup_folders_still_launches_with_saved_paths();
+    /// Verifies malformed settings launch Standard from defaults with formatted warning diagnostics.
+    void launch_malformed_settings_falls_back_to_defaults_with_formatted_warnings();
 
 private:
     /// Stages YAML Data and one Crash Log in `<root>/Crash Logs`, returning false on any I/O failure.
@@ -239,6 +254,205 @@ void ScanWorkerLaunchTests::live_scan_streams_bridge_computed_monotonic_progress
     QVERIFY2(sawIntermediate, "Bridge-computed progress should emit intermediate phase updates between 0% and 100%");
     QCOMPARE(progressSpy.last().at(0).toFloat(), 100.0F);
     QCOMPARE(finishedSpy.count(), 1);
+}
+
+void ScanWorkerLaunchTests::observer_passes_through_bridge_progress_totals_and_concurrency_unchanged()
+{
+    namespace scanner = classic::scanner;
+
+    ScanWorker worker;
+    GuiScanRunObserver observer(worker);
+
+    int totalLogs = 0;
+    int effectiveConcurrency = 0;
+    std::optional<float> lastProgressPercent;
+    std::optional<float> lastDetailedPercent;
+    int lastDetailedCompleted = -1;
+    int lastDetailedTotal = -1;
+
+    connect(&worker, &ScanWorker::discoveryCompleted, this,
+            [&totalLogs](int total, const QString&, const QStringList&) { totalLogs = total; });
+    connect(&worker, &ScanWorker::effectiveConcurrencySelected, this,
+            [&effectiveConcurrency](int concurrency) { effectiveConcurrency = concurrency; });
+    connect(&worker, &ScanWorker::progress, this,
+            [&lastProgressPercent](float percent, const QString&) { lastProgressPercent = percent; });
+    connect(&worker, &ScanWorker::progressDetailed, this,
+            [&lastDetailedPercent, &lastDetailedCompleted, &lastDetailedTotal](float percent, const QString&,
+                                                                               int completed, int total) {
+                lastDetailedPercent = percent;
+                lastDetailedCompleted = completed;
+                lastDetailedTotal = total;
+            });
+
+    auto deliverAndVerify = [&](const scanner::ScanRunContractEvent& event, float expectedPercent,
+                                int expectedCompleted, int expectedTotal) {
+        lastProgressPercent.reset();
+        lastDetailedPercent.reset();
+        lastDetailedCompleted = -1;
+        lastDetailedTotal = -1;
+
+        const auto delivery = observer.on_scan_run_event(event);
+        QVERIFY(!delivery.failed);
+        QVERIFY(lastProgressPercent.has_value());
+        QVERIFY(lastDetailedPercent.has_value());
+        QCOMPARE(*lastProgressPercent, expectedPercent);
+        QCOMPARE(*lastDetailedPercent, expectedPercent);
+        QCOMPARE(lastDetailedCompleted, expectedCompleted);
+        QCOMPARE(lastDetailedTotal, expectedTotal);
+    };
+
+    auto logEvent = [](scanner::ScanRunContractEventKind kind, scanner::ScanRunContractProgressPhase phase,
+                       std::size_t discoveryIndex, std::size_t completed, std::size_t total, double progressPercent) {
+        scanner::ScanRunContractEvent event{};
+        event.kind = kind;
+        event.phase = phase;
+        event.discovery_index = discoveryIndex;
+        event.completed = completed;
+        event.total = total;
+        event.progress_percent = progressPercent;
+        event.crash_log = "C:/CLASSIC/Crash Logs/crash.log";
+        return event;
+    };
+
+    scanner::ScanRunContractEvent discovery{};
+    discovery.kind = scanner::ScanRunContractEventKind::DiscoveryCompleted;
+    discovery.discovery.accepted_logs.push_back("C:/CLASSIC/Crash Logs/one.log");
+    discovery.discovery.accepted_logs.push_back("C:/CLASSIC/Crash Logs/two.log");
+    discovery.progress_percent = 0.0;
+
+    scanner::ScanRunContractEvent concurrency{};
+    concurrency.kind = scanner::ScanRunContractEventKind::EffectiveConcurrencySelected;
+    concurrency.effective_concurrency = 1;
+    concurrency.progress_percent = 0.0;
+
+    deliverAndVerify(discovery, 0.0F, 0, 2);
+    QCOMPARE(totalLogs, 2);
+    deliverAndVerify(concurrency, 0.0F, 0, 0);
+    QCOMPARE(effectiveConcurrency, 1);
+    deliverAndVerify(logEvent(scanner::ScanRunContractEventKind::LogStarted,
+                              scanner::ScanRunContractProgressPhase::Setup, 0, 0, 2, 4.0),
+                     4.0F, 0, 2);
+    deliverAndVerify(logEvent(scanner::ScanRunContractEventKind::LogPhase,
+                              scanner::ScanRunContractProgressPhase::Analyze, 0, 0, 2, 41.0),
+                     41.0F, 0, 2);
+    deliverAndVerify(logEvent(scanner::ScanRunContractEventKind::LogFinished,
+                              scanner::ScanRunContractProgressPhase::Finalize, 0, 1, 2, 50.0),
+                     50.0F, 1, 2);
+    deliverAndVerify(logEvent(scanner::ScanRunContractEventKind::LogFinished,
+                              scanner::ScanRunContractProgressPhase::Finalize, 1, 2, 2, 100.0),
+                     100.0F, 2, 2);
+}
+
+void ScanWorkerLaunchTests::launch_standard_uses_installation_root_and_saved_settings_without_warnings()
+{
+    namespace scanner = classic::scanner;
+
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QVERIFY(writeSettings(root, QByteArrayLiteral("schema_version: \"1.0\"\n"
+                                                  "CLASSIC_Settings:\n"
+                                                  "  Managed Game: Fallout 4\n"
+                                                  "  Game Version: NextGen\n"
+                                                  "  FCX Mode: false\n"
+                                                  "  Max Concurrent Scans: 3\n")));
+
+    const auto launch = classic::gui::launchScanRun(root.path(), {});
+    QVERIFY(!scanner::scan_run_launch_error(*launch).has_error);
+
+    const auto view = scanner::scan_run_launch_view(*launch);
+    QCOMPARE(view.intent, scanner::ScanRunLaunchIntent::Standard);
+    QCOMPARE(QDir::cleanPath(classic::toQString(view.standard_source.base_directory)).toLower(),
+             QDir::cleanPath(root.path()).toLower());
+    QVERIFY(!view.fcx_enabled);
+    QVERIFY(view.display_lines.empty());
+    QVERIFY(classic::gui::formatScanRunLaunchWarning(view).isEmpty());
+}
+
+void ScanWorkerLaunchTests::launch_targeted_preserves_exact_caller_input_order()
+{
+    namespace scanner = classic::scanner;
+
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QVERIFY(writeSettings(root, QByteArrayLiteral("schema_version: \"1.0\"\n"
+                                                  "CLASSIC_Settings:\n"
+                                                  "  Managed Game: Fallout 4\n"
+                                                  "  FCX Mode: false\n")));
+
+    const QString firstInput = root.filePath(QStringLiteral("b.log"));
+    const QString secondInput = root.filePath(QStringLiteral("a folder"));
+    const auto launch = classic::gui::launchScanRun(root.path(), {firstInput, secondInput});
+    QVERIFY(!scanner::scan_run_launch_error(*launch).has_error);
+
+    const auto view = scanner::scan_run_launch_view(*launch);
+    QCOMPARE(view.intent, scanner::ScanRunLaunchIntent::Targeted);
+    QCOMPARE(view.targeted_source.inputs.size(), std::size_t{2});
+    QCOMPARE(QDir::cleanPath(classic::toQString(view.targeted_source.inputs[0])).toLower(),
+             QDir::cleanPath(firstInput).toLower());
+    QCOMPARE(QDir::cleanPath(classic::toQString(view.targeted_source.inputs[1])).toLower(),
+             QDir::cleanPath(secondInput).toLower());
+    QVERIFY(!view.fcx_enabled);
+    QVERIFY(view.display_lines.empty());
+    QVERIFY(classic::gui::formatScanRunLaunchWarning(view).isEmpty());
+}
+
+void ScanWorkerLaunchTests::launch_fcx_with_missing_setup_folders_still_launches_with_saved_paths()
+{
+    namespace scanner = classic::scanner;
+
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString missingGameRoot = root.filePath(QStringLiteral("Fallout 4"));
+    const QString missingDocsRoot = root.filePath(QStringLiteral("Documents"));
+    const QByteArray settings = QByteArray("schema_version: \"1.0\"\n"
+                                           "CLASSIC_Settings:\n"
+                                           "  Managed Game: Fallout 4\n"
+                                           "  Game Version: NextGen\n"
+                                           "  FCX Mode: true\n"
+                                           "  Game Folder Path: '") +
+                                missingGameRoot.toUtf8() + QByteArray("'\n") + documentsFolderLine(missingDocsRoot);
+    QVERIFY(writeSettings(root, settings));
+
+    const auto launch = classic::gui::launchScanRun(root.path(), {});
+    QVERIFY(!scanner::scan_run_launch_error(*launch).has_error);
+
+    const auto view = scanner::scan_run_launch_view(*launch);
+    QCOMPARE(view.intent, scanner::ScanRunLaunchIntent::Standard);
+    QVERIFY(view.fcx_enabled);
+    QVERIFY(view.setup_context.has_game_root);
+    QVERIFY(view.setup_context.has_docs_root);
+    QCOMPARE(QDir::cleanPath(classic::toQString(view.setup_context.game_root)).toLower(),
+             QDir::cleanPath(missingGameRoot).toLower());
+    QCOMPARE(QDir::cleanPath(classic::toQString(view.setup_context.docs_root)).toLower(),
+             QDir::cleanPath(missingDocsRoot).toLower());
+    QVERIFY(!QFileInfo(classic::toQString(view.setup_context.game_root)).isDir());
+    QVERIFY(!QFileInfo(classic::toQString(view.setup_context.docs_root)).isDir());
+    QVERIFY(view.display_lines.empty());
+    QVERIFY(classic::gui::formatScanRunLaunchWarning(view).isEmpty());
+}
+
+void ScanWorkerLaunchTests::launch_malformed_settings_falls_back_to_defaults_with_formatted_warnings()
+{
+    namespace scanner = classic::scanner;
+
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QVERIFY(writeSettings(root, QByteArrayLiteral("schema_version: \"1.0\"\n"
+                                                  "CLASSIC_Settings:\n"
+                                                  "  Managed Game: Fallout 4 VR\n"
+                                                  "  Broken Sequence: [one, two\n")));
+
+    const auto launch = classic::gui::launchScanRun(root.path(), {});
+    QVERIFY(!scanner::scan_run_launch_error(*launch).has_error);
+
+    const auto view = scanner::scan_run_launch_view(*launch);
+    QCOMPARE(view.intent, scanner::ScanRunLaunchIntent::Standard);
+    QCOMPARE(QDir::cleanPath(classic::toQString(view.standard_source.base_directory)).toLower(),
+             QDir::cleanPath(root.path()).toLower());
+    QVERIFY(!view.fcx_enabled);
+    const auto warningLines = classic::gui::presentScanRunDisplayLines(view.display_lines);
+    QCOMPARE(warningLines.size(), 2);
+    QVERIFY(!classic::gui::formatScanRunLaunchWarning(view).isEmpty());
 }
 
 QTEST_MAIN(ScanWorkerLaunchTests)
