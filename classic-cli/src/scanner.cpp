@@ -105,6 +105,9 @@ public:
             if (event.kind == classic::scanner::ScanRunContractEventKind::DiscoveryCompleted) {
                 progress_ = std::make_unique<ProgressDisplay>(
                     static_cast<uint32_t>(event.discovery.accepted_logs.size()), game_);
+            } else if (!progress_ && event.total > 0) {
+                // Settlement after a Local Ignore pause emits post-discovery events only.
+                progress_ = std::make_unique<ProgressDisplay>(static_cast<uint32_t>(event.total), game_);
             }
 
             if (progress_) {
@@ -120,24 +123,7 @@ public:
                 return {};
             }
 
-            const std::string key = std::to_string(event.discovery_index);
-            switch (event.kind) {
-            case classic::scanner::ScanRunContractEventKind::LogStarted:
-                progress_->report_started(key, filename_from_path(rust_string_to_std(event.crash_log)));
-                break;
-            case classic::scanner::ScanRunContractEventKind::LogFinished:
-                if (event.disposition == classic::scanner::ScanRunContractLogDisposition::Failed) {
-                    progress_->report_error(key);
-                } else {
-                    progress_->report_finished(key);
-                }
-                break;
-            case classic::scanner::ScanRunContractEventKind::DiscoveryCompleted:
-            case classic::scanner::ScanRunContractEventKind::EffectiveConcurrencySelected:
-            case classic::scanner::ScanRunContractEventKind::LogQueued:
-            case classic::scanner::ScanRunContractEventKind::LogPhase:
-                break;
-            }
+            apply_cli_scan_run_progress_event(*progress_, event);
             progress_->render();
             return {};
         } catch (...) {
@@ -233,6 +219,29 @@ static int run_scan_pipeline(const CliArgs& args, const DataDirs& dirs,
 }
 
 // ── Public entry point ─────────────────────────────────────────────
+
+void apply_cli_scan_run_progress_event(ProgressDisplay& progress,
+                                       const classic::scanner::ScanRunContractEvent& event) {
+    const std::string key = std::to_string(event.discovery_index);
+    switch (event.kind) {
+    case classic::scanner::ScanRunContractEventKind::LogStarted:
+        progress.report_started(key, filename_from_path(rust_string_to_std(event.crash_log)));
+        break;
+    case classic::scanner::ScanRunContractEventKind::LogFinished:
+        if (event.disposition == classic::scanner::ScanRunContractLogDisposition::Failed) {
+            progress.report_error(key);
+        } else {
+            progress.report_finished(key);
+        }
+        break;
+    case classic::scanner::ScanRunContractEventKind::DiscoveryCompleted:
+    case classic::scanner::ScanRunContractEventKind::EffectiveConcurrencySelected:
+    case classic::scanner::ScanRunContractEventKind::LogQueued:
+    case classic::scanner::ScanRunContractEventKind::LogPhase:
+        break;
+    }
+    progress.report_progress(event.progress_percent);
+}
 
 int run_scan(const CliArgs& args) {
     return run_scan(args, current_cli_process_location());

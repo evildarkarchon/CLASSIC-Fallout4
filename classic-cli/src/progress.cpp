@@ -1,6 +1,8 @@
 #include "progress.h"
 #include <algorithm>
-#include <fmt/core.h>
+#include <cmath>
+#include <cstddef>
+#include <fmt/format.h>
 #include <sstream>
 #include <vector>
 
@@ -47,10 +49,38 @@ void ProgressDisplay::report_error(const std::string& key) {
     inflight_.erase(key);
 }
 
+void ProgressDisplay::report_progress(double percent) {
+    const double clamped = std::isfinite(percent) ? std::clamp(percent, 0.0, 100.0) : 0.0;
+    reported_progress_percent_.store(clamped, std::memory_order_relaxed);
+    has_reported_progress_.store(true, std::memory_order_release);
+}
+
+double ProgressDisplay::progress_percent() const {
+    if (has_reported_progress_.load(std::memory_order_acquire)) {
+        return reported_progress_percent_.load(std::memory_order_relaxed);
+    }
+    const auto done = completed_.load(std::memory_order_relaxed);
+    return (total_ > 0) ? std::clamp(static_cast<double>(done) / total_ * 100.0, 0.0, 100.0) : 0.0;
+}
+
+std::string ProgressDisplay::format_bar_line(double elapsed_seconds) const {
+    const auto done = completed_.load(std::memory_order_relaxed);
+    const double pct = progress_percent();
+    constexpr int bar_width = 40;
+    const int filled = std::clamp(static_cast<int>(pct / 100.0 * bar_width), 0, bar_width);
+
+    std::string bar(static_cast<std::size_t>(filled), '=');
+    if (filled < bar_width) {
+        bar += '>';
+        bar += std::string(static_cast<std::size_t>(bar_width - filled - 1), ' ');
+    }
+
+    return fmt::format("[{}] {:3.0f}% ({}/{}) | {:.1f}s elapsed", bar, pct, done, total_, elapsed_seconds);
+}
+
 void ProgressDisplay::render() {
     auto now = std::chrono::steady_clock::now();
     auto elapsed = std::chrono::duration<double>(now - start_time_).count();
-    auto done = completed_.load(std::memory_order_relaxed);
 
     // Clear previously rendered lines
     for (int i = 0; i < last_rendered_lines_; ++i) {
@@ -60,17 +90,7 @@ void ProgressDisplay::render() {
     int lines = 0;
 
     // Progress bar
-    double pct = (total_ > 0) ? (static_cast<double>(done) / total_ * 100.0) : 0.0;
-    int bar_width = 40;
-    int filled = static_cast<int>(pct / 100.0 * bar_width);
-
-    std::string bar(filled, '=');
-    if (filled < bar_width) {
-        bar += '>';
-        bar += std::string(bar_width - filled - 1, ' ');
-    }
-
-    fmt::print("[{}] {:3.0f}% ({}/{}) | {:.1f}s elapsed\n", bar, pct, done, total_, elapsed);
+    fmt::print("{}\n", format_bar_line(elapsed));
     ++lines;
 
     // In-flight list (only show logs processing for >1 second)

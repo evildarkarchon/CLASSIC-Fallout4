@@ -4,7 +4,6 @@ Contributor-facing documentation for how the active Qt frontend consumes final C
 
 - [`classic-gui/src/workers/scanworker.cpp`](../../classic-gui/src/workers/scanworker.cpp)
 - [`classic-gui/src/workers/scanrunpresentation.cpp`](../../classic-gui/src/workers/scanrunpresentation.cpp)
-- [`classic-gui/src/workers/scanprogressmodel.cpp`](../../classic-gui/src/workers/scanprogressmodel.cpp)
 - [`classic-gui/src/controllers/scancontroller.cpp`](../../classic-gui/src/controllers/scancontroller.cpp)
 - [`classic-gui/src/controllers/resultscontroller.cpp`](../../classic-gui/src/controllers/resultscontroller.cpp)
 - [`classic-gui/src/app/mainwindow.cpp`](../../classic-gui/src/app/mainwindow.cpp)
@@ -37,7 +36,7 @@ The final Crash Log Scan Run exposes two intentionally different orders.
 
 `ScanRunObserver` receives `DiscoveryCompleted`, `EffectiveConcurrencySelected`, and per-log events from one serial observer pump. Events from concurrently admitted logs may interleave. This order answers "what is happening now?"
 
-Every log-scoped event carries `discovery_index` and `crash_log`, so `BatchProgressModel` can maintain independent state for each discovered log without assuming that events arrive grouped by log.
+Every log-scoped event carries `discovery_index` and `crash_log`, so Rust's `ScanProgressTracker` (running inline inside `classic-cpp-bridge`) maintains independent monotonic progress state for each discovered log without assuming that events arrive grouped by log, and `GuiScanRunObserver` forwards the stamped `event.progress_percent` directly to Qt.
 
 ### Discovery-ordered terminal results
 
@@ -122,7 +121,7 @@ On a completed run, the worker emits `finished(total, succeeded, failed)`. On ca
 Live event order is not changed to match terminal order.
 
 - the visible status line follows serialized observer delivery and may move between logs
-- `BatchProgressModel` keys state by `event.discovery_index`
+- Rust's `ScanProgressTracker` keys per-log progress by `event.discovery_index` and stamps `event.progress_percent` inline before events reach `GuiScanRunObserver`
 - `event.completed`/`event.total` are Rust-owned snapshots from execution order
 - the terminal `logScanned(...)` loop happens only after the final contract returns
 
@@ -194,7 +193,7 @@ Qt owns none of the discovery, completion-order reconciliation, durable finaliza
 
 That last group is renderer conformance and deliberately says nothing about wording. Every fixture uses words no run would produce, because `classic-scan-presentation` pins the wording once and per-frontend golden suites were rejected on #170: they would assert the same sentence four times and give one rewording four chances to disagree.
 
-[`test_scan_progress_model.cpp`](../../classic-gui/tests/test_scan_progress_model.cpp) verifies the separate event-order domain: state is keyed by discovery index, interleaved logs advance independently, and late lower-rank events cannot regress visible progress.
+`classic-scan-presentation` and `classic-cpp-bridge` unit tests pin the separate event-order progress domain (keyed by `discovery_index`, interleaved advancement, late lower-rank suppression, and lazy pause-to-settle seeding), while `classic_gui_consumer_conformance.cpp` (`gui.model-updates`) verifies `GuiScanRunObserver` passes bridge-supplied `progress_percent`, `total`, and `effective_concurrency` through to Qt signals unchanged.
 
 Standard and Targeted discovery begin through distinct launch intents that Rust's Crash Log Scan Launch turns into tagged requests; the `crash-log-scan-launch` conformance family and the GUI's `gui.scan-launch` consumer obligation pin that, and the `crash-log-scan-run` `targeted-happy-path` scenario keeps Targeted rejection structured discovery data.
 

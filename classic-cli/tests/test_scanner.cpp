@@ -2,7 +2,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "progress.h"
 #include "scan_run_cli.h"
+#include "scanner.h"
 
 #include <chrono>
 #include <cstddef>
@@ -820,4 +822,76 @@ TEST_CASE("A real Crash Log Scan Run reaches the CLI already carrying what it sa
     const auto presentation = present_cli_scan_run_execution(execution, 0.1);
     REQUIRE_FALSE(presentation.messages.empty());
     REQUIRE_FALSE(presentation.messages[0].text.empty());
+}
+
+TEST_CASE("CLI progress consumes bridge progress_percent across phases while keeping durable stdout quiet",
+          "[scanner][scan-run][progress]") {
+    ProgressDisplay progress(2, "Fallout4");
+
+    auto make_event = [](scanner::ScanRunContractEventKind kind, scanner::ScanRunContractProgressPhase phase,
+                         std::size_t index, std::size_t completed, std::size_t total, double percent,
+                         scanner::ScanRunContractLogDisposition disposition =
+                             scanner::ScanRunContractLogDisposition::Succeeded) {
+        scanner::ScanRunContractEvent event{};
+        event.kind = kind;
+        event.phase = phase;
+        event.discovery_index = index;
+        event.completed = completed;
+        event.total = total;
+        event.crash_log = "C:/Crash Logs/crash-slow.log";
+        event.disposition = disposition;
+        event.progress_percent = percent;
+        push_lines(event.display_lines, {text_line("live event line")});
+        return event;
+    };
+
+    const auto queued =
+        make_event(scanner::ScanRunContractEventKind::LogQueued, scanner::ScanRunContractProgressPhase::Setup, 0, 0, 2,
+                   0.0);
+    REQUIRE(describe_cli_scan_run_event(queued).empty());
+    apply_cli_scan_run_progress_event(progress, queued);
+    REQUIRE(progress.progress_percent() == 0.0);
+    REQUIRE(progress.completed() == 0);
+
+    const auto started =
+        make_event(scanner::ScanRunContractEventKind::LogStarted, scanner::ScanRunContractProgressPhase::Setup, 0, 0, 2,
+                   4.0);
+    REQUIRE_FALSE(describe_cli_scan_run_event(started).empty());
+    apply_cli_scan_run_progress_event(progress, started);
+    REQUIRE(progress.progress_percent() == 4.0);
+    REQUIRE(progress.completed() == 0);
+
+    for (const auto& [phase, percent] : std::vector<std::pair<scanner::ScanRunContractProgressPhase, double>>{
+             {scanner::ScanRunContractProgressPhase::Setup, 7.5},
+             {scanner::ScanRunContractProgressPhase::Parse, 20.0},
+             {scanner::ScanRunContractProgressPhase::Analyze, 41.0},
+             {scanner::ScanRunContractProgressPhase::Finalize, 47.5},
+         }) {
+        const auto phase_event =
+            make_event(scanner::ScanRunContractEventKind::LogPhase, phase, 0, 0, 2, percent);
+        REQUIRE(describe_cli_scan_run_event(phase_event).empty());
+        apply_cli_scan_run_progress_event(progress, phase_event);
+        REQUIRE(progress.progress_percent() == percent);
+        REQUIRE(progress.completed() == 0);
+        REQUIRE(progress.format_bar_line(1.0).find("(0/2)") != std::string::npos);
+    }
+
+    const auto finished_first =
+        make_event(scanner::ScanRunContractEventKind::LogFinished, scanner::ScanRunContractProgressPhase::Finalize, 0,
+                   1, 2, 50.0);
+    REQUIRE_FALSE(describe_cli_scan_run_event(finished_first).empty());
+    apply_cli_scan_run_progress_event(progress, finished_first);
+    REQUIRE(progress.progress_percent() == 50.0);
+    REQUIRE(progress.completed() == 1);
+    REQUIRE(progress.errors() == 0);
+    REQUIRE(progress.format_bar_line(2.0).find(" 50% (1/2)") != std::string::npos);
+
+    const auto finished_failed =
+        make_event(scanner::ScanRunContractEventKind::LogFinished, scanner::ScanRunContractProgressPhase::Finalize, 1,
+                   2, 2, 100.0, scanner::ScanRunContractLogDisposition::Failed);
+    apply_cli_scan_run_progress_event(progress, finished_failed);
+    REQUIRE(progress.progress_percent() == 100.0);
+    REQUIRE(progress.completed() == 2);
+    REQUIRE(progress.errors() == 1);
+    REQUIRE(progress.format_bar_line(3.0).find("100% (2/2)") != std::string::npos);
 }

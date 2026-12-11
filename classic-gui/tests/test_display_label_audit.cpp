@@ -166,8 +166,6 @@ constexpr auto AUDITED_SOURCES = std::to_array<std::string_view>({
     "src/workers/papyrusworker.h",
     "src/workers/scanlaunch.cpp",
     "src/workers/scanlaunch.h",
-    "src/workers/scanprogressmodel.cpp",
-    "src/workers/scanprogressmodel.h",
     "src/workers/scanrunpresentation.cpp",
     "src/workers/scanrunpresentation.h",
     "src/workers/scanworker.cpp",

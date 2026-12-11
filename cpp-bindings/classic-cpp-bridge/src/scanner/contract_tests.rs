@@ -2343,3 +2343,230 @@ fn recovery_and_reset_project_installed_yaml_data_warning_lines_without_dropping
     let empty = empty_execution_result_dto();
     assert!(empty.installed_yaml_data_warning_lines.is_empty());
 }
+
+// --- Inline monotonic progress_percent on ScanRunContractEvent -------------------------
+
+struct RecordingEventSink {
+    events: std::sync::Mutex<Vec<(ffi::ScanRunContractEventKind, f64, usize, usize)>>,
+}
+
+impl RecordingEventSink {
+    fn new() -> Self {
+        Self {
+            events: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn snapshot(&self) -> Vec<(ffi::ScanRunContractEventKind, f64, usize, usize)> {
+        self.events
+            .lock()
+            .expect("recording sink lock should not be poisoned")
+            .clone()
+    }
+}
+
+impl ScanRunEventSink for RecordingEventSink {
+    fn deliver_scan_run_event(
+        &self,
+        event: &ffi::ScanRunContractEvent,
+    ) -> ffi::ScanRunObserverDelivery {
+        self.events
+            .lock()
+            .expect("recording sink lock should not be poisoned")
+            .push((event.kind, event.progress_percent, event.completed, event.total));
+        ffi::ScanRunObserverDelivery {
+            failed: false,
+            message: String::new(),
+        }
+    }
+}
+
+#[test]
+/// Inline observer projection stamps canonical monotonic `progress_percent` values across
+/// discovery, concurrency, lifecycle phases, and lazy post-discovery settle events.
+fn observe_event_to_dto_stamps_canonical_monotonic_progress_percent() {
+    let mut tracker = ScanProgressTracker::new();
+    let discovery = observe_event_to_dto(
+        &mut tracker,
+        contract::Event::DiscoveryCompleted(CrashLogScanDiscoveryResult {
+            source: CrashLogScanDiscoverySource::Targeted,
+            accepted_logs: vec![PathBuf::from("one.log"), PathBuf::from("two.log")],
+            rejected_inputs: Vec::new(),
+            searched_locations: Vec::new(),
+        }),
+    );
+    let concurrency = observe_event_to_dto(
+        &mut tracker,
+        contract::Event::EffectiveConcurrencySelected {
+            effective_concurrency: 1,
+        },
+    );
+    let log0 = contract::LogEvent {
+        discovery_index: 0,
+        crash_log: PathBuf::from("one.log"),
+        completed: 0,
+        total: 2,
+    };
+    let log1 = contract::LogEvent {
+        discovery_index: 1,
+        crash_log: PathBuf::from("two.log"),
+        completed: 2,
+        total: 2,
+    };
+    let started = observe_event_to_dto(&mut tracker, contract::Event::LogStarted(log0.clone()));
+    let analyze = observe_event_to_dto(
+        &mut tracker,
+        contract::Event::LogPhase {
+            log: log0.clone(),
+            phase: ScanProgressPhase::Analyze,
+        },
+    );
+    let finished0 = observe_event_to_dto(
+        &mut tracker,
+        contract::Event::LogFinished {
+            log: contract::LogEvent {
+                completed: 1,
+                ..log0
+            },
+            disposition: contract::LogDisposition::Succeeded,
+        },
+    );
+    let finished1 = observe_event_to_dto(
+        &mut tracker,
+        contract::Event::LogFinished {
+            log: log1,
+            disposition: contract::LogDisposition::Succeeded,
+        },
+    );
+
+    assert_eq!(discovery.progress_percent, 0.0);
+    assert_eq!(concurrency.progress_percent, 0.0);
+    assert_eq!(started.progress_percent, 4.0);
+    assert_eq!(analyze.progress_percent, 41.0);
+    assert_eq!(finished0.progress_percent, 50.0);
+    assert_eq!(finished1.progress_percent, 100.0);
+
+    // A fresh tracker (as created for `scan_run_pending_recovery_settle`) lazily seeds total
+    // from `log.total` when no `DiscoveryCompleted` arrives.
+    let mut settle_tracker = ScanProgressTracker::new();
+    let settle_started = observe_event_to_dto(
+        &mut settle_tracker,
+        contract::Event::LogStarted(contract::LogEvent {
+            discovery_index: 0,
+            crash_log: PathBuf::from("one.log"),
+            completed: 0,
+            total: 2,
+        }),
+    );
+    assert_eq!(settle_started.progress_percent, 4.0);
+}
+
+#[test]
+/// Initial execution streams monotonic bridge-computed `progress_percent` from `0.0` through
+/// intermediate phases to `100.0`.
+fn execute_streams_monotonic_progress_percent_across_live_events() {
+    let temp = tempdir().expect("create progress execute fixture root");
+    let data = temp.path().join("CLASSIC Data");
+    write_minimal_scan_yaml_tree(temp.path(), &data);
+    let log_one = temp.path().join("crash-progress-exec-1.log");
+    let log_two = temp.path().join("crash-progress-exec-2.log");
+    std::fs::write(&log_one, FIXTURE_LOG_SMALL).expect("write first Crash Log fixture");
+    std::fs::write(&log_two, FIXTURE_LOG_SMALL).expect("write second Crash Log fixture");
+
+    let mut configuration = sample_configuration();
+    configuration.installation_root = temp.path().to_string_lossy().into_owned();
+    configuration.game_version = "Original".to_string();
+    configuration.has_max_concurrent = true;
+    configuration.max_concurrent = 1;
+    let source = ffi::ScanRunTargetedSourceDto {
+        inputs: vec![
+            log_one.to_string_lossy().into_owned(),
+            log_two.to_string_lossy().into_owned(),
+        ],
+    };
+    let request = targeted_request(&configuration, &source)
+        .expect("valid execute progress request should be constructible");
+    let cancellation = scan_run_cancellation_new();
+    let sink = RecordingEventSink::new();
+
+    let mut operation = execute_with_observer(
+        &request,
+        &cancellation,
+        Some(&sink),
+        contract::ObserverFailurePolicy::ContinueRun,
+    );
+    let execution = scan_run_contract_execution_take_result(&mut operation);
+
+    assert!(execution.has_result, "{}", execution.error.message);
+    assert_eq!(execution.result.status, ffi::ScanRunContractStatus::Completed);
+
+    let events = sink.snapshot();
+    assert!(!events.is_empty());
+    assert_eq!(events[0].0, ffi::ScanRunContractEventKind::DiscoveryCompleted);
+    assert_eq!(events[0].1, 0.0);
+
+    let mut previous = -1.0_f64;
+    for (_, percent, _, _) in &events {
+        assert!(
+            *percent >= previous && (0.0..=100.0).contains(percent),
+            "progress_percent must remain monotonic in 0.0..=100.0 (saw {percent} after {previous})"
+        );
+        previous = *percent;
+    }
+    assert!(
+        events
+            .iter()
+            .any(|(kind, percent, _, _)| *kind == ffi::ScanRunContractEventKind::LogPhase
+                && *percent > 0.0
+                && *percent < 100.0),
+        "phase events should report intermediate progress between 0% and 100%: {events:?}"
+    );
+    assert_eq!(events.last().expect("final event").1, 100.0);
+}
+
+#[test]
+/// Recovery settlement streams monotonic bridge-computed `progress_percent` without a second
+/// `DiscoveryCompleted`, lazily seeding total from `log.total` inside `CxxObserverAdapter`.
+fn settle_streams_monotonic_progress_percent_without_second_discovery() {
+    let mut paused = paused_cxx_run("crash-progress-settle.log");
+    let pending = scan_run_contract_execution_take_pending_recovery(&mut paused.execution)
+        .expect("paused run should offer pending recovery");
+    let sink = RecordingEventSink::new();
+
+    let settled = settle_with_observer(
+        &pending,
+        Some(contract::LocalIgnoreRecoveryDecision::ProceedWithoutIgnore),
+        Some(&sink),
+        contract::ObserverFailurePolicy::ContinueRun,
+    );
+
+    assert!(settled.has_result, "{}", settled.error.message);
+    assert_eq!(settled.result.status, ffi::ScanRunContractStatus::Completed);
+
+    let events = sink.snapshot();
+    assert!(!events.is_empty());
+    assert!(
+        !events
+            .iter()
+            .any(|(kind, _, _, _)| *kind == ffi::ScanRunContractEventKind::DiscoveryCompleted),
+        "settlement must emit post-discovery events only"
+    );
+
+    let mut previous = -1.0_f64;
+    for (_, percent, _, _) in &events {
+        assert!(
+            *percent >= previous && (0.0..=100.0).contains(percent),
+            "settle progress_percent must remain monotonic in 0.0..=100.0 (saw {percent} after {previous})"
+        );
+        previous = *percent;
+    }
+    assert!(
+        events
+            .iter()
+            .any(|(kind, percent, _, _)| *kind == ffi::ScanRunContractEventKind::LogPhase
+                && *percent > 0.0
+                && *percent < 100.0),
+        "settle phase events should lazily seed total and advance between 0% and 100%: {events:?}"
+    );
+    assert_eq!(events.last().expect("final settle event").1, 100.0);
+}

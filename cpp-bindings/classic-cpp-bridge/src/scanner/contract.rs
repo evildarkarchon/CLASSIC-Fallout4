@@ -5,7 +5,7 @@ use classic_config_core::{
 };
 use classic_scan_presentation::{
     DisplayLine, DisplaySegment, DisplaySeverity, PendingRecoveryWithPrompt, RecoveryPrompt,
-    render_discovery_rejections, render_event, render_infrastructure_error,
+    ScanProgressTracker, render_discovery_rejections, render_event, render_infrastructure_error,
     render_installed_yaml_data_warning, render_local_ignore_recovery,
     render_observer_delivery_failure, render_resume_error, render_run_result,
     take_pending_recovery,
@@ -93,9 +93,23 @@ pub(crate) unsafe fn scan_run_contract_execute(
     // SAFETY: the caller contract requires a non-null pointer to stay live for
     // this synchronous invocation; null explicitly means observation is disabled.
     let observer = unsafe { observer.as_ref() };
+    Ok(Box::new(execute_with_observer(
+        request,
+        cancellation,
+        observer,
+        policy,
+    )))
+}
+
+fn execute_with_observer<S: ScanRunEventSink + ?Sized>(
+    request: &ScanRunRequest,
+    cancellation: &ScanRunCancellation,
+    observer: Option<&S>,
+    policy: contract::ObserverFailurePolicy,
+) -> ScanRunContractExecution {
     let result = match observer {
         Some(observer) => {
-            let mut adapter = CxxObserverAdapter { observer };
+            let mut adapter = CxxObserverAdapter::new(observer);
             block_on(contract::execute(
                 request.inner.clone(),
                 &cancellation.inner,
@@ -111,7 +125,7 @@ pub(crate) unsafe fn scan_run_contract_execute(
         )),
     };
 
-    Ok(Box::new(execution_from_initial_result(result, policy)))
+    execution_from_initial_result(result, policy)
 }
 
 /// Moves the DTO envelope out while leaving an ignored default behind.
@@ -189,19 +203,25 @@ pub(crate) unsafe fn scan_run_pending_recovery_settle(
     } else {
         None
     };
+    Ok(settle_with_observer(pending, decision, observer, policy))
+}
+
+fn settle_with_observer<S: ScanRunEventSink + ?Sized>(
+    pending: &ScanRunPendingRecovery,
+    decision: Option<contract::LocalIgnoreRecoveryDecision>,
+    observer: Option<&S>,
+    policy: contract::ObserverFailurePolicy,
+) -> ffi::ScanRunContractExecutionResult {
     let result = match observer {
         Some(observer) => {
-            let mut adapter = CxxObserverAdapter { observer };
+            let mut adapter = CxxObserverAdapter::new(observer);
             block_on(pending.inner.settle(decision, Some(&mut adapter), policy))
         }
         None => block_on(pending.inner.settle(decision, None, policy)),
     };
 
     // Widened back into a run result only to share the one projection; it has no continuation.
-    Ok(execution_result_from_settled(
-        result.map(contract::RunResult::from),
-        policy,
-    ))
+    execution_result_from_settled(result.map(contract::RunResult::from), policy)
 }
 
 fn execution_from_initial_result(
@@ -481,20 +501,51 @@ fn map_display_severity(value: DisplaySeverity) -> ffi::ScanRunDisplaySeverity {
     }
 }
 
-struct CxxObserverAdapter<'a> {
-    observer: &'a ffi::ScanRunObserver,
+/// Receives one projected `ScanRunContractEvent` DTO.
+///
+/// Production code delivers to `ffi::ScanRunObserver`; tests substitute an in-process sink to
+/// exercise `CxxObserverAdapter` and its `ScanProgressTracker` across real execute and settle runs.
+trait ScanRunEventSink {
+    fn deliver_scan_run_event(
+        &self,
+        event: &ffi::ScanRunContractEvent,
+    ) -> ffi::ScanRunObserverDelivery;
+}
+
+impl ScanRunEventSink for ffi::ScanRunObserver {
+    fn deliver_scan_run_event(
+        &self,
+        event: &ffi::ScanRunContractEvent,
+    ) -> ffi::ScanRunObserverDelivery {
+        self.on_scan_run_event(event)
+    }
+}
+
+struct CxxObserverAdapter<'a, S: ScanRunEventSink + ?Sized = ffi::ScanRunObserver> {
+    observer: &'a S,
+    progress: ScanProgressTracker,
+}
+
+impl<'a, S: ScanRunEventSink + ?Sized> CxxObserverAdapter<'a, S> {
+    fn new(observer: &'a S) -> Self {
+        Self {
+            observer,
+            progress: ScanProgressTracker::new(),
+        }
+    }
 }
 
 // The final core serializes observer calls. The C++ object is borrowed for the
 // blocking execution and its noexcept method may be called from that execution context.
-unsafe impl Send for CxxObserverAdapter<'_> {}
+unsafe impl<S: ScanRunEventSink + ?Sized> Send for CxxObserverAdapter<'_, S> {}
 
-impl contract::Observer for CxxObserverAdapter<'_> {
+impl<S: ScanRunEventSink + ?Sized> contract::Observer for CxxObserverAdapter<'_, S> {
     fn on_event(
         &mut self,
         event: contract::Event,
     ) -> Result<(), contract::ObserverDeliveryFailure> {
-        let delivery = self.observer.on_scan_run_event(&event_to_dto(event));
+        let dto = observe_event_to_dto(&mut self.progress, event);
+        let delivery = self.observer.deliver_scan_run_event(&dto);
         if !delivery.failed {
             return Ok(());
         }
@@ -887,6 +938,18 @@ fn path_to_string(path: PathBuf) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// Projects one observed lifecycle event and stamps its inline monotonic `progress_percent`
+/// from `progress`.
+fn observe_event_to_dto(
+    progress: &mut ScanProgressTracker,
+    value: contract::Event,
+) -> ffi::ScanRunContractEvent {
+    let progress_percent = progress.observe(&value);
+    let mut event = event_to_dto(value);
+    event.progress_percent = progress_percent;
+    event
+}
+
 /// Maps every tagged lifecycle event; consumers ignore defaulted fields unrelated to the tag.
 ///
 /// Display Content is rendered here, inline on the observer path, before the event reaches
@@ -952,6 +1015,7 @@ fn empty_event_dto(kind: ffi::ScanRunContractEventKind) -> ffi::ScanRunContractE
         total: 0,
         phase: ffi::ScanRunContractProgressPhase::Setup,
         disposition: ffi::ScanRunContractLogDisposition::Succeeded,
+        progress_percent: 0.0,
         // Filled by `event_to_dto` once the event has been rendered; the tag-filling
         // helpers below never populate them.
         display_lines: Vec::new(),

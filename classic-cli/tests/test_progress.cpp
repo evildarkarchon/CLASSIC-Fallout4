@@ -2,6 +2,8 @@
 
 #include "progress.h"
 
+#include <limits>
+#include <string>
 #include <thread>
 
 TEST_CASE("ProgressDisplay construction", "[progress]") {
@@ -115,4 +117,38 @@ TEST_CASE("ProgressDisplay render and finish", "[progress]") {
     progress.finish();
 
     REQUIRE(progress.completed() == 1);
+}
+
+TEST_CASE("ProgressDisplay uses bridge-reported percent while keeping lifecycle counts", "[progress]") {
+    ProgressDisplay progress(2, "Fallout4");
+
+    progress.report_started("0", "crash-01.log");
+    progress.report_progress(4.0);
+    REQUIRE(progress.completed() == 0);
+    REQUIRE(progress.progress_percent() == 4.0);
+    REQUIRE(progress.format_bar_line(1.2).find("  4% (0/2) | 1.2s elapsed") != std::string::npos);
+
+    // Mid-log phase updates advance the bar without incrementing completed counts.
+    progress.report_progress(41.0);
+    REQUIRE(progress.completed() == 0);
+    REQUIRE(progress.progress_percent() == 41.0);
+    REQUIRE(progress.format_bar_line(2.5).find(" 41% (0/2) | 2.5s elapsed") != std::string::npos);
+
+    progress.report_finished("0");
+    progress.report_progress(50.0);
+    REQUIRE(progress.completed() == 1);
+    REQUIRE(progress.format_bar_line(3.0).find(" 50% (1/2) | 3.0s elapsed") != std::string::npos);
+
+    progress.report_finished("1");
+    progress.report_progress(100.0);
+    REQUIRE(progress.completed() == 2);
+    REQUIRE(progress.format_bar_line(4.0).find("100% (2/2) | 4.0s elapsed") != std::string::npos);
+
+    // Out-of-range and non-finite inputs clamp cleanly.
+    progress.report_progress(150.0);
+    REQUIRE(progress.progress_percent() == 100.0);
+    progress.report_progress(-5.0);
+    REQUIRE(progress.progress_percent() == 0.0);
+    progress.report_progress(std::numeric_limits<double>::quiet_NaN());
+    REQUIRE(progress.progress_percent() == 0.0);
 }

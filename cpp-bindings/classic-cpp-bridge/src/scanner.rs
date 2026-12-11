@@ -688,6 +688,13 @@ mod ffi {
         total: usize,
         phase: ScanRunContractProgressPhase,
         disposition: ScanRunContractLogDisposition,
+        /// Monotonic per-log phase-weighted progress percentage in `0.0..=100.0`.
+        ///
+        /// Computed inline by `classic_scan_presentation::ScanProgressTracker` inside
+        /// `CxxObserverAdapter` across both `scan_run_contract_execute` and
+        /// `scan_run_pending_recovery_settle` (lazily seeding total from `log.total` on
+        /// post-discovery settle events). Populated for every event kind.
+        progress_percent: f64,
         /// What this event says, in Rust's words.
         ///
         /// Populated inline in the observer adapter before the event reaches C++, so an

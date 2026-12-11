@@ -2,7 +2,6 @@
 
 #include "core/rust_qt_bridge.h"
 #include "scanlaunch.h"
-#include "scanprogressmodel.h"
 #include "scanrunpresentation.h"
 
 #include "classic_cxx_bridge/scanner.h"
@@ -55,63 +54,6 @@ QStringList terminalReportDirectories(const classic::gui::ScanRunTerminalPresent
     return directories;
 }
 
-/// Serially projects Rust lifecycle events to the worker's Qt signals.
-class GuiScanRunObserver final : public scanner::ScanRunObserver {
-public:
-    /// Borrows the worker for the synchronous execution and settlement lifetime.
-    explicit GuiScanRunObserver(ScanWorker& worker) noexcept
-        : m_worker(worker)
-    {
-    }
-
-    /// Presents one serialized event without allowing adapter failures to cross the CXX boundary.
-    ///
-    /// A presentation failure is returned as a failed delivery, which Rust applies under the
-    /// cancel-run policy `doScan` passes: Rust cancels the run, stops delivering, abandons a
-    /// recovery the run had not yet paused for, and reports the failure in the envelope. Nothing
-    /// is recorded here, so the envelope is the one place the worker learns a delivery failed.
-    scanner::ScanRunObserverDelivery on_scan_run_event(const scanner::ScanRunContractEvent& event) const noexcept override
-    {
-        try {
-            const float percent = m_progress.update(event);
-            using EventKind = scanner::ScanRunContractEventKind;
-            switch (event.kind) {
-            case EventKind::DiscoveryCompleted: {
-                const int total = m_progress.totalLogs();
-                Q_EMIT m_worker.discoveryCompleted(total, classic::gui::formatScanRunRejections(event),
-                                                   classic::gui::scanRunReportDirectories(event.discovery));
-                Q_EMIT m_worker.progress(0.0F, eventStatus(event));
-                Q_EMIT m_worker.progressDetailed(0.0F, eventStatus(event), 0, total);
-                break;
-            }
-            case EventKind::EffectiveConcurrencySelected:
-                Q_EMIT m_worker.effectiveConcurrencySelected(m_progress.effectiveConcurrency());
-                Q_EMIT m_worker.progress(percent, eventStatus(event));
-                Q_EMIT m_worker.progressDetailed(percent, eventStatus(event), static_cast<int>(event.completed),
-                                                 static_cast<int>(event.total));
-                break;
-            case EventKind::LogQueued:
-            case EventKind::LogStarted:
-            case EventKind::LogPhase:
-            case EventKind::LogFinished:
-                Q_EMIT m_worker.progress(percent, eventStatus(event));
-                Q_EMIT m_worker.progressDetailed(percent, eventStatus(event), static_cast<int>(event.completed),
-                                                 static_cast<int>(event.total));
-                break;
-            }
-            return {};
-        } catch (...) {
-            // Qt presentation failure is adapter-local; Rust's cancel-run policy stops the run at
-            // its next safe seam.
-            return {true, "Qt scan progress presentation failed"};
-        }
-    }
-
-private:
-    ScanWorker& m_worker;
-    mutable BatchProgressModel m_progress;
-};
-
 /// Maps the GUI prompt's answer onto the decision passed to settling; dismissal is no decision.
 ///
 /// The switch stays exhaustive so a choice added later trips `-Wswitch` here rather than silently
@@ -135,6 +77,49 @@ settlementDecision(classic::gui::ScanRunLocalIgnoreRecoveryChoice choice) noexce
 }
 
 } // namespace
+
+GuiScanRunObserver::GuiScanRunObserver(ScanWorker& worker) noexcept
+    : m_worker(worker)
+{
+}
+
+classic::scanner::ScanRunObserverDelivery
+GuiScanRunObserver::on_scan_run_event(const classic::scanner::ScanRunContractEvent& event) const noexcept
+{
+    try {
+        const float percent = static_cast<float>(event.progress_percent);
+        using EventKind = scanner::ScanRunContractEventKind;
+        switch (event.kind) {
+        case EventKind::DiscoveryCompleted: {
+            const int total = static_cast<int>(event.discovery.accepted_logs.size());
+            Q_EMIT m_worker.discoveryCompleted(total, classic::gui::formatScanRunRejections(event),
+                                               classic::gui::scanRunReportDirectories(event.discovery));
+            Q_EMIT m_worker.progress(percent, eventStatus(event));
+            Q_EMIT m_worker.progressDetailed(percent, eventStatus(event), 0, total);
+            break;
+        }
+        case EventKind::EffectiveConcurrencySelected:
+            Q_EMIT m_worker.effectiveConcurrencySelected(static_cast<int>(event.effective_concurrency));
+            Q_EMIT m_worker.progress(percent, eventStatus(event));
+            Q_EMIT m_worker.progressDetailed(percent, eventStatus(event), static_cast<int>(event.completed),
+                                             static_cast<int>(event.total));
+            break;
+        case EventKind::LogQueued:
+        case EventKind::LogStarted:
+        case EventKind::LogPhase:
+        case EventKind::LogFinished:
+            Q_EMIT m_worker.progress(percent, eventStatus(event));
+            Q_EMIT m_worker.progressDetailed(percent, eventStatus(event), static_cast<int>(event.completed),
+                                             static_cast<int>(event.total));
+            break;
+        }
+        return {};
+    } catch (...) {
+        // Qt presentation failure is adapter-local; Rust's cancel-run policy stops the run at
+        // its next safe seam.
+        return {true, "Qt scan progress presentation failed"};
+    }
+}
 
 ScanWorker::ScanWorker(QObject* parent)
     : ScanWorker({}, parent)

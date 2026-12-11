@@ -42,8 +42,6 @@ qt_add_executable(ClassicGui WIN32
     core/reportpathkey.cpp
 
     # Workers (QThread worker objects)
-    workers/scanprogressmodel.h
-    workers/scanprogressmodel.cpp
     workers/scanworker.h
     workers/scanworker.cpp
     workers/scanlaunch.h

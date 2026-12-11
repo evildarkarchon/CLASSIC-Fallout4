@@ -231,8 +231,6 @@
             "classic-gui/src/core/signalhub.cpp",
             "classic-gui/src/core/threadmanager.cpp",
             "classic-gui/src/workers/scanlaunch.cpp",
-            "classic-gui/src/workers/scanprogressmodel.cpp",
-            "classic-gui/src/workers/scanprogressmodel.h",
             "classic-gui/src/workers/scanrunpresentation.cpp",
             "classic-gui/src/workers/scanrunpresentation.h",
             "classic-gui/src/workers/scanworker.cpp",

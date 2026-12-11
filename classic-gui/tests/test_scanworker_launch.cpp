@@ -25,6 +25,8 @@ private slots:
     void launch_diagnostics_are_published_as_a_warning();
     /// Verifies Targeted discovery rejections emit rich-text clickable links while live progress stays compact.
     void targeted_rejections_emit_rich_text_links_while_progress_stays_compact();
+    /// Verifies ScanWorker forwards bridge-computed monotonic progress through intermediate phases to completion.
+    void live_scan_streams_bridge_computed_monotonic_progress();
 
 private:
     /// Stages YAML Data and one Crash Log in `<root>/Crash Logs`, returning false on any I/O failure.
@@ -188,6 +190,54 @@ void ScanWorkerLaunchTests::targeted_rejections_emit_rich_text_links_while_progr
     QVERIFY2(discoveryStatus.contains(QStringLiteral("Rejected")), qPrintable(discoveryStatus));
     QVERIFY2(!discoveryStatus.contains(QStringLiteral("missing-crash-log.log")), qPrintable(discoveryStatus));
     QVERIFY2(!discoveryStatus.contains(QStringLiteral("<a href=")), qPrintable(discoveryStatus));
+    QCOMPARE(finishedSpy.count(), 1);
+}
+
+void ScanWorkerLaunchTests::live_scan_streams_bridge_computed_monotonic_progress()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QVERIFY(stageInstallation(root));
+
+    const QString firstLog = root.filePath(QStringLiteral("Crash Logs/crash-launch.log"));
+    const QString secondLog = root.filePath(QStringLiteral("Crash Logs/crash-launch-second.log"));
+    QVERIFY(QFile::copy(firstLog, secondLog));
+
+    ScanWorker worker;
+    QSignalSpy discoverySpy(&worker, &ScanWorker::discoveryCompleted);
+    QSignalSpy concurrencySpy(&worker, &ScanWorker::effectiveConcurrencySelected);
+    QSignalSpy progressSpy(&worker, &ScanWorker::progress);
+    QSignalSpy detailedSpy(&worker, &ScanWorker::progressDetailed);
+    QSignalSpy finishedSpy(&worker, &ScanWorker::finished);
+    QSignalSpy errorSpy(&worker, &ScanWorker::error);
+
+    worker.doScan(root.path(), {firstLog, secondLog});
+
+    QCOMPARE(errorSpy.count(), 0);
+    QCOMPARE(discoverySpy.count(), 1);
+    QCOMPARE(discoverySpy.at(0).at(0).toInt(), 2);
+    QCOMPARE(concurrencySpy.count(), 1);
+    QVERIFY(concurrencySpy.at(0).at(0).toInt() >= 1);
+    QCOMPARE(progressSpy.count(), detailedSpy.count());
+    QVERIFY(!progressSpy.isEmpty());
+
+    float previous = -1.0F;
+    bool sawIntermediate = false;
+    for (int i = 0; i < progressSpy.count(); ++i) {
+        const float percent = progressSpy.at(i).at(0).toFloat();
+        const float detailedPercent = detailedSpy.at(i).at(0).toFloat();
+        QCOMPARE(detailedPercent, percent);
+        QVERIFY2(percent >= previous && percent >= 0.0F && percent <= 100.0F,
+                 qPrintable(QStringLiteral("Non-monotonic bridge progress: %1 after %2").arg(percent).arg(previous)));
+        if (percent > 0.0F && percent < 100.0F) {
+            sawIntermediate = true;
+        }
+        previous = percent;
+    }
+
+    QCOMPARE(progressSpy.first().at(0).toFloat(), 0.0F);
+    QVERIFY2(sawIntermediate, "Bridge-computed progress should emit intermediate phase updates between 0% and 100%");
+    QCOMPARE(progressSpy.last().at(0).toFloat(), 100.0F);
     QCOMPARE(finishedSpy.count(), 1);
 }
 
