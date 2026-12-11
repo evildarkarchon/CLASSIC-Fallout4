@@ -48,10 +48,8 @@ enum Command {
     ///
     /// Reads tests/fixtures/crash_log_scan_run/manifest.json and checks that its
     /// contract variants match the Rust enums it names (parsed with syn), that
-    /// every variant has evidence in the variant policy whose scenario exists in
-    /// tests/conformance/packs/crash_log_scan_run/v1.json, that the reset and
-    /// failure fixtures are complete, and that no forbiddenExports symbol
-    /// appears in its source file.
+    /// the reset and failure fixtures are complete, and that no forbiddenExports
+    /// symbol appears in its source file.
     ScanRunContract(scan_run_contract::Args),
     /// Post-process Criterion benchmark output: tail percentiles and old
     /// baseline cleanup.

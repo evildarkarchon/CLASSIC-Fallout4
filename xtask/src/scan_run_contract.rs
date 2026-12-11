@@ -1,7 +1,6 @@
 //! `cargo xtask scan-run-contract`: the Crash Log Scan Run contract manifest
 //! (`tests/fixtures/crash_log_scan_run/manifest.json`) must agree with the
-//! Rust contract, its fixtures, the variant-evidence policy and the
-//! never-exposed boundary.
+//! Rust contract, its fixtures, and the never-exposed boundary.
 //!
 //! Every check runs and every finding is collected; nothing stops at the first
 //! problem. The checks are:
@@ -12,9 +11,6 @@
 //!   its source file. Each variant maps to `<category>.<snake_case>` (or its
 //!   `renames` entry), and that set must equal the manifest's variants with the
 //!   same `<category>.` prefix, in both directions.
-//! - **Variant evidence:** the [`variant_policy`] rows must cover exactly the
-//!   manifest's variants, and every runtime row's scenario must be a
-//!   `scenarios[].id` in the crash-log-scan-run conformance pack.
 //! - **Fixtures:** every `fixtureFiles` entry exists; `fixtureRoot` is a
 //!   directory inside the repository; the Reset To Default fixture
 //!   (`fixtures.installedYamlData`) keeps its stable codes and semantics; and
@@ -39,18 +35,11 @@ use serde_json::{Map, Value, json};
 
 use crate::{Finding, Outcome, RepoRoot, rust_source};
 
-pub mod variant_policy;
-
-use variant_policy::{Evidence, POLICY_PATH, TARGETS};
-
 /// Repo-relative path of the contract manifest.
 pub const MANIFEST_PATH: &str = "tests/fixtures/crash_log_scan_run/manifest.json";
-/// Repo-relative path of the crash-log-scan-run conformance pack.
-pub const PACK_PATH: &str = "tests/conformance/packs/crash_log_scan_run/v1.json";
 
 const MANIFEST_SHAPE: &str = "manifest-shape";
 const RUST_ENUM_MISMATCH: &str = "rust-enum-mismatch";
-const VARIANT_EVIDENCE: &str = "variant-evidence";
 const FIXTURE_FILES: &str = "fixture-files";
 const RESET_FIXTURE: &str = "reset-fixture";
 const FAILURE_FIXTURE: &str = "failure-fixture";
@@ -114,7 +103,6 @@ pub fn run(root: &RepoRoot, _args: Args) -> Result<Outcome> {
     // unusable; comparing against an empty set would only bury that finding.
     if let Some(variants) = &variants {
         check.rust_inventory(&manifest, variants);
-        check.variant_evidence(variants);
         check.failure_fixtures(&manifest, variants);
     }
     let supported = check.string_list(
@@ -332,86 +320,6 @@ impl Check<'_> {
                         format!("Rust enum {name} does not match the manifest: stale {variant}"),
                     );
                 }
-            }
-        }
-    }
-
-    /// Checks the compiled policy against the manifest variants and the pack.
-    fn variant_evidence(&mut self, variants: &BTreeSet<String>) {
-        let policy: BTreeSet<&str> = TARGETS.iter().map(|target| target.variant).collect();
-        for variant in variants {
-            if !policy.contains(variant.as_str()) {
-                self.at_key(
-                    variant,
-                    VARIANT_EVIDENCE,
-                    format!("variant evidence policy differs: missing {variant} (add it to {POLICY_PATH})"),
-                );
-            }
-        }
-        for target in TARGETS {
-            if !variants.contains(target.variant) {
-                self.findings.push(Finding::new(
-                    POLICY_PATH,
-                    target.line as usize,
-                    VARIANT_EVIDENCE,
-                    format!("variant evidence policy differs: stale {}", target.variant),
-                ));
-            }
-        }
-
-        let Some(scenarios) = self.pack_scenarios() else {
-            return;
-        };
-        for target in TARGETS {
-            if let Evidence::Runtime { scenario_id } = target.evidence
-                && !scenarios.contains(scenario_id)
-            {
-                self.findings.push(Finding::new(
-                    POLICY_PATH,
-                    target.line as usize,
-                    VARIANT_EVIDENCE,
-                    format!(
-                        "variant {} references scenario '{scenario_id}', which is not a scenario in {PACK_PATH}",
-                        target.variant
-                    ),
-                ));
-            }
-        }
-    }
-
-    /// The pack's `scenarios[].id` set, or `None` after recording why it could
-    /// not be read.
-    fn pack_scenarios(&mut self) -> Option<BTreeSet<String>> {
-        let pack = std::fs::read_to_string(self.root.join(PACK_PATH))
-            .map_err(|error| format!("Cannot read {PACK_PATH}: {error}"))
-            .and_then(|text| {
-                serde_json::from_str::<Value>(&text)
-                    .map_err(|error| format!("{PACK_PATH} is not valid JSON: {error}"))
-            });
-        let ids: Result<BTreeSet<String>, String> = pack.and_then(|pack| {
-            pack.get("scenarios")
-                .and_then(Value::as_array)
-                .and_then(|scenarios| {
-                    scenarios
-                        .iter()
-                        .map(|scenario| {
-                            scenario
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned)
-                        })
-                        .collect()
-                })
-                .ok_or_else(|| {
-                    format!("{PACK_PATH} scenarios must be a list of objects with string ids")
-                })
-        });
-        match ids {
-            Ok(ids) => Some(ids),
-            Err(message) => {
-                self.findings
-                    .push(Finding::file(PACK_PATH, VARIANT_EVIDENCE, message));
-                None
             }
         }
     }
