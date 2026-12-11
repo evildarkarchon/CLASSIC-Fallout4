@@ -68,7 +68,7 @@ The GUI Settings dialog lists `GuiCrashLogScanSettings::scanFormIdDatabases` for
 
 ## Scan-startup intake representation
 
-[`business-logic/classic-scanlog-core/src/scan_intake.rs`](../../business-logic/classic-scanlog-core/src/scan_intake.rs) accepts:
+[`business-logic/classic-scanlog-core/src/scan_run/intake.rs`](../../business-logic/classic-scanlog-core/src/scan_run/intake.rs) accepts:
 
 - `CrashLogScanFacts.formid_database_paths: Vec<PathBuf>`
 - one caller-projected path list for the selected game

@@ -5,9 +5,8 @@ use crate::scan_run::test_support::{
 };
 use crate::scan_run::test_support::{InfrastructureFault, LocalIgnoreResetGate, ScanRunTestHooks};
 use crate::scan_run::{
-    CrashLogScanDiscoverySource, CrashLogScanOutcome, CrashLogScanRunLogOutcome,
-    CrashLogScanSetupContext, StandardCrashLogScanSource, StandardUnsolvedLogsIntent,
-    TargetedCrashLogScanSource,
+    CrashLogScanDiscoverySource, CrashLogScanSetupContext, StandardCrashLogScanSource,
+    StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
 };
 use classic_config_core::YamlDataContentIdentity;
 use classic_shared_core::GameId;
@@ -972,7 +971,7 @@ fn reset_to_default_returns_typed_backup_failure_without_mutation_or_analysis() 
 fn reset_replacement_publication_failure_projects_stable_typed_details() {
     let expected = shared_reset_outcomes();
     let path = PathBuf::from("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml");
-    let error = contract::project_local_ignore_reset_error(
+    let error = super::super::types::project_local_ignore_reset_error(
         classic_config_core::LocalIgnoreResetError::ReplacementPublication {
             path: path.clone(),
             stage: classic_config_core::LocalIgnoreResetPublicationStage::Publish,
@@ -1012,7 +1011,7 @@ fn reset_replacement_durability_unknown_projects_recoverable_receipt() {
     let malformed_identity = YamlDataContentIdentity::from_bytes(b"malformed");
     let backup_identity = malformed_identity.clone();
     let replacement_identity = YamlDataContentIdentity::from_bytes(b"defaults");
-    let error = contract::project_local_ignore_reset_error(
+    let error = super::super::types::project_local_ignore_reset_error(
         classic_config_core::LocalIgnoreResetError::ReplacementDurabilityUnknown {
             receipt: Box::new(classic_config_core::LocalIgnoreResetDurabilityReceipt {
                 path: path.clone(),
@@ -1898,16 +1897,16 @@ fn fcx_configuration_scan_failure_is_a_typed_intake_error() {
     let missing_game_root = temp.path().join("missing-game-root");
     // Exercise the post-intake seam directly so a real host registry installation cannot
     // replace the deliberately missing configured root and make this failure test machine-specific.
-    let source = super::super::detect_setup_configuration_issues(
+    let source = super::super::engine::detect_setup_configuration_issues(
         None,
         Some(missing_game_root.as_path()),
         GameId::Fallout4.as_str(),
     )
     .expect_err("the missing fallback root should fail configuration scanning");
-    let error = super::super::CrashLogScanRunServiceError::new(
+    let error = contract::InfrastructureError::new(
         contract::InfrastructureErrorStage::Intake,
         Some(missing_game_root.clone()),
-        source,
+        source.to_string(),
     );
 
     assert_eq!(error.stage, contract::InfrastructureErrorStage::Intake);
@@ -1922,7 +1921,7 @@ fn fcx_configuration_scan_of_an_existing_fallback_root_without_config_files_find
     // Frontend tests rely on this to reach `SetupFailed` on hosts with no game installed.
     let temp = tempdir().expect("tempdir should succeed");
 
-    let issues = super::super::detect_setup_configuration_issues(
+    let issues = super::super::engine::detect_setup_configuration_issues(
         None,
         Some(temp.path()),
         GameId::Fallout4.as_str(),
@@ -1938,14 +1937,14 @@ fn fcx_configuration_scan_uses_the_game_root_resolved_by_setup() {
     let resolved_root = PathBuf::from("D:/resolved-game-root");
 
     assert_eq!(
-        super::super::configuration_issue_scan_root(
+        super::super::engine::configuration_issue_scan_root(
             Some(resolved_root.as_path()),
             Some(configured_root.as_path()),
         ),
         Some(resolved_root.as_path())
     );
     assert_eq!(
-        super::super::configuration_issue_scan_root(None, Some(configured_root.as_path())),
+        super::super::engine::configuration_issue_scan_root(None, Some(configured_root.as_path())),
         Some(configured_root.as_path())
     );
 }
@@ -2551,22 +2550,25 @@ fn final_operation_rejects_zero_concurrency_with_typed_request_stage() {
 #[test]
 fn final_log_result_preserves_multiple_structured_failure_stages() {
     let fixture = shared_failure_fixtures().log_result;
-    let result = contract::LogResult::from(CrashLogScanRunLogOutcome {
-        input_index: fixture.discovery_index,
+    let failures = super::super::engine::collect_log_failures(
+        Some(fixture.failures[0].message.clone()),
+        Some(fixture.failures[1].message.clone()),
+        Some(fixture.failures[2].message.clone()),
+    );
+    let result = contract::LogResult {
+        discovery_index: fixture.discovery_index,
         crash_log: std::path::PathBuf::from(&fixture.crash_log),
         autoscan_report: fixture.autoscan_report.as_ref().map(PathBuf::from),
-        outcome: CrashLogScanOutcome::Failed,
+        disposition: contract::LogDisposition::Failed,
+        failures,
+        message: Some(fixture.message.clone()),
         moved_to_unsolved_logs: fixture.moved_to_unsolved_logs,
-        analysis_error: Some(fixture.failures[0].message.clone()),
-        report_write_error: Some(fixture.failures[1].message.clone()),
-        unsolved_logs_finalization_error: Some(fixture.failures[2].message.clone()),
-        error: Some(fixture.message.clone()),
         processing_time_us: fixture.processing_time_us,
         processing_time_ms: fixture.processing_time_ms,
         formid_count: fixture.formid_count,
         plugin_count: fixture.plugin_count,
         suspect_count: fixture.suspect_count,
-    });
+    };
 
     assert_eq!(result.discovery_index, fixture.discovery_index);
     assert_eq!(result.crash_log, PathBuf::from(fixture.crash_log));
@@ -3833,17 +3835,14 @@ fn infrastructure_error_stage_satisfies_the_vocabulary_contract() {
 }
 
 #[test]
-fn local_ignore_reset_failure_stage_delegates_to_the_durable_publication_stage() {
-    // A true identity mapping onto the workspace's single stage vocabulary, so
-    // nothing is locally owned. This is the twin whose restated strings were
-    // the sharpest contradiction: its source documents itself as *the* stage
-    // vocabulary for the whole workspace, and a second copy here made that
-    // claim untrue. The closure adapts a total mapping to the partial one the
-    // helper takes, for the same reason as the diagnostic kind below.
-    assert_twin_vocabulary_conformance(
-        |stage| Some(contract::local_ignore_reset_failure_stage_to_source(stage)),
-        &[],
+fn local_ignore_reset_failure_stage_reexports_the_durable_publication_stage() {
+    // Re-exported directly under the contract alias rather than mirrored by a
+    // second nominal enum, so the workspace has exactly one stage vocabulary.
+    assert_eq!(
+        std::any::TypeId::of::<contract::LocalIgnoreResetFailureStage>(),
+        std::any::TypeId::of::<classic_config_core::LocalIgnoreResetPublicationStage>()
     );
+    assert_vocabulary_conformance::<contract::LocalIgnoreResetFailureStage>();
 }
 
 #[test]
@@ -3853,24 +3852,24 @@ fn local_ignore_run_state_delegates_to_the_configuration_state() {
     // configuration enum has no counterpart to delegate to. Naming it here is
     // what makes the asymmetry asserted rather than assumed.
     assert_twin_vocabulary_conformance(
-        contract::local_ignore_run_state_to_source,
+        super::super::types::local_ignore_run_state_to_source,
         &["recovery_required"],
     );
 }
 
 #[test]
-fn installed_yaml_data_run_diagnostic_kind_delegates_to_the_configuration_kind() {
-    // A true identity mapping, so nothing is locally owned. The closure adapts
-    // a total mapping to the partial one the helper takes; writing the source
-    // function as returning `Option` instead would misdescribe a bijection.
-    assert_twin_vocabulary_conformance(
-        |kind| {
-            Some(contract::installed_yaml_data_run_diagnostic_kind_to_source(
-                kind,
-            ))
-        },
-        &[],
+fn installed_yaml_data_run_diagnostic_reexports_the_configuration_types() {
+    // Re-exported directly under the contract aliases rather than mirrored by
+    // second nominal types, so the workspace has one diagnostic vocabulary.
+    assert_eq!(
+        std::any::TypeId::of::<contract::InstalledYamlDataRunDiagnosticKind>(),
+        std::any::TypeId::of::<classic_config_core::InstalledYamlDataDiagnosticKind>()
     );
+    assert_eq!(
+        std::any::TypeId::of::<contract::InstalledYamlDataRunDiagnostic>(),
+        std::any::TypeId::of::<classic_config_core::InstalledYamlDataDiagnostic>()
+    );
+    assert_vocabulary_conformance::<contract::InstalledYamlDataRunDiagnosticKind>();
 }
 
 #[test]
@@ -3908,39 +3907,13 @@ fn the_two_halves_of_each_near_identity_mapping_are_inverses() {
     // exhaustive on both sides, so the round trip is checked rather than
     // reviewed.
     for state in contract::LocalIgnoreRunState::VARIANTS.iter().copied() {
-        let Some(source) = contract::local_ignore_run_state_to_source(state) else {
+        let Some(source) = super::super::types::local_ignore_run_state_to_source(state) else {
             continue;
         };
         assert_eq!(
-            contract::local_ignore_run_state_from_source(source),
+            super::super::types::local_ignore_run_state_from_source(source),
             state,
             "the two halves of the Local Ignore state mapping disagree"
-        );
-    }
-
-    for kind in contract::InstalledYamlDataRunDiagnosticKind::VARIANTS
-        .iter()
-        .copied()
-    {
-        assert_eq!(
-            contract::installed_yaml_data_run_diagnostic_kind_from_source(
-                contract::installed_yaml_data_run_diagnostic_kind_to_source(kind)
-            ),
-            kind,
-            "the two halves of the diagnostic kind mapping disagree"
-        );
-    }
-
-    for stage in contract::LocalIgnoreResetFailureStage::VARIANTS
-        .iter()
-        .copied()
-    {
-        assert_eq!(
-            contract::local_ignore_reset_failure_stage_from_source(
-                contract::local_ignore_reset_failure_stage_to_source(stage)
-            ),
-            stage,
-            "the two halves of the reset failure stage mapping disagree"
         );
     }
 }
@@ -4275,4 +4248,97 @@ fn a_closure_returning_unit_is_an_observer_that_always_delivers() {
     );
     assert_eq!(delivered, Ok(()));
     assert_eq!(seen, 1);
+}
+
+/// Relative Unsolved Logs Destinations are rejected at intake through the public
+/// Crash Log Scan Run interface for both configured and custom Standard intents.
+#[test]
+fn relative_unsolved_logs_destination_is_rejected_at_the_scan_run_interface() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(root, &data);
+
+    let base_for_configured = root.join("standard-configured");
+    write_fixture_log_at(&base_for_configured, "crash-relative-configured.log");
+    let configured_request = contract::Request::standard(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "auto".to_string(),
+            options: contract::Options::default(),
+            scan_facts: CrashLogScanFacts {
+                formid_database_paths: Vec::new(),
+                unsolved_logs_destination: Some(PathBuf::from("relative/unsolved")),
+            },
+            max_concurrent: Some(1),
+        },
+        StandardCrashLogScanSource {
+            base_directory: base_for_configured,
+            custom_scan_directory: None,
+            configured_documents_root: None,
+        },
+        StandardUnsolvedLogsIntent::MoveToConfiguredOrDefault,
+    );
+
+    let configured_error = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            configured_request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("cache-configured")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect_err("relative configured Unsolved Logs Destination should fail intake");
+    assert_eq!(
+        configured_error.stage,
+        contract::InfrastructureErrorStage::Intake
+    );
+    assert!(
+        configured_error
+            .message
+            .contains("Unsolved Logs Destination must be an absolute path"),
+        "unexpected error message: {}",
+        configured_error.message
+    );
+
+    let base_for_custom = root.join("standard-custom");
+    write_fixture_log_at(&base_for_custom, "crash-relative-custom.log");
+    let custom_request = contract::Request::standard(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "auto".to_string(),
+            options: contract::Options::default(),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        StandardCrashLogScanSource {
+            base_directory: base_for_custom,
+            custom_scan_directory: None,
+            configured_documents_root: None,
+        },
+        StandardUnsolvedLogsIntent::MoveToCustom(PathBuf::from("relative/custom")),
+    );
+
+    let custom_error = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            custom_request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("cache-custom")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect_err("relative custom Unsolved Logs Destination should fail intake");
+    assert_eq!(
+        custom_error.stage,
+        contract::InfrastructureErrorStage::Intake
+    );
+    assert!(
+        custom_error
+            .message
+            .contains("Unsolved Logs Destination must be an absolute path"),
+        "unexpected error message: {}",
+        custom_error.message
+    );
 }

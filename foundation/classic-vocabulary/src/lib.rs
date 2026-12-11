@@ -57,8 +57,8 @@
 //! # No binding surface
 //!
 //! This crate is `publish = false` and was absent from the binding parity
-//! matrix, the same category as `classic-operation-context` and
-//! `classic-durable-publication`. Only the *enums* cross a binding seam; the
+//! matrix, the same category as `classic-durable-publication`. Only the
+//! *enums* cross a binding seam; the
 //! trait never does. That is what kept the one-tier binding parity policy
 //! (retired with ADR-0010) — which applied to public symbols in the
 //! business-logic core crates — from taxing a shared naming convention with

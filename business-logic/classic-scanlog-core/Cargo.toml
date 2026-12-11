@@ -21,7 +21,6 @@ mimalloc = ["dep:mimalloc"]
 mimalloc = { workspace = true, optional = true }
 # CLASSIC core dependencies (pure Rust)
 classic-shared-core = { path = "../../foundation/classic-shared-core" }
-classic-operation-context = { path = "../../foundation/classic-operation-context" }
 classic-config-core = { path = "../classic-config-core" }
 classic-file-io-core = { path = "../classic-file-io-core" }
 classic-scangame-core = { path = "../classic-scangame-core" }
@@ -33,9 +32,9 @@ classic-version-registry-core = { path = "../classic-version-registry-core" }
 # scanlog no longer needs a direct XSE edge outside its tests.
 
 # Workspace-internal Vocabulary naming contract: the Crash Log Scan Run
-# contract's two twin enums implement it by delegating to the configuration
-# enums they mirror, so the run contract keeps its own types without keeping a
-# second copy of their strings.
+# contract's enums implement it directly (and `LocalIgnoreRunState` delegates
+# its shared variants to `classic-config-core`), while the 1:1 config and
+# publication enums are re-exported directly without duplicating their strings.
 classic-vocabulary = { path = "../../foundation/classic-vocabulary" }
 
 # Custom-scan folder policy (moved from classic-path-core, #254 follow-up)

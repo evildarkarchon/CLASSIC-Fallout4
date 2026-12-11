@@ -273,10 +273,10 @@ Depends on `classic-scanlog-core`, `classic-vocabulary`, `classic-config-core`, 
 `classic-scan-launch` (whose diagnostics it renders), one way only. Neither `classic-scanlog-core`
 nor `classic-scan-launch` gains a dependency on this crate.
 
-It is deliberately not a module inside `classic-scanlog-core`: that crate already carries a mutual
-dependency between its `scan_run` engine and its `scan_run::contract`, and presentation placed inside
-it would add a third participant to a cycle a separate effort intends to break. Being a separate
-crate makes the one-way edge something Cargo enforces rather than something a reviewer has to notice.
+It remains a separate crate rather than a module inside `classic-scanlog-core` even now that
+`classic-scanlog-core`'s internal `scan_run` layout has been refactored into a strictly acyclic
+module DAG: being a separate crate makes the one-way edge something Cargo enforces rather than
+something a reviewer has to notice.
 
 The `classic-config-core` edge exists because the scan-run contract exposes Installed YAML Data types
 it does not re-export. `classic-tui` carries the same dependency for the same reason.

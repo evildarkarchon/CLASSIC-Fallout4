@@ -180,7 +180,7 @@ pub fn real_inputs() -> FixtureRepo {
         "tests/conformance",
         "tests/fixtures",
         "business-logic/classic-config-core/src/installed_yaml_data.rs",
-        "business-logic/classic-scanlog-core/src/scan_run/contract.rs",
+        "business-logic/classic-scanlog-core/src/scan_run/types.rs",
         "business-logic/classic-durable-publication/src/error.rs",
     ] {
         copy_real(&repo, relative);

@@ -49,11 +49,10 @@
 //! # Dependency direction
 //!
 //! This crate depends on the scanlog core crate and the shared vocabulary crate, one way
-//! only. It is deliberately not a module inside the scanlog core crate: that crate already
-//! carries a mutual dependency between its scan-run engine and its scan-run contract, and
-//! presentation placed inside it would add a third participant to a cycle a separate effort
-//! intends to break. Being a separate crate makes the one-way edge something Cargo enforces
-//! rather than something a reviewer has to notice.
+//! only. It remains a separate crate rather than a module inside the scanlog core crate
+//! even now that `classic-scanlog-core`'s intra-crate `scan_run` cycle has been resolved:
+//! being a separate crate makes the one-way edge something Cargo enforces rather than
+//! something a reviewer has to notice.
 //!
 //! # Consumers
 //!

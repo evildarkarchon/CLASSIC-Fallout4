@@ -13,8 +13,9 @@ crate-type = ["rlib"] # Pure Rust library only
 
 [dependencies]
 # One-way edges only. `classic-scanlog-core` must never depend on this crate:
-# its `scan_run` and `scan_run::contract` modules already form a cycle, and a
-# back edge from here would add a third participant to it.
+# keeping presentation in a separate crate lets Cargo enforce that one-way
+# boundary even after `classic-scanlog-core`'s internal `scan_run` cycle was
+# resolved into an acyclic DAG.
 classic-scanlog-core = { path = "../classic-scanlog-core" }
 classic-vocabulary = { path = "../../foundation/classic-vocabulary" }
 # Launch diagnostics are rendered here (ADR-0007, ADR-0009). One-way edge:

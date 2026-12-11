@@ -360,7 +360,7 @@ This crate exposes async APIs but does not create its own runtime.
 
 - async entry points include most of `FileIOCore`
 - synchronous helpers still exist where they fit better, including `walk_directory()`, `stream_lines_sync()`, `FileHasher`, `DDSHeader::from_bytes()`, and similarity helpers
-- the crate depends on Tokio but does not construct or export a runtime, and it no longer depends on `classic-operation-context`: scoped discovery cancellation moved with Crash Log collection to `classic-scanlog-core`
+- the crate depends on Tokio but does not construct or export a runtime; Crash Log collection and its cancellation handling live in `classic-scanlog-core`
 - that matches the repo rule that runtime ownership stays outside low-level crates and should remain compatible with the shared CLASSIC runtime model
 
 Concurrency and caching patterns visible in source:
@@ -402,7 +402,7 @@ Related CLASSIC crates:
 Source-observed notes:
 
 - `Cargo.toml` declares a dependency on [`classic-shared-core`](../../foundation/classic-shared-core), but the current `src/` files do not visibly expose or call shared-runtime APIs directly.
-- The crate has no `classic-xse-core`, `classic-operation-context`, or `classic-durable-publication` dependency; `tests/dependency_boundary.rs` guards that inward boundary.
+- The crate has no `classic-xse-core` or `classic-durable-publication` dependency; `tests/dependency_boundary.rs` guards that inward boundary.
 
 ---
 

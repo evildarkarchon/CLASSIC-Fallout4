@@ -1,9 +1,8 @@
 [workspace]
 members = [
   # Foundation
-  # The first two are workspace-internal: no binding surface. `classic-shared-core`
+  # The first is workspace-internal: no binding surface. `classic-shared-core`
   # is not — the CXX bridge exposes it.
-  "foundation/classic-operation-context",
   "foundation/classic-vocabulary",
   "foundation/classic-shared-core",
   # Business Logic (Pure Rust)

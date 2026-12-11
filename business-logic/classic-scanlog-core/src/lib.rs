@@ -49,9 +49,7 @@ pub mod plugin_analyzer;
 pub mod plugin_evidence_analyzer;
 pub mod record_scanner;
 pub(crate) mod report;
-pub(crate) mod scan_intake;
 pub mod scan_run;
-mod scan_sidecar_settings;
 pub mod segment_key;
 pub mod simplified_logs;
 pub mod version;
@@ -107,13 +105,11 @@ pub use plugin_evidence_analyzer::{
 pub use record_scanner::{
     RecordScanner, contains_record, scan_records_batch, try_scan_records_batch,
 };
-pub use scan_intake::{CrashLogScanFacts, CrashLogScanOptions};
-pub(crate) use scan_intake::{CrashLogScanIntake, ScanReadyAnalysis};
 pub use scan_run::{
-    CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRejectedInput,
-    CrashLogScanRunStatus, CrashLogScanSetupCheck, CrashLogScanSetupContext,
-    CrashLogScanSetupPathUpdate, CrashLogScanSetupResult, StandardCrashLogScanSource,
-    StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
+    CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanFacts,
+    CrashLogScanOptions, CrashLogScanRejectedInput, CrashLogScanRunStatus, CrashLogScanSetupCheck,
+    CrashLogScanSetupContext, CrashLogScanSetupPathUpdate, CrashLogScanSetupResult,
+    StandardCrashLogScanSource, StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
 };
 pub use simplified_logs::{is_inside_simplified_logs, simplified_logs_directory};
 pub use version::{
