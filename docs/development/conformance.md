@@ -21,7 +21,7 @@ flags and rules.
 ## Terms
 
 - **Family**: one area of behaviour with one versioned scenario pack, for
-  example `user-settings` or `crash-log-scan-run`. There are 80.
+  example `user-settings` or `crash-log-scan-run`. There are 72.
 - **Scenario pack**: `tests/conformance/packs/<family>/v1.json`. It declares
   the family's capabilities, fixtures and scenarios.
 - **Capability**: a stable ID for one Rust-owned operation, such as
@@ -76,7 +76,7 @@ This catalog registers the consumers. For each family, each consumer lists:
 The CLI and GUI declare both native instances. The TUI declares one.
 
 `check` derives every required (family, participant, execution instance) from
-the packs and both catalogs. That set, 117 executions today, is the
+the packs and both catalogs. That set, 109 executions today, is the
 denominator for the verdict and for the CI workflow policy.
 
 ## Authoring a pack

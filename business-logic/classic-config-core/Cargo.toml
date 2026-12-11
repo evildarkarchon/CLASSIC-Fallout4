@@ -14,9 +14,6 @@ crate-type = ["rlib"] # Pure Rust library only
 # CLASSIC shared utilities (provides runtime)
 classic-shared-core = {path = "../../foundation/classic-shared-core"}
 
-# Registry (provides APP_DIR override for generic cache paths)
-classic-registry-core = {path = "../classic-registry-core"}
-
 classic-version-registry-core = {path = "../classic-version-registry-core"}
 
 # FileIOError, the published error type of the YAML Data install/rollback/
@@ -50,7 +47,6 @@ yaml-rust2 = {workspace = true}
 indexmap = {workspace = true}
 
 atomicwrites = "0.4.4"
-dirs = {workspace = true}
 serde = {workspace = true}
 serde_json = {workspace = true}
 sha2 = {workspace = true}

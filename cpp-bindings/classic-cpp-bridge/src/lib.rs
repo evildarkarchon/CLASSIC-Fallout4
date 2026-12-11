@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! C++ Qt App  <-->  CXX FFI  <-->  classic-cpp-bridge (staticlib)  <-->  ~20 -core crates
-//!                                   14 bridge modules
+//!                                   13 bridge modules
 //!                                   Opaque types + shared DTOs
 //!                                   shared-runtime helpers for async wrapping
 //! ```
@@ -22,7 +22,6 @@
 //!
 //! ## Foundation (Wave 1)
 //! - [`runtime`] - Tokio runtime management
-//! - [`registry`] - Global key-value store
 //! - [`settings`] - YAML operations, settings cache, and validators
 //! - [`config`] - Installation Root discovery and Game Local YAML path persistence
 //!
@@ -50,8 +49,6 @@ pub mod markdown;
 pub mod message;
 #[cfg(windows)]
 pub mod path;
-#[cfg(windows)]
-pub mod registry;
 #[cfg(windows)]
 pub mod runtime;
 #[cfg(windows)]

@@ -55,7 +55,6 @@
 #include "classic_cxx_bridge/files.h"
 #include "classic_cxx_bridge/message.h"
 #include "classic_cxx_bridge/path.h"
-#include "classic_cxx_bridge/registry.h"
 #include "classic_cxx_bridge/scangame.h"
 #include "classic_cxx_bridge/settings.h"
 #include "classic_cxx_bridge/xse.h"

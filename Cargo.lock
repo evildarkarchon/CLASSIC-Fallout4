@@ -743,11 +743,9 @@ dependencies = [
  "atomicwrites",
  "classic-durable-publication",
  "classic-file-io-core",
- "classic-registry-core",
  "classic-shared-core",
  "classic-version-registry-core",
  "classic-vocabulary",
- "dirs",
  "indexmap",
  "log",
  "serde",
@@ -769,7 +767,6 @@ dependencies = [
  "classic-file-io-core",
  "classic-message-core",
  "classic-path-core",
- "classic-registry-core",
  "classic-resource-core",
  "classic-scan-launch",
  "classic-scan-presentation",
@@ -883,18 +880,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "classic-registry-core"
-version = "9.1.0"
-dependencies = [
- "dashmap",
- "serde",
- "serde_json",
- "serial_test 4.0.1",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
 name = "classic-resource-core"
 version = "9.1.0"
 dependencies = [
@@ -1001,7 +986,6 @@ dependencies = [
  "classic-file-io-core",
  "classic-message-core",
  "classic-path-core",
- "classic-registry-core",
  "classic-resource-core",
  "classic-scangame-core",
  "classic-shared-core",

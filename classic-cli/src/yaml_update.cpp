@@ -48,7 +48,7 @@ bool read_update_check_setting(const std::string& classic_root) {
 
 // ── Runtime bootstrap ─────────────────────────────────────────────────
 //
-// Smaller than `run_scan`'s bootstrap: we don't need the registry wiring or
+// Smaller than `run_scan`'s bootstrap: we don't need the
 // log-startup framing — the YAML update flow doesn't touch per-game state.
 
 bool init_runtime_for_yaml_update() {
