@@ -66,7 +66,7 @@
     .\build_gui.ps1 -Test -CTestName classic-gui-test-scan-settings-wiring
     .\build_gui.ps1 -Test -CTestName classic-gui-test-resultscontroller,classic-gui-test-markdownviewer
     .\build_gui.ps1 -Test -CTestArgs @('--repeat', 'until-fail:2')
-    .\build_gui.ps1 -Preset ci-system-qt -Test -TestOnly -CTestName classic-gui-consumer-conformance
+    .\build_gui.ps1 -Test -TestOnly -CTestName classic-gui-test-scan-settings-wiring
 #>
 
 param(
@@ -416,8 +416,8 @@ if ($Clean -and (Test-Path $buildDir)) {
 Push-Location $ScriptDir
 try {
     if ($TestOnly) {
-        # Receipt runs must reuse only the build completed by this checkout's
-        # retained GUI test step, including its Qt provider and compiler preset.
+        # -TestOnly must reuse only the build completed by this checkout,
+        # including its Qt provider and compiler preset.
         Assert-ReusableBuildMarker -MarkerPath $buildMarkerPath -Compiler $Compiler -Preset $effectivePreset -SourceRevision $sourceRevision
         if (-not (Test-Path -LiteralPath (Join-Path $buildDir "CMakeCache.txt") -PathType Leaf) -or
             -not (Test-Path -LiteralPath (Join-Path $buildDir "build.ninja") -PathType Leaf)) {
@@ -427,7 +427,7 @@ try {
     }
     else {
         # Invalidate the previous completion before configure so a failed
-        # rebuild cannot leave a marker that authorizes stale test evidence.
+        # rebuild cannot leave a marker that authorizes stale test runs.
         if (Test-Path -LiteralPath $buildMarkerPath -PathType Leaf) {
             Remove-Item -LiteralPath $buildMarkerPath -Force
         }
