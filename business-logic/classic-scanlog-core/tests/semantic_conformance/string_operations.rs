@@ -4,11 +4,8 @@ use super::{RunnerResult, invalid, strings};
 use classic_shared_core::strings_core::{StringOperation, StringProcessor};
 use serde_json::{Value, json};
 
-/// Observe public operations without receiving authored expected values.
-pub(super) fn execute(family: &str, fixture: &Value) -> RunnerResult<Value> {
-    if family != "string-operations" {
-        return Err(invalid("unsupported shared string family").into());
-    }
+/// Observe public string operations without receiving authored expected values.
+pub(super) fn execute(fixture: &Value) -> RunnerResult<Value> {
     let request = &fixture["request"];
     let processor = StringProcessor::new();
     let values = strings(&request["values"])?;

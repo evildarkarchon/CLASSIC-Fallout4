@@ -748,7 +748,6 @@ dependencies = [
  "classic-vocabulary",
  "indexmap",
  "log",
- "serde",
  "serde_json",
  "serial_test 4.0.1",
  "sha2 0.11.1",

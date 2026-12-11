@@ -357,7 +357,7 @@ Related CLASSIC crates:
 
 Source-observed notes:
 
-- `Cargo.toml` declares a dependency on [`classic-shared-core`](../../foundation/classic-shared-core), but the current `src/` files do not visibly expose or call shared-runtime APIs directly.
+- The crate has no `classic-shared-core` dependency (removed in #340).
 - The crate has no `classic-xse-core` or `classic-durable-publication` dependency; `tests/dependency_boundary.rs` guards that inward boundary.
 
 ---

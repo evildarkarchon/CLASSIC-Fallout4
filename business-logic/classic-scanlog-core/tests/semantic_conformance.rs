@@ -95,8 +95,8 @@ mod performance;
 mod settings_extended;
 #[path = "semantic_conformance/shared_identity.rs"]
 mod shared_identity;
-#[path = "semantic_conformance/shared_registry.rs"]
-mod shared_registry;
+#[path = "semantic_conformance/string_operations.rs"]
+mod string_operations;
 #[path = "semantic_conformance/update_decisions.rs"]
 mod update_decisions;
 #[path = "semantic_conformance/update_rejection.rs"]
@@ -589,9 +589,7 @@ fn execute(plan: &Value, scenario: &Value) -> RunnerResult<Value> {
         Some("windows-platform-paths") => return windows_platform_paths::observe(&fixture),
         Some("update-decisions") => return update_decisions::execute(&fixture),
         Some("update-services") => return update_services::execute(&fixture, scenario),
-        Some("string-operations") => {
-            return shared_registry::execute(&text(&plan["familyId"])?, &fixture);
-        }
+        Some("string-operations") => return string_operations::execute(&fixture),
         Some(
             "web-operations"
             | "resource-operations"

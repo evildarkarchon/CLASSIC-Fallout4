@@ -47,7 +47,6 @@ yaml-rust2 = {workspace = true}
 indexmap = {workspace = true}
 
 atomicwrites = "0.4.4"
-serde = {workspace = true}
 serde_json = {workspace = true}
 sha2 = {workspace = true}
 tempfile = {workspace = true}
