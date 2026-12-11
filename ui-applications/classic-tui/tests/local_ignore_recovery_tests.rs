@@ -10,8 +10,8 @@
 //! an `App`, and then exercises exactly one decision path.
 //!
 //! What settling does with a decision (reusing the retained discovery, the byte-exact backup, a
-//! reset conflict, analyzing nothing when dismissed) is Rust's and is pinned by the
-//! `crash_log_scan_run` conformance scenarios, not here. These tests keep only what the TUI owns:
+//! reset conflict, analyzing nothing when dismissed) is Rust's and is pinned by
+//! `classic-scanlog-core` tests, not here. These tests keep only what the TUI owns:
 //! which keys answer, what the overlay shows, and that the pending recovery is settled once.
 
 use classic_config_core::InstalledYamlDataProvenance;
@@ -421,10 +421,26 @@ fn recovery_overlay_ignores_keys_that_were_not_offered() {
 #[test]
 fn recovery_overlay_proceed_key_applies_the_operation_scoped_decision() {
     let mut fixture = awaiting_decision(&["crash-01.log"]);
+    assert!(
+        fixture
+            .app
+            .local_ignore_decision_available(LocalIgnoreRecoveryDecision::ProceedWithoutIgnore)
+    );
+    assert!(
+        fixture
+            .app
+            .local_ignore_decision_available(LocalIgnoreRecoveryDecision::ResetToDefault)
+    );
 
     press(&mut fixture.app, KeyCode::Char('p'));
     pump_until_settled(&mut fixture.app);
 
+    assert_eq!(fixture.app.active_overlay, None);
+    assert!(fixture.app.pending_local_ignore_recovery.is_none());
+    assert_eq!(
+        terminal_result(&fixture.app).status,
+        CrashLogScanRunStatus::Completed
+    );
     assert_eq!(
         resumed_installed_yaml_data(&fixture.app).local_ignore_state,
         LocalIgnoreRunState::ProceedWithoutIgnore
@@ -432,19 +448,37 @@ fn recovery_overlay_proceed_key_applies_the_operation_scoped_decision() {
     fixture.assert_local_ignore_untouched();
 }
 
-/// Verifies the advertised Reset key applies the durable decision.
+/// Verifies the advertised Reset key applies the durable decision for both lower and upper case.
 #[test]
 fn recovery_overlay_reset_key_applies_the_durable_decision() {
-    let mut fixture = awaiting_decision(&["crash-01.log"]);
+    for key in [KeyCode::Char('r'), KeyCode::Char('R')] {
+        let mut fixture = awaiting_decision(&["crash-01.log"]);
+        assert!(
+            fixture
+                .app
+                .local_ignore_decision_available(LocalIgnoreRecoveryDecision::ProceedWithoutIgnore)
+        );
+        assert!(
+            fixture
+                .app
+                .local_ignore_decision_available(LocalIgnoreRecoveryDecision::ResetToDefault)
+        );
 
-    press(&mut fixture.app, KeyCode::Char('R'));
-    pump_until_settled(&mut fixture.app);
+        press(&mut fixture.app, key);
+        pump_until_settled(&mut fixture.app);
 
-    assert_eq!(
-        resumed_installed_yaml_data(&fixture.app).local_ignore_state,
-        LocalIgnoreRunState::ResetToDefault
-    );
-    assert_ne!(fixture.local_ignore_bytes(), fixture.malformed);
+        assert_eq!(fixture.app.active_overlay, None);
+        assert!(fixture.app.pending_local_ignore_recovery.is_none());
+        assert_eq!(
+            terminal_result(&fixture.app).status,
+            CrashLogScanRunStatus::Completed
+        );
+        assert_eq!(
+            resumed_installed_yaml_data(&fixture.app).local_ignore_state,
+            LocalIgnoreRunState::ResetToDefault
+        );
+        assert_ne!(fixture.local_ignore_bytes(), fixture.malformed);
+    }
 }
 
 /// Verifies Escape dismisses the question without mutation or analysis.
@@ -455,6 +489,8 @@ fn recovery_overlay_escape_key_cancels_without_mutation() {
     press(&mut fixture.app, KeyCode::Esc);
     pump_until_settled(&mut fixture.app);
 
+    assert_eq!(fixture.app.active_overlay, None);
+    assert!(fixture.app.pending_local_ignore_recovery.is_none());
     assert_eq!(
         terminal_result(&fixture.app).status,
         CrashLogScanRunStatus::Cancelled
@@ -513,8 +549,8 @@ fn recovery_overlay_presents_retained_discovery_and_installation_diagnostics() {
 /// Verifies accepting a decision closes the overlay at once and settles off the UI thread.
 ///
 /// What the settled run then does with the decision (reusing the retained discovery, leaving the
-/// malformed file alone) is Rust's, pinned by the `settle-proceed-without-ignore` conformance
-/// scenario rather than restated here.
+/// malformed file alone) is Rust's, pinned by `classic-scanlog-core` tests rather than restated
+/// here.
 #[test]
 fn accepting_a_decision_closes_the_overlay_and_settles_in_the_background() {
     let mut fixture = awaiting_decision(&["crash-01.log", "crash-02.log"]);

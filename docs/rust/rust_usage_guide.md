@@ -6,7 +6,7 @@ This guide describes the current maintained Rust surfaces in CLASSIC.
 
 - Core product logic lives in `business-logic/*-core`.
 - Shared runtime/support crates live in `foundation/`.
-- The Python and Node bindings retired with ADR-0010.
+- The Python and Node bindings retired under ADR-0013.
 - C++ consumers use `cpp-bindings/classic-cpp-bridge`.
 
 There is no maintained monolithic `classic_core` facade and no active `classic-rust/` workspace directory.
@@ -31,5 +31,5 @@ pwsh -ExecutionPolicy Bypass -File classic-gui/build_gui.ps1 -Test
 ## Practical guidance
 
 - Put behavior in Rust core crates first.
-- Treat bindings and bridges as thin wrappers.
-- If a public API changes, update the relevant docs in `docs/api/` and run the matching parity/test workflow.
+- Treat the CXX bridge and frontends as thin wrappers.
+- If a public API changes, update the relevant docs in `docs/api/` and run the matching test and `cargo xtask` gate workflow.

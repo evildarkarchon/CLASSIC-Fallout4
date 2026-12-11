@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use xtask::{
-    Outcome, RepoRoot, app_notification, bench, conformance, cxx_bridge_gate, scan_run_contract,
+    Outcome, RepoRoot, app_notification, bench, cxx_bridge_gate, scan_run_contract,
     user_settings_ownership, yaml_data,
 };
 
@@ -48,10 +48,8 @@ enum Command {
     ///
     /// Reads tests/fixtures/crash_log_scan_run/manifest.json and checks that its
     /// contract variants match the Rust enums it names (parsed with syn), that
-    /// every variant has evidence in the variant policy whose scenario exists in
-    /// tests/conformance/packs/crash_log_scan_run/v1.json, that the reset and
-    /// failure fixtures are complete, and that no forbiddenExports symbol
-    /// appears in its source file.
+    /// the reset and failure fixtures are complete, and that no forbiddenExports
+    /// symbol appears in its source file.
     ScanRunContract(scan_run_contract::Args),
     /// Post-process Criterion benchmark output: tail percentiles and old
     /// baseline cleanup.
@@ -84,14 +82,6 @@ enum Command {
     /// and `dry-run` also run in the `xtask-linux` CI job. Polling steps print
     /// each retry, and dry-run each stage, to stderr.
     AppNotification(app_notification::Args),
-    /// Conformance engine: `check` validates every scenario pack,
-    /// tests/conformance/participants.json, tests/conformance/consumer-obligations.json
-    /// and the CI workflow policy, without running any participant; `run`
-    /// runs one participant over every family that requires it; `verdict`
-    /// decides repository completeness from run artifacts.
-    ///
-    /// `run` prints each family it starts and finishes to stderr.
-    Conformance(conformance::Args),
 }
 
 /// Parses the command line, runs the subcommand against the repository root,
@@ -109,9 +99,6 @@ fn main() -> ExitCode {
         }
         Command::AppNotification(args) => {
             app_notification::run_with_progress(&root, args, &mut |line| eprintln!("{line}"))
-        }
-        Command::Conformance(args) => {
-            conformance::run_with_progress(&root, args, &mut |line| eprintln!("{line}"))
         }
     });
     match result {

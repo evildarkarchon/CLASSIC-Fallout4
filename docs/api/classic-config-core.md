@@ -25,14 +25,14 @@ Use this crate when you need to:
 - load the three-file CLASSIC YAML dataset into a single Rust struct
 - load three explicitly identified YAML Data files deterministically for tests and tooling
 - apply version-registry-backed metadata fallbacks while building config data
-- hand configuration data to higher layers such as scanlog orchestration or bindings
+- hand configuration data to higher layers such as scanlog orchestration or the CXX bridge
 - install, roll back, or self-heal YAML Data in the per-user YAML cache, or generate first-run Ignore/Local YAML files
 
 Do not use this crate for:
 
 - UI-specific state management
 - creating a Tokio runtime
-- converting config data into binding-specific wrapper types
+- converting config data into CXX-bridge-specific wrapper types
 - crash-log analysis itself
 - locating, defaulting, validating, serializing, or persisting `CLASSIC Settings.yaml`
 
@@ -132,13 +132,13 @@ Config-owned selection and immutable loading of Installed YAML Data.
 | `InstalledYamlDataDiagnosticKind` | `cache_unavailable`, `missing`, `read`, `invalid_utf8`, `parse`, `invalid_schema`, `incompatible_schema`, `invalid_role_data`, `local_ignore_generated`, `local_ignore_reset` |
 | `LocalIgnoreYamlDataState` | `existing`, `generated`, `proceed_without_ignore`, `reset_to_default` |
 
-`invalid_utf8` is the published spelling, not the `invalid_utf_8` a mechanical snake_case of the variant name would produce. The core adopted the strings the bindings already shipped rather than deriving them, because these tokens are parsed by consumers.
+`invalid_utf8` is the published spelling, not the `invalid_utf_8` a mechanical snake_case of the variant name would produce. The core adopted the strings already shipped rather than deriving them, because these tokens are parsed by consumers.
 
-These were the first adopters whose Display Labels crossed a binding seam. The Node and Python label projections retired with those bindings (ADR-0010), so the one remaining surface is:
+These were the first adopters whose Display Labels reached frontends. The former Node and Python surfaces retired ([ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)), and the CXX bridge currently exposes no standalone config-enum label accessors:
 
 | Surface | Projection |
 | --- | --- |
-| CXX | none since the consumer-driven bridge trim (#308), which removed these resolvers because no frontend called them; the scan-run mirrors (`classic::scanner::scan_run_*_label`) render the same prose for the values a run result carries |
+| CXX | None since the consumer-driven bridge trim (#308); Display Labels reach C++ frontends inside Rust-rendered `ScanRunDisplayLine` segments (`classic::scanner`). |
 
 The label is separate from the variant rather than folded into a DTO string because a Qt frontend is not line-oriented: it renders the two in independently styled table columns.
 
@@ -156,7 +156,7 @@ Five variants settle a wording divergence. The CLI and GUI printed a terse form 
 
 `LocalIgnoreYamlDataState::ProceedWithoutIgnore` diverges too (`proceed without Ignore` on the C++ frontends, `proceeded without ignore entries` on the TUI) but is absent from the table above. The standing rule settles it — the descriptive form wins — and the TUI string is adopted verbatim rather than improved in passing, because the same wording is what the Crash Log Scan Run twin will later delegate to.
 
-Changing a token is breaking for every binding consumer; rewording a label is not. Frontends do not consume these labels yet — that lands per frontend later — and the labels never appear in the persisted Autoscan Report, only in frontend output.
+Changing a token is breaking for consumers; rewording a label is not. Labels never appear in the persisted Autoscan Report, only in frontend output.
 
 ### Re-exports from `lib.rs`
 
@@ -182,7 +182,7 @@ The client schema ranges are config-owned file policy. The range values live in 
 | `CLASSIC Main.yaml` | `client_schemas::MAIN_YAML` |
 | `CLASSIC Fallout4.yaml` (shared by `Fallout4` and `Fallout4VR`) | `client_schemas::GAME_FALLOUT4_YAML` |
 
-No other crate declares a CLASSIC file's range. First-party YAML Data update checks take them from `shippable_schema_entries()`; the binding update APIs that accept caller-built client schema entries are explicit-input seams, not a second declaration.
+No other crate declares a CLASSIC file's range. First-party YAML Data update checks take them from `shippable_schema_entries()`; generic update APIs that accept caller-built client schema entries are explicit-input seams, not a second declaration.
 
 Historical note: the former `YamlSource` enum (which had replaced `classic_settings_core::YamlFile` in issue #246) was retired in issue #338 alongside `classic-registry-core`.
 
@@ -249,11 +249,11 @@ Callers: the GUI (`MainWindow::findDataRoot()` passes `QCoreApplication::applica
 
 On no match each CLI prints a "CLASSIC Data not found" message naming both search starts and exits with status `2` before any scan, settings, or update work; none falls back to the working directory.
 
-The C++ bridge exposes it as CXX `classic::config::locate_installation_root(executable_dir, working_dir) -> rust::String` (empty input = unavailable, empty result = not found). The executable `installation-paths` [conformance](../development/conformance.md) family proves each candidate position, first-match-wins, and the no-match result on the Rust and CXX participants.
+The C++ bridge exposes it as CXX `classic::config::locate_installation_root(executable_dir, working_dir) -> rust::String` (empty input = unavailable, empty result = not found). Unit and integration tests in `classic-config-core`, `classic-cpp-bridge`, `classic-cli`, and `classic-gui` pin each candidate position, first-match-wins, and the no-match result.
 
 ## YAML Data install, rollback, self-heal, and generation
 
-Issue #248 moved these operations here from `classic-file-io-core`, next to the YAML cache location they write into and the shippable loader that self-heals on every read. The old `classic_file_io_core::{atomic_install, generation}` modules and root re-exports ended with no forwarding re-export, because config depends on file I/O. Every operation still returns `classic_file_io_core::FileIOError`, so the published error codes and each binding's projection of them are unchanged. Behavior is unchanged by the move.
+Issue #248 moved these operations here from `classic-file-io-core`, next to the YAML cache location they write into and the shippable loader that self-heals on every read. The old `classic_file_io_core::{atomic_install, generation}` modules and root re-exports ended with no forwarding re-export, because config depends on file I/O. Every operation still returns `classic_file_io_core::FileIOError`, so the published error codes and CXX projections are unchanged. Behavior is unchanged by the move.
 
 ### Install, rollback, and self-heal
 
@@ -278,7 +278,7 @@ Standalone helpers: `generate_ignore_file(content)` and `generate_local_yaml(con
 
 These write relative to the current working directory, create the Local YAML parent directory when needed, and return `false` without touching an existing file. `generate_all_files_async()` uses `tokio::try_join!`, so one generation error fails the combined call. This is first-run file creation only; Local Ignore generation from selected Main defaults during Installed YAML Data loading is the separate, durably published path in `installed_yaml_data`.
 
-No binding projects these generators; the `file-generation` conformance pack pins the Rust behavior. The YAML Data Update Channel's install/rollback APIs are projected from `classic-update-core`.
+The CXX bridge does not project these generators; `classic-config-core` unit tests pin the Rust behavior. The YAML Data Update Channel's install/rollback APIs are projected from `classic-update-core`.
 
 ## Explicit YAML Data Loading
 
@@ -380,8 +380,8 @@ Raw retained bytes and parsed YAML documents are not public APIs, and the snapsh
 `LocalIgnoreRecoveryPlan::snapshot_for_scan_preparation()` is a hidden,
 workspace-only borrow used by `classic-scanlog-core`. It lets scan intake be
 prepared before a user decision while leaving the consuming recovery plan
-available for the later one-shot scan continuation. Binding callers do not use
-this seam, and it does not expose raw retained documents.
+available for the later one-shot scan continuation. CXX bridge callers do not
+use this seam, and it does not expose raw retained documents.
 
 If retained Local Ignore bytes are invalid UTF-8, malformed YAML, or invalid for the selected game-data role, loading instead returns `InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(LocalIgnoreRecoveryPlan)`. The immutable plan retains the selected Main/game bytes and metadata, selected game-version mode, selected-Main default state, malformed path and exact-byte identity, and all selection plus malformed-content diagnostics. Valid defaults expose an identity; invalid or unavailable defaults remain explicitly unavailable for a future reset decision but never block the non-mutating Proceed Without Ignore path. Its custom `Debug` output exposes metadata only.
 
@@ -395,7 +395,7 @@ For an unchanged file, reset publishes the malformed bytes at a uniquely owned `
 
 `LocalIgnoreResetPublicationStage` is this crate's published *name* for the workspace's single stage vocabulary, [`classic_durable_publication::PublicationStage`](classic-durable-publication.md). This crate carries no stage definition of its own. Every variant, terminal `Publish` included, is spelled exactly as it always was, so the frozen CXX FFI enum and the Crash Log Scan Run contract's `LocalIgnoreResetFailureStage` alias of the same type are unchanged. The other caller of that vocabulary, `classic-user-settings-core`, names the same terminal stage `Replace`; the agreement here is therefore a fact about these two enums rather than a rule about callers, and a test pins it.
 
-Aliasing rather than redeclaring does widen what this type offers by the shared type's own inherent API: `Hash`, `as_str()`, and `Display`. **`Display` and `Debug` do not render alike** — `as_str()`/`Display` produce the lowercase `"publish"` used for tokens, while `Debug` produces `Publish`. `LocalIgnoreResetError`'s messages interpolate `{stage:?}`, so they still read `at Publish`; a test pins that spelling precisely because a `{stage}` typo would now silently lowercase a published message rather than failing to compile. No binding derives its output from the widened surface.
+Aliasing rather than redeclaring does widen what this type offers by the shared type's own inherent API: `Hash`, `as_str()`, and `Display`. **`Display` and `Debug` do not render alike** — `as_str()`/`Display` produce the lowercase `"publish"` used for tokens, while `Debug` produces `Publish`. `LocalIgnoreResetError`'s messages interpolate `{stage:?}`, so they still read `at Publish`; a test pins that spelling precisely because a `{stage}` typo would now silently lowercase a published message rather than failing to compile. The CXX bridge does not derive its output from the widened surface.
 
 `InstalledYamlDataLoadError::UnsupportedGame` is returned before cache or installation file access. `NoUsableSource { role, diagnostics }` identifies a required Main or game role after every allowed candidate is exhausted. Unrecoverable Local Ignore reads remain `LocalIgnoreRead`; malformed content is not a fatal error. `LocalIgnoreDefaultInvalid` rejects an unusable selected-Main template only when a missing Local Ignore must be generated; it does not replace a recovery-required outcome for an existing malformed file. `LocalIgnoreCreate` reports staging or no-clobber publication failure, and `InvalidSelectedData` covers an invalid final projection into `YamlDataCore`. No failure publishes a partial snapshot.
 
@@ -547,7 +547,7 @@ This crate performs async file I/O and assumes the shared CLASSIC Tokio runtime 
 - The crate exposes async APIs such as `load_explicit_yaml_data()` and `persist_game_local_paths()`. Installed selection (`load_installed_yaml_data`, `inspect_installed_yaml_data`) is synchronous by design so its Local Ignore critical section cannot be interleaved.
 - `lib.rs` re-exports `get_runtime` from [`classic-shared-core`](../../foundation/classic-shared-core).
 - The crate-level docs explicitly say it should use the shared global runtime rather than creating its own runtime.
-- FFI/binding layers in this repo call these async APIs via `get_runtime().block_on(...)` rather than constructing separate runtimes.
+- The CXX bridge calls these async APIs via `get_runtime().block_on(...)` rather than constructing separate runtimes.
 
 That shared-runtime rule matters for contributors: if you extend this crate, keep new async work compatible with the existing runtime model.
 
@@ -564,9 +564,9 @@ That shared-runtime rule matters for contributors: if you extend this crate, kee
 - [`classic-durable-publication`](classic-durable-publication.md) - durability sequence under `install_atomic` and the Local Ignore reset, the `.prev` rollback generation, and the install lock that `rollback` and `self_heal` also take
 - [`classic-update-core`](classic-update-core.md) - YAML Data Update Channel; drives `install_atomic` and `rollback` against the YAML cache location owned here
 - [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - converts `YamlDataCore` and `CrashgenEntryRaw` into analysis configuration, and evaluates the crashgen rule model through `CrashgenSettingsAnalyzer`
-- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - wraps `YamlDataCore` for C++ via the shared runtime
+- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - bridges `locate_installation_root` and `persist_game_local_paths` to C++ frontends via the shared runtime
 
-In practice, `classic-config-core` is the data-loading layer between raw YAML files and higher-level analysis/UI/binding code.
+In practice, `classic-config-core` is the data-loading layer between raw YAML files and higher-level analysis, frontend, and CXX bridge code.
 
 ---
 
@@ -654,7 +654,7 @@ If you extend the crate, update this document when you change:
 - the installation layout `load_installed_yaml_data` resolves
 - fallback precedence between YAML and version registry data
 - runtime assumptions
-- behavior that bindings depend on
+- behavior that frontends or the CXX bridge depend on
 
 ---
 
@@ -662,17 +662,17 @@ If you extend the crate, update this document when you change:
 
 The crashgen rule model lives in `classic-config-core::crashgen_rules` (module `src/crashgen_rules.rs`, absorbed from the former `classic-crashgen-settings-core` crate in v9.1.0 Phase 2). `lib.rs` re-exports the full rule-model surface via `pub use crashgen_rules::*;`, so downstream callers use the flat `classic_config_core::` path.
 
-This section defines the shared Rust rule model used for crashgen settings validation and documents the core evaluator that higher layers call. It is pure business-logic code with no YAML loading, report formatting, UI, FFI, or Tokio runtime ownership — those concerns live in the config loaders, scanlog/scangame orchestrators, and binding layers. The model is the sole behavioral source for per-crashgen expectations; legacy `Crashgen_Registry.*.checks` metadata and scanlog `CheckId` routing are not behavioral inputs.
+This section defines the shared Rust rule model used for crashgen settings validation and documents the core evaluator that higher layers call. It is pure business-logic code with no YAML loading, report formatting, UI, FFI, or Tokio runtime ownership — those concerns live in the config loaders, scanlog/scangame orchestrators, and the CXX bridge. The model is the sole behavioral source for per-crashgen expectations; legacy `Crashgen_Registry.*.checks` metadata and scanlog `CheckId` routing are not behavioral inputs.
 
 ### Purpose and scope
 
 Use the crashgen rule model when you need to:
 
 - represent crashgen settings rules as typed Rust data
-- parse Crashgen Expectation payloads from YAML Data or binding adapters into typed Rust data
+- parse Crashgen Expectation payloads from YAML Data or structured JSON documents into typed Rust data
 - evaluate those rules against installed plugins, section-aware settings, config layout facts, and optional crashgen version data
-- share one rule model across config loading, scanlog analysis, TOML/config validation, and bindings
-- build or transform `CrashgenSettingsRules` values in tests, registry builders, or binding adapters
+- share one rule model across config loading, scanlog analysis, and TOML/config validation
+- build or transform `CrashgenSettingsRules` values in tests or registry builders
 
 Do not use this module for parsing TOML settings files, formatting final autoscan reports, deciding game-version family ownership for scan-time config building, or creating a Tokio runtime. Those live in sibling modules and the [`classic-scanlog-core`](classic-scanlog-core.md) / [`classic-scangame-core`](classic-scangame-core.md) crates.
 
@@ -777,7 +777,7 @@ Preflight rules run before check rules. Fields:
 - `PreflightRule`: `id`, `when`, `action`
 - `PreflightAction`: `kind`, `bucket`, `severity`, `message`, `fix`
 
-`PreflightAction.bucket` is a deprecated compatibility field name that carries an `AutoscanReportPlacement` value. New YAML and binding payloads should call this concept `placement`; the Rust field name stays `bucket` for one transition.
+`PreflightAction.bucket` is a deprecated compatibility field name that carries an `AutoscanReportPlacement` value. New YAML and JSON payloads should call this concept `placement`; the Rust field name stays `bucket` for one transition.
 
 `AutoscanReportPlacement` meanings:
 
@@ -834,7 +834,7 @@ There is no separate summary or error channel. Callers interpret `outcomes` dire
 - `AutoscanReportPlacement::parse(&str) -> Option<AutoscanReportPlacement>`
 - `RuleReportBucket::parse(&str) -> Option<AutoscanReportPlacement>` through the deprecated alias
 
-These return `None` for unsupported strings. Useful in loaders and binding adapters, but they do not report detailed parse errors.
+These return `None` for unsupported strings. Useful in loaders and parsers, but they do not report detailed parse errors.
 
 ### Rule evaluation flow
 
@@ -859,7 +859,7 @@ The rule evaluator does not expose a dedicated error enum and `evaluate_rules()`
 - missing settings do not produce an evaluator error; the corresponding check is skipped
 - unsupported template tokens remain unchanged because only three placeholders are recognized
 
-Diagnostics for malformed rule definitions belong to the Crashgen Expectation Parser, not the evaluator. Existing loaders and binding adapters may ignore diagnostics for compatibility, but conformance tests should assert them when parser behavior changes.
+Diagnostics for malformed rule definitions belong to the Crashgen Expectation Parser, not the evaluator. Existing loaders may ignore diagnostics for compatibility, but unit tests should assert them when parser behavior changes.
 
 ### Current ownership boundaries
 
@@ -877,8 +877,8 @@ Keep `Vr` support intact unless the downstream callers and rule schema are chang
 ### YAML ownership for the rule schema
 
 - `classic-config-core` (this crate) parses `Crashgen_Registry.*.settings_rules` YAML into `CrashgenSettingsRules` via `CrashgenEntryRaw`; those rules, not deprecated `checks`, drive scanlog/scangame validation
-- any other carrier converts its own transport shape into a neutral document and calls the same Crashgen Expectation Parser (the retired Node and Python bindings were the earlier such carriers)
-- keep the rule-model module focused on typed parsing/evaluation, not binding-specific wrappers or TOML settings parsing
+- any other carrier converts its own transport shape into a neutral document and calls the same Crashgen Expectation Parser
+- keep the rule-model module focused on typed parsing/evaluation, not CXX bridge wrappers or TOML settings parsing
 
 ### Rule-model usage example
 
@@ -1023,7 +1023,7 @@ under a policy config core does not own. Only two things escape:
   that builds its own file identity and applies `client_schemas::MAIN_YAML`
   internally.
 
-The binding compliance suite's `forbiddenExports` audit asserts the private
+`cargo xtask scan-run-contract`'s `forbiddenExports` audit asserts the private
 names never reappear on the crate's public surface.
 
 ## Schema-gated `CLASSIC Main.yaml` version reader
@@ -1072,7 +1072,7 @@ Field naming note: `source_path` rather than `source` is deliberate;
 `thiserror` reserves the `source` field name for the error-chain link and
 would demand `StdError` on the field type.
 
-Binding surfaces: none. The CXX entry point (`classic::config::load_main_yaml_version`
+CXX bridge surface: none. The CXX entry point (`classic::config::load_main_yaml_version`
 and its `MainYamlVersionDto`) was removed in the consumer-driven bridge trim
 (#308) because no frontend called it; the GUI and CLI bake their version at
 configure time instead (see `classic-gui/src/main.cpp`). Rust callers receive

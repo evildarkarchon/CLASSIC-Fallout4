@@ -56,6 +56,7 @@ url = "2.5"
 
 [dev-dependencies]
 tempfile = { workspace = true }
+temp-env = "0.3.6"
 mockito = "1.5"  # HTTP mocking for tests
 tokio = { workspace = true, features = ["full", "test-util"] }
 # Integration tests use FileHasher to compute bundled-file sha256 that must

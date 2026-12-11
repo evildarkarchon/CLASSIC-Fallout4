@@ -36,7 +36,6 @@ flowchart TB
     subgraph Core[Rust Core Workspace (Active)]
         FOUNDATION[foundation/*\nshared runtime/utilities]
         BIZ[business-logic/*-core\npure Rust domain crates]
-        BINDINGS[bindings/*\ncpp-bindings]
     end
 
     subgraph Legacy[Deprecated Runtime Paths (Archival)]
@@ -48,7 +47,6 @@ flowchart TB
     CPPBRIDGE --> FOUNDATION
     CPPBRIDGE --> BIZ
     BIZ --> FOUNDATION
-    BINDINGS --> BIZ
 ```
 
 ---
@@ -74,8 +72,8 @@ flowchart TB
    - Pure Rust `*-core` crates.
    - Crash scan, config/yaml, file I/O, version registry, update system, and related services.
 
-3. **Bindings** — [`cpp-bindings/`](../../cpp-bindings)
-   - C++ bridge for native applications. The Python and Node bindings retired with ADR-0010.
+3. **CXX Bridge** — [`cpp-bindings/`](../../cpp-bindings)
+   - Consumer-driven C++ bridge for native frontends. The Python and Node bindings retired under ADR-0013.
 
 4. **UI applications (Rust workspace-local)** — [`ui-applications/`](../../ui-applications)
    - Rust UI/tooling crates where applicable.
@@ -105,10 +103,9 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 ## CI Workflow Mapping
 
-- [`ci-cpp.yml`](../../.github/workflows/ci-cpp.yml): C++ CLI/GUI build + test pipeline for MSVC and clang-cl
-- [`ci-rust.yml`](../../.github/workflows/ci-rust.yml): Rust format/lint/build/test
-- [`ci-binding-compliance.yml`](../../.github/workflows/ci-binding-compliance.yml): umbrella over `ci-rust.yml` and `ci-cpp.yml` plus the conformance-only `full` verdict
-- [`benchmarks.yml`](../../.github/workflows/benchmarks.yml): benchmark regression gates
+- [`ci.yml`](../../.github/workflows/ci.yml): blocking umbrella over `ci-rust.yml` and `ci-cpp.yml` with a lightweight `CI` summary job (`ci-pass`)
+- [`ci-cpp.yml`](../../.github/workflows/ci-cpp.yml): CXX bridge gate plus C++ CLI/GUI build + test pipeline for MSVC and clang-cl
+- [`ci-rust.yml`](../../.github/workflows/ci-rust.yml): Rust format/lint/build/test and `xtask-linux` publish validation
 
 ---
 

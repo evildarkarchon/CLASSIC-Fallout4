@@ -1,6 +1,6 @@
 # FormID Settings Boundary
 
-Contributor-facing notes for the FormID database boundary between typed [`classic-user-settings-core`](../../business-logic/classic-user-settings-core) and explicit scan-time facts in [`classic-scanlog-core`](../../business-logic/classic-scanlog-core), consumed by the maintained adapters.
+Contributor-facing notes for the FormID database boundary between typed [`classic-user-settings-core`](../../business-logic/classic-user-settings-core) and explicit scan-time facts in [`classic-scanlog-core`](../../business-logic/classic-scanlog-core), consumed by the maintained frontends.
 
 This page is intentionally narrow. It documents the active source-backed boundary contributors hit when tracing why configured FormID database paths do or do not affect scan startup.
 
@@ -14,7 +14,7 @@ Use this page when you need to:
 
 - understand the canonical typed User Settings shape
 - understand which settings shape active scan startup consumes through Crash Log Scan Intake today
-- trace how GUI or binding surfaces fit into that split
+- trace how GUI, CLI, TUI, and CXX bridge surfaces fit into that split
 - debug why a FormID database path saved through one surface does not show up during scanning
 
 This page describes behavior visible in active Rust and C++-facing source today. It does not propose a future migration plan.
@@ -50,7 +50,7 @@ The C++ bridge exposes the same rule as a precomputed per-game projection taken 
 | --- | --- | --- |
 | CXX | `CrashLogScanSettingsDto::scan_formid_database_paths` | `FormIdDatabasePathDto { game, path }` rows grouped in supported-game order |
 
-Games whose scan reads no rows are absent. The `user-settings` conformance pack pins the rule with the `canonical-current-nested` (Fallout4 rows only), `vr-shared-and-legacy-formid-databases` (both keys, with a duplicate), and `vr-legacy-formid-databases` (legacy VR rows only) scenarios through the `scan_formid_databases` observation field.
+Games whose scan reads no rows are absent. `classic-user-settings-core` (`tests/scan_settings_behavior.rs`, `tests/formid_database_save_behavior.rs`) and `classic-cpp-bridge` (`src/settings_tests.rs`) pin Fallout 4-only, shared+legacy VR (with de-duplication), and legacy-only VR reads.
 
 ### Game-aware save (the VR save rule)
 
@@ -64,7 +64,7 @@ Games whose scan reads no rows are absent. The `user-settings` conformance pack 
 | --- | --- | --- |
 | CXX | `UserSettingsUpdateDto::has_formid_database_save`, `formid_database_save_game`, `formid_database_save_paths` | `UserSettingsUpdatePreviewDto::diagnostics` when accepted; `UserSettingsCommitResultDto::diagnostics` when committed |
 
-The GUI Settings dialog lists `GuiCrashLogScanSettings::scanFormIdDatabases` for the managed game (so a VR user with legacy rows sees the merged list), saves through `GuiUserSettingsChanges::formIdDatabaseSave`, and shows any committed effect diagnostics in an information box. The `user-settings` conformance pack pins the rule with `commit-fallout4-vr-formid-save-removes-legacy-key`, `commit-other-game-formid-save-preserves-every-other-game`, and `preview-fallout4-formid-save-keeps-legacy-vr-rows`; a requested selector `/CLASSIC_Settings/FormID Databases/<game>` names the save.
+The GUI Settings dialog lists `GuiCrashLogScanSettings::scanFormIdDatabases` for the managed game (so a VR user with legacy rows sees the merged list), saves through `GuiUserSettingsChanges::formIdDatabaseSave`, and shows any committed effect diagnostics in an information box. `classic-user-settings-core/tests/formid_database_save_behavior.rs` and `classic-gui/tests/test_settingsdialog_behavior.cpp` pin VR legacy-key removal, other-game preservation, and non-VR saves keeping legacy VR rows.
 
 ## Scan-startup intake representation
 
@@ -107,7 +107,7 @@ Current typed-facts details:
 - absolute configured paths are used as-is after normalization
 - existence is not checked during path assembly
 
-Grounded canonical User Settings shape projected by both native adapters:
+Grounded canonical User Settings shape projected by both native frontends:
 
 ```yaml
 CLASSIC_Settings:
@@ -123,7 +123,7 @@ With `yaml_dir_data = <root>/CLASSIC Data`, the bridge resolves that to:
 - `<root>/CLASSIC Data/databases/FOLON FormIDs.db`
 - `<root>/CLASSIC Data/databases/custom.db`
 
-Intake and bridge adapter tests cover contributor-relevant cases:
+Intake and bridge tests cover contributor-relevant cases:
 
 - an empty typed path list still yields main DB plus hardcoded `FOLON FormIDs.db`
 - a configured entry that duplicates the hardcoded FOLON path is removed by de-duplication
@@ -134,23 +134,21 @@ Intake and bridge adapter tests cover contributor-relevant cases:
 
 ---
 
-## Where Bindings And UI Surfaces Fit
+## Where The CXX Bridge And Frontends Fit
 
 The active repo surfaces are split across this same boundary.
 
-## Retired flat binding surface
+## Retired flat settings facade
 
-No binding exposes a flat settings facade. The C++ bridge's inspection and scan-start paths use the canonical typed User Settings group. (The Node and Python bindings, which did the same, retired with ADR-0010.)
+No frontend or CXX bridge module exposes a flat settings facade. The C++ bridge's inspection and scan-start paths use the canonical typed User Settings group. (The former Node and Python wrappers retired with [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md).)
 
 ## Surfaces that expose typed User Settings FormID databases
 
-The CXX User Settings adapter exposes `CrashLogScanSettings.formid_databases` from the canonical nested document together with its preference origin, plus the game-aware scan projection described above. Its update-preview adapter validates requested replacement maps without writing. The native CLI consumes the narrow CXX typed group and launches through Crash Log Scan Launch ([`classic-scan-launch.md`](classic-scan-launch.md)), which selects the scanned game's rows with `formid_databases_for_game`, including the Fallout 4 VR read rule. The native GUI consumes the aggregate `GuiSettingsSnapshotDto`, whose four settings groups come from one source revision. The Rust TUI launches through Crash Log Scan Launch (`classic_scan_launch::prepare_launch`), which calls `formid_databases_for_game` for the scanned game, so the TUI selects no rows itself. Every maintained frontend takes the scanned game's rows from the Rust read and projects explicit `CrashLogScanFacts`; scanlog core never opens a settings document.
-
-The CLI, GUI, and TUI `*.settings-scan-projection` consumer obligations in `tests/conformance/consumer-obligations.json` each observe a Fallout 4 case and a Fallout 4 VR managed-game case through the frontend's own scan-launch boundary.
+The CXX `classic::settings` bridge exposes `CrashLogScanSettings.formid_databases` from the canonical nested document together with its preference origin, plus the game-aware scan projection described above. Its update-preview bridge validates requested replacement maps without writing. The native CLI consumes the narrow CXX typed group and launches through Crash Log Scan Launch ([`classic-scan-launch.md`](classic-scan-launch.md)), which selects the scanned game's rows with `formid_databases_for_game`, including the Fallout 4 VR read rule. The native GUI consumes the aggregate `GuiSettingsSnapshotDto`, whose four settings groups come from one source revision. The Rust TUI launches through Crash Log Scan Launch (`classic_scan_launch::prepare_launch`), which calls `formid_databases_for_game` for the scanned game, so the TUI selects no rows itself. Every maintained frontend takes the scanned game's rows from the Rust read and projects explicit `CrashLogScanFacts`; scanlog core never opens a settings document.
 
 ## Native GUI typed edit and scan-launch surface
 
-[`classic-gui/src/core/guiusersettings.cpp`](../../classic-gui/src/core/guiusersettings.cpp) is the Qt-facing adapter for the cohesive CXX snapshot. [`classic-gui/src/app/settingsdialog.cpp`](../../classic-gui/src/app/settingsdialog.cpp) loads the additional-database list from the snapshot's Rust-selected `scanFormIdDatabases` rows for the managed game and submits the edited list as one game-aware save (`formIdDatabaseSave`) through the revision-aware User Settings Update seam; it never reads or writes the raw map by the managed game's key.
+[`classic-gui/src/core/guiusersettings.cpp`](../../classic-gui/src/core/guiusersettings.cpp) is the Qt-facing wrapper for the cohesive CXX snapshot. [`classic-gui/src/app/settingsdialog.cpp`](../../classic-gui/src/app/settingsdialog.cpp) loads the additional-database list from the snapshot's Rust-selected `scanFormIdDatabases` rows for the managed game and submits the edited list as one game-aware save (`formIdDatabaseSave`) through the revision-aware User Settings Update seam; it never reads or writes the raw map by the managed game's key.
 
 Contributor-visible GUI details:
 
@@ -177,7 +175,7 @@ Common failure patterns:
 
 Practical debugging rule:
 
-- if the problem is "scan did not load my extra DB," inspect the typed snapshot and the adapter's selected `formid_database_paths` rows, then verify the path resolves under `CLASSIC Data` for relative entries
+- if the problem is "scan did not load my extra DB," inspect the typed snapshot and the frontend's selected `formid_database_paths` rows, then verify the path resolves under `CLASSIC Data` for relative entries
 - for a Fallout 4 VR scan, remember the read rule: rows saved under `Fallout4` apply, followed by any legacy `Fallout4VR` rows; a Fallout 4 scan never reads `Fallout4VR` rows
 
 ---
@@ -187,7 +185,7 @@ Practical debugging rule:
 These details are source-backed today and matter for contributors, but they should not be treated as an implied future design.
 
 - `classic-scanlog-core` intake has no User Settings discovery or raw-key behavior; callers must provide configured paths explicitly
-- the native CLI consumes the typed group and the native GUI consumes the cohesive typed snapshot; other adapters remain responsible for projecting their own `CrashLogScanFacts`, always from the game-aware read
+- the native CLI consumes the typed group and the native GUI consumes the cohesive typed snapshot; every frontend projects `CrashLogScanFacts` from the game-aware Rust read
 - bridge path normalization uses `path.components().collect()`; it does not canonicalize case or resolve symlinks
 - bridge de-duplication is path-based, not content-based
 - missing files are filtered later by [`classic-database-core`](../../business-logic/classic-database-core) during `DatabasePool::initialize()`, not during settings parsing

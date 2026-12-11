@@ -9,7 +9,7 @@ This index tracks Rust-centric documentation for the **active** CLASSIC architec
 - Active shared/runtime crates: [`foundation/`](../foundation)
 - Active core: [`business-logic/`](../business-logic)
 - Active bridge to native frontends: [`cpp-bindings/classic-cpp-bridge/`](../cpp-bindings/classic-cpp-bridge)
-- Retired Python and Node bindings: removed from the repo (ADR-0010, in [`docs/adr/`](adr/))
+- Retired Python and Node bindings: removed from the repo (ADR-0013, in [`docs/adr/`](adr/))
 - Active Rust TUI app: [`ui-applications/classic-tui/`](../ui-applications/classic-tui)
 - Retired pure-Python runtime: removed from the repo; docs preserved under [`docs/archive/python-era/`](archive/python-era)
 
@@ -41,7 +41,7 @@ For old-to-new workspace translations, see the [Workspace Migration Matrix](work
 - [`docs/api/classic-update-core.md`](api/classic-update-core.md) — async GitHub release/update-check client and DTO layer
 - [`docs/api/classic-config-core.md`](api/classic-config-core.md) — CLASSIC settings, Main/Game/Ignore YAML loading, AND the absorbed crashgen rule model (formerly its own crate, merged in v9.1.0 Phase 2)
 - [`docs/api/classic-path-core.md`](api/classic-path-core.md) — game-path, documents-path, custom-scan/settings validation, and cache-directory helpers
-- [`docs/api/classic-xse-core.md`](api/classic-xse-core.md) — XSE loader/version detection helpers used by setup checks and bindings
+- [`docs/api/classic-xse-core.md`](api/classic-xse-core.md) — XSE loader/version detection helpers used by setup checks and the CXX bridge
 - [`docs/api/game-setup-workflow.md`](api/game-setup-workflow.md) — cross-crate setup/install validation flow across path, XSE, scangame, and version registry crates
 - [`docs/api/formid-settings-boundary.md`](api/formid-settings-boundary.md) — current split between config serialization and scan-time FormID DB path loading
 - [`docs/api/classic-file-io-core.md`](api/classic-file-io-core.md) — shared file I/O, directory walking, hashing, and log helpers
@@ -54,7 +54,7 @@ For old-to-new workspace translations, see the [Workspace Migration Matrix](work
 - [`docs/api/classic-cpp-bridge-scan-progress-callback.md`](api/classic-cpp-bridge-scan-progress-callback.md) — current `classic::scanner` batch progress callback contract and bridge-local event ordering
 - [`docs/api/classic-gui-scan-progress-consumer.md`](api/classic-gui-scan-progress-consumer.md) — how the active Qt frontend consumes batch scan progress into visible progress and status state
 - [`docs/api/classic-gui-scan-result-ordering.md`](api/classic-gui-scan-result-ordering.md) — how the active Qt frontend correlates completion-order batch results back to original rows with `input_index`
-- [`docs/api/binding-parity-overview.md`](api/binding-parity-overview.md) — current C++ bridge exposure for shared Rust crates
+- [`docs/api/cxx-bridge-policy.md`](api/cxx-bridge-policy.md) — consumer-driven CXX bridge policy, gate rules, and Rust-crate to bridge module map
 - [`docs/api/classic-scanlog-core.md`](api/classic-scanlog-core.md) — crash-log parsing, orchestration, and report generation
 
 ---
@@ -99,16 +99,15 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```
 
-Need binding-path or artifact translations as well? Start with the [Workspace Migration Matrix](workspace-migration-matrix.md).
+Need legacy path or artifact translations as well? Start with the [Workspace Migration Matrix](workspace-migration-matrix.md).
 
 ---
 
 ## CI Mapping
 
+- Blocking umbrella workflow: [`ci.yml`](../.github/workflows/ci.yml)
 - Rust quality/build/test pipeline: [`ci-rust.yml`](../.github/workflows/ci-rust.yml)
 - C++ frontend build/test pipeline that consumes Rust artifacts: [`ci-cpp.yml`](../.github/workflows/ci-cpp.yml)
-- Umbrella and conformance-only `full` verdict: [`ci-binding-compliance.yml`](../.github/workflows/ci-binding-compliance.yml)
-- Performance regression checks: [`benchmarks.yml`](../.github/workflows/benchmarks.yml)
 
 ---
 
@@ -117,7 +116,7 @@ Need binding-path or artifact translations as well? Start with the [Workspace Mi
 Older documents may still discuss hybrid Python-runtime execution or fallback-heavy flows. Treat those as historical unless they are explicitly aligned with:
 
 1. Current active architecture (`classic-cli` + `classic-gui` + repo-root Rust workspace layers)
-2. The C++ bridge (`cpp-bindings/classic-cpp-bridge`); the Python and Node bindings are retired (ADR-0010)
+2. The C++ bridge (`cpp-bindings/classic-cpp-bridge`); the Python and Node bindings are retired (ADR-0013)
 3. Retired pure-Python runtime scope (see `docs/archive/python-era/`)
 
 > Migration note: a historical `ClassicLib-rs/...` mention is not live workspace guidance; translate it through the [Workspace Migration Matrix](workspace-migration-matrix.md).

@@ -22,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -1029,7 +1030,9 @@ TEST_CASE("CLI Proceed Without Ignore settles the retained discovery once", "[cl
     // used to print above these lines is gone: the per-log outcomes now arrive inside the block Rust
     // renders, and there is no structure in a flat sequence for the CLI to caption a sub-range of.
     // What still has to hold is the ordering, which is what this ever tested.
-    const auto lines = message_text(present_cli_scan_run_execution(outcome.execution, 1.0).messages);
+    const auto presentation = present_cli_scan_run_outcome(outcome, 1.0);
+    REQUIRE(presentation.exit_code == 0);
+    const auto lines = message_text(presentation.messages);
     std::size_t previous = 0;
     for (std::size_t index = 0; index < logs.size(); ++index) {
         REQUIRE(logs[index].discovery_index == index);
@@ -1060,6 +1063,7 @@ TEST_CASE("CLI Reset To Default settles with durable backup metadata", "[cli][sc
                                               });
 
     REQUIRE(prompt.invocations() == 1);
+    REQUIRE(outcome.local_ignore_recovery_settled);
     REQUIRE(outcome.settled_decision == scanner::ScanRunLocalIgnoreRecoveryDecision::ResetToDefault);
     // End-to-end proof that the described decisions survive the bridge rather than defaulting: this
     // fixture's Main YAML Data does retain a usable default, and the reset below is what proves the
@@ -1086,7 +1090,9 @@ TEST_CASE("CLI Reset To Default settles with durable backup metadata", "[cli][sc
     // Anchored on the reset's own durable facts rather than on the sentences around them: the
     // backup path and the two content identities are data the DTO carries, so this keeps testing
     // that the receipt reached the user without pinning wording the presentation crate already pins.
-    const auto lines = message_text(present_cli_scan_run_execution(outcome.execution, 1.0).messages);
+    const auto presentation = present_cli_scan_run_outcome(outcome, 1.0);
+    REQUIRE(presentation.exit_code == 0);
+    const auto lines = message_text(presentation.messages);
     REQUIRE(line_index(lines, std::string(installed.local_ignore_reset.backup_path)) < lines.size());
     REQUIRE(line_index(lines, std::string(installed.local_ignore_reset.backup_identity.sha256)) < lines.size());
     REQUIRE(line_index(lines, std::string(installed.local_ignore_reset.replacement_identity.sha256)) < lines.size());
@@ -1414,5 +1420,49 @@ TEST_CASE("CXX settling applies the observer failure policy and reports the fail
         REQUIRE(settled.result.status == (cancels ? scanner::ScanRunContractStatus::Cancelled
                                                   : scanner::ScanRunContractStatus::Completed));
         REQUIRE(scanner::scan_run_cancellation_is_cancelled(*paused.cancellation) == cancels);
+    }
+}
+
+TEST_CASE("CLI interactive recovery input drives settlement and terminal exit codes end-to-end",
+          "[cli][scan-run][local-ignore][settle]") {
+    struct Case {
+        std::string_view input_line;
+        std::optional<scanner::ScanRunLocalIgnoreRecoveryDecision> expected_decision;
+        int expected_exit_code;
+    };
+
+    const std::array<Case, 3> cases = {{
+        {"p\n", scanner::ScanRunLocalIgnoreRecoveryDecision::ProceedWithoutIgnore, 0},
+        {"r\n", scanner::ScanRunLocalIgnoreRecoveryDecision::ResetToDefault, 0},
+        {"c\n", std::nullopt, 130},
+    }};
+
+    for (const auto& entry : cases) {
+        TemporaryDirectory temporary;
+        copy_shared_yaml_tree(temporary.path());
+        CliArgs args{};
+        args.max_concurrent = 1;
+        args.max_concurrent_was_explicit = true;
+        args.input_paths.push_back(copy_shared_log(temporary.path(), fixture::INSTALLED_YAML_INPUT).string());
+        malform_local_ignore(temporary.path());
+
+        const auto request = cli_launch_request(args, temporary.path().string());
+        CliScanRunCancellation cancellation(false);
+        bool prompted = false;
+        const auto outcome = execute_cli_scan_run(
+            *request, cancellation, nullptr, [&](const CliLocalIgnoreRecoveryPresentation& recovery) {
+                prompted = true;
+                REQUIRE(recovery.decisions.size() == 2);
+                REQUIRE(recovery.decisions[0].available);
+                REQUIRE(recovery.decisions[1].available);
+                std::istringstream input{std::string(entry.input_line)};
+                std::ostringstream output;
+                return read_cli_local_ignore_recovery_choice(input, output, cancellation, recovery.decisions);
+            });
+
+        REQUIRE(prompted);
+        REQUIRE(outcome.local_ignore_recovery_settled);
+        REQUIRE(outcome.settled_decision == entry.expected_decision);
+        REQUIRE(present_cli_scan_run_outcome(outcome, 1.0).exit_code == entry.expected_exit_code);
     }
 }

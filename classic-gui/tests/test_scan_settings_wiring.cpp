@@ -75,9 +75,9 @@ void ScanSettingsWiringTests::mainwindow_delegates_xse_log_lookup_to_core()
     const QString mainWindowSource = QString::fromUtf8(mainWindowFile.readAll());
 
     // Which log exists, and its Fallout 4 / Fallout 4 VR names, are pinned by the Rust
-    // resolve_xse_log_for_scan tests and the xse-folder conformance pack; this test only
-    // checks that MainWindow delegates to that operation instead of naming logs itself. A Crash
-    // Log Scan no longer takes the log from MainWindow at all: Crash Log Scan Launch resolves it.
+    // resolve_xse_log_for_scan and CXX bridge tests; this test only checks that MainWindow
+    // delegates to that operation instead of naming logs itself. A Crash Log Scan no longer takes
+    // the log from MainWindow at all: Crash Log Scan Launch resolves it.
     QVERIFY2(mainWindowSource.contains(QStringLiteral("classic::xse::resolve_xse_log_for_scan")),
              "MainWindow should use the Rust XSE log resolver for setup intake and Scan Game Files");
     QVERIFY2(!mainWindowSource.contains(QStringLiteral("f4se.log"), Qt::CaseInsensitive) &&

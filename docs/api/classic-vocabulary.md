@@ -2,30 +2,30 @@
 
 Contributor-facing architecture notes for [`foundation/classic-vocabulary/`](../../foundation/classic-vocabulary).
 
-This `publish = false` foundation crate owns the **Vocabulary naming contract**: the rule that the Rust core crate defining a domain concept also owns what that concept is called. It holds one trait, one token lookup, and one reusable conformance assertion. It does not own any enum, any casing convention, or any error shape.
+This `publish = false` foundation crate owns the **Vocabulary naming contract**: the rule that the Rust core crate defining a domain concept also owns what that concept is called. It holds one trait, one token lookup, and one reusable unit-test contract assertion. It does not own any enum, any casing convention, or any error shape.
 
 ## Why it exists
 
-CLASSIC presents the same facts through three frontends and three binding surfaces. Before this contract, every one of those surfaces wrote its own strings for the same variant, and they had already diverged silently: each copy was independently exhaustive, so every compiler was satisfied, and the binding parity gates of the time compared symbol names and arity rather than values. A wrong string passed CI.
+CLASSIC presents the same facts through three frontends (`classic-cli`, `classic-gui`, and `classic-tui`) and the CXX bridge. Before this contract, every surface wrote its own strings for the same variant, and they had already diverged silently: each copy was independently exhaustive, so every compiler was satisfied, and symbol-level checks passed a wrong string.
 
 The fix is ownership, not another gate. One definition site, projected everywhere.
 
 ## Public workspace API
 
 - `trait Vocabulary: Copy + 'static` — implemented by the core crate that owns a domain enum.
-  - `const VARIANTS: &'static [Self]` — every variant, for exhaustive iteration by tests and adapters.
-  - `fn as_str(self) -> &'static str` — the frozen adapter-facing **Vocabulary Token**, snake_case.
+  - `const VARIANTS: &'static [Self]` — every variant, for exhaustive iteration by tests and CXX bridge projections.
+  - `fn as_str(self) -> &'static str` — the frozen machine-facing **Vocabulary Token**, snake_case.
   - `fn label(self) -> &'static str` — the human-facing **Display Label**, glossary capitalization.
 - `from_token<T: Vocabulary>(token: &str) -> Option<T>` — resolves the variant whose token is exactly `token`. A scan over `VARIANTS` rather than a reverse table, so the forward and parse directions cannot disagree.
-- `display_label<T, U>(value: U, project: fn(T) -> U) -> &'static str` — resolves the Display Label for a value an adapter already projected, by running that adapter's *existing* forward projection over `VARIANTS`. Same reasoning as `from_token`, applied to a binding's mirror enum instead of a string: a reverse `match` would be a second variant mapping able to disagree with the forward one. Returns `""` for a value the projection cannot produce, so no adapter invents a label or borrows another variant's. It lives here rather than per-binding because nothing about it is surface-specific — the contrasting case was the retired Node binding's casing transform, which encoded a JavaScript identifier convention and therefore belonged to the surface that had the convention.
-- `assert_vocabulary_conformance<T: Vocabulary>()` — the reusable conformance assertion, called once per adopting enum from that crate's sibling test module.
+- `display_label<T, U>(value: U, project: fn(T) -> U) -> &'static str` — resolves the Display Label for a value the CXX bridge already projected, by running the bridge's *existing* forward projection over `VARIANTS`. Same reasoning as `from_token`, applied to a bridge mirror enum instead of a string: a reverse `match` would be a second variant mapping able to disagree with the forward one. Returns `""` for a value the projection cannot produce, so the bridge never invents a label or borrows another variant's.
+- `assert_vocabulary_conformance<T: Vocabulary>()` — the reusable unit-test contract assertion, called once per adopting enum from that crate's sibling test module.
 - `assert_twin_vocabulary_conformance<Twin, Source>(source_of, locally_owned_tokens)` — the same, for a **delegating twin**: an enum one crate declares so another crate's type does not leak into its contract, and which mirrors that other enum. Called *instead of* the plain assertion, since it runs the base contract first. `source_of` is the twin-to-source direction of the mapping, returning `None` for a variant the source has no counterpart for; `locally_owned_tokens` names exactly those. It additionally checks that every paired variant agrees with its counterpart on **both** forms, that the unpaired set is exactly the declared one in both directions, and that every *source* variant is reachable from some twin variant — the clause that catches a variant added to the source and not to the twin.
 
 ## The two stability guarantees
 
 These are the whole point of carrying two forms rather than deriving one from the other.
 
-- **Vocabulary Tokens are frozen.** They are parsed by binding consumers, so respelling one is a breaking change across all three surfaces at once. Adding a variant is additive; changing an existing token is not. Every consumer's code depends on the exact bytes.
+- **Vocabulary Tokens are frozen.** They are parsed by frontends and CXX bridge consumers, so respelling one is a breaking change. Adding a variant is additive; changing an existing token is not. Every consumer's code depends on the exact bytes.
 - **Display Labels may be reworded freely.** They are presentation only and are never parsed. A wording fix reaches every frontend at once, which is why the labels live here rather than in each frontend.
 
 Neither form is derived from the other. A mechanical transform turns `field_transition` into `Field transition` correctly, and turns `local_ignore_reset` into `Local ignore reset` — wrong, because the glossary capitalizes `Local Ignore` as a domain term. Deriving the label would therefore be right for the easy variants and quietly wrong for exactly the ones that name domain concepts.
@@ -35,13 +35,13 @@ Neither form is derived from the other. A mechanical transform turns `field_tran
 - `VARIANTS` lists every variant exactly once. Nothing at runtime can verify that completeness — no Rust construct reports how many variants an enum has — so treat the constant as part of the variant definition. Adopting enums pin `VARIANTS.len()` in their own sibling test so that adding a variant lands a contributor on the line that says so.
 - Tokens and labels are non-empty, and each form is unique *within* an enum. Uniqueness is deliberately not workspace-wide: two unrelated enums may each have a `missing` variant, and the owning type disambiguates them.
 - `as_str` and `label` are written as exhaustive `match` expressions. That exhaustiveness is the enforcement mechanism — a contributor adding a variant cannot ship it without supplying both forms, because the crate will not compile.
-- This crate is workspace-internal and has no C++ surface. It deliberately has no bridge module. Only the enums cross a binding seam; the trait never does.
+- This crate is workspace-internal and has no C++ surface. It deliberately has no bridge module. Only the enums cross the CXX bridge seam; the trait never does.
 
 ## Adopting an enum
 
 1. Implement `Vocabulary` in the core crate that owns the enum, next to its definition.
 2. Call `assert_vocabulary_conformance::<YourEnum>()` from that module's sibling test file, and pin `VARIANTS.len()` alongside it.
-3. Replace each binding's hand-written token function with `kind.as_str()`, and each parse counterpart with `classic_vocabulary::from_token`.
+3. Replace any hand-written token function in `classic-cpp-bridge` with `kind.as_str()`, and its parse counterpart with `classic_vocabulary::from_token`.
 4. Build and test the consuming frontends through their wrappers (`classic-cli/build_cli.ps1 -Test`, `classic-gui/build_gui.ps1 -Test`). Replacing a hand-written token function must not change a single token byte; a changed token means the projection is wrong.
 
    An enum a frontend renders also needs a Display Label projection on the bridge. That projection is a new bridge export, so it lands in the same change as the frontend call that renders it.
@@ -50,44 +50,42 @@ Neither form is derived from the other. A mechanical transform turns `field_tran
 
 ### From [`classic-user-settings-core`](classic-user-settings-core.md)
 
-None of these five is rendered by a frontend, so no Display Label of theirs crosses a binding seam. That kept the parity cost at zero for every adoption up to and including them.
+None of these five is rendered by a frontend, so no Display Label of theirs crosses the CXX bridge seam.
 
 | Enum | Notes |
 | --- | --- |
-| `MigrationChangeKind` | The tracer. Chosen first because its token on the since-retired Node surface had already diverged to camelCase, so it exercised that surface's casing transform for real. |
-| `SourceLocation` | Every token is a single word. Its reverse-parse path on the CXX surface derives from `VARIANTS`. |
+| `MigrationChangeKind` | Five migration-change tokens (`location_transition`, `schema_version_transition`, `field_transition`, `alias_canonicalization`, `known_value_canonicalization`). |
+| `SourceLocation` | Every token is a single word. Its reverse-parse path derives from `VARIANTS`. |
 | `DocumentClassification` | Three multi-word tokens (`newer_compatible`, `future_major`, `legacy_flat`). |
 | `CommitEligibility` | Two multi-word tokens (`requires_migration`, `blocked_untrusted`). |
-| `PreferenceOrigin` | One multi-word token reaches JavaScript as `degradedFallback`. Projected at more call sites than any other adopter, since every typed preference carries one. |
+| `PreferenceOrigin` | Projected at more call sites than any other adopter, since every typed preference carries one. |
 
-Two of the four later adopters are reachable exhaustively through a binding-safe constructor (`DocumentClassification` through the legacy-import outcome, `SourceLocation` through a review-only migration plan), so their per-binding projection tests drive the real conversion functions. `CommitEligibility` and `PreferenceOrigin` only exist inside a `UserSettings` that was opened from a real document; rather than add a test-only constructor for a path production never takes, their exhaustive check sits at the pure projection rule instead. After adoption there is no per-enum projection code left for a production path to exercise differently, so the two seams cover the same ground.
+`DocumentClassification` and `SourceLocation` are reachable exhaustively through public constructors, while `CommitEligibility` and `PreferenceOrigin` only exist inside an opened `UserSettings`; their exhaustive tests check the pure projection rule directly.
 
 ### From [`classic-config-core`](classic-config-core.md)
 
-These three are the first adopters whose Display Labels cross a binding seam, and the first adoption that moved the parity baselines of the time. Each surface gained a label projection, so those moved baselines were expected churn rather than a defect — the opposite of the rule that applied to the User Settings enums.
+These four are the first adopters whose Display Labels reach frontends.
 
 | Enum | Notes |
 | --- | --- |
 | `InstalledYamlDataProvenance` | Every label equals its own token. All three frontends already rendered exactly `updated`, `previous`, and `bundled`, and inventing prose to force a difference would make the labels worse. The contract permits this: the two forms are governed separately, not required to differ. |
 | `InstalledYamlDataDiagnosticKind` | Four labels settle a CLI/GUI-versus-TUI wording divergence in favor of the descriptive form. Two more carry glossary capitalization (`Local Ignore generated`, `Local Ignore reset`) — the exemplar of why a label cannot be derived from its token. |
-| `LocalIgnoreYamlDataState` | `generated` becomes `generated from selected Main defaults`. Python published its tokens from a match inlined in the snapshot getter rather than a named table, so adopting the contract deleted the getter's body rather than a helper. |
-| `InstalledYamlDataRole` | The one adopter whose two forms differ by **case alone**, and the only one that had a `Display` impl but no token method. `Display` rendered `Main` and `game` while Python and Node each published `main` and `game` from their own tables — so the type already carried both forms, unlabelled, and disagreeing. Adoption names them: token `main`/`game`, label `Main`/`game`. |
+| `LocalIgnoreYamlDataState` | `generated` becomes `generated from selected Main defaults`. |
+| `InstalledYamlDataRole` | The one adopter whose two forms differ by **case alone**, and the only one that had a `Display` impl but no token method. Adoption names both forms: token `main`/`game`, label `Main`/`game`. |
 
 `InstalledYamlDataRole`'s `Display` now renders its **Display Label**, which is the opposite of what `InfrastructureErrorStage` does and is deliberate. Every consumer of that `Display` splices it into a sentence a person reads — the `no usable Installed YAML Data source for {role}` load errors, and `parse_candidate`'s parse and empty-file labels — so routing it through `as_str` would have silently downcased `Main` in shipped prose. The asymmetric capitalization is the point rather than an oversight: `Main` names the global Main YAML Data, a glossary domain term, while `game` is the ordinary adjective in *selected-game YAML Data*. The Qt GUI writes `Game` from a ternary of its own in the same diagnostic position where the TUI prints this label, so the two frontends disagree here today; adoption does not fix that on its own, because the bridge exposes no role label accessor yet, but it gives the fix somewhere to come from.
 
-Adopting these also deleted two Python restatements of the same vocabulary — `classic-config-py` and `classic-scanlog-py` each wrote out the provenance tokens — and replaced `classic-config-py`'s copy of the five durable-publication stage tokens with delegation to the crate that owns them.
-
-The CXX label projections resolve a variant through the shared `display_label`, which runs that surface's *existing* forward projection over `VARIANTS` rather than matching on the binding-side enum. A reverse `match` would be a second variant mapping that could disagree with the forward one; derived from it, the two cannot. This is the same reasoning `from_token` applies to strings.
+CXX label projections resolve a variant through the shared `display_label`, which runs the bridge's *existing* forward projection over `VARIANTS` rather than matching on the bridge enum. A reverse `match` would be a second variant mapping that could disagree with the forward one; derived from it, the two cannot. This is the same reasoning `from_token` applies to strings.
 
 ### From [`classic-durable-publication`](classic-durable-publication.md)
 
-One enum, and the only adopter that is itself a workspace-internal crate with no binding surface. It adopts the contract because downstream contracts publish it under their own aliases and frontends render its labels.
+One enum, and the only adopter that is itself a workspace-internal crate with no CXX bridge surface. It adopts the contract because downstream contracts publish it under their own aliases and frontends render its labels.
 
 | Enum | Notes |
 | --- | --- |
 | `PublicationStage` | Every label equals its own token, for the same reason as `InstalledYamlDataProvenance`: all three frontends already render exactly `create`, `write`, `flush`, `sync`, and `publish` for a reset publication failure, and these name ordinary steps rather than domain terms. A test pins the equality so that a contributor who wants prose has to read why first. Its inherent `as_str` was replaced by the trait method, and `Display` now renders through it. |
 
-This is the crate that documents itself as *the* stage vocabulary for the whole workspace. Before this adoption two mirrors — `classic-config-py`'s Python token table and the Crash Log Scan Run contract's `LocalIgnoreResetFailureStage` — each restated the five strings, which made the claim untrue. `classic-config-py` retired with ADR-0010, and the Crash Log Scan Run contract now re-exports `PublicationStage` directly under the `LocalIgnoreResetFailureStage` alias rather than defining a separate type.
+This is the crate that documents itself as *the* stage vocabulary for the whole workspace. The Crash Log Scan Run contract re-exports `PublicationStage` directly under the `LocalIgnoreResetFailureStage` alias rather than defining a separate type ([ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)).
 
 ### From [`classic-scanlog-core`](classic-scanlog-core.md)
 
@@ -107,23 +105,19 @@ Three the run crate **owns outright**. Nothing mirrors them, so the plain `asser
 
 | Enum | Notes |
 | --- | --- |
-| `LogDisposition` | Three variants. The only label that differs from its token does so by the word separator alone. |
+| `LogDisposition` | Four variants (`succeeded`, `failed`, `unsolved`, `cancelled_before_start`). The only label that differs from its token does so by the word separator alone. |
 | `LogFailureStage` | Three variants. `Unsolved Logs finalization` keeps the glossary capitalization of a domain term — the case that shows why a label is not derivable from a token. |
 | `InfrastructureErrorStage` | Six variants. `FormID database access` capitalizes a domain term and `internal invariant validation` reads as the failure rather than the noun. Its `Display` impl renders the **token**, not the label, and is unchanged. |
 
-Three more the run crate owns outright, adopted later so that the scan-run presentation work has Display Labels to put inside a display segment. Nothing about their tokens moved, and no new label entry point was added to the C++ bridge or the since-retired Node and Python surfaces — the new labels are meant to reach frontends inside display segments, so no surface gained a label projection and no coverage registry moved.
-
-Two of the three did move a baseline, for an unrelated reason: consolidating which code produces an already-published value is not publishing a new one (the former binding parity policy's rule for inherent methods, retired with that policy; see [`cxx-bridge-policy.md`](cxx-bridge-policy.md)). `CrashLogScanRunStatus` and `LocalIgnoreRecoveryDecision` each had an inherent `pub const fn as_str`, which the trait method replaced. Inherent entries were visible to the Node and Python surface parsers of the time where trait-impl members were not, so deleting the two moved only those parsers' surface baselines while the published CXX contract stayed byte-identical — which is what distinguishes consolidating who produces an already-published string from publishing a new one.
+Three more the run crate owns outright, adopted so that scan-run presentation has Display Labels to put inside a display segment. Nothing about their tokens moved, and no new label entry point was added to the CXX bridge — the new labels reach frontends inside display segments (see [`cxx-bridge-policy.md`](cxx-bridge-policy.md)).
 
 | Enum | Notes |
 | --- | --- |
 | `CrashLogScanRunStatus` | Six variants, and the last major scan-run concept with no Display Label at all — which is why every frontend invented its own prose for the same six outcomes. Every label is the wording `GLOSSARY.md` already uses to define the concept, so this records a decision the glossary had made rather than making a new one. Two could not have been derived: `no Crash Logs found` capitalizes a domain term, and `Cancelled` reads as `cancelled after discovery`, because the bare word its token spells does not distinguish it from `CancelledBeforeDiscovery` — and telling those two apart is the whole reason both variants exist. Its inherent `as_str` was replaced by the trait method rather than kept alongside it. |
-| `ScanProgressPhase` | Four variants, and the widest wording divergence of the four: the TUI rendered `Preparing`/`Parsing`/`Analyzing`/`Finalizing` and the Qt GUI renders `setup`/`parse`/`analysis`/`finalization` — verb stems for the first two and nouns for the last two. The participle wins because it is the only form that reads grammatically in the progress sentence both frontends build around it. Like `InstalledYamlDataRole`, this type had no token method at all; the four tokens are the strings Python and Node already published from separate hand-written tables. |
+| `ScanProgressPhase` | Four variants, and the widest wording divergence of the four: the TUI rendered `Preparing`/`Parsing`/`Analyzing`/`Finalizing` and the Qt GUI renders `setup`/`parse`/`analysis`/`finalization` — verb stems for the first two and nouns for the last two. The participle wins because it is the only form that reads grammatically in the progress sentence both frontends build around it. |
 | `LocalIgnoreRecoveryDecision` | Two variants. Deliberately **not** a delegating twin of `LocalIgnoreYamlDataState`, which spells two of its tokens identically: a shared spelling is not a shared concept, one being a caller's choice and the other a stored file's condition, and their labels do diverge — `Reset To Default` against `reset to default`. Title Case here rather than the sentence case its neighbours use, because these two name the decisions themselves, as the glossary does where it defines a Local Ignore Reset Result in terms of *accepting Reset To Default*. All three interactive frontends say roughly this and none agree; following the glossary rather than any one frontend is what makes it a decision instead of a vote. Its inherent `as_str` was replaced by the trait method. |
 
 `ResumeErrorKind` sits beside these three and is **token-only by decision**, not by oversight. It is a stable error *code* — `scan_run_continuation_consumed` is what a consumer matches on — rather than a name for something a person reads, and labelling it invites a frontend to render that code where a sentence belongs. What a person should read when a resume fails is Display Content composed from the whole error: its kind, its stage, and its path. It therefore keeps its inherent `as_str`, because there is no `label` to pair with it, and the reason is recorded on the type so a contributor adding the impl reads it first.
-
-Adopting the first six deleted every remaining hand-written token table in `classic-scanlog-py` — including the run status and reset stage projections, which the parent issue had not counted — and replaced the remaining hardcoded expectation arrays in the Node and Python projection tests with `VARIANTS` loops.
 
 ### From [`classic-scangame-core`](classic-scangame-core.md)
 
@@ -140,7 +134,7 @@ Six enums covering Game Setup Intake and FCX configuration issues, adopted so se
 
 ## Testing
 
-Expected values are derived from the core wherever the thing under test is a projection of the core. A test that restated the vocabulary would be another copy that can drift, and would pass just as happily against a binding that had already diverged. The one legitimate restatement is in the owning crate, where the literal token strings *are* the specification of the frozen identifiers.
+Expected values are derived from the core wherever the thing under test is a projection of the core. A test that restated the vocabulary would be another copy that can drift, and would pass just as happily against a bridge projection that had already diverged. The one legitimate restatement is in the owning crate, where the literal token strings *are* the specification of the frozen identifiers.
 
 A frontend gets a **source audit** rather than a behavior test, because the failure mode is invisible to behavior: a newly written duplicate table produces correct strings on the day it is written and only diverges later, so it is behaviorally perfect at exactly the moment it should be rejected. All three exist — `classic-cli/tests/test_display_label_audit.cpp`, `classic-gui/tests/test_display_label_audit.cpp`, and the naming-table half of `ui-applications/classic-tui/tests/shared_runtime_audit.rs` — each reading its own frontend's sources and asserting that no file matches on one of the rendered enums and returns a string literal, catching the `match`/`switch` form, the single-line expression form, and the shape-based form together. The two C++ audits cover seven enums; the TUI's covers ten, having gained `ScanProgressPhase` and `InstalledYamlDataRole` with the scan-run adoption and `CrashLogScanRunStatus` when it adopted `classic-scan-presentation`.
 
@@ -166,7 +160,7 @@ All three audits therefore carry a **sentence-template detector**: no frontend s
 
 Matching is a plain case-sensitive substring test over the **string literals** in each source. Entries are **phrases, not whole sentences**, so `format!("Crash Log Scan Run failed during {}", …)` is caught as readily as a verbatim paste — a reworded copy is still a copy, and matching a phrase catches it through every language's placeholder syntax without the detector having to understand any of them.
 
-That the source-scanning audits extract literals rather than merely stripping comments is worth recording, because they did the weaker thing first and it was wrong. Searching comment-stripped *code* meant an entry that could also be spelled as code matched it: `succeeded,` is core-owned prose from `render_outcome_summary`, and it appears character for character in the Qt GUI's own `emit finished(terminal.succeeded, terminal.failed, …)`. The first attempt to enforce that phrase failed the GUI audit on a line that says nothing to a user. The temporary patch was a rule that every entry contain a space; the actual fix was to read only literals, where no identifier can appear, which removes the whole class of false positive and puts them in line with the retired Python audit, which read literals off the AST for the same reason. Literals are newline-separated so two adjacent ones cannot fuse into a phrase neither contains. No constraint on an entry's shape is asserted any more, and each audit records why the old one went. Comments are excluded for the reason the CXX parity gate's name scan was fixed — a comment describing the drift is not the drift, and these audits' own headers quote the phrases they forbid.
+That the source-scanning audits extract literals rather than merely stripping comments is worth recording, because they did the weaker thing first and it was wrong. Searching comment-stripped *code* meant an entry that could also be spelled as code matched it: `succeeded,` is core-owned prose from `render_outcome_summary`, and it appears character for character in the Qt GUI's own `emit finished(terminal.succeeded, terminal.failed, …)`. The first attempt to enforce that phrase failed the GUI audit on a line that says nothing to a user. The temporary patch was a rule that every entry contain a space; the actual fix was to read only literals, where no identifier can appear, which removes the whole class of false positive and puts them in line with the retired Python audit, which read literals off the AST for the same reason. Literals are newline-separated so two adjacent ones cannot fuse into a phrase neither contains. No constraint on an entry's shape is asserted any more, and each audit records why the old one went. Comments are excluded for the same reason `cxx-bridge-gate` blanks comments in its name scan — a comment describing the drift is not the drift, and these audits' own headers quote the phrases they forbid.
 
 Each audit also carries the two guards that keep the detector from becoming decorative. One asserts the shared file is readable and non-empty, because the detector loops over the list and a mislocated file would assert nothing while still reporting green. The other feeds the detector the drift it exists to catch alongside a compliant rendering loop, proving it can both fire and stay quiet — the same proof the TUI's naming detectors carry, and needed for the same reason: no frontend writes these phrases now, so a broken detector and a compliant frontend look identical from the audit's side. The C++ ports handle raw string literals and a `//` inside a string, both of which occur in `classic-gui/src/`; without either, a phrase written after a path or URL on the same line would silently leave the audited text.
 
@@ -176,7 +170,7 @@ Per-frontend golden wording suites are deliberately **not** added. They would as
 
 Until that landed, `succeeded,` could not be enforced anywhere: the shared list is read by every audit at once, so a phrase one frontend still writes fails that frontend rather than protecting the others. It lived as a named supplement in the Python CLI's audit — which had enforced it before the shared file existed and must not quietly lose that — and moved into the shared file when the status bar migrated. That sequence is the honest encoding of a phrase enforceable in some frontends but not yet all. A general exemption mechanism in the shared file would let anything be excused without anyone reading why.
 
-**The roster shrank without a detector changing.** The Node demo CLI and the Python CLI carried audits of their own until those bindings retired (ADR-0010, in [`docs/adr/`](../adr/)). The roster went from five audits to three without a single detector changing, which is the property the shared file was chosen for.
+**The roster shrank without a detector changing.** The former Node and Python CLIs carried audits of their own until they retired ([ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)). The roster went from five audits to three (`classic-cli`, `classic-gui`, `classic-tui`) without a single detector changing, which is the property the shared file was chosen for.
 
 Two adopters are **deferred rather than absent**, named in `DEFERRED_ENUMS` beside the audited list with the reason each cannot be added yet, and held there by a meta-test that plays the role the recursive directory listing plays for the source lists — it asserts every newly adopted enum is either audited or explicitly deferred, and that nothing sits in both lists. `CrashLogScanRunStatus` is still composed into count-bearing sentences in `scan_run.rs` such as `Scanned 5 logs (2 errors, 1 cancelled)`; those are Display Content that no label can express on its own, so they move to the presentation crate rather than to a `label()` call, and rewriting them early would reword shipped output ahead of that work. `LocalIgnoreRecoveryDecision` has no table in that frontend at all — every match on it selects control flow — and trips only the arm detector's documented over-read, where a final arm with no successor runs to the end of the enclosing item and swallows an unrelated literal. Listing them as data rather than as a comment is what makes the omission something a test can check: moving either name across deletes it from one list and adds it to the other, and the meta-test is what says both have to change together.
 

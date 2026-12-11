@@ -73,6 +73,12 @@ private slots:
     void malformed_concurrent_change_still_reports_revision_conflict();
     /// A stale geometry transition replays once in Rust and refreshes the Qt snapshot after commit.
     void frontend_transition_retries_once_and_refreshes_the_consumed_snapshot();
+    /// Opening current Fallout 4 and Fallout 4 VR settings projects scan rows read-only without writing.
+    void open_projects_fallout4_and_vr_formid_databases_without_mutating_file();
+    /// Reading a missing document creates no file, while explicit bootstrap writes selected overrides.
+    void missing_open_does_not_create_file_and_explicit_bootstrap_commits_overrides();
+    /// Both settings commits and window geometry transitions preserve top-level unknowns and refresh revisions.
+    void commit_and_geometry_transition_preserve_top_level_unknowns_and_refresh_revision();
 };
 
 void GuiUserSettingsTests::open_returns_every_gui_group_from_one_revision()
@@ -248,6 +254,148 @@ void GuiUserSettingsTests::frontend_transition_retries_once_and_refreshes_the_co
     QCOMPARE(geometry.width, 1440);
     QCOMPARE(geometry.height, 900);
     QCOMPARE(displayed.revision, classic::gui::GuiUserSettings::open(root.path()).revision);
+}
+
+void GuiUserSettingsTests::open_projects_fallout4_and_vr_formid_databases_without_mutating_file()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString settingsPath = root.filePath(QStringLiteral("CLASSIC Settings.yaml"));
+
+    const QByteArray canonical = QByteArrayLiteral("schema_version: \"1.0\"\n"
+                                                   "CLASSIC_Settings:\n"
+                                                   "  Managed Game: Fallout 4\n"
+                                                   "  Update Check: true\n"
+                                                   "  Game Version: auto\n"
+                                                   "  FormID Databases:\n"
+                                                   "    Fallout4:\n"
+                                                   "      - databases/Fallout4 FormIDs.db\n");
+    writeSettings(root.path(), canonical);
+    const auto canonicalSnapshot = classic::gui::GuiUserSettings::open(root.path());
+
+    QCOMPARE(canonicalSnapshot.classification, QStringLiteral("current"));
+    QVERIFY(canonicalSnapshot.update.updateCheck);
+    QCOMPARE(canonicalSnapshot.gameSetup.managedGame, QStringLiteral("Fallout4"));
+    QCOMPARE(canonicalSnapshot.scan.gameVersion, QStringLiteral("auto"));
+    QCOMPARE(canonicalSnapshot.scan.scanFormIdDatabases.value(QStringLiteral("Fallout4")),
+             QStringList{QStringLiteral("databases/Fallout4 FormIDs.db")});
+    {
+        QFile persisted(settingsPath);
+        QVERIFY(persisted.open(QIODevice::ReadOnly));
+        QCOMPARE(persisted.readAll(), canonical);
+    }
+
+    const QByteArray vrSettings = QByteArrayLiteral("schema_version: \"1.0\"\n"
+                                                    "CLASSIC_Settings:\n"
+                                                    "  Managed Game: Fallout 4 VR\n"
+                                                    "  Game Version: VR\n"
+                                                    "  FormID Databases:\n"
+                                                    "    Fallout4:\n"
+                                                    "      - databases/Fallout4 FormIDs.db\n"
+                                                    "      - databases/Shared Extra FormIDs.db\n"
+                                                    "    Fallout4VR:\n"
+                                                    "      - databases/Fallout4 FormIDs.db\n"
+                                                    "      - databases/Legacy VR FormIDs.db\n"
+                                                    "    Skyrim:\n"
+                                                    "      - databases/Skyrim FormIDs.db\n");
+    writeSettings(root.path(), vrSettings);
+    const auto vrSnapshot = classic::gui::GuiUserSettings::open(root.path());
+
+    QCOMPARE(vrSnapshot.classification, QStringLiteral("current"));
+    QCOMPARE(vrSnapshot.gameSetup.managedGame, QStringLiteral("Fallout4VR"));
+    QCOMPARE(vrSnapshot.scan.scanFormIdDatabases.value(vrSnapshot.gameSetup.managedGame),
+             QStringList({QStringLiteral("databases/Fallout4 FormIDs.db"),
+                          QStringLiteral("databases/Shared Extra FormIDs.db"),
+                          QStringLiteral("databases/Legacy VR FormIDs.db")}));
+    {
+        QFile persisted(settingsPath);
+        QVERIFY(persisted.open(QIODevice::ReadOnly));
+        QCOMPARE(persisted.readAll(), vrSettings);
+    }
+}
+
+void GuiUserSettingsTests::missing_open_does_not_create_file_and_explicit_bootstrap_commits_overrides()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString settingsPath = root.filePath(QStringLiteral("CLASSIC Settings.yaml"));
+
+    const auto missing = classic::gui::GuiUserSettings::open(root.path());
+    QCOMPARE(missing.classification, QStringLiteral("missing"));
+    QCOMPARE(missing.revision, QStringLiteral("missing"));
+    QVERIFY(!QFile::exists(settingsPath));
+
+    classic::gui::GuiUserSettingsChanges changes;
+    changes.fcxMode = true;
+    changes.autoSwitchAfterScan = false;
+    const auto committed = classic::gui::GuiUserSettings::bootstrap(root.path(), changes);
+
+    QCOMPARE(committed.status, QStringLiteral("committed"));
+    QVERIFY(QFile::exists(settingsPath));
+
+    const auto reopened = classic::gui::GuiUserSettings::open(root.path());
+    QCOMPARE(reopened.classification, QStringLiteral("current"));
+    QVERIFY(reopened.scan.fcxMode);
+    QVERIFY(!reopened.frontend.autoSwitchAfterScan);
+
+    // Bootstrapping a second time against an existing document must be rejected without overwriting it.
+    classic::gui::GuiUserSettingsChanges conflicting;
+    conflicting.fcxMode = false;
+    const auto second = classic::gui::GuiUserSettings::bootstrap(root.path(), conflicting);
+    QCOMPARE(second.status, QStringLiteral("rejected"));
+    QVERIFY(!second.diagnostics.empty());
+    QCOMPARE(second.diagnostics.front().code, QStringLiteral("bootstrap_base_not_missing"));
+    QVERIFY(classic::gui::GuiUserSettings::open(root.path()).scan.fcxMode);
+}
+
+void GuiUserSettingsTests::commit_and_geometry_transition_preserve_top_level_unknowns_and_refresh_revision()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString settingsPath = root.filePath(QStringLiteral("CLASSIC Settings.yaml"));
+    writeSettings(root.path(), QByteArrayLiteral("schema_version: \"1.0\"\n"
+                                                 "CLASSIC_Settings:\n"
+                                                 "  Update Check: true\n"
+                                                 "UI:\n"
+                                                 "  window_geometry:\n"
+                                                 "    main_tab:\n"
+                                                 "      maximized: false\n"
+                                                 "      width: 640\n"
+                                                 "      height: 500\n"
+                                                 "ThirdPartyPlugin:\n"
+                                                 "  enabled: true\n"
+                                                 "  retry_count: 3\n"));
+
+    const auto initial = classic::gui::GuiUserSettings::open(root.path());
+    classic::gui::GuiUserSettingsChanges changes;
+    changes.updateCheck = false;
+    const auto committed = classic::gui::GuiUserSettings::commit(root.path(), initial.revision, changes);
+    QCOMPARE(committed.status, QStringLiteral("committed"));
+
+    changes.updateCheck = true;
+    const auto stale = classic::gui::GuiUserSettings::commit(root.path(), initial.revision, changes);
+    QCOMPARE(stale.status, QStringLiteral("conflict"));
+
+    auto snapshot = classic::gui::GuiUserSettings::open(root.path());
+    const auto geometry = classic::gui::GuiUserSettings::commitFrontendTransition(
+        root.path(), snapshot,
+        classic::gui::GuiWindowGeometryChange{classic::gui::GuiWindow::Main, {false, 940, 710}});
+    QCOMPARE(geometry.status, QStringLiteral("committed"));
+
+    const auto reopened = classic::gui::GuiUserSettings::open(root.path());
+    QVERIFY(!reopened.update.updateCheck);
+    const auto window = reopened.frontend.windowGeometry.value(classic::gui::GuiWindow::Main);
+    QCOMPARE(window.width, 940);
+    QCOMPARE(window.height, 710);
+    QVERIFY(!window.maximized);
+    QCOMPARE(snapshot.revision, reopened.revision);
+    QVERIFY(snapshot.revision != committed.revision);
+
+    QFile persisted(settingsPath);
+    QVERIFY(persisted.open(QIODevice::ReadOnly));
+    const QByteArray bytes = persisted.readAll();
+    QVERIFY(bytes.contains("ThirdPartyPlugin:"));
+    QVERIFY(bytes.contains("retry_count: 3"));
 }
 
 QTEST_MAIN(GuiUserSettingsTests)

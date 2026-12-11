@@ -31,7 +31,7 @@ Do not use this crate for:
 - parsing arbitrary site-specific pages or APIs
 - owning network/runtime configuration
 
-Those concerns belong in callers or higher layers. In current source, this crate is mostly a stable helper surface for bindings and other lightweight consumers.
+Those concerns belong in callers or higher layers. In current source, this crate is mostly a stable helper surface for the CXX bridge and other lightweight consumers.
 
 ---
 
@@ -306,8 +306,8 @@ Related crates in this repository:
 Current collaboration pattern in the repo:
 
 - `classic-web-core` keeps the pure-Rust shared logic small
-- binding crates translate `WebError` into language-specific exceptions/errors
-- there is no separate business-logic crate in current source that appears to depend on `classic-web-core` for HTTP behavior; the most visible consumers are the wrapper layers
+- the CXX bridge (`classic::web`) exposes `web_get_user_agent()` for C++ callers
+- there is no separate business-logic crate in current source that appears to depend on `classic-web-core` for HTTP behavior; the most visible consumer is the CXX bridge
 
 ---
 
@@ -361,4 +361,4 @@ If you extend this crate, update this document when you change:
 - accepted URL schemes or validation rules
 - `ModSite` variants, site names, or URL mappings
 - user-agent string format or version source
-- the relationship between this crate and binding wrappers
+- the relationship between this crate and CXX bridge wrappers

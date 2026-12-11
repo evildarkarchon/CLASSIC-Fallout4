@@ -176,10 +176,7 @@ fn callers_outside_the_production_src_trees_do_not_count() {
     let repo = FixtureRepo::cxx()
         .bridge("m.rs", TWO_FNS)
         .file("classic-cli/tests/test_m.cpp", call)
-        .file(
-            "classic-cli/tests/conformance/classic_cxx_m_conformance.h",
-            call,
-        )
+        .file("classic-cli/tests/helpers/classic_cxx_m_helper.h", call)
         .file("classic-gui/tests/test_m.cpp", call)
         .file("benches/m_bench.cpp", call);
 

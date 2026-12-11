@@ -1077,7 +1077,7 @@ impl App {
     /// and scans only the Installation Root's normal locations. The typed mods folder shapes no
     /// Crash Log Scan Run request, so it is not passed at all.
     ///
-    /// Public so the consumer conformance runner observes the exact request a scan would run.
+    /// Public so tests and callers can observe the exact request a scan would run.
     ///
     /// # Errors
     ///

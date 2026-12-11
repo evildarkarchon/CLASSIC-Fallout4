@@ -65,8 +65,8 @@ jobs:
       - name: Check User Settings exclusive ownership
         run: cargo xtask user-settings-ownership
 
-      - name: Check conformance packs, catalogs and workflow policy
-        run: cargo xtask conformance check
+      - name: Validate Crash Log Scan Run variant coverage
+        run: cargo xtask scan-run-contract
 
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
@@ -156,41 +156,6 @@ jobs:
 
       - name: Run Rust tests with all features
         run: cargo test --workspace --release --all-features -- --nocapture
-
-      - name: Validate Crash Log Scan Run variant coverage
-        if: ${{ !cancelled() }}
-        run: cargo xtask scan-run-contract
-
-      # One run per participant runs every family that requires it, keeps going
-      # past failed families, and names them all at the end. The artifact root
-      # lives under runner.temp, not target/, so a restored build cache can
-      # never carry an earlier run's plans into this upload (two runs of one
-      # instance are duplicate evidence to the verdict).
-      - name: Run Rust conformance
-        if: ${{ !cancelled() }}
-        run: cargo xtask conformance run --participant rust --artifact-root ${{ runner.temp }}/conformance
-
-      - name: Run TUI consumer conformance
-        if: ${{ !cancelled() }}
-        run: cargo xtask conformance run --participant tui --artifact-root ${{ runner.temp }}/conformance
-
-      - name: Upload Rust conformance artifacts
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: rust-conformance
-          path: ${{ runner.temp }}/conformance/rust/rust/
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Upload TUI consumer conformance artifacts
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: tui-conformance
-          path: ${{ runner.temp }}/conformance/tui/tui/
-          if-no-files-found: warn
-          retention-days: 7
 
   # Blocking: the YAML Data and app-notification publishes run
   # `cargo xtask yaml-data` / `cargo xtask app-notification` on ubuntu-latest,

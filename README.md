@@ -19,40 +19,7 @@ Rust owns typed, preservation-aware User Settings, including widget-independent 
 
 See the [Workspace Migration Matrix](docs/workspace-migration-matrix.md) for old-to-new command, path, and artifact translations.
 
-The Python and Node bindings are retired (ADR-0010, in [`docs/adr/`](docs/adr/)). [Repository gates](docs/development/repository-gates.md) lists the checks CI runs directly. Crash Log Scan Run coverage uses blocking executable adapter and frontend receipts. Its copied acknowledgement lists and positive source markers are retired; fixture expectations, Rust variant inventory checks, negative export audits, and internal fault analyzers remain required.
-
-Repository-wide conformance requires the conformance-only `full` profile with
-receipts for every tracked family and applicable instance. Participant-scoped
-reports make narrower claims. The legacy registry claims, loaders, claim-only
-summaries, migration ledger, static requirement catalog and retained-gate
-evidence are removed. Missing authenticated proof still fails the full profile.
-
-Auxiliary, performance, and shared owner operations also use blocking hermetic
-packs with independent expectations and real adapter receipts. The
-[owner operation evidence map](docs/implementation/aux_perf_shared_conformance_equivalence.md)
-records covered operations, adapter limits, and retained runtime/structural
-evidence; runtime evidence comes from authenticated receipts.
-
-Settings and version owner packs also execute convenience accessors,
-cache and YAML operations, version extraction and synthetic PE resources against
-test-owned state. Their [evidence map](docs/implementation/registry_settings_version_conformance_equivalence.md)
-records exact adapter applicability, transport limits, and retained checks.
-
-User Settings opening, typed snapshots, caller-controlled bootstrap, update preview/commit, and migration planning/apply/restore require executable receipts across Rust and CXX. The shared compatibility oracle checks structured rejections, stale revisions, source bytes, reversible plans, exact retained backups, and durable effects, including unknown-entry preservation after commits. Maintained CLI, GUI, and TUI settings seams have separate consumer obligations. The existing corpus, Rust ownership audit, source parity, and negative checks remain blocking; registry claims alone cannot cover migrated settings rows. See the [same-revision evidence map](docs/implementation/user_settings_conformance_equivalence.md).
-
-Crash Suspect, Crashgen Settings, Mod Guidance, FormID lookup, Named Record, and Plugin Evidence also require blocking semantic receipts through Rust and CXX on both MSVC and clang-cl. Their [focused equivalence map](docs/implementation/semantic_conformance_equivalence.md) records shared fixture ownership and retained diagnostic tests. Migrated fixture-backed registry claims and duplicate positive assertions are retired according to the [retirement evidence map](docs/implementation/fixture_evidence_retirement.md); all runtime operations now require applicable executable receipts, while named permanent analyzers retain structural and negative checks.
-
-Installed YAML Data inspection and preparation also require blocking receipts across those adapters. The [Installed YAML Data evidence map](docs/implementation/installed_yaml_data_conformance_equivalence.md) covers source precedence, rejected-candidate diagnostics, exact-byte identities, retained snapshots, legacy Local Ignore adoption, and unavailable recovery defaults. Existing scan-run recovery and focused filesystem tests remain blocking.
-
-Autoscan Report output requires blocking same-revision receipts across Rust and CXX on both compiler instances. The [Autoscan Report evidence map](docs/implementation/autoscan_report_conformance_equivalence.md) connects the original empty, populated, and FCX goldens to exact persisted bytes, typed Display Content, and durable effects. The original goldens and focused owner diagnostics remain required.
-
-Config and scan-run Vocabulary labels use executable token-to-label receipts, while the scan-run pack compares full typed Display Content. The [Vocabulary and Display Content evidence map](docs/implementation/vocabulary_display_conformance_equivalence.md) records independent expected wording, source token inventories, the shared provenance accessor, and the duplicated JavaScript tests retired after equivalent observations passed.
-
-Config loading, text file I/O, path validation/normalization, and message formatting now have separate blocking operation packs. Their [equivalence map](docs/implementation/config_file_path_message_conformance_equivalence.md) records exact effects, errors, binding applicability, and retained evidence.
-
-Database pool lookups, Version Registry metadata/matching, and Scan Game INI/ENB checks require blocking receipts through Rust and CXX on both compilers. Their [equivalence map](docs/implementation/database_version_scangame_conformance_equivalence.md) records controlled fixtures, unchanged disk contents, stable failures, and the precise operations that retain their existing tests.
-
-Configured notification checks use blocking controlled-service receipts across Rust and CXX, covering failures, timeouts and exact cache effects without internet access. Web receipts also observe user agents and all common ModSite metadata. The [update and web evidence map](docs/implementation/update_web_conformance_equivalence.md) records these obligations and the existing evidence retained for other update operations.
+The Python and Node bindings and the executable conformance engine are retired (ADR-0013, in [`docs/adr/`](docs/adr/)). Behavioral coverage lives in standalone Cargo, Catch2, and QTest suites; [Repository gates](docs/development/repository-gates.md) lists the static and contract checks CI runs directly (`cargo xtask cxx-bridge-gate`, `cargo xtask user-settings-ownership`, and `cargo xtask scan-run-contract`).
 
 For older historical context, see [CLASSIC - Readme.pdf](CLASSIC%20-%20Readme.pdf).
 
@@ -158,15 +125,12 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 ```powershell
 # From repo root
+cargo xtask cxx-bridge-gate
 cargo xtask user-settings-ownership
-cargo xtask conformance check
-# Run one conformance participant, then judge the artifacts
-# (the verdict passes only once every required participant has run)
-cargo xtask conformance run --participant rust
-cargo xtask conformance verdict --receipts target/conformance
+cargo xtask scan-run-contract
 ```
 
-See [Repository gates](docs/development/repository-gates.md) for where each command runs in CI, and [Conformance](docs/development/conformance.md) for the conformance protocol.
+See [Repository gates](docs/development/repository-gates.md) for where each command runs in CI.
 
 Need the full old-to-new mapping? Start with the [Workspace Migration Matrix](docs/workspace-migration-matrix.md).
 
@@ -191,13 +155,13 @@ When `-Compiler clang-cl` is selected, the scripts also pass clang-cl to Cargo `
 
 GitHub Actions workflows:
 
-`ci-binding-compliance.yml` is the blocking umbrella workflow. It calls the two reusable participant workflows below (`ci-rust.yml` and `ci-cpp.yml`) at the same revision, and its `full` job authenticates the current-run conformance receipts and plans. Native CI reuses one verified CLI/GUI build per compiler across its family tests. Missing executions or uncovered rows fail the aggregate; a passing participant slice cannot certify the repository. Binding conformance includes controlled XSE and installation-path scenarios. The checks CI runs as direct steps are listed in [Repository gates](docs/development/repository-gates.md).
+- `ci.yml` - Blocking umbrella workflow calling `ci-rust.yml` and `ci-cpp.yml` at the same revision with a lightweight `CI` summary job (`ci-pass`)
+- `ci-cpp.yml` - CXX bridge gate (`cargo xtask cxx-bridge-gate`) plus C++ CLI/GUI build and test pipeline on `windows-latest` for MSVC and clang-cl
+- `ci-rust.yml` - Rust format/lint (including `cargo xtask user-settings-ownership` and `cargo xtask scan-run-contract`), build, test, and `xtask-linux` publish validation
+- `publish-yaml-data.yml` - YAML Data (`yaml-data-v*`) publish workflow
+- `publish-app-notification.yml` - App-update notification (`app-notification-v*`) publish workflow
 
-The [validated 43-crate baseline](docs/implementation/workspace_layout/baseline/validated-36127742320/README.md) is the comparison point before the first workspace owner move. The [final 23-crate inventory](docs/implementation/workspace_layout/final/README.md) compares the finished workspace with it: crates by group, internal dependency edges, and the remaining cross-crate handoffs.
-
-- `ci-cpp.yml` - C++ CLI/GUI build and test pipeline on `windows-latest` for MSVC and clang-cl
-- `ci-rust.yml` - Rust format/lint/build/test
-- `benchmarks.yml` - benchmark/performance pipeline
+The checks CI runs as direct steps are listed in [Repository gates](docs/development/repository-gates.md).
 
 ---
 

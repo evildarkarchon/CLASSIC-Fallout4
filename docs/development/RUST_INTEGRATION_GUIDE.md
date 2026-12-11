@@ -11,9 +11,9 @@ This guide describes how Rust integrates into the current CLASSIC codebase, wher
 - Rust core/business logic: [`business-logic/`](../../business-logic) and [`foundation/`](../../foundation)
 - C++ ↔ Rust bridge crate: [`cpp-bindings/classic-cpp-bridge/`](../../cpp-bindings/classic-cpp-bridge)
 
-### Retired binding surfaces
+### Retired language bindings
 
-The Python and Node bindings retired with ADR-0010 (in [`docs/adr/`](../adr/)); the C++ bridge is the only binding layer.
+The Python and Node bindings retired under ADR-0013 (in [`docs/adr/`](../adr/)); the consumer-driven CXX bridge is the only native integration layer.
 
 ### Deprecated runtime scope
 
@@ -31,9 +31,9 @@ The legacy Python runtime and orchestration layer has been removed from the repo
 ### Layer 2: Business logic (`*-core` crates)
 
 - Path: [`business-logic/`](../../business-logic)
-- Purpose: pure Rust domain logic; no binding-framework coupling in core crates
+- Purpose: pure Rust domain logic; no CXX bridge or FFI coupling in core crates
 
-### Layer 3: Bindings/adapters
+### Layer 3: CXX bridge
 
 - C++ bridge: [`cpp-bindings/classic-cpp-bridge/`](../../cpp-bindings/classic-cpp-bridge)
 
@@ -47,13 +47,13 @@ The legacy Python runtime and orchestration layer has been removed from the repo
 
 2. **Layer separation**
    - Keep business/domain behavior in `*-core` crates.
-   - Keep binding-layer concerns in binding crates.
+   - Keep FFI marshaling concerns in the CXX bridge crate.
 
 3. **Native apps consume bridge APIs, not ad-hoc FFI**
    - Route C++ integration through [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge).
 
 4. **Python scope distinction**
-   - Retired: the Python and Node bindings (ADR-0010)
+   - Retired: the Python and Node bindings (ADR-0013)
    - Removed: the Python app runtime entrypoints/orchestration (docs under [`docs/archive/python-era/`](../archive/python-era))
 
 ---
@@ -85,10 +85,9 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 ## 5. CI Contract
 
-- [`ci-cpp.yml`](../../.github/workflows/ci-cpp.yml): C++ apps + CTest pipeline
-- [`ci-rust.yml`](../../.github/workflows/ci-rust.yml): rustfmt, clippy, build, tests
-- [`ci-binding-compliance.yml`](../../.github/workflows/ci-binding-compliance.yml): umbrella plus the conformance-only `full` verdict
-- [`benchmarks.yml`](../../.github/workflows/benchmarks.yml): performance regression checks
+- [`ci.yml`](../../.github/workflows/ci.yml): blocking umbrella calling `ci-rust.yml` and `ci-cpp.yml` with a lightweight `CI` summary job (`ci-pass`)
+- [`ci-cpp.yml`](../../.github/workflows/ci-cpp.yml): CXX bridge gate plus C++ apps + CTest pipeline for MSVC and clang-cl
+- [`ci-rust.yml`](../../.github/workflows/ci-rust.yml): rustfmt, clippy, repository gates, build, tests, and `xtask-linux` publish validation
 
 When changing build/test instructions in docs, ensure this guide remains consistent with these workflows and [`AGENTS.md`](../../AGENTS.md).
 

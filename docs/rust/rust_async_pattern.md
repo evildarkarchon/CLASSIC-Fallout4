@@ -4,7 +4,7 @@ This document describes the current async rule set for maintained CLASSIC Rust c
 
 ## Core rule
 
-CLASSIC uses one shared Tokio runtime in Rust core facilities. Do not create a separate runtime per binding or per consumer.
+CLASSIC uses one shared Tokio runtime in Rust core facilities. Do not create a separate runtime per frontend or bridge entrypoint.
 
 ## Practical pattern
 
@@ -25,9 +25,9 @@ The exact helper used for runtime access may vary by crate, but the design rule 
 
 ## Why this pattern
 
-- avoids per-binding runtime drift
+- avoids per-frontend runtime drift
 - keeps async complexity in Rust core
-- gives bindings a smaller surface to maintain
+- gives the CXX bridge and frontends a smaller surface to maintain
 - aligns every consumer around the same implementation
 
 ## Related docs

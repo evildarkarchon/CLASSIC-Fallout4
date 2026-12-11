@@ -14,12 +14,12 @@ The main utility-style Rust surfaces now live in dedicated crates, for example:
 - `classic-web-core`
 - `classic-xse-core`
 
-C++ consumers access the same underlying Rust logic through the C++ bridge (the Python and Node bindings retired with ADR-0010).
+C++ consumers access the same underlying Rust logic through the C++ bridge (the Python and Node bindings retired under ADR-0013).
 
 ## Current usage rule
 
 - implement shared behavior in Rust core
-- expose only thin adapters in bindings
+- expose only thin wrappers in the CXX bridge where frontends call them
 - update `docs/api/` when public contracts change
 
 ## Validation shortcuts

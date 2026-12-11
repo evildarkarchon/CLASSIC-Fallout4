@@ -10,7 +10,7 @@ Need an old-to-new path translation first? Use the shared [`workspace migration 
 
 ## Scope
 
-The binding surface adapts Rust `Result<T, E>` errors into the idiom expected by its consumers. This document covers the one active surface, the C++ (CXX) bridge: `rust::Error` exceptions and empty-string sentinels. The Python and Node bindings, with their typed exceptions and coded `Error` rejections, retired with ADR-0010 (in [`docs/adr/`](../adr/)).
+The CXX bridge adapts Rust `Result<T, E>` errors into the idiom expected by `classic-cli` and `classic-gui`: `rust::Error` exceptions, typed result/error envelopes, and empty-string sentinels. The former Python and Node surfaces retired ([ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)).
 
 ### Shared focused-analyzer errors
 
@@ -32,11 +32,10 @@ Mod Guidance Analysis exposes `mod_guidance` with `invalid_configuration` for
   invalid strict-lookup reply, or `operational_failure` for lookup execution.
   A lookup miss is successful result data and never an analyzer error.
 
-- CXX uses an explicit typed construction/analysis envelope so no field is
-  flattened into `rust::Error` text.
+- These six focused analyzers are Rust-only (`classic-scanlog-core`); no CXX bridge entry point exposes them ([`cxx-bridge-policy.md`](cxx-bridge-policy.md)).
 
 An explicit empty semantic result is a successful focused analysis, not error
-recovery. Direct focused calls return or throw the typed analyzer envelope.
+recovery. Direct focused calls return the typed `AnalyzerError`.
 Within `scan_run::contract::execute`, failure to construct the reusable analyzer
 set becomes the run-wide `Initialization` infrastructure stage before logs are
 scheduled. FormID Value Lookup is the sole collection exception: malformed or
@@ -49,11 +48,11 @@ their own terminal outcomes. See
 
 ### Strict FormID Value Lookup errors
 
-`classic-database-core::FormIdValueLookupError` keeps a successful miss out of the error channel. Successful lookup data is `disabled`, `missing`, or `found`; failures use stable code `malformed_result` for blank adapter values and `operational_failure` for initialization, absence of the active game table across all initialized databases, SQL execution, or row-decoding problems. Optional FormID/plugin context is absent for failures that occur before a lookup key is available.
+`classic-database-core::FormIdValueLookupError` keeps a successful miss out of the error channel. Successful lookup data is `disabled`, `missing`, or `found`; failures use stable code `malformed_result` for blank backend values and `operational_failure` for initialization, absence of the active game table across all initialized databases, SQL execution, or row-decoding problems. Optional FormID/plugin context is absent for failures that occur before a lookup key is available.
 
-- CXX returns a typed lookup envelope whose error DTO retains code, message, and optional key context instead of flattening the failure into `found: false`.
+- `FormIdValueLookup` is Rust-only (`classic-database-core`); the CXX bridge has no database module ([`cxx-bridge-policy.md`](cxx-bridge-policy.md)).
 
-These strict facade rules are additive. The older raw `DatabasePool` binding methods retain their documented fail-soft sentinel behavior for compatibility.
+These strict facade rules are additive. The older raw `DatabasePool` Rust methods retain their documented fail-soft sentinel behavior for compatibility.
 
 ---
 
@@ -93,33 +92,33 @@ not pause or the pending recovery was already taken.
 
 **Pattern:** `rust::Error` exceptions for hard failures, empty-string sentinels for fail-soft returns.
 
-**Example 1 -- empty-string sentinel:** `detect_fallout4_game_path()` in [`cpp-bindings/classic-cpp-bridge/src/path.rs`](../../cpp-bindings/classic-cpp-bridge/src/path.rs) returns `""` when detection fails because Qt callers check `.isEmpty()` rather than catching exceptions.
+**Example 1 -- empty-string sentinel:** `locate_installation_root()` in [`cpp-bindings/classic-cpp-bridge/src/config.rs`](../../cpp-bindings/classic-cpp-bridge/src/config.rs) returns `""` when no candidate holds `CLASSIC Data`, and `resolve_xse_log_for_scan()` in [`cpp-bindings/classic-cpp-bridge/src/xse.rs`](../../cpp-bindings/classic-cpp-bridge/src/xse.rs) returns `""` when no XSE log exists, because Qt callers check `.isEmpty()` rather than catching exceptions.
 
-**Example 2 -- request-construction `rust::Error`:** The invariant-preserving `scan_run_request_*` factories in [`cpp-bindings/classic-cpp-bridge/src/scanner.rs`](../../cpp-bindings/classic-cpp-bridge/src/scanner.rs) return CXX `Result` errors when required request facts cannot be represented. Once construction succeeds, complete-run infrastructure failures use the typed execution envelope above.
+**Example 2 -- launch-input `rust::Error`:** `scan_run_launch_standard(...)` and `scan_run_launch_targeted(...)` in [`cpp-bindings/classic-cpp-bridge/src/scanner.rs`](../../cpp-bindings/classic-cpp-bridge/src/scanner.rs) return CXX `Result` errors when caller inputs cannot be represented (for example, blank paths or an out-of-range game discriminant). Once construction succeeds, launch refusals use `ScanRunLaunchErrorDto` and complete-run infrastructure failures use the typed execution envelope above.
 
 ---
 
 ## Explicit YAML Data load errors (`typed-mutation-free-explicit-yaml-data`)
 
-`classic_config_core::load_explicit_yaml_data` keeps unsupported games and every file role attributable without message parsing. Its stable core variants are `UnsupportedGame`, `Read`, `InvalidUtf8`, `Parse`, and `InvalidRoleData`. The binding shapes preserve those distinctions according to each language's normal idiom:
+`classic_config_core::load_explicit_yaml_data` keeps unsupported games and every file role attributable without message parsing. Its stable core variants are `UnsupportedGame`, `Read`, `InvalidUtf8`, `Parse`, and `InvalidRoleData`.
 
-| Binding | Failure shape |
+| Surface | Failure shape |
 | --- | --- |
 | C++ (CXX) | Not exposed since the consumer-driven bridge trim (#308): no frontend called the explicit loader. |
 
-The bridge delegates role selection, validation, and error classification to Rust. Callers must not respond to an explicit-file failure by silently selecting installed, cached, bundled, or generated data.
+The Rust core owns role selection, validation, and error classification. Callers must not respond to an explicit-file failure by silently selecting installed, cached, bundled, or generated data.
 
 ---
 
 ## Installed YAML Data inspection errors (`unified-installed-yaml-data-inspection`)
 
-`classic_config_core::inspect_installed_yaml_data` returns `UnsupportedGame` before filesystem inspection or `NoUsableSource { role, diagnostics }` after exhausting the allowed candidates for a required role. Non-terminal candidate failures remain structured diagnostics with optional role, provenance, and path plus a typed stable kind. Rust/CXX use enum variants such as `InvalidRoleData`; the stable snake-case token is `invalid_role_data`.
+`classic_config_core::inspect_installed_yaml_data` returns `UnsupportedGame` before filesystem inspection or `NoUsableSource { role, diagnostics }` after exhausting the allowed candidates for a required role. Non-terminal candidate failures remain structured diagnostics with optional role, provenance, and path plus a typed stable kind. Rust uses enum variants such as `InvalidRoleData`; the stable snake-case token is `invalid_role_data`.
 
-| Binding | Failure shape |
+| Surface | Failure shape |
 | --- | --- |
 | C++ (CXX) | Not exposed since the consumer-driven bridge trim (#308): no frontend called the inspection flow. |
 
-Rejected candidates are diagnostic evidence only: adapters do not promote, repair, rewrite, or remove them.
+Rejected candidates are diagnostic evidence only: frontends do not promote, repair, rewrite, or remove them.
 
 ### Installed YAML Data loading outcomes and errors
 
@@ -127,17 +126,17 @@ Rejected candidates are diagnostic evidence only: adapters do not promote, repai
 
 Fatal Rust errors preserve `UnsupportedGame` and `NoUsableSource { role, diagnostics }` as direct typed variants rather than wrapping inspection errors. `LocalIgnoreRead` identifies unrecoverable filesystem access, `LocalIgnoreDefaultInvalid` fails before generation when a missing Local Ignore has unusable selected-Main defaults, `LocalIgnoreCreate` covers staging/sync/no-clobber publication, and `InvalidSelectedData` covers failure to build the final parsed view. Invalid defaults never turn an existing malformed Local Ignore into a fatal result because Proceed Without Ignore does not use them.
 
-| Binding | Failure shape |
+| Surface | Failure shape |
 | --- | --- |
 | C++ (CXX) | Not exposed directly since the consumer-driven bridge trim (#308). Native frontends observe Installed YAML Data loading only through the Crash Log Scan Run envelope (`classic::scanner`). |
 
-Reset operational errors are separate from fatal loading errors. Rust `LocalIgnoreResetError` distinguishes unavailable retained defaults, lock/read/backup-directory failures, backup verification, and backup or replacement publication. Publication variants carry `LocalIgnoreResetPublicationStage::{Create, Write, Flush, Sync, Publish}` and occur before canonical replacement, so the malformed original remains authoritative; replacement failures may leave the already verified backup in place. CXX carries the reset outcome and its stable metadata on the scan-run envelope (`has_local_ignore_reset` and the reset failure stage). Conflict is expected outcome data, not an exception. A post-rename Unix directory-sync failure instead becomes `ReplacementDurabilityUnknown` / `replacement_durability_unknown`: defaults are visible, durability is unconfirmed, and every binding receives canonical and verified-backup paths plus malformed, backup, and replacement identities.
+Reset operational errors are separate from fatal loading errors. Rust `LocalIgnoreResetError` distinguishes unavailable retained defaults, lock/read/backup-directory failures, backup verification, and backup or replacement publication. Publication variants carry `LocalIgnoreResetPublicationStage::{Create, Write, Flush, Sync, Publish}` and occur before canonical replacement, so the malformed original remains authoritative; replacement failures may leave the already verified backup in place. CXX carries the reset outcome and its stable metadata on the scan-run envelope (`has_local_ignore_reset` and the reset failure stage). Conflict is expected outcome data, not an exception. A post-rename Unix directory-sync failure instead becomes `ReplacementDurabilityUnknown` / `replacement_durability_unknown`: defaults are visible, durability is unconfirmed, and callers receive canonical and verified-backup paths plus malformed, backup, and replacement identities.
 
 ---
 
 ## `CLASSIC Main.yaml` version-reader errors (`schema-gated startup read`)
 
-The schema-gated `CLASSIC_Info.version` reader (`classic_config_core::load_main_yaml_version`) returns a typed core error (`MainYamlVersionError`). No binding projects it: the CXX `MainYamlVersionDto` entry point was removed in the consumer-driven bridge trim (#308) because no frontend called it, and the native frontends take their version from configure time instead.
+The schema-gated `CLASSIC_Info.version` reader (`classic_config_core::load_main_yaml_version`) returns a typed core error (`MainYamlVersionError`). The CXX bridge does not project it: the `MainYamlVersionDto` entry point was removed in the consumer-driven bridge trim (#308) because no frontend called it, and the native frontends take their version from configure time instead.
 
 Callers MUST NOT fall back to a raw YAML read on any of these errors — that defeats the whole point of the schema gate. Cross-crate background: [`classic-config-core.md`](classic-config-core.md#schema-gated-classic-mainyaml-version-reader).
 
@@ -145,33 +144,33 @@ Callers MUST NOT fall back to a raw YAML read on any of these errors — that de
 
 ## User Settings commit errors (`conflict-safe-user-settings-commit`)
 
-A stale content revision and a validation rejection are normal commit outcomes rather than operational errors. Operational lock, reopen, parse, serialization, flush, replacement, or cleanup failures retain the stable `classic_user_settings_core::UserSettingsCommitError::code()` token while adapting to each language's hard-error convention.
+A stale content revision and a validation rejection are normal commit outcomes rather than operational errors. Operational lock, reopen, parse, serialization, flush, replacement, or cleanup failures retain the stable `classic_user_settings_core::UserSettingsCommitError::code()` token while adapting to C++'s hard-error convention.
 
-| Binding | Expected outcome and operational error shape |
+| Surface | Expected outcome and operational error shape |
 | --- | --- |
 | C++ (CXX) | `user_settings_commit_update(...) -> Result<UserSettingsCommitResultDto>` returns `committed`, `conflict`, or `rejected`; operational failures throw `rust::Error` whose message begins with the stable core code. |
 
-The CXX request adapter compares the supplied preview revision and revalidates the raw update before delegating to the locked core commit, so it never trusts flattened preview fields as an accepted Rust artifact.
+The CXX request shim compares the supplied preview revision and revalidates the raw update before delegating to the locked core commit, so it never trusts flattened preview fields as an accepted Rust artifact.
 
 ---
 
 ## User Settings migration persistence errors (`apply-and-restore-user-settings-migration`)
 
-Stale apply and restore revisions are normal conflict outcomes, not operational errors. Backup creation/reread verification, atomic publication, reopen verification, rollback, receipt-root mismatch, and restore failures retain the stable `classic_user_settings_core::UserSettingsMigrationError::code()` token while adapting to each language's hard-error convention.
+Stale apply and restore revisions are normal conflict outcomes, not operational errors. Backup creation/reread verification, atomic publication, reopen verification, rollback, receipt-root mismatch, and restore failures retain the stable `classic_user_settings_core::UserSettingsMigrationError::code()` token.
 
-| Binding | Expected outcome and operational error shape |
+| Surface | Expected outcome and operational error shape |
 | --- | --- |
 | C++ (CXX) | `user_settings_migrate_if_required(...)` never throws: it reports `not_required`, `applied`, `unavailable`, `conflict`, or `failed` as the DTO `status`, and a `failed` outcome carries the stable core `UserSettingsMigrationError::code()` as its diagnostic code. Restore has no CXX entry point. |
 
-The CXX adapter plans and applies entirely inside Rust, so no caller-owned DTO bytes are ever published. A reversed in-memory plan is review data and cannot substitute for the verified receipt required by restore.
+The CXX bridge plans and applies entirely inside Rust, so no caller-owned DTO bytes are ever published. A reversed in-memory plan is review data and cannot substitute for the verified receipt required by restore.
 
 ---
 
 ## Timing sample errors
 
-`classic_shared_core::performance_core::TimingError` rejects a timing or byte record before any metric changes: no operation entry is created and no existing counter moves. Its stable `code()` tokens are `timing_sample_not_finite` (NaN or ±infinity), `timing_sample_negative` (below zero; `-0.0` is accepted as zero), `timing_sample_out_of_range` (above `u64::MAX` nanoseconds), and `timing_counter_overflow` (the operation's sample count, accumulated duration, or byte total would wrap). Every binding treats all four as an invalid argument.
+`classic_shared_core::performance_core::TimingError` rejects a timing or byte record before any metric changes: no operation entry is created and no existing counter moves. Its stable `code()` tokens are `timing_sample_not_finite` (NaN or ±infinity), `timing_sample_negative` (below zero; `-0.0` is accepted as zero), `timing_sample_out_of_range` (above `u64::MAX` nanoseconds), and `timing_counter_overflow` (the operation's sample count, accumulated duration, or byte total would wrap).
 
-No binding projects these errors today: the CXX `classic::perf` module had no CLI or GUI production caller and was removed (#307). A projection added later must surface `TimingError::coded_message()`, so the text before the first `": "` is always the token.
+The CXX bridge does not project these errors today: the `classic::perf` module had no CLI or GUI production caller and was removed (#307). A projection added later must surface `TimingError::coded_message()`, so the text before the first `": "` is always the token.
 
 A dropped timer cannot raise; an overflowing drop record is logged and skipped rather than wrapped. Branch on the token, not on the rest of the message.
 
@@ -179,11 +178,11 @@ A dropped timer cannot raise; an overflowing drop record is logged and skipped r
 
 ## Notification errors (`app-update-manifest-notification`)
 
-The notification check exposes a different-shape-per-binding failure path while sharing a single underlying Rust error family. Variants on `UpdateError` (`NotificationFetchFailed`, `NotificationDecode`, `NotificationInstalledVersionParse`, `NotificationCacheIo`) project onto each binding according to the per-language idiom below. Shared manifest-validation variants (`ManifestInvalid`, `ManifestUnsupportedVersion`) can also surface from this channel when a notification manifest violates cross-field invariants or advertises a newer `manifest_version` major; bindings treat those as notification-channel failures while preserving their existing catch-all shape.
+The notification check propagates a single underlying Rust `UpdateError` family. Variants on `UpdateError` (`NotificationFetchFailed`, `NotificationDecode`, `NotificationInstalledVersionParse`, `NotificationCacheIo`) project onto the CXX bridge according to the idiom below. Shared manifest-validation variants (`ManifestInvalid`, `ManifestUnsupportedVersion`) can also surface from this channel when a notification manifest violates cross-field invariants or advertises a newer `manifest_version` major; the CXX bridge treats those as notification-channel failures using the same catch-all shape.
 
 Absence is not part of this failure path. When Pages returns `404 Not Found` and the Releases fallback finds no matching `app-notification-v*` manifest, core returns `Ok(NotificationStatus { classification: NotPublished, latest_version: "", published_at: "", min_supported_version: None, display: None, parse_error: None })` rather than `UpdateError::NotificationFetchFailed`.
 
-| Binding | Shape on failure |
+| Surface | Shape on failure |
 | --- | --- |
 | C++ (CXX) | `NotificationStatusDto { classification: "error", error_message: "<Display of UpdateError>", …empty-string sentinels on every other string field… }`. See [`cpp-bindings/classic-cpp-bridge/src/update.rs::notification_error_dto`](../../cpp-bindings/classic-cpp-bridge/src/update.rs). |
 

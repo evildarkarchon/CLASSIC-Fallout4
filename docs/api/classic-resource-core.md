@@ -36,7 +36,7 @@ Do not use this crate for:
 - parsing plugin, BA2, NIF, DDS, or INI contents (neutral DDS header parsing is `classic-file-io-core`'s `DDSHeader`)
 - resolving game-install or documents paths
 - validating archive internals or mod compatibility rules
-- general async file I/O, shared runtime ownership, or UI/binding-specific behavior
+- general async file I/O, shared runtime ownership, or UI/CXX-bridge-specific behavior
 
 Those concerns live in related crates such as [`classic-path-core`](../../business-logic/classic-path-core), [`classic-scangame-core`](../../business-logic/classic-scangame-core), and the C++ bridge.
 
@@ -267,7 +267,7 @@ Valid, missing, and malformed resources:
 - a readable file that is not a parseable DDS (too small, wrong magic, or rejected by `ddsfile`) returns exactly `Unable to read DDS header`
 - `validate_batch()` omits files with zero issues and never fails the whole batch
 
-Consumers: `classic-scangame-core` validates loose `.dds` files from unpacked mod scans with `DDSAnalyzer::new(config.game_target)`. No binding exports the DDS analyzer.
+Consumers: `classic-scangame-core` validates loose `.dds` files from unpacked mod scans with `DDSAnalyzer::new(config.game_target)`. The CXX bridge does not export the DDS analyzer.
 
 ## Game-Target Backup And Game-File Operations
 
@@ -327,7 +327,7 @@ Callers: the CXX bridge (`files.rs`: `backup_manager_*`, which wraps `BackupMana
 
 `VersionBackupManager` and `XseVersion` copy one caller-chosen file into a directory named after a version label. They moved here from `classic-path-core` in #251, where they were `BackupManager`, `XseVersion`, `BackupError`, and `BackupResult<T>`; see the [old-to-new import table](classic-path-core.md#moved-version-labelled-backup). Path core keeps game/documents discovery and validation and does not re-export this backup.
 
-This is one of the two distinct backup operations resource core owns (the other, the [game-target backup](#backup---game-target-backup), moved here from `classic-file-io-core` in #250). It is not the game-target backup of XSE/ReShade/Vulkan/ENB files under a game root: the two differ in destination, conflict, and recovery rules, keep separate Rust owner types, separate conformance packs (`path-backups` and `file-backups`), and separate binding exports.
+This is one of the two distinct backup operations resource core owns (the other, the [game-target backup](#backup---game-target-backup), moved here from `classic-file-io-core` in #250). It is not the game-target backup of XSE/ReShade/Vulkan/ENB files under a game root: the two differ in destination, conflict, and recovery rules and keep separate Rust owner types (`VersionBackupManager` stays Rust-only while `BackupManager` crosses `classic::files`).
 
 `XseVersion`:
 
@@ -350,7 +350,7 @@ Behavior worth knowing:
 - `create_backup()` stores the file at `backup_root/<version_with_underscores>/<filename>`, creating the version directory as needed
 - a second `create_backup()` with the same label overwrites the earlier copy in place; there is no conflict check, timestamping, or extra metadata
 - recovery is by path: `list_versions()` returns the sorted version directory names (files in the root are ignored, and a missing root yields an empty list) and `get_version_path()` returns a label's directory without touching the filesystem
-- the CXX bridge's `backup_create_timestamped` / `backup_list_existing` use the same manager with a `CLASSIC Backups/<game>` root beside the source file and a Unix-seconds label
+- `VersionBackupManager` stays Rust-only; the CXX bridge does not export version-labelled backups under the consumer-driven bridge rule
 
 `VersionBackupError` variants, with display messages unchanged from the former `classic_path_core::BackupError`:
 
@@ -393,7 +393,7 @@ In practice, the public API splits into two styles:
 
 - pure classification helpers (`detect_resource_type()`, `is_supported_resource()`, `ResourceType::from_str()`) are infallible
 - filesystem-touching helpers (`enumerate_resources()`, `count_resources_by_type()`, `validate_resource()`) return `ResourceResult<_>`
-- the game-target backup and game-file operations return `Result<_, classic_file_io_core::FileIOError>`, the error type they had before moving here, so binding error projections stay unchanged
+- the game-target backup and game-file operations return `Result<_, classic_file_io_core::FileIOError>`, the error type they had before moving here, so CXX bridge error projections stay unchanged
 
 Important contributor caveats from the current implementation:
 
@@ -427,9 +427,9 @@ Related CLASSIC crates and wrappers:
 - [`classic-scangame-core`](../../business-logic/classic-scangame-core) - higher-level install and mod scanning crate; it uses this crate's `dds` rules for loose-texture checks and handles scan orchestration itself
 - [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - CXX `files` bridge module that wraps `BackupManager`
 
-Binding collaboration visible in source today:
+CXX bridge exposure visible in source today:
 
-- no binding exposes `ResourceType`, `ResourceInfo`, `detect_resource_type()`, `is_supported_resource()`, `enumerate_resources()`, `count_resources_by_type()`, or `validate_resource()`; the root-level Rust API is consumed by Rust callers only
+- the CXX bridge does not expose `ResourceType`, `ResourceInfo`, `detect_resource_type()`, `is_supported_resource()`, `enumerate_resources()`, `count_resources_by_type()`, or `validate_resource()`; the root-level Rust API is consumed by Rust callers only
 
 ---
 

@@ -57,7 +57,7 @@
     .\build_cli.ps1 -Test -CTestName "ThreadPool executes all enqueued tasks","Yaml update bridge returns status"
     .\build_cli.ps1 -Test -CTestArgs @('--repeat', 'until-fail:2')
     .\build_cli.ps1 -Test -IntegrationTestName help,version
-    .\build_cli.ps1 -Test -TestOnly -CTestName classic-cxx-conformance
+    .\build_cli.ps1 -Test -TestOnly -CTestName "ThreadPool executes all enqueued tasks"
 #>
 
 param(
@@ -365,8 +365,8 @@ if ($Clean -and (Test-Path $buildDir)) {
 Push-Location $ScriptDir
 try {
     if ($TestOnly) {
-        # Receipt runs must reuse only the build completed by this checkout's
-        # retained native test step, never a partial or other-compiler tree.
+        # -TestOnly must reuse only the build completed by this checkout,
+        # compiler, and preset, never a partial or other-compiler tree.
         Assert-ReusableBuildMarker -MarkerPath $buildMarkerPath -Compiler $Compiler -Preset $buildPreset -SourceRevision $sourceRevision
         if (-not (Test-Path -LiteralPath (Join-Path $buildDir "CMakeCache.txt") -PathType Leaf) -or
             -not (Test-Path -LiteralPath (Join-Path $buildDir "build.ninja") -PathType Leaf)) {
@@ -376,7 +376,7 @@ try {
     }
     else {
         # Invalidate the previous completion before configure so a failed
-        # rebuild cannot leave a marker that authorizes stale test evidence.
+        # rebuild cannot leave a marker that authorizes stale test runs.
         if (Test-Path -LiteralPath $buildMarkerPath -PathType Leaf) {
             Remove-Item -LiteralPath $buildMarkerPath -Force
         }
@@ -449,9 +449,8 @@ try {
                 exit $ctestDiscoveryExitCode
             }
             if ($CTestName.Count -gt 0) {
-                # Exact-name conformance evidence must never broaden silently if
-                # registration changes. The same guard also protects ordinary
-                # multi-name selections from missing or duplicate discovery.
+                # Protect exact-name selections from missing, broadened, or duplicate
+                # CTest discovery when test registration changes.
                 $totalMatch = [regex]::Match(
                     ($ctestDiscoveryOutput -join "`n"),
                     '(?m)^Total Tests:\s+(?<count>\d+)\s*$'
