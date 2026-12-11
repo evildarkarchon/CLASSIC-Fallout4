@@ -11,7 +11,6 @@ use std::sync::{Mutex, MutexGuard};
 use classic_version_registry_core::{
     Fallout4Version, GameVersion, VersionRegistryScope, get_version_registry,
 };
-use semver::Version;
 
 static CWD_LOCK: Mutex<()> = Mutex::new(());
 
@@ -141,7 +140,7 @@ fn snapshot_is_taken_at_first_use_from_that_scopes_root_and_never_reloads() {
 }
 
 #[test]
-fn known_version_queries_and_matching_answer_from_the_scope_snapshot() {
+fn version_lookups_and_matching_answer_from_the_scope_snapshot() {
     let cwd = CwdGuard::acquire();
     let root = tempfile::tempdir().expect("root");
     // A version and F4SE build that the shipped registry does not know.
@@ -154,12 +153,23 @@ fn known_version_queries_and_matching_answer_from_the_scope_snapshot() {
     cwd.enter(root.path());
     let registry = scope.registry();
 
-    assert!(registry.is_known_fallout4_version(&Version::new(1, 10, 999)));
-    assert!(registry.is_known_f4se_version(&Version::new(0, 6, 99)));
-    assert!(!registry.is_known_fallout4_version(&Version::new(1, 10, 163)));
+    let custom_version = GameVersion::new(1, 10, 999, 0);
+    let shipped_og_version = GameVersion::new(1, 10, 163, 0);
 
-    let detected = GameVersion::new(1, 10, 999, 0);
-    let matched = registry.match_version(&detected, "Fallout4", false);
+    let custom_entry = registry
+        .get_by_version(&custom_version)
+        .expect("scoped custom version");
+    assert_eq!(custom_entry.display_name, "Custom Original");
+    assert_eq!(
+        custom_entry
+            .xse
+            .as_ref()
+            .map(|xse| xse.compatible_version.as_str()),
+        Some("0.6.99")
+    );
+    assert!(registry.get_by_version(&shipped_og_version).is_none());
+
+    let matched = registry.match_version(&custom_version, "Fallout4", false);
     assert_eq!(
         matched.version_info.map(|info| info.display_name),
         Some("Custom Original".to_string())
@@ -171,8 +181,8 @@ fn known_version_queries_and_matching_answer_from_the_scope_snapshot() {
     assert_eq!(info.display_name, "Custom Original");
 
     // The shipped default snapshot keeps its own answers.
-    assert!(!shipped.is_known_fallout4_version(&Version::new(1, 10, 999)));
-    assert!(shipped.is_known_fallout4_version(&Version::new(1, 10, 163)));
+    assert!(shipped.get_by_version(&custom_version).is_none());
+    assert!(shipped.get_by_version(&shipped_og_version).is_some());
 }
 
 #[test]

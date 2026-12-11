@@ -230,9 +230,9 @@ fn aux_operations_accept_only_exact_requests() {
     );
     assert_reports(
         &hook(
-            "version-f4se",
+            "version-extraction",
             vec![case(
-                "version-f4se.observe",
+                "version-extraction.observe",
                 json!({"request": {"version": "1"}}),
             )],
         ),

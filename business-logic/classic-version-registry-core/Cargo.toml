@@ -14,8 +14,7 @@ crate-type = ["rlib"]
 # Foundation layer
 classic-shared-core = { path = "../../foundation/classic-shared-core" }
 
-# Version and serialization
-semver = { workspace = true }
+# Serialization
 serde = { workspace = true }
 
 yaml-rust2 = { workspace = true }

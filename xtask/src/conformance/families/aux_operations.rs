@@ -1,5 +1,5 @@
 //! Input hook for the auxiliary operation families: `web-operations`,
-//! `resource-operations` and the five `version-*` operation families.
+//! `resource-operations` and the four `version-*` operation families.
 //!
 //! Each fixture holds only an authored request (plus, for file-backed
 //! operations, the files to stage), with exact field sets, so a participant
@@ -134,14 +134,13 @@ fn check_fixture(family: &str, action: &str, fixture: &Value) -> Result<(), Stri
     Ok(())
 }
 
-/// Validates an extended version operation request (`extract`, `known-*`,
-/// `pe-*`): exact fields, string values, and contained hex files for PE.
+/// Validates an extended version operation request (`extract`, `pe-*`):
+/// exact fields, string values, and contained hex files for PE.
 fn check_version_request(fixture: &Value) -> Result<(), String> {
     let request = &fixture["request"];
     let operation = request["operation"].as_str().unwrap_or_default();
     let fields: &[&str] = match operation {
         "extract" => &["operation", "filename", "content"],
-        "known-fallout4" | "known-f4se" => &["operation", "version"],
         "pe-extract" | "pe-path" => &["operation", "path"],
         _ => return Err(format!("unknown extended version operation {operation:?}")),
     };

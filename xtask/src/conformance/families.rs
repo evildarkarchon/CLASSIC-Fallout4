@@ -303,7 +303,6 @@ pub(crate) fn validate_inputs(context: &InputContext<'_>) -> Vec<Issue> {
         | "resource-operations"
         | "version-operations"
         | "version-extraction"
-        | "version-f4se"
         | "version-pe"
         | "version-pe-path" => aux_operations::validate(context),
         "xse-folder" => xse_folder::validate(context),

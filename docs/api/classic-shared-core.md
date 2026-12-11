@@ -31,7 +31,7 @@ Use this crate when you need to:
 Do not use this crate for:
 
 - domain-specific YAML, config, scanlog, database, or file-I/O business logic
-- deciding whether a version is a *known* game or script-extender version; that is Version Registry policy (`is_known_fallout4_version()` / `is_known_f4se_version()` in [`classic-version-registry-core`](classic-version-registry-core.md#known-version-queries))
+- deciding whether a version is a *known* game or script-extender version; that is Version Registry policy ([`classic-version-registry-core`](classic-version-registry-core.md))
 - creating a second Tokio runtime for a crate, binding layer, or UI surface
 - assuming every helper here is re-exported from the crate root
 
@@ -781,7 +781,7 @@ Use a non-User-Settings document; first-party production code must use [`classic
 
 The former `classic-version-core` crate, a re-export facade over these items and the Version Registry known-version queries, was retired in issue #258. Its `classic_version_core` root and `classic_version_core::pe_version` import paths end with no forwarding shim. Values, `VersionError` / `PeVersionError` variants, and their messages are unchanged by the move. New callers import `classic_shared_core::version` directly. `classic-xse-core` no longer re-exports `parse_version()`, `try_parse_version()`, or `compare_versions()`.
 
-Ownership: do not restore `classic-version-core` as the owner of these helpers. The `version-operations`, `version-extraction`, `version-pe`, and `version-pe-path` conformance packs name `classic-shared-core` as their `domainOwner`; `version-f4se` names the known-version policy owner, `classic-version-registry-core`.
+Ownership: do not restore `classic-version-core` as the owner of these helpers. The `version-operations`, `version-extraction`, `version-pe`, and `version-pe-path` conformance packs name `classic-shared-core` as their `domainOwner`.
 
 ### `VersionError` and `VersionResult<T>`
 

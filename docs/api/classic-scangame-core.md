@@ -211,7 +211,7 @@ This module validates Address Library installation.
 Important types and methods:
 
 - `GameVersion` variants: `Null`, `Original`, `NextGen`, `AnniversaryEdition`, `Vr`
-- `GameVersion::is_null()` and `description()`
+- `GameVersion::is_null()`
 - `AddressLibInfo::{vr, original, next_gen, anniversary_edition}()` and the `*_in(&VersionRegistry)` forms
 - `XseChecker::new(plugins_path, game_version)`
 - `XseChecker::with_version_registry_scope(VersionRegistryScope) -> Self`
@@ -633,7 +633,7 @@ Important direct dependencies:
 - `classic-user-settings-core` - the typed, already-opened `GameSetupSettings` group consumed by `GameSetupIntake::from_user_settings()`; intake never opens, previews, or commits User Settings
 - `classic-file-io-core` - the scoped file-hash cache (`FileHashScope`) behind Game Setup Intake's executable and XSE script hashes
 - `classic-xse-core` - XSE loader probes for Game Setup Intake and XSE Folder derivation for `resolve_xse_folder_for_scan()`; `classic-config-core` supplies that resolver's Game Local facts
-- `classic-version-registry-core` - setup expectation metadata, Address Library metadata, and Fallout 4 version descriptions
+- `classic-version-registry-core` - setup expectation metadata and Address Library metadata
 - `tokio` - async orchestration only
 - `rayon` - parallel synchronous scanning work
 - `walkdir` - recursive file discovery

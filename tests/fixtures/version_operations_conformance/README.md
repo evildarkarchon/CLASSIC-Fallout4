@@ -13,10 +13,9 @@ evidence rather than borrowing credit from these pure parsing operations.
 
 
 The remaining version owner capabilities use separate applicability packs:
-`version-extraction`, `version-f4se`, `version-pe`, and `version-pe-path`, each
+`version-extraction`, `version-pe`, and `version-pe-path`, each
 run by the Rust participant.
-Text inputs exercise ordered duplicate extraction, empty results, and known/unknown
-registry versions. PE fixtures encode a synthetic PE32 resource section containing
+Text inputs exercise ordered duplicate extraction and empty results. PE fixtures encode a synthetic PE32 resource section containing
 VS_VERSION_INFO with file version 1.10.163.7 as hexadecimal bytes; adapters materialize
 those bytes only in fresh disposable directories. The fixture is not executable game
 code and requires no installed game or system DLL. Missing paths, malformed DLL bytes,

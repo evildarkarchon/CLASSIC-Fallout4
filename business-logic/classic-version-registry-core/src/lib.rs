@@ -8,8 +8,6 @@
 //!
 //! - **Version Lookup**: Find version info by ID, exact version, or short name
 //! - **Version Matching**: Match unknown versions to nearest known version
-//! - **Known-Version Queries**: Answer whether a game or F4SE version is known
-//!   ([`is_known_fallout4_version`], [`is_known_f4se_version`])
 //! - **Scoped Snapshots**: [`VersionRegistryScope`] handles keep independent,
 //!   lazily taken, immutable registry snapshots
 //! - **YAML Loading**: Load version data from CLASSIC Main.yaml
@@ -41,18 +39,11 @@
 //! if result.should_warn() {
 //!     println!("Warning: {}", result.message);
 //! }
-//!
-//! // Get correct versions for VR mode
-//! let correct = registry.get_correct_versions(false);
-//! for v in correct {
-//!     println!("{}: {}", v.id, v.version);
-//! }
 //! ```
 
 mod defaults;
 mod error;
 mod fallout4_version;
-mod known_versions;
 mod matching;
 mod models;
 mod registry;
@@ -61,7 +52,6 @@ mod version;
 // Re-export public API
 pub use error::VersionRegistryError;
 pub use fallout4_version::*;
-pub use known_versions::{is_known_f4se_version, is_known_fallout4_version};
 pub use matching::{MatchConfidence, MatchResult, VersionMatcher};
 pub use models::{
     AddressLibFormat, AddressLibraryConfig, CompatibleRange, CrashgenConfig, LogLevel,

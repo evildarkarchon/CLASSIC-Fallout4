@@ -23,13 +23,6 @@ pub enum VersionRegistryError {
     #[error("YAML loading error: {0}")]
     YamlError(#[from] classic_shared_core::yaml::YamlError),
 
-    /// Registry has not been initialized.
-    ///
-    /// This should not occur in normal usage as the registry is
-    /// automatically initialized on first access.
-    #[error("Registry not initialized")]
-    NotInitialized,
-
     /// Invalid configuration data in YAML.
     #[error("Invalid configuration: {0}")]
     InvalidConfig(String),

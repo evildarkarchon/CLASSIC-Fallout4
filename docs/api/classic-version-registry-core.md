@@ -7,7 +7,7 @@ Crate metadata:
 - Crate: `classic-version-registry-core`
 - Description: `Pure Rust version registry for CLASSIC - game version detection and matching`
 
-This crate is the Rust-side source of truth for known game versions, version matching, known-version queries, and per-version metadata such as Address Library, XSE, and crashgen compatibility data. It is the sole policy owner of the known-version queries `is_known_fallout4_version()` and `is_known_f4se_version()` (issue #244; they used to live in `classic-version-core`, which was retired in #258 with no forwarding shim).
+This crate is the Rust-side source of truth for known game versions, version matching, and per-version metadata such as Address Library, XSE, and crashgen compatibility data.
 
 Every registry snapshot sits behind a `VersionRegistryScope` handle. The unscoped accessors read one process default scope, which is what Rust and CXX callers have always observed; a caller that needs isolation selects its own scope (see [Version Registry Scopes](#version-registry-scopes)).
 
@@ -22,7 +22,6 @@ Reference: [`AGENTS.md`](../../AGENTS.md).
 Use this crate when you need to:
 
 - look up known game versions by ID, exact version, or short name
-- ask whether a game or F4SE version is a known (non-VR) Fallout 4 version
 - keep an independent, lazily taken registry snapshot per caller-selected scope
 - match a detected game version to the nearest supported registry entry
 - distinguish non-VR and VR version families
@@ -46,14 +45,12 @@ This crate does not expose its modules directly. `lib.rs` re-exports the public 
 
 ## Core registry API
 
-- `VersionRegistry` - one immutable registry snapshot for lookup, filtering, matching, and known-version queries
-- `VersionRegistryScope` - opaque handle to one lazily taken snapshot; `default_scope()` backs the unscoped accessors
+- `VersionRegistry` - one immutable registry snapshot for lookup, filtering, and matching
+- `VersionRegistryScope` - opaque handle to one lazily taken snapshot; `default_scope()` backs the unscoped accessor
 - `get_version_registry()` - convenience accessor for the process default scope's snapshot
-- `is_known_fallout4_version()` / `is_known_f4se_version()` - known-version queries against the default snapshot
 
 ## Version and matching types
 
-- `NULL_VERSION` - semver `0.0.0` sentinel used by consumers that need a null/invalid version marker
 - `Fallout4Version` - contributor-facing Fallout 4 version-family enum backed by Version Registry lookups
 - `GameVersion` - 4-component game version type used throughout the crate
 - `VersionMatcher` - explicit matcher wrapper over a `VersionRegistry`
@@ -77,15 +74,6 @@ This crate does not expose its modules directly. `lib.rs` re-exports the public 
 
 ## Public API Surface
 
-## `NULL_VERSION`
-
-`NULL_VERSION` is a plain root-level `semver::Version` constant with value `0.0.0`.
-
-Contributor note:
-
-- it is a sentinel only; it does not change registry behavior on its own
-- callers import it directly from this crate now that the dedicated constants crate is gone; no other crate re-exports it (the former `classic-version-core` re-export ended with that crate in #258)
-
 ## `Fallout4Version`
 
 `Fallout4Version` is the crate's contributor-facing enum for Fallout 4 release families.
@@ -100,7 +88,6 @@ Variants:
 Important methods and traits:
 
 - `registry_id() -> &'static str`
-- `get_version_info() -> Option<&'static VersionInfo>`
 - `version_info_in(&VersionRegistry) -> Option<&VersionInfo>`
 - `is_vr() -> bool`
 - `is_standard() -> bool`
@@ -109,27 +96,20 @@ Important methods and traits:
 - `steam_app_id() -> u32`
 - `game_version() -> GameVersion`
 - `game_version_in(&VersionRegistry) -> GameVersion`
-- `version_semver() -> semver::Version`
 - `xse_acronym() -> &'static str`
 - `xse_acronym_in(&VersionRegistry) -> &'static str`
-- `xse_acronym_string() -> String`
 - `display_name() -> &'static str`
 - `display_name_in(&VersionRegistry) -> &'static str`
-- `display_name_string() -> String`
 - `short_name() -> &'static str`
 - `as_str() -> &'static str`
 - `all() -> [Fallout4Version; 4]`
-- `address_library() -> Option<&'static AddressLibraryConfig>`
-- `xse_config() -> Option<&'static XseConfig>`
 - `Serialize`, `Deserialize`, `Default`, `Display`, `FromStr`, `Clone`, `Copy`, `Hash`
 
 Behavior worth knowing:
 
-- `get_version_info()` delegates to `get_version_registry().get_by_id(...)`
 - each `*_in(registry)` method answers from the caller's snapshot (for example `scope.registry()`) and borrows from it; the unscoped form is the same method applied to the default snapshot
-- `game_version()`, `address_library()`, and `xse_config()` all depend on a registry entry being available
+- `game_version()` depends on a registry entry being available (falling back to `0.0.0.0` when absent)
 - `exe_name()`, `docs_folder_name()`, and `steam_app_id()` are still convenience mappings derived from VR/non-VR status rather than registry YAML
-- `version_semver()` drops the fourth game-version component because `semver::Version` is three-part
 - `FromStr` accepts the contributor-facing aliases `og`, `ng`, `ae`, `vr`, `auto`, and the documented version-string shortcuts
 
 ## `GameVersion`
@@ -189,7 +169,6 @@ Contributor notes:
 
 Important lookup methods:
 
-- `VersionRegistry::get_instance() -> &'static VersionRegistry`
 - `get_by_id(id) -> Option<&VersionInfo>`
 - `get_by_version(version) -> Option<&VersionInfo>`
 - `get_by_short_name(short_name) -> Option<&VersionInfo>`
@@ -198,15 +177,10 @@ Important filtering methods:
 
 - `get_all() -> Vec<&VersionInfo>`
 - `get_all_for_game(game, is_vr) -> Vec<&VersionInfo>`
-- `get_correct_versions(is_vr) -> Vec<&VersionInfo>`
-- `get_wrong_versions(is_vr) -> Vec<&VersionInfo>`
 
 Important matching/helpers:
 
 - `match_version(detected, game, is_vr) -> MatchResult`
-- `is_known_fallout4_version(&semver::Version) -> bool`
-- `is_known_f4se_version(&semver::Version) -> bool`
-- `get_address_library_filename(version, is_vr) -> Option<String>`
 - `unknown_version_handling() -> &UnknownVersionHandling`
 
 Crashgen-specific helpers:
@@ -218,30 +192,16 @@ Crashgen-specific helpers:
 
 Behavior worth knowing from the source:
 
-- every snapshot is taken lazily, on the first `VersionRegistryScope::registry()` call for its scope; `get_instance()` and `get_version_registry()` read the process default scope
+- every snapshot is taken lazily, on the first `VersionRegistryScope::registry()` call for its scope; `get_version_registry()` reads the process default scope
 - initialization tries runtime YAML first, then falls back to the embedded copy of `CLASSIC Main.yaml`
 - `get_all()` and `get_all_for_game()` sort by `priority` descending
-- `get_correct_versions()` and `get_wrong_versions()` filter `HashMap` values directly and do not apply an explicit sort
 - `get_by_short_name()` compares `short_name` exactly; it is not case-insensitive
-- `get_address_library_filename()` currently hardcodes the game argument as `"Fallout4"`
-
-## Known-version queries
-
-`VersionRegistry::is_known_fallout4_version(&semver::Version) -> bool` and `VersionRegistry::is_known_f4se_version(&semver::Version) -> bool` answer from that snapshot; the root-level free functions of the same name answer from the default snapshot.
-
-Source-visible behavior:
-
-- both consider only `get_all_for_game("Fallout4", Some(false))`, so VR entries are never known versions
-- the game query compares each entry's `major.minor.patch`, dropping the fourth (build) component, by exact equality
-- the F4SE query parses each entry's `xse.compatible_version` and every `xse.runtime_versions` release with the lenient shared-core `try_parse_version()`; entries without an XSE section and unparseable strings never match
-
-These were `classic_version_core::is_known_fallout4_version()` / `is_known_f4se_version()` until issue #244. That crate re-exported the free functions unchanged until it was retired in #258 with no forwarding shim; callers import this crate.
 
 ## Version Registry Scopes
 
 `VersionRegistryScope` is an opaque, `Send + Sync + 'static` handle to one registry snapshot.
 
-- `VersionRegistryScope::default_scope()` - the process default scope behind `get_version_registry()` and `VersionRegistry::get_instance()`
+- `VersionRegistryScope::default_scope()` - the process default scope behind `get_version_registry()`
 - `VersionRegistryScope::new_isolated()` - a scope whose snapshot is shared with no other scope
 - `registry(&self) -> &VersionRegistry` - the scope's snapshot, taken now if this is the first use
 - `Clone` shares the snapshot; `==` is true exactly when two handles name the same snapshot
@@ -315,7 +275,7 @@ The model types expose constructor helpers that are useful in tests, defaults, a
 
 The source-visible flow is:
 
-1. Call `get_version_registry()` or `VersionRegistry::get_instance()` (the default scope), or `registry()` on a `VersionRegistryScope`.
+1. Call `get_version_registry()` (the default scope), or `registry()` on a `VersionRegistryScope`.
 2. On that scope's first use, it tries to load `CLASSIC Main.yaml` from one of these paths, resolved against the current working directory:
    - `CLASSIC Data/databases/CLASSIC Main.yaml`
    - `databases/CLASSIC Main.yaml`
@@ -376,7 +336,6 @@ Variants:
 - `InvalidVersion(String)`
 - `NotFound(String)`
 - `YamlError(classic_shared_core::yaml::YamlError)` (the `YamlError` type was relocated from the former ``yaml-core`` into `classic-settings-core` during v9.1.0 Phase 1 and is now owned by `classic_shared_core::yaml`; the `classic_settings_core` path ended when that crate retired in issue #257)
-- `NotInitialized`
 - `InvalidConfig(String)`
 
 What contributors should know:
@@ -452,16 +411,13 @@ On the embedded YAML fallback, `1.10.500.0` resolves to the `FO4_OG` entry as th
 - The public API is entirely re-export based; adding or removing re-exports in `src/lib.rs` changes the crate surface.
 - YAML loading functions such as `load_from_yaml()` and YAML parsing helpers in `registry.rs` are internal, not public extension points.
 - The embedded fallback is Fallout 4-specific today because `CLASSIC Main.yaml` currently owns Fallout 4 registry data, even though some APIs are named generically by `game`.
-- `get_correct_versions()` and `get_wrong_versions()` do not guarantee sorted output.
 - `unknown_version_handling.defaults` is used by downstream config code, but the core matcher itself does not currently honor `strategy` or `log_level` as behavioral switches.
-- `VersionRegistryError::NotInitialized` is public but does not appear in the normal accessor paths because `get_instance()` and `VersionRegistryScope::registry()` always initialize.
 - A scope's snapshot depends on the working directory at its first use. Callers that need a predictable snapshot should take it (call `registry()`) while the intended root is current.
-- `get_address_library_filename()` is a Fallout 4 convenience helper, not a game-agnostic lookup API.
 
 If you extend this crate, update this document when you change:
 
 - re-exports in `src/lib.rs`
-- the known-version query rules or the scope snapshot rules
+- the scope snapshot rules
 - version matching order or priority rules
 - YAML schema expectations for `Version_Registry`
 - embedded fallback behavior or unknown-version defaults

@@ -8,9 +8,7 @@
   "fixtureRoot": "tests/fixtures/version_operations_conformance",
   "fixtures": {
     "extract-ordered": "extract-ordered.json",
-    "extract-empty": "extract-empty.json",
-    "known-fallout4-known": "known-fallout4-known.json",
-    "known-fallout4-unknown": "known-fallout4-unknown.json"
+    "extract-empty": "extract-empty.json"
   },
   "capabilities": [
     {
@@ -22,16 +20,6 @@
       ],
       "observationFamilies": [
         "version-extract"
-      ]
-    },
-    {
-      "id": "version-extraction.known-fallout4",
-      "rustCrate": "classic-version-registry-core",
-      "rustSymbols": [
-        "is_known_fallout4_version"
-      ],
-      "observationFamilies": [
-        "version-known-fallout4"
       ]
     }
   ],
@@ -79,50 +67,6 @@
         "filename": null,
         "log": null,
         "all": []
-      },
-      "normalization": {
-        "rootRelativePaths": false,
-        "unorderedPaths": [],
-        "excludedPaths": []
-      }
-    },
-    {
-      "id": "known-fallout4-known",
-      "action": "version-extraction.observe",
-      "capabilityIds": [
-        "version-extraction.observe",
-        "version-extraction.known-fallout4"
-      ],
-      "fixtureRefs": [
-        "known-fallout4-known"
-      ],
-      "input": {
-        "fixtureRef": "known-fallout4-known"
-      },
-      "expected": {
-        "known-fallout4": true
-      },
-      "normalization": {
-        "rootRelativePaths": false,
-        "unorderedPaths": [],
-        "excludedPaths": []
-      }
-    },
-    {
-      "id": "known-fallout4-unknown",
-      "action": "version-extraction.observe",
-      "capabilityIds": [
-        "version-extraction.observe",
-        "version-extraction.known-fallout4"
-      ],
-      "fixtureRefs": [
-        "known-fallout4-unknown"
-      ],
-      "input": {
-        "fixtureRef": "known-fallout4-unknown"
-      },
-      "expected": {
-        "known-fallout4": false
       },
       "normalization": {
         "rootRelativePaths": false,
