@@ -23,7 +23,7 @@ use crate::RepoRoot;
 use crate::conformance::Issue;
 
 const CONFIG: &str = "business-logic/classic-config-core/src/installed_yaml_data.rs";
-const SCAN: &str = "business-logic/classic-scanlog-core/src/scan_run/contract.rs";
+const SCAN: &str = "business-logic/classic-scanlog-core/src/scan_run/types.rs";
 const PUBLICATION: &str = "business-logic/classic-durable-publication/src/error.rs";
 
 /// The token every resolver must reject.
@@ -91,11 +91,10 @@ const CONFIG_OPERATIONS: [Operation; 4] = [
 ];
 
 const SCAN_OPERATIONS: [Operation; 6] = [
-    twin(
+    op(
         "scan_run_installed_yaml_data_diagnostic_kind_label",
-        "InstalledYamlDataRunDiagnosticKind",
-        SCAN,
-        (CONFIG, "InstalledYamlDataDiagnosticKind"),
+        "InstalledYamlDataDiagnosticKind",
+        CONFIG,
     ),
     twin(
         "scan_run_local_ignore_yaml_data_state_label",
@@ -110,11 +109,10 @@ const SCAN_OPERATIONS: [Operation; 6] = [
         "InfrastructureErrorStage",
         SCAN,
     ),
-    twin(
+    op(
         "scan_run_local_ignore_reset_failure_stage_label",
-        "LocalIgnoreResetFailureStage",
-        SCAN,
-        (PUBLICATION, "PublicationStage"),
+        "PublicationStage",
+        PUBLICATION,
     ),
 ];
 

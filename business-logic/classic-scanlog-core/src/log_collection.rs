@@ -13,14 +13,18 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::fs;
 use tracing::debug;
 
 use classic_file_io_core::FileIOError;
-use classic_operation_context::cancellation_requested;
 use classic_scangame_core::resolve_xse_folder_for_scan;
 
 use crate::simplified_logs::canonical_simplified_logs_directory;
+
+fn cancellation_requested(cancellation: Option<&AtomicBool>) -> bool {
+    cancellation.is_some_and(|flag| flag.load(Ordering::Acquire))
+}
 
 /// Result type for Crash Log collection: failures keep the general file I/O
 /// owner's typed [`FileIOError`] so existing binding error mapping applies.
@@ -160,8 +164,8 @@ impl LogCollector {
     /// # Errors
     ///
     /// Returns [`FileIOError`] when either directory cannot be created.
-    async fn ensure_directories(&self) -> Result<bool> {
-        if cancellation_requested() {
+    async fn ensure_directories(&self, cancellation: Option<&AtomicBool>) -> Result<bool> {
+        if cancellation_requested(cancellation) {
             return Ok(false);
         }
 
@@ -174,7 +178,7 @@ impl LogCollector {
                     e
                 ))
             })?;
-        if cancellation_requested() {
+        if cancellation_requested(cancellation) {
             return Ok(false);
         }
 
@@ -185,7 +189,7 @@ impl LogCollector {
                 e
             ))
         })?;
-        if cancellation_requested() {
+        if cancellation_requested(cancellation) {
             return Ok(false);
         }
 
@@ -218,10 +222,11 @@ impl LogCollector {
         source_dir: &Path,
         target_dir: &Path,
         pattern: &str,
+        cancellation: Option<&AtomicBool>,
     ) -> Result<Option<usize>> {
         let mut moved_count = 0;
 
-        if cancellation_requested() {
+        if cancellation_requested(cancellation) {
             return Ok(None);
         }
         if !source_dir.exists() {
@@ -238,7 +243,7 @@ impl LogCollector {
             // Yield only between glob entries so cancellation never interrupts
             // an in-flight filesystem mutation.
             tokio::task::yield_now().await;
-            if cancellation_requested() {
+            if cancellation_requested(cancellation) {
                 return Ok(None);
             }
             let source_path =
@@ -263,14 +268,14 @@ impl LogCollector {
                         source_path.display(),
                         target_path.display()
                     );
-                    if cancellation_requested() {
+                    if cancellation_requested(cancellation) {
                         return Ok(None);
                     }
                 }
             }
         }
 
-        if cancellation_requested() {
+        if cancellation_requested(cancellation) {
             Ok(None)
         } else {
             Ok(Some(moved_count))
@@ -302,10 +307,11 @@ impl LogCollector {
         source_dir: Option<&Path>,
         target_dir: &Path,
         pattern: &str,
+        cancellation: Option<&AtomicBool>,
     ) -> Result<Option<usize>> {
         let mut copied_count = 0;
 
-        if cancellation_requested() {
+        if cancellation_requested(cancellation) {
             return Ok(None);
         }
         let source_dir = match source_dir {
@@ -323,7 +329,7 @@ impl LogCollector {
             // Yield only between glob entries so cancellation never interrupts
             // an in-flight filesystem mutation.
             tokio::task::yield_now().await;
-            if cancellation_requested() {
+            if cancellation_requested(cancellation) {
                 return Ok(None);
             }
             let source_path =
@@ -348,14 +354,14 @@ impl LogCollector {
                         source_path.display(),
                         target_path.display()
                     );
-                    if cancellation_requested() {
+                    if cancellation_requested(cancellation) {
                         return Ok(None);
                     }
                 }
             }
         }
 
-        if cancellation_requested() {
+        if cancellation_requested(cancellation) {
             Ok(None)
         } else {
             Ok(Some(copied_count))
@@ -368,10 +374,7 @@ impl LogCollector {
     ///
     /// # Returns
     ///
-    /// Total number of files moved. Within a
-    /// `classic-operation-context` cancellation scope, returns zero when
-    /// cancellation is observed; the scope owner distinguishes that sentinel
-    /// from an ordinary zero result by reading the same monotonic control.
+    /// Total number of files moved.
     ///
     /// # Errors
     ///
@@ -379,7 +382,7 @@ impl LogCollector {
     /// base-folder file cannot be renamed.
     pub async fn move_from_base_folder(&self) -> Result<usize> {
         Ok(self
-            .move_from_base_folder_until_cancelled()
+            .move_from_base_folder_until_cancelled(None)
             .await?
             .unwrap_or_default())
     }
@@ -391,9 +394,17 @@ impl LogCollector {
     ///
     /// Returns [`FileIOError`] when a glob entry cannot be read or a matching
     /// file cannot be moved.
-    async fn move_from_base_folder_until_cancelled(&self) -> Result<Option<usize>> {
+    async fn move_from_base_folder_until_cancelled(
+        &self,
+        cancellation: Option<&AtomicBool>,
+    ) -> Result<Option<usize>> {
         let logs_moved = self
-            .move_files(&self.base_folder, &self.crash_logs_dir, CRASH_LOG_PATTERN)
+            .move_files(
+                &self.base_folder,
+                &self.crash_logs_dir,
+                CRASH_LOG_PATTERN,
+                cancellation,
+            )
             .await?;
         let Some(logs_moved) = logs_moved else {
             return Ok(None);
@@ -404,6 +415,7 @@ impl LogCollector {
                 &self.base_folder,
                 &self.crash_logs_dir,
                 CRASH_AUTOSCAN_PATTERN,
+                cancellation,
             )
             .await?;
         let Some(reports_moved) = reports_moved else {
@@ -425,10 +437,7 @@ impl LogCollector {
     ///
     /// # Returns
     ///
-    /// Number of files copied. Within a `classic-operation-context`
-    /// cancellation scope, returns zero when cancellation is observed; the
-    /// scope owner distinguishes that sentinel from an ordinary zero result by
-    /// reading the same monotonic control.
+    /// Number of files copied.
     ///
     /// # Errors
     ///
@@ -436,7 +445,7 @@ impl LogCollector {
     /// XSE file cannot be copied.
     pub async fn copy_from_xse_folder(&self) -> Result<usize> {
         Ok(self
-            .copy_from_xse_folder_until_cancelled()
+            .copy_from_xse_folder_until_cancelled(None)
             .await?
             .unwrap_or_default())
     }
@@ -448,12 +457,16 @@ impl LogCollector {
     ///
     /// Returns [`FileIOError`] when a glob entry cannot be read or a matching
     /// file cannot be copied.
-    async fn copy_from_xse_folder_until_cancelled(&self) -> Result<Option<usize>> {
+    async fn copy_from_xse_folder_until_cancelled(
+        &self,
+        cancellation: Option<&AtomicBool>,
+    ) -> Result<Option<usize>> {
         let copied = self
             .copy_files(
                 self.xse_folder.as_deref(),
                 &self.crash_logs_dir,
                 CRASH_LOG_PATTERN,
+                cancellation,
             )
             .await?;
         let Some(copied) = copied else {
@@ -475,9 +488,7 @@ impl LogCollector {
     ///
     /// # Returns
     ///
-    /// Vector of paths to all crash log files found. Within a
-    /// `classic-operation-context` cancellation scope, returns an empty vector
-    /// when cancellation is observed; the scope owner discards that sentinel.
+    /// Vector of paths to all crash log files found.
     ///
     /// # Errors
     ///
@@ -485,7 +496,7 @@ impl LogCollector {
     /// of its entries cannot be read.
     pub async fn collect_crash_logs(&self) -> Result<Vec<PathBuf>> {
         Ok(self
-            .collect_crash_logs_until_cancelled()
+            .collect_crash_logs_until_cancelled(None)
             .await?
             .unwrap_or_default())
     }
@@ -497,10 +508,13 @@ impl LogCollector {
     ///
     /// Returns [`FileIOError`] when a recursive glob cannot be created or one
     /// of its directory entries cannot be read.
-    async fn collect_crash_logs_until_cancelled(&self) -> Result<Option<Vec<PathBuf>>> {
+    async fn collect_crash_logs_until_cancelled(
+        &self,
+        cancellation: Option<&AtomicBool>,
+    ) -> Result<Option<Vec<PathBuf>>> {
         let mut crash_files = Vec::new();
 
-        if cancellation_requested() {
+        if cancellation_requested(cancellation) {
             return Ok(None);
         }
 
@@ -512,7 +526,7 @@ impl LogCollector {
                 .map_err(|e| FileIOError::Io(format!("Invalid glob pattern: {}", e)))?
             {
                 tokio::task::yield_now().await;
-                if cancellation_requested() {
+                if cancellation_requested(cancellation) {
                     return Ok(None);
                 }
                 let path = entry
@@ -532,7 +546,7 @@ impl LogCollector {
                 .map_err(|e| FileIOError::Io(format!("Invalid glob pattern: {}", e)))?
             {
                 tokio::task::yield_now().await;
-                if cancellation_requested() {
+                if cancellation_requested(cancellation) {
                     return Ok(None);
                 }
                 let path = entry
@@ -542,7 +556,7 @@ impl LogCollector {
         }
 
         debug!("Collected {} crash log files", crash_files.len());
-        if cancellation_requested() {
+        if cancellation_requested(cancellation) {
             Ok(None)
         } else {
             Ok(Some(crash_files))
@@ -559,9 +573,7 @@ impl LogCollector {
     ///
     /// # Returns
     ///
-    /// Vector of paths to all crash log files ready for processing. Within a
-    /// `classic-operation-context` cancellation scope, returns an empty vector
-    /// when cancellation is observed; the scope owner discards that sentinel.
+    /// Vector of paths to all crash log files ready for processing.
     ///
     /// # Errors
     ///
@@ -588,16 +600,16 @@ impl LogCollector {
     /// ```
     pub async fn collect_all(&self) -> Result<Vec<PathBuf>> {
         Ok(self
-            .collect_all_until_cancelled()
+            .collect_all_with_cancellation(None)
             .await?
             .unwrap_or_default())
     }
 
     /// Executes the complete Standard collection workflow while cooperatively
-    /// checking cancellation between completed filesystem operations and
-    /// directory entries.
+    /// checking explicit cancellation between completed filesystem operations
+    /// and directory entries.
     ///
-    /// This workspace-internal seam returns `None` instead of a partial path
+    /// This crate-internal seam returns `None` instead of a partial path
     /// list when cancellation is observed. Completed moves or copies remain on
     /// disk so a later discovery run can observe their consistent end state.
     ///
@@ -605,16 +617,22 @@ impl LogCollector {
     ///
     /// Returns [`FileIOError`] when directory creation, glob traversal, a move,
     /// or a copy fails before cancellation is observed.
-    async fn collect_all_until_cancelled(&self) -> Result<Option<Vec<PathBuf>>> {
+    pub(crate) async fn collect_all_with_cancellation(
+        &self,
+        cancellation: Option<&AtomicBool>,
+    ) -> Result<Option<Vec<PathBuf>>> {
         debug!("Starting log collection workflow");
 
         // Step 1: Ensure directories exist
-        if !self.ensure_directories().await? {
+        if !self.ensure_directories(cancellation).await? {
             return Ok(None);
         }
 
         // Step 2: Move logs from base folder
-        let Some(moved) = self.move_from_base_folder_until_cancelled().await? else {
+        let Some(moved) = self
+            .move_from_base_folder_until_cancelled(cancellation)
+            .await?
+        else {
             return Ok(None);
         };
         if moved > 0 {
@@ -622,7 +640,10 @@ impl LogCollector {
         }
 
         // Step 3: Copy logs from XSE folder
-        let Some(copied) = self.copy_from_xse_folder_until_cancelled().await? else {
+        let Some(copied) = self
+            .copy_from_xse_folder_until_cancelled(cancellation)
+            .await?
+        else {
             return Ok(None);
         };
         if copied > 0 {
@@ -630,7 +651,10 @@ impl LogCollector {
         }
 
         // Step 4: Collect all crash log paths
-        let Some(crash_files) = self.collect_crash_logs_until_cancelled().await? else {
+        let Some(crash_files) = self
+            .collect_crash_logs_until_cancelled(cancellation)
+            .await?
+        else {
             return Ok(None);
         };
 
@@ -691,11 +715,8 @@ fn matches_crash_log_pattern(path: &Path) -> bool {
 /// - **Other**: reject with a human-readable reason.
 ///
 /// Paths are canonicalized and deduplicated while preserving first-seen order.
-/// Within a `classic-operation-context` cancellation scope, cancellation
-/// returns an empty resolution whose scope owner must discard after observing
-/// the same monotonic control.
 pub async fn resolve_targeted_inputs(inputs: Vec<PathBuf>) -> TargetedResolution {
-    resolve_targeted_inputs_until_cancelled(inputs, None)
+    resolve_targeted_inputs_until_cancelled(inputs, None, None)
         .await
         .unwrap_or_else(|| TargetedResolution {
             logs: Vec::new(),
@@ -708,37 +729,37 @@ const SIMPLIFIED_LOGS_REJECTION: &str =
     "path is inside Simplified Logs, which holds Simplify Logs copies rather than Crash Logs";
 
 /// Resolves Targeted inputs like [`resolve_targeted_inputs`], but never accepts a
-/// copy from the Simplified Logs folder of the installation at `installation_root`.
+/// copy from the Simplified Logs folder of the installation at `installation_root`,
+/// and cooperatively observes explicit cancellation.
 ///
 /// A file or directory input inside that folder is rejected with a reason. A
 /// directory input that contains the folder, such as the installation root
 /// itself, still resolves, but its recursive search skips the copies. Their
 /// `-simple` names still match `crash-*.log`, so without this a Targeted scan
 /// would analyze a copy as a new Crash Log (audit S7).
+///
+/// Returns `None` when cancellation is observed before resolution completes.
 pub(crate) async fn resolve_targeted_inputs_excluding_simplified_logs(
     inputs: Vec<PathBuf>,
     installation_root: &Path,
-) -> TargetedResolution {
+    cancellation: Option<&AtomicBool>,
+) -> Option<TargetedResolution> {
     let excluded = canonical_simplified_logs_directory(installation_root);
-    resolve_targeted_inputs_until_cancelled(inputs, excluded.as_deref())
-        .await
-        .unwrap_or_else(|| TargetedResolution {
-            logs: Vec::new(),
-            rejected: Vec::new(),
-        })
+    resolve_targeted_inputs_until_cancelled(inputs, excluded.as_deref(), cancellation).await
 }
 
-/// Resolves Targeted inputs while cooperatively checking cancellation between
-/// metadata operations and recursive directory entries.
+/// Resolves Targeted inputs while cooperatively checking explicit cancellation
+/// between metadata operations and recursive directory entries.
 ///
 /// `excluded_directory`, when given, must be canonical; inputs and discovered
 /// logs whose canonical path lies inside it are not accepted.
 ///
-/// This workspace-internal seam returns `None` instead of a partial resolution
+/// This crate-internal seam returns `None` instead of a partial resolution
 /// when cancellation is observed. It performs no filesystem mutations.
 async fn resolve_targeted_inputs_until_cancelled(
     inputs: Vec<PathBuf>,
     excluded_directory: Option<&Path>,
+    cancellation: Option<&AtomicBool>,
 ) -> Option<TargetedResolution> {
     let is_excluded = |canonical: &Path| {
         excluded_directory.is_some_and(|excluded| canonical.starts_with(excluded))
@@ -747,12 +768,12 @@ async fn resolve_targeted_inputs_until_cancelled(
     let mut rejected = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
 
-    if cancellation_requested() {
+    if cancellation_requested(cancellation) {
         return None;
     }
 
     for input in inputs {
-        if cancellation_requested() {
+        if cancellation_requested(cancellation) {
             return None;
         }
         if !input.exists() {
@@ -760,7 +781,7 @@ async fn resolve_targeted_inputs_until_cancelled(
                 reason: "path does not exist".to_string(),
                 path: input,
             });
-            if cancellation_requested() {
+            if cancellation_requested(cancellation) {
                 return None;
             }
             continue;
@@ -773,13 +794,13 @@ async fn resolve_targeted_inputs_until_cancelled(
                     reason: format!("cannot read path: {e}"),
                     path: input,
                 });
-                if cancellation_requested() {
+                if cancellation_requested(cancellation) {
                     return None;
                 }
                 continue;
             }
         };
-        if cancellation_requested() {
+        if cancellation_requested(cancellation) {
             return None;
         }
 
@@ -789,7 +810,7 @@ async fn resolve_targeted_inputs_until_cancelled(
                 reason: SIMPLIFIED_LOGS_REJECTION.to_string(),
                 path: input,
             });
-            if cancellation_requested() {
+            if cancellation_requested(cancellation) {
                 return None;
             }
             continue;
@@ -799,7 +820,7 @@ async fn resolve_targeted_inputs_until_cancelled(
             if seen.insert(canonical_input) {
                 logs.push(input);
             }
-            if cancellation_requested() {
+            if cancellation_requested(cancellation) {
                 return None;
             }
         } else if metadata.is_dir() {
@@ -818,7 +839,7 @@ async fn resolve_targeted_inputs_until_cancelled(
                 // Recursive glob iteration is synchronous, so yield at the
                 // entry boundary to let same-executor callers request cancel.
                 tokio::task::yield_now().await;
-                if cancellation_requested() {
+                if cancellation_requested(cancellation) {
                     return None;
                 }
                 let Ok(path) = entry else { continue };
@@ -830,7 +851,7 @@ async fn resolve_targeted_inputs_until_cancelled(
                 if seen.insert(canonical) {
                     logs.push(path);
                 }
-                if cancellation_requested() {
+                if cancellation_requested(cancellation) {
                     return None;
                 }
             }
@@ -847,7 +868,7 @@ async fn resolve_targeted_inputs_until_cancelled(
                 path: input,
             });
         }
-        if cancellation_requested() {
+        if cancellation_requested(cancellation) {
             return None;
         }
     }
@@ -858,7 +879,7 @@ async fn resolve_targeted_inputs_until_cancelled(
         rejected.len()
     );
 
-    if cancellation_requested() {
+    if cancellation_requested(cancellation) {
         None
     } else {
         Some(TargetedResolution { logs, rejected })

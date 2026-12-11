@@ -7,10 +7,6 @@ use tempfile::tempdir;
 
 /// Write one isolated installed tree in the layout `load_installed_yaml_data`
 /// resolves from a single installation root.
-///
-/// Unlike the removed positional loader, installed selection gates every
-/// candidate on its `schema_version` header and on role-specific semantic
-/// validation, so these fixtures carry both.
 fn write_minimal_yaml_tree(data: &Path) {
     std::fs::create_dir_all(data.join("databases")).expect("database dir should be created");
     std::fs::write(
@@ -72,10 +68,6 @@ fn write_minimal_yaml_tree(data: &Path) {
 }
 
 /// Redirect the YAML update cache at an empty temporary root.
-///
-/// Installed selection consults the per-user cache first. Tests must never read
-/// or write the developer's real cache, and an absent cache directory is the
-/// bundled-only shape these intake fixtures want.
 fn isolated_cache_env(cache_root: &Path) -> impl Fn(&str) -> Option<String> + use<> {
     let cache_root = cache_root.to_string_lossy().into_owned();
     move |name| match name {
@@ -89,10 +81,6 @@ fn isolated_cache_env(cache_root: &Path) -> impl Fn(&str) -> Option<String> + us
 
 /// Select one Installed YAML Data Snapshot from `root` the way a production
 /// scan run does.
-///
-/// Intake no longer opens YAML paths itself, so every fixture that used to call
-/// the removed `from_yaml_paths` now goes through the authoritative selection
-/// operation and hands intake the resulting snapshot.
 fn installed_snapshot(root: &Path, selected_game_version: &str) -> Arc<InstalledYamlDataSnapshot> {
     let cache_root = root.join("isolated-yaml-cache");
     let outcome = load_installed_yaml_data_with_env(
@@ -114,19 +102,17 @@ fn installed_snapshot(root: &Path, selected_game_version: &str) -> Arc<Installed
 }
 
 fn prepare_installed(root: &Path) -> Result<ScanReadyAnalysis> {
-    classic_shared_core::get_runtime().block_on(
-        CrashLogScanIntake::from_installed_yaml_data(
-            installed_snapshot(root, "auto"),
-            root,
-            "auto",
-            CrashLogScanOptions::default(),
-        )
-        .prepare(),
+    CrashLogScanIntake::from_installed_yaml_data(
+        installed_snapshot(root, "auto"),
+        root,
+        "auto",
+        CrashLogScanOptions::default(),
     )
+    .prepare()
 }
 
 #[test]
-fn installed_snapshot_and_in_memory_yaml_prepare_equivalent_scan_ready_payloads() {
+fn installed_snapshot_prepares_scan_ready_payload() {
     let temp = tempdir().expect("tempdir should be created");
     let root = temp.path();
     let data = root.join("CLASSIC Data");
@@ -137,75 +123,42 @@ fn installed_snapshot_and_in_memory_yaml_prepare_equivalent_scan_ready_payloads(
         unsolved_logs_destination: None,
     };
 
-    let snapshot = installed_snapshot(root, "auto");
-    let installed_ready = classic_shared_core::get_runtime()
-        .block_on(
-            CrashLogScanIntake::from_installed_yaml_data(
-                Arc::clone(&snapshot),
-                root,
-                "auto",
-                options,
-            )
-            .with_scan_facts(scan_facts.clone())
-            .prepare(),
-        )
-        .expect("installed-snapshot intake should prepare");
-    // Feeding the same already-selected YAML Data in as borrowed in-memory data
-    // must produce the same payload: the snapshot variant adds ownership and
-    // sidecar wiring, not different analysis configuration.
-    let in_memory_ready = classic_shared_core::get_runtime()
-        .block_on(
-            CrashLogScanIntake::from_yaml_data(
-                snapshot.yaml_data(),
-                Some(CrashLogScanIntakePaths::new(root, &data)),
-                "Fallout4",
-                "auto",
-                options,
-            )
-            .with_scan_facts(scan_facts)
-            .prepare(),
-        )
-        .expect("in-memory intake should prepare");
+    let ready = CrashLogScanIntake::from_installed_yaml_data(
+        installed_snapshot(root, "auto"),
+        root,
+        "auto",
+        options,
+    )
+    .with_scan_facts(scan_facts)
+    .prepare()
+    .expect("installed-snapshot intake should prepare");
 
-    assert_eq!(
-        installed_ready.analysis_config().classic_version,
-        in_memory_ready.analysis_config().classic_version
-    );
-    assert_eq!(
-        installed_ready.analysis_config().crashgen_name,
-        in_memory_ready.analysis_config().crashgen_name
-    );
-    assert_eq!(
-        installed_ready.analysis_config().game_version,
-        in_memory_ready.analysis_config().game_version
-    );
-    assert_eq!(installed_ready.analysis_config().xse_acronym, "F4SE");
-    assert_eq!(installed_ready.analysis_config().crashgen_name, "Buffout 4");
+    assert_eq!(ready.analysis_config().classic_version, "v9.1.0");
+    assert_eq!(ready.analysis_config().xse_acronym, "F4SE");
+    assert_eq!(ready.analysis_config().crashgen_name, "Buffout 4");
     assert!(
-        !installed_ready.analysis_config().crashgen_latest.is_empty(),
+        !ready.analysis_config().crashgen_latest.is_empty(),
         "intake should resolve Crashgen metadata through registry or YAML fallback"
     );
-    assert!(installed_ready.analysis_config().show_formid_values);
-    assert!(installed_ready.analysis_config().fcx_mode);
-    assert!(installed_ready.analysis_config().simplify_logs);
+    assert!(ready.analysis_config().show_formid_values);
+    assert!(ready.analysis_config().fcx_mode);
+    assert!(ready.analysis_config().simplify_logs);
     assert_eq!(
-        installed_ready.analysis_config().remove_list,
+        ready.analysis_config().remove_list,
         vec!["(void*)".to_string(), "Basic Render Driver".to_string()]
     );
+    assert!(ready.formid_readiness().is_enabled());
     assert_eq!(
-        installed_ready.analysis_config().remove_list,
-        in_memory_ready.analysis_config().remove_list
+        ready.formid_readiness().database_paths(),
+        &[
+            data.join("databases").join("Fallout4 FormIDs Main.db"),
+            data.join("databases").join("FOLON FormIDs.db"),
+            data.join("databases").join("custom.db"),
+        ]
     );
-    assert_eq!(
-        installed_ready.formid_readiness(),
-        in_memory_ready.formid_readiness()
-    );
-    assert!(installed_ready.should_initialize_formid_database());
-    assert_eq!(
-        installed_ready.paths(),
-        Some(&CrashLogScanIntakePaths::new(root, &data))
-    );
-    assert!(installed_ready.unsolved_logs_destination().is_none());
+    assert!(ready.should_initialize_formid_database());
+    assert_eq!(ready.paths(), &CrashLogScanIntakePaths::new(root, &data));
+    assert!(ready.unsolved_logs_destination().is_none());
 }
 
 #[test]
@@ -216,85 +169,26 @@ fn selected_game_version_resolution_flows_through_intake() {
     write_minimal_yaml_tree(&data);
     let options = CrashLogScanOptions::default();
 
-    let original_ready = classic_shared_core::get_runtime()
-        .block_on(
-            CrashLogScanIntake::from_installed_yaml_data(
-                installed_snapshot(root, "Original"),
-                root,
-                "Original",
-                options,
-            )
-            .prepare(),
-        )
-        .expect("Original intake should prepare");
-    let vr_ready = classic_shared_core::get_runtime()
-        .block_on(
-            CrashLogScanIntake::from_installed_yaml_data(
-                installed_snapshot(root, "VR"),
-                root,
-                "VR",
-                options,
-            )
-            .prepare(),
-        )
-        .expect("VR intake should prepare");
+    let original_ready = CrashLogScanIntake::from_installed_yaml_data(
+        installed_snapshot(root, "Original"),
+        root,
+        "Original",
+        options,
+    )
+    .prepare()
+    .expect("Original intake should prepare");
+    let vr_ready = CrashLogScanIntake::from_installed_yaml_data(
+        installed_snapshot(root, "VR"),
+        root,
+        "VR",
+        options,
+    )
+    .prepare()
+    .expect("VR intake should prepare");
 
     assert_eq!(original_ready.analysis_config().game_version, "1.10.163");
     assert_eq!(vr_ready.analysis_config().game_version, "1.2.72");
     assert_eq!(vr_ready.analysis_config().game_version_vr, "1.2.72");
-}
-
-#[test]
-fn in_memory_yaml_without_paths_preserves_config_and_avoids_sidecar_paths() {
-    let yaml = YamlDataCore {
-        classic_game_hints: Vec::new(),
-        classic_records_list: Vec::new(),
-        classic_version: "v9.1.0".to_string(),
-        classic_version_date: String::new(),
-        crashgen_name: "Buffout 4".to_string(),
-        crashgen_latest_og: "1.28.6".to_string(),
-        crashgen_ignore: Vec::new(),
-        warn_noplugins: String::new(),
-        warn_outdated: String::new(),
-        mods_plugin_limit: String::new(),
-        xse_acronym: "F4SE".to_string(),
-        game_ignore_plugins: Vec::new(),
-        game_ignore_records: Vec::new(),
-        ignore_list: Vec::new(),
-        suspect_error_rules: Vec::new(),
-        suspect_stack_rules: Vec::new(),
-        game_mods_conf: Vec::new(),
-        game_mods_core: Vec::new(),
-        game_mods_freq: Vec::new(),
-        game_mods_solu: Vec::new(),
-        autoscan_text: String::new(),
-        game_version: "1.10.163".to_string(),
-        game_root_name: "Fallout4".to_string(),
-        crashgen_registry: std::collections::HashMap::new(),
-    };
-
-    let ready = classic_shared_core::get_runtime()
-        .block_on(
-            CrashLogScanIntake::from_yaml_data(
-                &yaml,
-                None,
-                "Fallout4",
-                "auto",
-                CrashLogScanOptions::new(true, false, true),
-            )
-            .prepare(),
-        )
-        .expect("in-memory intake should prepare without paths");
-
-    assert_eq!(ready.analysis_config().classic_version, "v9.1.0");
-    assert!(ready.analysis_config().show_formid_values);
-    assert!(ready.analysis_config().simplify_logs);
-    assert!(ready.analysis_config().remove_list.is_empty());
-    assert!(ready.formid_readiness().is_enabled());
-    assert!(ready.formid_readiness().database_paths().is_empty());
-    assert!(ready.paths().is_none());
-    assert!(ready.unsolved_logs_destination().is_none());
-    assert!(!ready.should_initialize_formid_database());
 }
 
 #[test]
@@ -304,17 +198,6 @@ fn missing_unsolved_logs_destination_produces_no_configured_destination() {
     let data = root.join("CLASSIC Data");
     write_minimal_yaml_tree(&data);
 
-    let ready = prepare_installed(root).expect("intake should prepare");
-
-    assert!(ready.unsolved_logs_destination().is_none());
-}
-
-#[test]
-fn typed_none_unsolved_logs_destination_produces_no_configured_destination() {
-    let temp = tempdir().expect("tempdir should be created");
-    let root = temp.path();
-    let data = root.join("CLASSIC Data");
-    write_minimal_yaml_tree(&data);
     let ready = prepare_installed(root).expect("intake should prepare");
 
     assert!(ready.unsolved_logs_destination().is_none());
@@ -341,21 +224,18 @@ fn typed_absolute_unsolved_logs_destination_is_stored_without_existing() {
     let data = root.join("CLASSIC Data");
     let destination = root.join("custom unsolved logs");
     write_minimal_yaml_tree(&data);
-    let ready = classic_shared_core::get_runtime()
-        .block_on(
-            CrashLogScanIntake::from_installed_yaml_data(
-                installed_snapshot(root, "auto"),
-                root,
-                "auto",
-                CrashLogScanOptions::default(),
-            )
-            .with_scan_facts(CrashLogScanFacts {
-                formid_database_paths: Vec::new(),
-                unsolved_logs_destination: Some(destination.clone()),
-            })
-            .prepare(),
-        )
-        .expect("intake should prepare");
+    let ready = CrashLogScanIntake::from_installed_yaml_data(
+        installed_snapshot(root, "auto"),
+        root,
+        "auto",
+        CrashLogScanOptions::default(),
+    )
+    .with_scan_facts(CrashLogScanFacts {
+        formid_database_paths: Vec::new(),
+        unsolved_logs_destination: Some(destination.clone()),
+    })
+    .prepare()
+    .expect("intake should prepare");
 
     assert_eq!(
         ready.unsolved_logs_destination(),
@@ -370,19 +250,17 @@ fn typed_relative_unsolved_logs_destination_fails_setup() {
     let root = temp.path();
     let data = root.join("CLASSIC Data");
     write_minimal_yaml_tree(&data);
-    let result = classic_shared_core::get_runtime().block_on(
-        CrashLogScanIntake::from_installed_yaml_data(
-            installed_snapshot(root, "auto"),
-            root,
-            "auto",
-            CrashLogScanOptions::default(),
-        )
-        .with_scan_facts(CrashLogScanFacts {
-            formid_database_paths: Vec::new(),
-            unsolved_logs_destination: Some(PathBuf::from("relative/path")),
-        })
-        .prepare(),
-    );
+    let result = CrashLogScanIntake::from_installed_yaml_data(
+        installed_snapshot(root, "auto"),
+        root,
+        "auto",
+        CrashLogScanOptions::default(),
+    )
+    .with_scan_facts(CrashLogScanFacts {
+        formid_database_paths: Vec::new(),
+        unsolved_logs_destination: Some(PathBuf::from("relative/path")),
+    })
+    .prepare();
     let error = match result {
         Ok(_) => panic!("relative destination should fail"),
         Err(error) => error,
@@ -411,6 +289,19 @@ fn resolve_formid_database_paths_preserves_existing_order_and_dedupes() {
     let folon = data.join("databases").join("FOLON FormIDs.db");
 
     assert_eq!(paths, vec![main, folon, custom]);
+}
+
+#[test]
+fn fallout4_vr_uses_the_shared_fallout4_formid_databases() {
+    let data_dir = PathBuf::from("C:/CLASSIC/CLASSIC Data");
+
+    assert_eq!(
+        resolve_formid_database_paths(&data_dir, "Fallout4VR", &[]),
+        vec![
+            data_dir.join("databases").join("Fallout4 FormIDs Main.db"),
+            data_dir.join("databases").join("FOLON FormIDs.db"),
+        ]
+    );
 }
 
 #[test]

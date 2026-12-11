@@ -2,7 +2,6 @@
 #![allow(clippy::disallowed_methods)]
 
 use super::*;
-use classic_operation_context::scope_cancellation;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tempfile::TempDir;
@@ -12,7 +11,7 @@ async fn test_ensure_directories() {
     let temp = TempDir::new().unwrap();
     let collector = LogCollector::new(temp.path().to_path_buf(), None, None);
 
-    assert!(collector.ensure_directories().await.unwrap());
+    assert!(collector.ensure_directories(None).await.unwrap());
 
     assert!(collector.crash_logs_dir().exists());
     assert!(collector.pastebin_dir().exists());
@@ -182,8 +181,10 @@ async fn test_targeted_rejects_inputs_inside_simplified_logs() {
     let res = resolve_targeted_inputs_excluding_simplified_logs(
         vec![copy.clone(), simplified.clone()],
         root,
+        None,
     )
-    .await;
+    .await
+    .expect("uncancelled resolution should complete");
 
     assert!(res.logs.is_empty());
     let rejected: Vec<_> = res.rejected.iter().map(|r| r.path.clone()).collect();
@@ -213,7 +214,9 @@ async fn test_targeted_root_directory_skips_simplified_logs_copies() {
     .unwrap();
 
     let excluding =
-        resolve_targeted_inputs_excluding_simplified_logs(vec![root.to_path_buf()], root).await;
+        resolve_targeted_inputs_excluding_simplified_logs(vec![root.to_path_buf()], root, None)
+            .await
+            .expect("uncancelled resolution should complete");
     let unrestricted = resolve_targeted_inputs(vec![root.to_path_buf()]).await;
 
     assert_eq!(excluding.logs, vec![original]);
@@ -495,12 +498,13 @@ async fn cancellable_standard_collection_stops_between_file_moves() {
         }
     });
 
-    let result = scope_cancellation(Some(cancellation), collector.collect_all())
+    let result = collector
+        .collect_all_with_cancellation(Some(&cancellation))
         .await
         .unwrap();
     watcher.await.unwrap();
 
-    assert!(result.is_empty());
+    assert!(result.is_none());
     let remaining = glob::glob(
         base.join("crash-*.log")
             .to_str()
@@ -534,13 +538,13 @@ async fn cancellable_targeted_resolution_stops_inside_one_recursive_directory() 
         watcher_cancellation.store(true, Ordering::Release);
     });
 
-    let result = scope_cancellation(
-        Some(cancellation),
-        resolve_targeted_inputs(vec![temp.path().to_path_buf()]),
+    let result = resolve_targeted_inputs_until_cancelled(
+        vec![temp.path().to_path_buf()],
+        None,
+        Some(&cancellation),
     )
     .await;
     watcher.await.unwrap();
 
-    assert!(result.logs.is_empty());
-    assert!(result.rejected.is_empty());
+    assert!(result.is_none());
 }

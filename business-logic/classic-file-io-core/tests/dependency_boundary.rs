@@ -1,11 +1,10 @@
 //! Structural guard for file I/O core's inward dependency boundary.
 //!
 //! Crash Log collection and Targeted input resolution moved to
-//! `classic-scanlog-core` (#254). Their XSE Folder resolution and
-//! operation-context cancellation were file I/O's only reasons to depend on
-//! `classic-xse-core` and `classic-operation-context`; scanlog depends on file
-//! I/O, so either edge returning would reverse ownership. A successful call
-//! cannot observe a missing Cargo edge, so this reads the manifest directly.
+//! `classic-scanlog-core` (#254). Their XSE Folder resolution was file I/O's
+//! only reason to depend on `classic-xse-core`; scanlog depends on file I/O,
+//! so that edge returning would reverse ownership. A successful call cannot
+//! observe a missing Cargo edge, so this reads the manifest directly.
 
 use std::path::Path;
 
@@ -31,7 +30,7 @@ fn normal_dependency_names(manifest: &str) -> Vec<String> {
 }
 
 #[test]
-fn file_io_core_has_no_xse_or_operation_context_dependency() {
+fn file_io_core_has_no_xse_dependency() {
     let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let manifest = std::fs::read_to_string(&manifest_path).expect("read file I/O manifest");
     let names = normal_dependency_names(&manifest);
@@ -42,12 +41,10 @@ fn file_io_core_has_no_xse_or_operation_context_dependency() {
         names.iter().any(|name| name == "classic-shared-core"),
         "expected classic-shared-core in {names:?}"
     );
-    for forbidden in ["classic-xse-core", "classic-operation-context"] {
-        assert!(
-            !names.iter().any(|name| name == forbidden),
-            "classic-file-io-core must not depend on {forbidden}; Crash Log collection is owned by classic-scanlog-core"
-        );
-    }
+    assert!(
+        !names.iter().any(|name| name == "classic-xse-core"),
+        "classic-file-io-core must not depend on classic-xse-core; Crash Log collection is owned by classic-scanlog-core"
+    );
 }
 
 /// YAML Data install, rollback, and self-heal moved to `classic-config-core`

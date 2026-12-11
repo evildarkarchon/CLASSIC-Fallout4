@@ -866,13 +866,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "classic-operation-context"
-version = "9.1.0"
-dependencies = [
- "tokio",
-]
-
-[[package]]
 name = "classic-path-core"
 version = "9.1.0"
 dependencies = [
@@ -1006,7 +999,6 @@ dependencies = [
  "classic-database-core",
  "classic-file-io-core",
  "classic-message-core",
- "classic-operation-context",
  "classic-path-core",
  "classic-registry-core",
  "classic-resource-core",

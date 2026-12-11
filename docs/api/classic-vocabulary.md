@@ -81,29 +81,27 @@ The CXX label projections resolve a variant through the shared `display_label`, 
 
 ### From [`classic-durable-publication`](classic-durable-publication.md)
 
-One enum, and the only adopter that is itself a workspace-internal crate with no binding surface. It adopts the contract not because anything renders it directly, but because two other crates mirror it as their own type and needed something to delegate *to*.
+One enum, and the only adopter that is itself a workspace-internal crate with no binding surface. It adopts the contract because downstream contracts publish it under their own aliases and frontends render its labels.
 
 | Enum | Notes |
 | --- | --- |
 | `PublicationStage` | Every label equals its own token, for the same reason as `InstalledYamlDataProvenance`: all three frontends already render exactly `create`, `write`, `flush`, `sync`, and `publish` for a reset publication failure, and these name ordinary steps rather than domain terms. A test pins the equality so that a contributor who wants prose has to read why first. Its inherent `as_str` was replaced by the trait method, and `Display` now renders through it. |
 
-This is the crate that documents itself as *the* stage vocabulary for the whole workspace. Before this adoption two mirrors — `classic-config-py`'s Python token table and the Crash Log Scan Run contract's `LocalIgnoreResetFailureStage` — each restated the five strings, which made the claim untrue. Both now delegate.
+This is the crate that documents itself as *the* stage vocabulary for the whole workspace. Before this adoption two mirrors — `classic-config-py`'s Python token table and the Crash Log Scan Run contract's `LocalIgnoreResetFailureStage` — each restated the five strings, which made the claim untrue. `classic-config-py` retired with ADR-0010, and the Crash Log Scan Run contract now re-exports `PublicationStage` directly under the `LocalIgnoreResetFailureStage` alias rather than defining a separate type.
 
 ### From [`classic-scanlog-core`](classic-scanlog-core.md)
 
-Nine enums, in three groups.
+Seven enums defined here, in three groups — plus two identity aliases (`InstalledYamlDataRunDiagnosticKind` -> `classic_config_core::InstalledYamlDataDiagnosticKind` and `LocalIgnoreResetFailureStage` -> `classic_durable_publication::PublicationStage`, alongside `InstalledYamlDataRunDiagnostic` -> `classic_config_core::InstalledYamlDataDiagnostic`) re-exported directly from their authoritative upstream owners rather than duplicated as nominal twins.
 
-Three are **delegating twins**. The Crash Log Scan Run contract declares its own types so that the types it mirrors do not leak into it — an architectural decision this adoption preserves rather than works around — and those types obtain both naming forms by delegating through the near-identity mapping instead of restating them. Restating would have opened a new divergence axis inside the change that closes an old one.
+One is a **delegating twin**. `LocalIgnoreRunState` stays declared here because it extends `classic_config_core::LocalIgnoreYamlDataState` with a scan-run-only state, and delegates every shared variant rather than restating its token or label.
 
 | Enum | Notes |
 | --- | --- |
-| `InstalledYamlDataRunDiagnosticKind` | A true identity mapping: all ten variants delegate, and the twin owns no vocabulary of its own. It had no token method at all before; three binding surfaces each wrote the ten strings out. |
-| `LocalIgnoreRunState` | Identity-plus-one. `RecoveryRequired` has no configuration counterpart — a run can pause for a caller decision and a stored snapshot cannot — so it supplies `recovery_required` and `recovery required` locally. Its inherent `as_str` was replaced by the trait method rather than kept alongside it. |
-| `LocalIgnoreResetFailureStage` | A true identity mapping onto [`classic-durable-publication`](classic-durable-publication.md)'s `PublicationStage` — not a configuration enum, unlike the other two. The sharpest case for delegating: its source documents itself as *the* stage vocabulary for the whole workspace, and the five byte-identical strings restated here made that claim untrue. |
+| `LocalIgnoreRunState` | Identity-plus-one over `LocalIgnoreYamlDataState`. `RecoveryRequired` has no configuration counterpart — a run can pause for a caller decision and a stored snapshot cannot — so it supplies `recovery_required` and `recovery required` locally. Its inherent `as_str` was replaced by the trait method rather than kept alongside it. |
 
 The asymmetry is asserted rather than assumed: `assert_twin_vocabulary_conformance` is told which tokens are locally owned and checks that set in both directions, so a twin that quietly stopped delegating a variant reads as a failure and not as one more locally owned variant.
 
-Rust cannot invert a `match`, so each twin carries both halves of its mapping as separate functions, and a round-trip test pins them against each other. That is the one place a twin could still go wrong that no single-direction check would see: a variant delegating to the *wrong* counterpart inherits the wrong prose while both halves stay exhaustive.
+Rust cannot invert a `match`, so the twin carries both halves of its mapping as separate functions, and a round-trip test pins them against each other. That is the one place a twin could still go wrong that no single-direction check would see: a variant delegating to the *wrong* counterpart inherits the wrong prose while both halves stay exhaustive.
 
 Three the run crate **owns outright**. Nothing mirrors them, so the plain `assert_vocabulary_conformance` is the whole check and the labels are authored here rather than inherited.
 

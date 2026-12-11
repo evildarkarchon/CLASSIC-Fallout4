@@ -191,27 +191,27 @@
   "rustEnums": [
     {
       "category": "request",
-      "path": "business-logic/classic-scanlog-core/src/scan_run/contract.rs",
+      "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
       "name": "Request"
     },
     {
       "category": "event",
-      "path": "business-logic/classic-scanlog-core/src/scan_run/contract.rs",
+      "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
       "name": "Event"
     },
     {
       "category": "log_disposition",
-      "path": "business-logic/classic-scanlog-core/src/scan_run/contract.rs",
+      "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
       "name": "LogDisposition"
     },
     {
       "category": "log_failure_stage",
-      "path": "business-logic/classic-scanlog-core/src/scan_run/contract.rs",
+      "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
       "name": "LogFailureStage"
     },
     {
       "category": "infrastructure_error_stage",
-      "path": "business-logic/classic-scanlog-core/src/scan_run/contract.rs",
+      "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
       "name": "InfrastructureErrorStage",
       "renames": {
         "FormIdDatabaseAccess": "formid_database_access"
@@ -219,17 +219,17 @@
     },
     {
       "category": "run_status",
-      "path": "business-logic/classic-scanlog-core/src/scan_run.rs",
+      "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
       "name": "CrashLogScanRunStatus"
     },
     {
       "category": "discovery_source",
-      "path": "business-logic/classic-scanlog-core/src/scan_run.rs",
+      "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
       "name": "CrashLogScanDiscoverySource"
     },
     {
       "category": "unsolved_logs_intent",
-      "path": "business-logic/classic-scanlog-core/src/scan_run.rs",
+      "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
       "name": "StandardUnsolvedLogsIntent"
     },
     {
@@ -249,27 +249,27 @@
     },
     {
       "category": "installed_yaml_data_diagnostic_kind",
-      "path": "business-logic/classic-scanlog-core/src/scan_run/contract.rs",
-      "name": "InstalledYamlDataRunDiagnosticKind"
+      "path": "business-logic/classic-config-core/src/installed_yaml_data.rs",
+      "name": "InstalledYamlDataDiagnosticKind"
     },
     {
       "category": "local_ignore_yaml_data_state",
-      "path": "business-logic/classic-scanlog-core/src/scan_run/contract.rs",
+      "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
       "name": "LocalIgnoreRunState"
     },
     {
       "category": "local_ignore_recovery_decision",
-      "path": "business-logic/classic-scanlog-core/src/scan_run/contract.rs",
+      "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
       "name": "LocalIgnoreRecoveryDecision"
     },
     {
       "category": "resume_error_kind",
-      "path": "business-logic/classic-scanlog-core/src/scan_run/contract.rs",
+      "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
       "name": "ResumeErrorKind"
     },
     {
       "category": "observer_failure_policy",
-      "path": "business-logic/classic-scanlog-core/src/scan_run/contract.rs",
+      "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
       "name": "ObserverFailurePolicy"
     }
   ],
@@ -369,6 +369,17 @@
         ]
       },
       {
+        "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
+        "symbols": [
+          "pub struct CrashLogScanRunContinuation",
+          "pub async fn resume",
+          "pub async fn abandon",
+          "pub continuation:",
+          "pub const fn continuation",
+          "pub fn continuation"
+        ]
+      },
+      {
         "path": "business-logic/classic-scanlog-core/src/lib.rs",
         "symbols": [
           "pub mod fcx_handler",
@@ -401,7 +412,7 @@
         ]
       },
       {
-        "path": "business-logic/classic-scanlog-core/src/scan_intake.rs",
+        "path": "business-logic/classic-scanlog-core/src/scan_run/intake.rs",
         "symbols": [
           "from_yaml_paths",
           "PathBacked"

@@ -116,6 +116,16 @@ Autoscan Report writer, concurrency-policy helper, or process-global FCX
 control. Callers that need a complete scan must not assemble those stages
 themselves.
 
+Internally, `scan_run` is organized as a strictly acyclic module DAG:
+`scan_run/types.rs` (public data types, vocabulary enums, cancellation,
+observer, and aliased upstream re-exports) and `scan_run/intake.rs`
+(snapshot-only intake, FormID database path resolution, and `Unsolved Logs
+Destination` validation) are private leaf modules; `scan_run/engine.rs` depends
+one-way on `types` and `intake`; and `scan_run/contract.rs` (`pub mod contract`)
+re-exports `types` and exposes `PendingRecovery`, `RunResult`,
+`SettledRunResult`, and the `execute*` entry points by delegating one-way to
+`engine`.
+
 ### Request contract
 
 `contract::Request` has exactly two intents:
@@ -314,8 +324,8 @@ it is never reported as a successful or cancelled run.
 
 ### Vocabulary Tokens and Display Labels
 
-Six enums in the Crash Log Scan Run contract implement the
-[Vocabulary naming contract](classic-vocabulary.md), in two groups.
+The Crash Log Scan Run contract exposes six Vocabulary enums in the
+[Vocabulary naming contract](classic-vocabulary.md), in three groups.
 
 **Three the run crate owns outright.** These concepts live here, so this crate
 is the single definition site for both their token and their prose. There is no
@@ -342,37 +352,38 @@ transform of a token could produce any of the three.
 **token**, not the label. That is the form embedded in a rendered
 `InfrastructureError` message and it is unchanged by this adoption.
 
-**Three contract-stability twins.** This crate declares its own types so that
-the types it mirrors stay out of the run contract, and each obtains its naming
-by delegating to the enum it mirrors rather than restating it. Nothing in this
-crate spells a token or a label for a variant that has a counterpart.
-
-| Enum | Mirrors | Vocabulary Tokens |
-| --- | --- | --- |
-| `LocalIgnoreRunState` | `LocalIgnoreYamlDataState` | `existing`, `generated`, `recovery_required`, `proceed_without_ignore`, `reset_to_default` |
-| `InstalledYamlDataRunDiagnosticKind` | `InstalledYamlDataDiagnosticKind` | `cache_unavailable`, `missing`, `read`, `invalid_utf8`, `parse`, `invalid_schema`, `incompatible_schema`, `invalid_role_data`, `local_ignore_generated`, `local_ignore_reset` |
-| `LocalIgnoreResetFailureStage` | `classic-durable-publication`'s `PublicationStage` | `create`, `write`, `flush`, `sync`, `publish` |
-
-The twins are not all symmetrical, and the conformance assertion covers that
-rather than assuming a bijection. `InstalledYamlDataRunDiagnosticKind` and
-`LocalIgnoreResetFailureStage` are true identity mappings and delegate every
-variant. `LocalIgnoreRunState` is identity-plus-one: `RecoveryRequired` has no
+**One scan-run-owned delegating twin.** `LocalIgnoreRunState` remains declared
+by this crate because it is identity-plus-one over
+`classic_config_core::LocalIgnoreYamlDataState`: `RecoveryRequired` has no
 configuration counterpart, because a run can pause for a caller decision and a
-stored snapshot cannot, so it supplies both `recovery_required` and `recovery
-required` locally. Every other variant delegates.
+stored snapshot cannot, so it supplies `recovery_required` and `recovery
+required` locally while delegating every other variant (`existing`, `generated`,
+`proceed_without_ignore`, `reset_to_default`) to `LocalIgnoreYamlDataState`.
+Adding a variant to `LocalIgnoreYamlDataState` cannot pass silently: the
+source-to-twin `match` stops compiling, and `assert_twin_vocabulary_conformance`
+checks that every source variant is reachable from a twin variant.
 
-Delegation is what carries the settled wording in for free: `Parse` reads as
-`parse failure`, `Read` as `read failure`, `Generated` as `generated from
-selected Main defaults`, and `LocalIgnoreReset` keeps the glossary
-capitalization in `Local Ignore reset` — none of which this crate had to be
-told.
+**Two aliased upstream re-exports (plus the diagnostic struct).** Where the run
+contract has an exact 1:1 identity with an upstream type, `scan_run::contract`
+publishes an aliased `pub use` re-export of the authoritative upstream type
+rather than defining a duplicating twin:
 
-`LocalIgnoreResetFailureStage` delegates for a sharper reason than the other
-two. Its source documents itself as *the* stage vocabulary for the whole
-workspace, so a twin restating those five strings made that claim untrue. The
-labels it inherits equal their tokens, which is that vocabulary's deliberate
-choice: these name ordinary steps rather than domain terms, and rewording them
-would change what all three frontends print for no reader's benefit.
+| Contract alias | Authoritative upstream type | Vocabulary Tokens |
+| --- | --- | --- |
+| `InstalledYamlDataRunDiagnosticKind` | `classic_config_core::InstalledYamlDataDiagnosticKind` | `cache_unavailable`, `missing`, `read`, `invalid_utf8`, `parse`, `invalid_schema`, `incompatible_schema`, `invalid_role_data`, `local_ignore_generated`, `local_ignore_reset` |
+| `LocalIgnoreResetFailureStage` | `classic_durable_publication::PublicationStage` | `create`, `write`, `flush`, `sync`, `publish` |
+
+`InstalledYamlDataRunDiagnostic` is likewise an aliased `pub use` of
+`classic_config_core::InstalledYamlDataDiagnostic`.
+
+Re-exporting directly carries the authoritative tokens and Display Labels in
+without an intermediate translation layer: `Parse` reads as `parse failure`,
+`Read` as `read failure`, `Generated` as `generated from selected Main
+defaults`, and `LocalIgnoreReset` keeps the glossary capitalization in `Local
+Ignore reset`. For `LocalIgnoreResetFailureStage`, aliasing `PublicationStage`
+directly keeps `classic-durable-publication` as the single definition site of
+the workspace's publication stage vocabulary, whose labels intentionally equal
+their tokens (`create`, `write`, `flush`, `sync`, `publish`).
 
 The C++ bridge exposes a Display Label projection only where a frontend reads
 one, and today none of these six qualifies: every label reaches the frontends
@@ -386,11 +397,6 @@ Should a frontend need one again, the label crosses the binding seam as its own
 entry point rather than being folded into a DTO string, because two of the three
 frontends are C++ and a Qt view is not line-oriented — it wants the variant and
 its label separately, for independently styled table columns.
-
-Adding a variant to a mirrored enum cannot pass silently: the source-to-twin
-`match` stops compiling, and if that guard is ever given up for a catch-all arm
-the conformance assertion still fails, because it checks that every source
-variant is reachable from some twin variant.
 
 Tokens are frozen and changing one is breaking; labels are presentation only and
 may be reworded.
@@ -458,11 +464,12 @@ empty results into failures.
 
 The `log_collection` module is the discovery/intake area of this crate. It
 moved here from `classic-file-io-core` (#254), so file I/O no longer depends on
-XSE Folder resolution or `classic-operation-context`. A Crash Log Scan Run's
-Standard discovery builds a `LogCollector` and its Targeted discovery calls
-`resolve_targeted_inputs`; the same primitives stay public for direct Rust
-callers (no binding exposes them today). Calling them does
-not start, schedule, or finalize a run, and never moves Unsolved Logs.
+XSE Folder resolution. A Crash Log Scan Run's Standard discovery builds a
+`LogCollector` and its Targeted discovery calls into `log_collection` with
+explicit cancellation; the public `LogCollector` and `resolve_targeted_inputs`
+primitives stay available for direct Rust callers (no binding exposes them
+today). Calling them does not start, schedule, or finalize a run, and never
+moves Unsolved Logs.
 
 Root re-exports: `LogCollector`, `CRASH_LOG_PATTERN` (`crash-*.log`),
 `CRASH_AUTOSCAN_PATTERN` (`crash-*-AUTOSCAN.md`), `resolve_targeted_inputs`,
@@ -501,7 +508,7 @@ Behavior worth knowing:
 - the custom folder is searched with a non-recursive `crash-*.log` glob and is additive to XSE Folder import, never a replacement
 - autoscan markdown is organized by `move_from_base_folder()`, but `collect_crash_logs()` returns only `.log` files and does not deduplicate across sources
 - `Io(String)` carries formatted glob or directory-setup failures
-- inside the unpublished `classic-operation-context` cancellation scope, collection checks only at safe boundaries between completed directory/file operations and enumeration entries; cancellation discards the accumulator and the public method returns its zero/empty sentinel, which the scope-owning scan service distinguishes by reading the same monotonic control; completed moves and copies are not rolled back
+- for complete Crash Log Scan Runs, crate-private cancellation-aware entry points take an explicit cancellation flag rather than task-local state and check only at safe boundaries between completed directory/file operations and enumeration entries; cancellation discards the accumulator and returns the zero/empty sentinel, which the scan-run engine distinguishes by reading the same monotonic `Cancellation` control; completed moves and copies are not rolled back
 
 The Crash Log Scan Run does not call `new_for_scan`: it derives the XSE Folder
 from the run's own Version Registry scope with
@@ -523,8 +530,8 @@ Behavior worth knowing:
 - paths are canonicalized for deduplication while preserving first-seen order
 - non-existent paths, non-file/non-directory paths, unreadable paths, and directories without matches are rejected with specific reasons
 - no directories are created and no files are moved or copied
-- inside the `classic-operation-context` cancellation scope, resolution yields between recursive entries, discards partial accumulators on cancellation, and returns an empty resolution for the scope-owning scan service to discard
-- this public function does not know the installation root, so it does not exclude `Simplified Logs`; a Crash Log Scan Run's Targeted discovery uses a crate-internal variant that does (see [Simplified Logs](#simplified-logs))
+- for complete Crash Log Scan Runs, the crate-private cancellation-aware variant takes an explicit cancellation flag, yields between recursive entries, discards partial accumulators on cancellation, and returns an empty resolution for the scan-run engine to discard
+- this public function does not know the installation root, so it does not exclude `Simplified Logs`; a Crash Log Scan Run's Targeted discovery uses a crate-internal variant that excludes `Simplified Logs` and accepts the explicit cancellation control (see [Simplified Logs](#simplified-logs))
 
 ## Simplified Logs
 
@@ -533,8 +540,7 @@ Logs on analyzes successfully, the run writes the reformatted lines (`CLASSIC
 Main.yaml` `exclude_log_records` matches removed, plugin load-order brackets
 zero-padded) to `<installation root>/Simplified Logs/{stem}-simple{.ext}`, for
 example `crash-2024-06-05-08-20-22-simple.log`. The folder is created on first
-use, and a rescan of the same Crash Log replaces its copy. Runs from in-memory
-intake, which has no installation root, write no copies.
+use, and a rescan of the same Crash Log replaces its copy.
 
 The folder sits beside `Crash Logs/`, never inside it, because a copy's name
 still matches `crash-*.log` and Standard discovery searches `Crash Logs/`

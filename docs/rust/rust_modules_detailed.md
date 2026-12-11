@@ -5,7 +5,6 @@ This page summarizes the current maintained Rust module families in CLASSIC.
 ## Foundation crates
 
 - `foundation/classic-shared-core` - shared runtime, shared helpers, cross-cutting support
-- `foundation/classic-operation-context` - workspace-internal async operation context (no binding surface)
 - `foundation/classic-vocabulary` - workspace-internal Vocabulary naming contract for domain enums (no binding surface)
 
 The former `foundation/classic-shared-py` helper library and the Python adapter
