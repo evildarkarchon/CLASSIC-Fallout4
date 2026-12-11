@@ -62,6 +62,7 @@ pub struct DisplayLine {
 }
 
 pub struct RecoveryPrompt {
+    pub context_lines: Vec<DisplayLine>,
     pub lines: Vec<DisplayLine>,
     pub decisions: Vec<RecoveryDecisionDescription>,
 }
@@ -81,7 +82,10 @@ pub fn render_discovery_rejections(discovery: &CrashLogScanDiscoveryResult) -> V
 pub fn render_observer_delivery_failure(policy: ObserverFailurePolicy) -> DisplayLine;
 pub fn render_infrastructure_error(error: &InfrastructureError) -> Vec<DisplayLine>;
 pub fn render_resume_error(error: &ResumeError) -> Vec<DisplayLine>;
-pub fn render_local_ignore_recovery(data: Option<&InstalledYamlDataRunData>) -> RecoveryPrompt;
+pub fn render_local_ignore_recovery(
+    data: Option<&InstalledYamlDataRunData>,
+    retained_logs: Option<usize>,
+) -> RecoveryPrompt;
 pub fn render_launch_diagnostics(diagnostics: &[CrashLogScanLaunchDiagnostic]) -> Vec<DisplayLine>;
 pub fn render_launch_diagnostic(diagnostic: &CrashLogScanLaunchDiagnostic) -> DisplayLine;
 
@@ -171,14 +175,16 @@ behind it stop the crate compiling if a third variant is ever added.
 list is simply empty for this operation — so no run can withdraw it. That the two answers differ is
 exactly why availability is a per-decision field rather than one flag.
 
-**`lines` states the question, not the facts behind it.** It does not name the malformed file's
-identity: `render_run_result` already renders that in the Installed YAML Data block, and every
-surface receiving a prompt receives the rendered run on the same envelope — so the identity is never
-missing, only stated once. Rendering it in both put the same line on screen twice in all three
-interactive frontends, which is the drift this crate exists to remove, merely relocated into core.
-So `lines` holds the pause statement, plus a `Notice` explaining any decision being withheld. That
-second line is a prompt line rather than part of the withheld decision's `description`, because a
-description says what a decision *does* and stays true whether or not this run can honor it.
+**`context_lines` and `lines` make the prompt self-contained.** `context_lines` carries the
+focused Installed YAML Data block rendered via `render_installed_yaml_data` whenever
+`InstalledYamlDataRunData` is present (and is empty otherwise), so CLI, GUI, and TUI show only the
+malformed-file facts needed to decide rather than dumping the entire paused `RunResult` (including
+zeroed outcome tallies and searched directories). `lines` holds the pause statement, the
+Rust-pluralized retained-discovery line (`Retained discovery: <Count(crash log / crash logs)> will
+be scanned once you decide.`) whenever `retained_logs` is supplied, and a `Notice` explaining any
+decision being withheld. That unavailability line is a prompt line rather than part of the
+withheld decision's `description`, because a description says what a decision *does* and stays true
+whether or not this run can honor it.
 
 **Backing out is not a decision.** `LocalIgnoreRecoveryDecision` has exactly two variants by design;
 abandonment is spelled as the *absence* of a decision and reaches the contract by settling a pending
@@ -264,6 +270,7 @@ pub fn take_pending_recovery(result: &mut RunResult) -> Option<PendingRecoveryWi
 impl PendingRecoveryWithPrompt {
     pub fn new(recovery: PendingRecovery) -> Self;
     pub fn prompt(&self) -> &RecoveryPrompt;
+    pub fn resuming_line(&self) -> DisplayLine;
     pub fn cancellation_requested(&self) -> bool;
     pub fn recovery(&self) -> &PendingRecovery;
     pub async fn settle(
@@ -274,6 +281,15 @@ impl PendingRecoveryWithPrompt {
     ) -> Result<SettledRunResult, ResumeError>;
 }
 ```
+
+`PendingRecovery` captures `retained_log_count` from the paused run's discovery when taken from a
+`RunResult`. `PendingRecoveryWithPrompt::new` passes both `recovery.installed_yaml_data()` and
+`Some(recovery.retained_log_count())` into `render_local_ignore_recovery`, so every frontend's
+pending recovery carries both the focused `context_lines` and the retained-discovery line in
+`lines`. Rust-direct consumers (such as `classic-tui`) also call
+`PendingRecoveryWithPrompt::resuming_line()` for the post-decision resuming status row
+(`Resuming <Count(discovered crash log / discovered crash logs)>`); it is intentionally not
+exported on the C++ bridge under the consumer-driven bridge rule.
 
 `observer_failure_policy` is passed straight through to `PendingRecovery::settle`; see the
 [observer delivery failure policy](classic-scanlog-core.md#observer-delivery-failure-policy).
@@ -338,12 +354,6 @@ Two consequences worth naming, because they look like omissions:
   would mean inventing prose for machine identifiers — the exact failure this crate exists to
   remove. Adapters keep their existing `Display`-based setup projection until those types adopt
   `Vocabulary` in their own change.
-- **The retained-discovery sentence beside a recovery prompt.** How much work an accepted decision
-  resumes is a count the prompt's own input does not carry — `render_local_ignore_recovery` reads
-  Installed YAML Data, not the run's discovery. It stays each frontend's, and is the one remaining
-  caller of the local `plural` helper the TUI and the native CLI each kept.
-  Moving it means the prompt taking a `RunResult`; that is a deliberate change, not a fix to make in
-  passing.
 - **The resume error's stable code.** `ResumeErrorKind` is token-only by decision: it is an error
   code, not prose, and labelling it invites rendering a code where a sentence belongs. Each resume
   category is instead distinguished by prose, because the distinctions are what a user acts on.
@@ -367,10 +377,10 @@ it does not re-export. `classic-tui` carries the same dependency for the same re
 `classic-tui` is the worked example. `ui-applications/classic-tui/src/scan_run.rs` concatenates each
 line's segments into one string, keeps the whole path in the scrollable overlay and shortens it to a
 filename in the one-row status line, groups the FCX Mode setup projection in after the rendered
-lines, and hands the severity through to `theme::severity_color`. It composes no sentence about a
-run and keeps a `plural` helper for one caller only — the Local Ignore recovery overlay. That
-overlay still writes its own choice text; `render_local_ignore_recovery` now exists and reaches
-every binding, and the frontends adopt it in their own change.
+lines, renders its Local Ignore recovery overlay from `RecoveryPrompt::context_lines` and
+`RecoveryPrompt::lines` and its post-decision status row from
+`PendingRecoveryWithPrompt::resuming_line()`, and hands the severity through to
+`theme::severity_color`. It composes no sentence about a run and keeps no local `plural` helper.
 
 Its handling of severity on the shared status row is worth copying. That row is written from around
 sixty places, most of them nothing to do with a scan run and carrying no severity, so the TUI stores

@@ -598,6 +598,7 @@ fn observe_styling_categories(plan: &RunPlan, obligation: &ObligationPlan) -> Ru
     ))?;
     let mut recovery_app = App::new_for_testing();
     recovery_app.handle_async_message(AsyncMessage::ScanFinished(Box::new(Ok(paused))));
+    let recovery_summary_lines = recovery_app.scan_run_summary_lines();
     let recovery_lines = recovery_app.local_ignore_recovery_lines();
 
     let mut failure_app = App::new_for_testing();
@@ -620,8 +621,8 @@ fn observe_styling_categories(plan: &RunPlan, obligation: &ObligationPlan) -> Ru
         )?,
         rendered_category(
             &mut recovery_app,
-            Overlay::LocalIgnoreRecovery,
-            &recovery_lines,
+            Overlay::ScanSummary,
+            &recovery_summary_lines,
             DisplaySeverity::Notice,
         )?,
         rendered_category(

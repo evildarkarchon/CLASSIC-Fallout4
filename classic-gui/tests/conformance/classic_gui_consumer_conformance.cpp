@@ -189,6 +189,12 @@ classic::gui::ScanRunLocalIgnoreRecoveryPresentation recoveryPresentation()
     runLine.segments.push_back(displaySegment(scanner::ScanRunDisplaySegmentKind::Text, "receipt recovery run"));
     execution.display_lines.push_back(std::move(runLine));
 
+    scanner::ScanRunDisplayLine contextLine{};
+    contextLine.severity = scanner::ScanRunDisplaySeverity::Info;
+    contextLine.segments.push_back(
+        displaySegment(scanner::ScanRunDisplaySegmentKind::Text, "receipt recovery context"));
+    execution.recovery_prompt.context_lines.push_back(std::move(contextLine));
+
     scanner::ScanRunDisplayLine promptLine{};
     promptLine.severity = scanner::ScanRunDisplaySeverity::Warning;
     promptLine.segments.push_back(displaySegment(scanner::ScanRunDisplaySegmentKind::Text, "receipt recovery prompt"));

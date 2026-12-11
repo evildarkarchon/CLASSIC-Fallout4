@@ -1015,8 +1015,13 @@ TEST_CASE("CLI Proceed Without Ignore settles the retained discovery once", "[cl
     // The operation-scoped choice must leave the user's malformed file available for repair.
     REQUIRE(read_file_bytes(ignore_path) == fixture::MALFORMED_LOCAL_IGNORE);
     REQUIRE_FALSE(fs::exists(temporary.path() / "CLASSIC Backup"));
-    REQUIRE(prompt.details()[0].find("Local Ignore") != std::string::npos);
-    REQUIRE(line_index(prompt.details(), "Retained discovery: 2 crash logs") < prompt.details().size());
+    REQUIRE_FALSE(prompt.details().empty());
+    REQUIRE(prompt.details()[0] == "Installed YAML Data");
+    REQUIRE(line_index(prompt.details(), "Local Ignore") < prompt.details().size());
+    REQUIRE(line_index(prompt.details(), "Retained discovery: 2 crash logs will be scanned once you decide.") <
+            prompt.details().size());
+    REQUIRE(line_index(prompt.details(), "Outcomes:") == prompt.details().size());
+    REQUIRE(line_index(prompt.details(), "Searched:") == prompt.details().size());
 
     const auto& logs = outcome.execution.result.logs;
     REQUIRE(logs.size() == fixture::TARGETED_ACCEPTED.size());
@@ -1268,6 +1273,8 @@ TEST_CASE("CXX pending recovery carries the rendered prompt and settles each dec
 
         // The pending recovery's prompt is the one the paused envelope already carries.
         const auto prompt = scanner::scan_run_pending_recovery_prompt(*pending);
+        REQUIRE_FALSE(prompt.context_lines.empty());
+        REQUIRE(prompt.context_lines.size() == paused.initial.recovery_prompt.context_lines.size());
         REQUIRE(prompt.lines.size() == paused.initial.recovery_prompt.lines.size());
         REQUIRE(prompt.decisions.size() == paused.initial.recovery_prompt.decisions.size());
         for (std::size_t index = 0; index < prompt.decisions.size(); ++index) {

@@ -1115,6 +1115,11 @@ fn cxx_settlement_resumes_retained_recovery_once_and_projects_typed_replay_failu
     // the withheld case is proven in the Rust renderer's own tests, which can vary that
     // fact without needing a second scan fixture.
     assert!(initial.has_recovery_prompt);
+    assert!(!initial.recovery_prompt.context_lines.is_empty());
+    assert_eq!(
+        initial.recovery_prompt.context_lines[0].segments[0].text,
+        "Installed YAML Data"
+    );
     assert!(!initial.recovery_prompt.lines.is_empty());
     assert_eq!(
         initial
@@ -1625,11 +1630,15 @@ fn a_recovery_required_envelope_carries_the_prompt_core_rendered() {
         logs: Vec::new(),
         observer_delivery_failure: None,
     });
-    let expected = recovery_prompt_to_dto(&render_local_ignore_recovery(None));
+    let expected = recovery_prompt_to_dto(&render_local_ignore_recovery(None, None));
     let envelope =
         success_execution_result_dto(build(), contract::ObserverFailurePolicy::CancelRun);
 
     assert!(envelope.has_recovery_prompt);
+    assert_display_lines_match(
+        &envelope.recovery_prompt.context_lines,
+        &expected.context_lines,
+    );
     assert_display_lines_match(&envelope.recovery_prompt.lines, &expected.lines);
     assert_decisions_match(&envelope.recovery_prompt.decisions, &expected.decisions);
 }
@@ -1657,6 +1666,7 @@ fn a_terminal_envelope_carries_no_recovery_prompt() {
     );
 
     assert!(!result.has_recovery_prompt);
+    assert!(result.recovery_prompt.context_lines.is_empty());
     assert!(result.recovery_prompt.lines.is_empty());
     assert!(result.recovery_prompt.decisions.is_empty());
 
@@ -1681,6 +1691,10 @@ fn a_terminal_envelope_carries_no_recovery_prompt() {
 /// prompt and two frontends never looked at it.
 fn each_recovery_decision_crosses_with_its_own_availability() {
     let prompt = recovery_prompt_to_dto(&RecoveryPrompt {
+        context_lines: vec![DisplayLine {
+            severity: DisplaySeverity::Info,
+            segments: vec![DisplaySegment::Text("Installed YAML Data")],
+        }],
         lines: Vec::new(),
         decisions: vec![
             RecoveryDecisionDescription {
@@ -1697,6 +1711,9 @@ fn each_recovery_decision_crosses_with_its_own_availability() {
             },
         ],
     });
+
+    assert_eq!(prompt.context_lines.len(), 1);
+    assert_eq!(prompt.context_lines[0].segments[0].text, "Installed YAML Data");
 
     assert_eq!(prompt.decisions.len(), 2);
     assert_eq!(
@@ -1717,6 +1734,7 @@ fn each_recovery_decision_crosses_with_its_own_availability() {
 /// A decision's description crosses with the same segment flattening its lines use.
 fn a_recovery_decision_description_flattens_like_any_other_segments() {
     let prompt = recovery_prompt_to_dto(&RecoveryPrompt {
+        context_lines: Vec::new(),
         lines: Vec::new(),
         decisions: vec![RecoveryDecisionDescription {
             decision: contract::LocalIgnoreRecoveryDecision::ResetToDefault,
@@ -1935,8 +1953,20 @@ fn cxx_pending_recovery_carries_the_rendered_prompt() {
 
     let prompt = scan_run_pending_recovery_prompt(&pending);
     assert!(paused.initial.has_recovery_prompt);
+    assert!(!prompt.context_lines.is_empty());
+    assert_display_lines_match(
+        &prompt.context_lines,
+        &paused.initial.recovery_prompt.context_lines,
+    );
     assert_display_lines_match(&prompt.lines, &paused.initial.recovery_prompt.lines);
     assert_decisions_match(&prompt.decisions, &paused.initial.recovery_prompt.decisions);
+    assert!(
+        prompt.lines.iter().any(|line| line
+            .segments
+            .iter()
+            .any(|segment| segment.text == "Retained discovery:")),
+        "pending recovery prompt should carry the retained-discovery line"
+    );
     assert!(!scan_run_pending_recovery_cancellation_requested(&pending));
 }
 

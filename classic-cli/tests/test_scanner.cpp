@@ -446,41 +446,40 @@ TEST_CASE("CLI scan presentation never exits on a failure it could not describe"
 
 TEST_CASE("CLI Local Ignore recovery description offers retained discovery and diagnostics",
           "[scanner][scan-run][local-ignore]") {
-    auto execution = execution_with_result(scanner::ScanRunContractStatus::LocalIgnoreRecoveryRequired);
-    // The rendered run already opens with why it paused and carries the Installed YAML Data block,
-    // so the description presents all of it rather than picking a sub-block back out by position.
-    push_lines(execution.display_lines,
-               {text_line("why the run paused"), text_line("what is wrong with the file")});
-    execution.result.has_discovery = true;
-    execution.result.discovery.accepted_logs.push_back("C:/one.log");
-    execution.result.discovery.accepted_logs.push_back("C:/two.log");
-    execution.result.has_installed_yaml_data = true;
-    execution.result.installed_yaml_data.local_ignore_state =
-        scanner::ScanRunLocalIgnoreYamlDataState::RecoveryRequired;
-    execution.result.installed_yaml_data.local_ignore_reset_available = false;
-    // The pending recovery's prompt this frontend renders from. Built by hand rather than derived,
-    // because `describe_cli_local_ignore_recovery` reads a projected copy of the run and cannot
-    // re-render it.
+    // The pending recovery's prompt is self-contained: `context_lines` carries the focused
+    // Installed YAML Data block and `lines` carries the pause statement, retained-discovery count,
+    // and any unavailability notice.
     scanner::ScanRunRecoveryPrompt prompt{};
-    push_lines(prompt.lines, {text_line("Rust asks the question here")});
+    push_lines(prompt.context_lines,
+               {text_line("Installed YAML Data"), text_line("what is wrong with the file")});
+    scanner::ScanRunDisplayLine retained_line{};
+    retained_line.severity = scanner::ScanRunDisplaySeverity::Info;
+    retained_line.segments.push_back(segment(scanner::ScanRunDisplaySegmentKind::Text, "Retained discovery:"));
+    scanner::ScanRunDisplaySegment count_segment{};
+    count_segment.kind = scanner::ScanRunDisplaySegmentKind::Count;
+    count_segment.count = 2;
+    count_segment.text = "crash logs";
+    retained_line.segments.push_back(std::move(count_segment));
+    retained_line.segments.push_back(
+        segment(scanner::ScanRunDisplaySegmentKind::Text, "will be scanned once you decide."));
+    prompt.lines.push_back(text_line("Rust asks the question here"));
+    prompt.lines.push_back(std::move(retained_line));
 
-    const auto recovery = describe_cli_local_ignore_recovery(execution, prompt);
+    const auto recovery = describe_cli_local_ignore_recovery(prompt);
     const auto lines = message_text(recovery.details);
 
-    REQUIRE(lines[0] == "why the run paused");
+    REQUIRE(lines.size() == 4);
+    REQUIRE(lines[0] == "Installed YAML Data");
     REQUIRE(lines[1] == "what is wrong with the file");
-    // The last sentence this frontend still writes about a run. Rust's recovery renderer reads
-    // Installed YAML Data, which carries no discovery count, so this one stays here.
-    REQUIRE(lines[2] == "  Retained discovery: 2 crash logs will be scanned once you decide.");
-    // Rust's question comes last so it sits immediately above the menu rather than at the top of a
-    // block the user has already scrolled past.
-    REQUIRE(lines.back() == "Rust asks the question here");
+    // Rust's prompt lines come last so the question and retained-discovery count sit immediately
+    // above the menu in a scrolling terminal.
+    REQUIRE(lines[2] == "Rust asks the question here");
+    REQUIRE(lines[3] == "Retained discovery: 2 crash logs will be scanned once you decide.");
 }
 
 TEST_CASE("CLI Local Ignore recovery description carries every decision Rust described",
           "[scanner][scan-run][local-ignore]") {
     SECTION("each decision arrives labelled, explained, and marked available or not") {
-        const auto execution = execution_with_result(scanner::ScanRunContractStatus::LocalIgnoreRecoveryRequired);
         scanner::ScanRunRecoveryPrompt prompt{};
         scanner::ScanRunRecoveryDecisionDescription proceed{};
         proceed.decision = scanner::ScanRunLocalIgnoreRecoveryDecision::ProceedWithoutIgnore;
@@ -495,7 +494,7 @@ TEST_CASE("CLI Local Ignore recovery description carries every decision Rust des
         prompt.decisions.push_back(std::move(proceed));
         prompt.decisions.push_back(std::move(reset));
 
-        const auto recovery = describe_cli_local_ignore_recovery(execution, prompt);
+        const auto recovery = describe_cli_local_ignore_recovery(prompt);
 
         REQUIRE(recovery.decisions.size() == 2);
         REQUIRE(recovery.decisions[0].decision == scanner::ScanRunLocalIgnoreRecoveryDecision::ProceedWithoutIgnore);
@@ -512,9 +511,7 @@ TEST_CASE("CLI Local Ignore recovery description carries every decision Rust des
         // A pending recovery always describes both decisions, so this is a broken contract rather
         // than a user-visible state. Failing closed leaves Cancel as the only answer, which is the
         // one outcome that cannot touch the user's files.
-        const auto execution = execution_with_result(scanner::ScanRunContractStatus::LocalIgnoreRecoveryRequired);
-
-        REQUIRE(describe_cli_local_ignore_recovery(execution, scanner::ScanRunRecoveryPrompt{}).decisions.empty());
+        REQUIRE(describe_cli_local_ignore_recovery(scanner::ScanRunRecoveryPrompt{}).decisions.empty());
     }
 }
 

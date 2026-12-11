@@ -17,8 +17,7 @@
 //!    [`classic_scan_presentation`]. The tests still call `label()`, to prove the label rather
 //!    than the token is what reaches the user.
 //! 4. A [`DisplaySegment::Count`] prints its value and then core's noun, which already agrees with
-//!    that value. This frontend's `plural` helper survives only for the Local Ignore recovery
-//!    prompt, whose renderer lands with the gated recovery phase.
+//!    that value. No local pluralization helper remains in this frontend.
 //!
 //! `tests/shared_runtime_audit.rs` fails the build if a naming table reappears here.
 
@@ -53,12 +52,9 @@ pub struct PresentedLine {
 impl PresentedLine {
     /// Builds a line the TUI owns outright, at the neutral severity.
     ///
-    /// Three kinds of line reach this, and none of them is leftover Display Content. The FCX Mode
-    /// setup projection is out of scope for the presentation crate — its check state, check kind,
-    /// issue severity, and update kind have not adopted the shared vocabulary, so rendering it
-    /// there would mean inventing prose for machine identifiers. The Local Ignore recovery prompt's
-    /// choices are out of scope too, until the prompt renderer lands with the gated recovery phase.
-    /// Blank spacers are pure Display Layout and say nothing at all.
+    /// Used for the FCX Mode setup projection (until it moves behind `classic-scan-presentation`),
+    /// the recovery overlay's key-hint choice lines and cancel line, and blank Display Layout
+    /// spacers.
     fn local(text: String) -> Self {
         Self {
             severity: DisplaySeverity::Info,
@@ -175,6 +171,14 @@ fn present_severity(lines: &[DisplayLine]) -> DisplaySeverity {
         .map_or(DisplaySeverity::Info, |line| line.severity)
 }
 
+/// Flattens one core display line for the single-row status bar, keeping its severity.
+pub(crate) fn format_status_line(line: &DisplayLine) -> PresentedLine {
+    PresentedLine {
+        severity: line.severity,
+        text: sentence_case(&flatten_line(line, PathDetail::FileName)),
+    }
+}
+
 /// Lays out Crash Log Scan Launch diagnostics for the scrollable Last Scan overlay.
 ///
 /// Core renders what each diagnostic says; this keeps every line, in core's order, with its
@@ -214,26 +218,13 @@ pub(crate) const CANCEL_RECOVERY_CHOICE: &str = "[Esc] or [C] Cancel - stop this
 pub(crate) struct LocalIgnoreRecoveryPrompt {
     /// The Rust-owned run message explaining why the run paused, when the run supplied one.
     ///
-    /// `None` when it did not, and the headline is then omitted rather than replaced with a
-    /// sentence this frontend wrote. [`Self::run_detail`] always opens on the status Display Label,
-    /// so nothing is left unexplained — and a locally invented fallback would have contradicted
-    /// core's own wording two lines further down the same overlay.
+    /// `None` when it did not, in which case [`Self::status_line`] falls back to core's first
+    /// prompt line rather than a locally invented sentence.
     pub(crate) message: Option<String>,
-    /// Crash Logs already discovered, which the retained continuation will scan once decided.
-    pub(crate) retained_logs: usize,
-    /// The paused run as core describes it, including the Installed YAML Data block.
-    ///
-    /// This is the whole rendered run result rather than the Installed YAML Data lines alone.
-    /// Core exposes that block only through `render_run_result`, and picking it back out by
-    /// position would be a structural assumption about a flat sequence that carries no structure —
-    /// exactly the guess this consolidation exists to remove. Showing the surrounding facts is no
-    /// loss: every one of them describes the run the user is being asked to decide about.
-    pub(crate) run_detail: Vec<PresentedLine>,
-    /// The question core asks, in reading order: why the run paused, which file is at fault, and
-    /// — when one is being withheld — why the overlay is about to offer fewer choices.
-    ///
-    /// Separate from [`Self::run_detail`] because they answer different questions. The detail is
-    /// the whole run; these lines are the decision the user is standing in front of.
+    /// Focused Installed YAML Data context lines from core's self-contained recovery prompt.
+    pub(crate) context_lines: Vec<PresentedLine>,
+    /// The question core asks, in reading order: why the run paused, how many discovered Crash
+    /// Logs are retained, and — when one is being withheld — why fewer choices are offered.
     pub(crate) prompt_lines: Vec<PresentedLine>,
     /// One description per recovery decision, each carrying its own availability.
     ///
@@ -256,60 +247,33 @@ impl LocalIgnoreRecoveryPrompt {
             .any(|description| description.decision == decision && description.available)
     }
 
-    /// Returns the status line describing how much retained work an accepted decision resumes.
-    pub(crate) fn resume_status(&self) -> String {
-        format!(
-            "Resuming {} discovered crash {}...",
-            self.retained_logs,
-            plural(self.retained_logs, "log", "logs")
-        )
-    }
-
     /// Returns the one-row status line a paused run shows while the question is open.
     ///
-    /// The run's own message when it supplied one, and core's rendered status line otherwise. Both
+    /// The run's own message when it supplied one, and core's first prompt line otherwise. Both
     /// are core-owned prose; the only thing decided here is which of the two to show, which is a
     /// question about one narrow row rather than about what the run says.
     pub(crate) fn status_line(&self) -> String {
         self.message
             .clone()
-            .or_else(|| self.run_detail.first().map(|line| line.text.clone()))
+            .or_else(|| self.prompt_lines.first().map(|line| line.text.clone()))
             .unwrap_or_default()
     }
 
     /// Renders the complete overlay body, including the expected outcome of every offered decision.
     ///
-    /// The three choices are placed above the run detail on purpose. Every line here wraps, and
-    /// identity digests plus a parser message run long enough to push the last choice past the
-    /// bottom of the overlay. Supporting detail may sit below the fold; an option the user cannot
-    /// see is not an option they were offered.
+    /// The choices are placed above the focused Installed YAML Data context on purpose. Every line
+    /// here wraps, and identity digests plus a parser message run long enough to push the last
+    /// choice past the bottom of the overlay. Supporting detail may sit below the fold; an option
+    /// the user cannot see is not an option they were offered.
     ///
-    /// The body opens on core's prompt lines, which is where this frontend's own headline used to
-    /// sit. That headline was removed because core's status line and its `Message:` line, adjacent
-    /// to each other in [`Self::run_detail`], already said it and were free to disagree with it.
-    /// What opens the body now is not a fourth copy: it is the one wording every frontend shows,
-    /// and it frames the question — *choose how to continue* — which neither of those two does.
-    ///
-    /// The unavailability notice is among those lines rather than beside the withheld choice,
-    /// because a decision's description says what it *does* and stays true whether or not this run
-    /// can honor it. Stating the absence is what keeps a missing option from reading as a missing
-    /// feature.
-    ///
-    /// Only the bracketed key and the cancel line are still written here; `plural` survives for
-    /// the retained-discovery sentence, which core cannot render because
-    /// `render_local_ignore_recovery` reads Installed YAML Data and that does not carry a
-    /// discovery count.
+    /// Every line of the pause statement, retained-discovery count, unavailability notice, decision
+    /// descriptions, and focused Installed YAML Data context comes from core's self-contained
+    /// [`RecoveryPrompt`]. Only the bracketed keys and the cancel line stay Display Layout here.
     pub(crate) fn overlay_lines(&self) -> Vec<PresentedLine> {
         let mut lines = self.prompt_lines.clone();
         if !lines.is_empty() {
             lines.push(PresentedLine::local(String::new()));
         }
-        lines.push(PresentedLine::local(format!(
-            "Retained discovery: {} crash {} will be scanned once you decide.",
-            self.retained_logs,
-            plural(self.retained_logs, "log", "logs")
-        )));
-        lines.push(PresentedLine::local(String::new()));
         for description in &self.decisions {
             // Omitted rather than shown-and-disabled: this overlay is plain text with no affordance
             // for an inert entry, and listing a key that does nothing reads as a bug. The `continue`
@@ -326,9 +290,9 @@ impl LocalIgnoreRecoveryPrompt {
             )));
         }
         lines.push(PresentedLine::local(CANCEL_RECOVERY_CHOICE.to_string()));
-        if !self.run_detail.is_empty() {
+        if !self.context_lines.is_empty() {
             lines.push(PresentedLine::local(String::new()));
-            lines.extend(self.run_detail.iter().cloned());
+            lines.extend(self.context_lines.iter().cloned());
         }
         lines
     }
@@ -345,23 +309,19 @@ pub(crate) fn join_presented(lines: &[PresentedLine]) -> String {
 
 /// Projects the Rust-owned paused-run facts the TUI shows before asking for an explicit decision.
 ///
-/// `prompt` is the pending recovery's own prompt, already rendered as Display Content by
-/// `classic-scan-presentation` when the pending recovery was taken, so the overlay asks exactly
-/// the question settling can honour. The run detail and retained discovery come from the paused
-/// result; the TUI adds no policy and never inspects the malformed file itself.
+/// `prompt` is the pending recovery's own self-contained prompt, already rendered as Display
+/// Content by `classic-scan-presentation` when the pending recovery was taken, so the overlay
+/// shows only the focused Installed YAML Data context (`prompt.context_lines`) and core's prompt
+/// lines (`prompt.lines`, including the retained-discovery count and any unavailability notice).
 pub(crate) fn describe_local_ignore_recovery(
     result: &RunResult,
     prompt: &RecoveryPrompt,
 ) -> LocalIgnoreRecoveryPrompt {
     LocalIgnoreRecoveryPrompt {
-        run_detail: present_lines(&render_run_result(result)),
+        context_lines: present_lines(&prompt.context_lines),
         prompt_lines: present_lines(&prompt.lines),
         decisions: prompt.decisions.clone(),
         message: result.message.clone(),
-        retained_logs: result
-            .discovery
-            .as_ref()
-            .map_or(result.total, |discovery| discovery.accepted_logs.len()),
     }
 }
 
@@ -404,16 +364,6 @@ pub(crate) fn format_event(event: &Event, tracker: &mut ScanProgressTracker) -> 
             severity,
         },
     }
-}
-
-/// Chooses a noun's singular or plural form.
-///
-/// One caller remains: the Local Ignore recovery overlay, whose prompt renderer lands with the
-/// gated recovery phase. Every other count the TUI prints now arrives as a
-/// [`DisplaySegment::Count`] whose noun core already agreed with its value, which is what retires
-/// the copy of this helper each frontend used to keep.
-const fn plural<'a>(count: usize, singular: &'a str, plural: &'a str) -> &'a str {
-    if count == 1 { singular } else { plural }
 }
 
 /// Returns `label` with its first character upper-cased.

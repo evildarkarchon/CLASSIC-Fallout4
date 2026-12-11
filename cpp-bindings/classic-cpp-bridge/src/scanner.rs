@@ -559,16 +559,18 @@ mod ffi {
 
     /// The Rust-owned content of a Local Ignore recovery prompt.
     ///
-    /// `lines` state why the run paused and what is being decided about; `decisions` lists
-    /// every decision the continuation contract accepts. The affordance beside a description
-    /// — a bracketed letter, a key hint, a button — is the adapter's own, as is the order it
-    /// presents them in and whether the prompt is a dialog, an overlay, or a line of stdin.
-    /// The descriptions themselves are not.
+    /// `context_lines` carry the focused Installed YAML Data block for the paused run when
+    /// available; `lines` state why the run paused, retained discovery (when known), and why any
+    /// decision is withheld; `decisions` lists every decision the continuation contract accepts.
+    /// The affordance beside a description — a bracketed letter, a key hint, a button — is the
+    /// adapter's own, as is the order it presents them in and whether the prompt is a dialog, an
+    /// overlay, or a line of stdin. The descriptions themselves are not.
     ///
     /// Backing out appears nowhere here. `ScanRunLocalIgnoreRecoveryDecision` has exactly two
     /// variants by design, and abandonment is spelled as the absence of a decision when
     /// settling through `scan_run_pending_recovery_settle`.
     struct ScanRunRecoveryPrompt {
+        context_lines: Vec<ScanRunDisplayLine>,
         lines: Vec<ScanRunDisplayLine>,
         decisions: Vec<ScanRunRecoveryDecisionDescription>,
     }

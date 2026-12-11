@@ -515,7 +515,11 @@ void RecoveryPromptNonBlockingTests::real_scan_worker_recovery_keeps_the_event_l
     QVERIFY2(buildMalformedIgnoreRoot(root, &crashLog), "could not build a malformed Local Ignore fixture");
 
     bool clicked = false;
-    const auto run = driveThroughScanWorker(root.path(), crashLog, [&clicked](QMessageBox* box) {
+    QString dialogText;
+    QString dialogInformativeText;
+    const auto run = driveThroughScanWorker(root.path(), crashLog, [&clicked, &dialogText, &dialogInformativeText](QMessageBox* box) {
+        dialogText = box->text();
+        dialogInformativeText = box->informativeText();
         QAbstractButton* button = buttonContaining(box, QStringLiteral("Proceed Without Ignore"));
         if (button == nullptr) {
             box->close();
@@ -527,6 +531,10 @@ void RecoveryPromptNonBlockingTests::real_scan_worker_recovery_keeps_the_event_l
 
     VERIFY_EVENT_LOOP_STAYED_LIVE(run.exchange);
     QVERIFY2(clicked, "Proceed Without Ignore was not present in the prompt");
+    QVERIFY(dialogText.contains(QStringLiteral("Installed YAML Data")));
+    QVERIFY(!dialogText.contains(QStringLiteral("Outcomes:")));
+    QVERIFY(dialogInformativeText.contains(QStringLiteral("Retained discovery:")));
+    QVERIFY(dialogInformativeText.contains(QStringLiteral("crash log")));
     QCOMPARE(run.exchange.choice, Choice::ProceedWithoutIgnore);
     // This fixture's Main YAML Data retains a usable default, so the run really can honor a reset;
     // the availability fact reaching the prompt intact is what makes the withheld case meaningful.

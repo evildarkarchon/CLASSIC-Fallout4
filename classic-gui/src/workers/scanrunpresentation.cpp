@@ -396,6 +396,7 @@ namespace {
 ScanRunLocalIgnoreRecoveryPresentation presentRecoveryPrompt(const classic::scanner::ScanRunRecoveryPrompt& prompt)
 {
     ScanRunLocalIgnoreRecoveryPresentation presentation;
+    presentation.message = renderScanRunDisplayLinesAsRichText(presentScanRunDisplayLines(prompt.context_lines));
     presentation.prompt = renderScanRunDisplayLinesAsRichText(presentScanRunDisplayLines(prompt.lines));
     presentation.decisions.reserve(static_cast<qsizetype>(prompt.decisions.size()));
     for (const auto& description : prompt.decisions) {
@@ -435,9 +436,6 @@ ScanRunTerminalPresentation presentScanRunExecution(const classic::scanner::Scan
     presentation.hasRecoveryPrompt = execution.has_recovery_prompt;
     if (execution.has_recovery_prompt) {
         presentation.recoveryPrompt = presentRecoveryPrompt(execution.recovery_prompt);
-        // The whole rendered run travels with the question, because Rust exposes the Installed YAML
-        // Data block — the facts this decision is about — only as part of it.
-        presentation.recoveryPrompt.message = presentation.richText;
     }
 
     if (execution.has_error || execution.has_resume_error) {
