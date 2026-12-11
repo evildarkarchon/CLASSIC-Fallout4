@@ -1,6 +1,6 @@
 # Workspace clippy configuration.
 #
-# Single shared Tokio runtime guard (AGENTS.md rule 5, ADR-0010): only
+# Single shared Tokio runtime guard (AGENTS.md rule 5): only
 # `classic-shared-core` may construct a Tokio runtime. Every other crate must
 # use `classic_shared_core::get_runtime()`. The one legitimate construction
 # site, and the few test and bench sites that exercise runtime behaviour

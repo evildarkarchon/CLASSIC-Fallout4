@@ -11,8 +11,8 @@
 //!   `classic-cli/src` or `classic-gui/src` names it as
 //!   `classic::<module>::name`, or as `<alias>::name` after
 //!   `namespace <alias> = classic::<module>;` in the same file. Comments and
-//!   string literals are blanked first. Tests, benches and conformance runners
-//!   live outside those `src` trees and never count.
+//!   string literals are blanked first. Tests and benches live outside those
+//!   `src` trees and never count.
 //! - A struct, enum or opaque type survives only when a surviving function's
 //!   signature, or a field of a surviving struct, reaches it. Naming a type in
 //!   frontend code does not keep it. `extern "C++"` items are not exports, but

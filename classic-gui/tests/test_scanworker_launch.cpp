@@ -14,10 +14,9 @@
 
 /// Behaviour of `ScanWorker` launching real runs through Crash Log Scan Launch.
 ///
-/// What a launch builds is Rust's and is pinned by the `crash-log-scan-launch` conformance family
-/// and the GUI's `gui.scan-launch` consumer obligation. These cases cover only what the worker does
-/// with it: where a button-press scan looks, that FCX Mode never refuses before the run, and that
-/// launch diagnostics reach the user.
+/// What a launch builds is Rust's and is pinned by `classic-scanlog-core` launch tests. These cases
+/// cover only what the worker does with it: where a button-press scan looks, that FCX Mode never
+/// refuses before the run, and that launch diagnostics reach the user.
 class ScanWorkerLaunchTests : public QObject {
     Q_OBJECT
 

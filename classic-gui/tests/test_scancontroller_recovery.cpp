@@ -1,4 +1,5 @@
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QSignalSpy>
@@ -259,9 +260,23 @@ void ScanControllerRecoveryTests::worker_thread_settlement_marshals_prompt_and_s
         workerThread.quit();
     });
     workerThread.start();
-    while (!workerThread.wait(10)) {
+    QElapsedTimer timer;
+    timer.start();
+    constexpr qint64 kWorkerTimeoutMs = 30'000;
+    bool finishedInTime = false;
+    while (true) {
+        if (workerThread.wait(10)) {
+            finishedInTime = true;
+            break;
+        }
         QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        if (timer.elapsed() >= kWorkerTimeoutMs) {
+            workerThread.quit();
+            workerThread.wait(1000);
+            break;
+        }
     }
+    QVERIFY2(finishedInTime, "worker thread timed out");
 
     QVERIFY2(requestThread != nullptr && requestThread != guiThread,
              "ScanWorker::doScan must have run on the worker thread");

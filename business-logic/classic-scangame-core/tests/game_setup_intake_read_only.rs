@@ -2,12 +2,11 @@
 //!
 //! Intake returns typed Game Setup Checks and optional Game Setup Path Updates;
 //! the caller decides whether to persist a proposal through User Settings
-//! (`UserSettings::preview_update` and a later conflict-safe commit). The
-//! `game-setup-intake` conformance scenarios prove that a run leaves the setup
-//! tree byte-identical, but only for the paths those fixtures reach. A write
-//! call added to an unexercised branch, or a User Settings update/commit
-//! performed on the caller's behalf, would not be observed there, so this reads
-//! the intake source directly.
+//! (`UserSettings::preview_update` and a later conflict-safe commit). Runtime
+//! intake tests prove that a run leaves the setup tree byte-identical, but only
+//! for the paths those fixtures reach. A write call added to an unexercised
+//! branch, or a User Settings update/commit performed on the caller's behalf,
+//! would not be observed there, so this reads the intake source directly.
 
 use std::path::Path;
 

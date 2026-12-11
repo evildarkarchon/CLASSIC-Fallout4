@@ -2,7 +2,7 @@
 #
 # This file is the deny-list behind the sentence-template detector carried by all
 # three frontend audits (the Python and Node audits retired with those bindings,
-# ADR-0010):
+# ADR-0013):
 #
 #   ui-applications/classic-tui/tests/shared_runtime_audit.rs
 #   classic-cli/tests/test_display_label_audit.cpp

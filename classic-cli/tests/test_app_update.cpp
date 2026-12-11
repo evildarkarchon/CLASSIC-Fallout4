@@ -117,7 +117,7 @@ TEST_CASE("App update rejects an invalid working-directory fallback",
 
 TEST_CASE("CXX check_app_notification rejects an invalid installed semver before transport",
           "[bridge][update][app]") {
-    const auto status = classic::update::check_app_notification("conformance", "fixture", "invalid");
+    const auto status = classic::update::check_app_notification("test-owner", "fixture", "invalid");
 
     REQUIRE(std::string(status.classification) == "error");
     REQUIRE(std::string(status.error_message).rfind("installed version `invalid` is not a valid semver:", 0) == 0);

@@ -10,8 +10,8 @@
 //! an `App`, and then exercises exactly one decision path.
 //!
 //! What settling does with a decision (reusing the retained discovery, the byte-exact backup, a
-//! reset conflict, analyzing nothing when dismissed) is Rust's and is pinned by the
-//! `crash_log_scan_run` conformance scenarios, not here. These tests keep only what the TUI owns:
+//! reset conflict, analyzing nothing when dismissed) is Rust's and is pinned by
+//! `classic-scanlog-core` tests, not here. These tests keep only what the TUI owns:
 //! which keys answer, what the overlay shows, and that the pending recovery is settled once.
 
 use classic_config_core::InstalledYamlDataProvenance;
@@ -549,8 +549,8 @@ fn recovery_overlay_presents_retained_discovery_and_installation_diagnostics() {
 /// Verifies accepting a decision closes the overlay at once and settles off the UI thread.
 ///
 /// What the settled run then does with the decision (reusing the retained discovery, leaving the
-/// malformed file alone) is Rust's, pinned by the `settle-proceed-without-ignore` conformance
-/// scenario rather than restated here.
+/// malformed file alone) is Rust's, pinned by `classic-scanlog-core` tests rather than restated
+/// here.
 #[test]
 fn accepting_a_decision_closes_the_overlay_and_settles_in_the_background() {
     let mut fixture = awaiting_decision(&["crash-01.log", "crash-02.log"]);

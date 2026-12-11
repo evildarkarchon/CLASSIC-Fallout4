@@ -3,10 +3,10 @@
 // Catch2 bridge tests for how the native CLI launches a Crash Log Scan Run.
 //
 // Which saved value wins, how the game-differs rule withholds values, and how degraded User
-// Settings fall back to defaults are Crash Log Scan Launch rules, pinned once by the
-// `crash-log-scan-launch` conformance family. What stays the CLI's is mapping each documented flag
-// onto a per-run override, saving the Unsolved Logs Destination before the launch, and showing
-// the launch's Rust-rendered diagnostics. These tests pin exactly that.
+// Settings fall back to defaults are Crash Log Scan Launch rules, pinned by `classic-scanlog-core`
+// launch tests. What stays the CLI's is mapping each documented flag onto a per-run override,
+// saving the Unsolved Logs Destination before the launch, and showing the launch's Rust-rendered
+// diagnostics. These tests pin exactly that.
 
 #include <catch2/catch_test_macros.hpp>
 

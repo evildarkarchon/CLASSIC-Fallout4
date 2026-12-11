@@ -80,7 +80,7 @@ fn configured_notification_available_classifies_and_persists_cache() {
             3_000,
         );
         let status = check_app_notification_configured(
-            "conformance",
+            "test-owner",
             "updates",
             "9.1.0",
             &config,
@@ -128,7 +128,7 @@ fn configured_notification_current_classifies_up_to_date_and_persists_cache() {
             3_000,
         );
         let status = check_app_notification_configured(
-            "conformance",
+            "test-owner",
             "updates",
             "9.2.0",
             &config,
@@ -165,7 +165,7 @@ fn configured_notification_deprecated_classifies_deprecated_client_and_persists_
             3_000,
         );
         let status = check_app_notification_configured(
-            "conformance",
+            "test-owner",
             "updates",
             "8.0.0",
             &config,
@@ -220,7 +220,7 @@ fn configured_notification_cache_revalidation_sends_if_none_match_and_reuses_bod
         let cache_str = cache.path().to_string_lossy().into_owned();
 
         let first = check_app_notification_configured(
-            "conformance",
+            "test-owner",
             "updates",
             "9.1.0",
             &config,
@@ -229,7 +229,7 @@ fn configured_notification_cache_revalidation_sends_if_none_match_and_reuses_bod
         .await
         .expect("initial 200 fetch should succeed");
         let second = check_app_notification_configured(
-            "conformance",
+            "test-owner",
             "updates",
             "9.1.0",
             &config,
@@ -261,7 +261,7 @@ fn configured_notification_malformed_pages_falls_back_to_api_and_surfaces_fetch_
             .mock(
                 "GET",
                 mockito::Matcher::Regex(
-                    r"^/malformed/api/repos/conformance/updates/releases.*".into(),
+                    r"^/malformed/api/repos/test-owner/updates/releases.*".into(),
                 ),
             )
             .with_status(503)
@@ -275,7 +275,7 @@ fn configured_notification_malformed_pages_falls_back_to_api_and_surfaces_fetch_
             3_000,
         );
         let err = check_app_notification_configured(
-            "conformance",
+            "test-owner",
             "updates",
             "9.1.0",
             &config,
@@ -307,7 +307,7 @@ fn configured_notification_protocol_error_on_both_legs_surfaces_fetch_failed() {
             .mock(
                 "GET",
                 mockito::Matcher::Regex(
-                    r"^/protocol/api/repos/conformance/updates/releases.*".into(),
+                    r"^/protocol/api/repos/test-owner/updates/releases.*".into(),
                 ),
             )
             .with_status(503)
@@ -321,7 +321,7 @@ fn configured_notification_protocol_error_on_both_legs_surfaces_fetch_failed() {
             3_000,
         );
         let err = check_app_notification_configured(
-            "conformance",
+            "test-owner",
             "updates",
             "9.1.0",
             &config,
@@ -377,7 +377,7 @@ fn configured_notification_timeout_on_stalling_pages_and_api_surfaces_fetch_fail
 
         let started = Instant::now();
         let err = check_app_notification_configured(
-            "conformance",
+            "test-owner",
             "updates",
             "9.1.0",
             &config,
@@ -429,7 +429,7 @@ fn configured_notification_unsupported_manifest_version_short_circuits_api() {
             3_000,
         );
         let err = check_app_notification_configured(
-            "conformance",
+            "test-owner",
             "updates",
             "9.1.0",
             &config,
@@ -470,7 +470,7 @@ fn configured_notification_invalid_installed_version_fails_before_network() {
             3_000,
         );
         let err = check_app_notification_configured(
-            "conformance",
+            "test-owner",
             "updates",
             "bad",
             &config,
@@ -501,9 +501,7 @@ fn configured_notification_absent_pages_404_and_empty_releases_returns_not_publi
         let api_mock = server
             .mock(
                 "GET",
-                mockito::Matcher::Regex(
-                    r"^/absent/api/repos/conformance/updates/releases.*".into(),
-                ),
+                mockito::Matcher::Regex(r"^/absent/api/repos/test-owner/updates/releases.*".into()),
             )
             .with_status(200)
             .with_header("content-type", "application/json")
@@ -518,7 +516,7 @@ fn configured_notification_absent_pages_404_and_empty_releases_returns_not_publi
             3_000,
         );
         let status = check_app_notification_configured(
-            "conformance",
+            "test-owner",
             "updates",
             "9.1.0",
             &config,

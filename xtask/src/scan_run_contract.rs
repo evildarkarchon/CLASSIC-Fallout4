@@ -816,7 +816,7 @@ fn is_identifier_char(c: char) -> bool {
 /// exactly as the retired Python tool did with two regex passes:
 /// `(.)([A-Z][a-z]+)` -> `\1_\2`, then `([a-z0-9])([A-Z])` -> `\1_\2`, then
 /// lowercase. So `FormIdDatabaseAccess` becomes `form_id_database_access`.
-pub(crate) fn snake_case(name: &str) -> String {
+fn snake_case(name: &str) -> String {
     let chars: Vec<char> = name.chars().collect();
 
     // Pass 1: an underscore before each capitalised word that follows any
