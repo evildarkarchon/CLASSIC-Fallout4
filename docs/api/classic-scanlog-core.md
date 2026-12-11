@@ -42,25 +42,15 @@ pending recovery returned for Local Ignore recovery keeps the scope, so
 hashes FCX setup inputs through the process default `FileHashScope`.
 
 `scan_run::contract::execute_in_scopes(request, version_registry, file_hash,
-yaml_file_cache, cancellation, observer, observer_failure_policy)` additionally carries an opaque
-[`FileHashScope`](classic-file-io-core.md#file-hash-scopes) and an opaque
-[`YamlFileCacheScope`](classic-shared-core.md#cache-scopes). The FCX Game Setup
+cancellation, observer, observer_failure_policy)` additionally carries an opaque
+[`FileHashScope`](classic-file-io-core.md#file-hash-scopes). The FCX Game Setup
 Intake step hashes the game executable and XSE scripts through
 `GameSetupIntake::run_in_scopes(&file_hash, &version_registry)`, so those cache
-entries and hit/miss counters land only in `file_hash`. Standard discovery
-reads the installation's Game Local document (to derive the XSE Folder)
-through `classic_scangame_core::resolve_xse_folder_for_scan_in_scopes`, so its
-path/mtime YAML-file cache entries and counters land only in `yaml_file_cache`
-(issue #234). A Local Ignore pending recovery keeps every scope. `execute` and
-`execute_in_version_registry_scope` pass the process default hash and
-YAML-file cache scopes, so unscoped Rust and CXX scan runs keep hashing
-and reading exactly as before. A caller that runs every scan through
-`execute_in_scopes` with its own isolated Version Registry scope,
-`FileHashScope`, and `YamlFileCacheScope` keeps its FCX hashing out of every
-other caller's caches and statistics, and clearing another scope cannot evict
-its cached Game Local reads. (The retired Python `classic_scanlog` facade was
-the caller this was built for; see ADR-0010.) Public-interface probes: `tests/file_hash_scope.rs`,
-`tests/yaml_file_cache_scope.rs`, and `tests/version_registry_scope.rs`.
+entries and hit/miss counters land only in `file_hash`. A Local Ignore pending
+recovery keeps every scope. `execute` and `execute_in_version_registry_scope`
+pass the process default hash scope, so unscoped Rust and CXX scan runs keep
+hashing exactly as before. Public-interface probes: `tests/file_hash_scope.rs`
+and `tests/version_registry_scope.rs`.
 
 Malformed Local Ignore is a meaningful `LocalIgnoreRecoveryRequired` result.
 That result privately retains a single-use continuation; callers reach it only

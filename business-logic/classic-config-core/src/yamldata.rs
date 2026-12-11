@@ -874,10 +874,6 @@ fn map_settings_error(
                 source
             ),
         },
-        SettingsError::KeyNotFound(key) => ConfigError::ParseError {
-            context: parse_context.to_string(),
-            message: format!("Cache key not found: {}", key),
-        },
     }
 }
 

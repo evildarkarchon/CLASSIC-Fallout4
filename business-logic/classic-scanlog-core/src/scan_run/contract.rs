@@ -15,7 +15,6 @@ mod tests;
 
 use super::engine::{self, CrashLogScanRunContinuation};
 use classic_file_io_core::FileHashScope;
-use classic_shared_core::yaml::YamlFileCacheScope;
 use classic_version_registry_core::VersionRegistryScope;
 use std::fmt;
 
@@ -293,9 +292,8 @@ pub async fn execute(
 /// Ignore recovery keeps the scope, so [`PendingRecovery::settle`] reads it
 /// too. No other snapshot, including the process default, is read.
 /// This lets a binding facade keep its own snapshot. FCX setup still hashes
-/// through the process default [`FileHashScope`], and Standard discovery reads
-/// the Game Local document through the process default [`YamlFileCacheScope`];
-/// use [`execute_in_scopes`] to choose those scopes as well.
+/// through the process default [`FileHashScope`]; use [`execute_in_scopes`] to
+/// choose that scope as well.
 ///
 /// # Errors
 ///
@@ -311,7 +309,6 @@ pub async fn execute_in_version_registry_scope(
         request,
         version_registry,
         FileHashScope::default_scope(),
-        YamlFileCacheScope::default_scope(),
         cancellation,
         observer,
         observer_failure_policy,
@@ -320,18 +317,13 @@ pub async fn execute_in_version_registry_scope(
 }
 
 /// Executes one Crash Log Scan Run like [`execute_in_version_registry_scope`],
-/// and also hashes only through `file_hash` and reads the Game Local document
-/// only through `yaml_file_cache`.
+/// and also hashes only through `file_hash`.
 ///
 /// The FCX Game Setup Intake step hashes the game executable and XSE scripts
 /// with [`GameSetupIntake::run_in_scopes`](classic_scangame_core::GameSetupIntake::run_in_scopes),
 /// so its cache entries and hit/miss counters land only in `file_hash`. A
 /// continuation returned for Local Ignore recovery keeps every scope.
-/// Standard discovery reads `CLASSIC <game> Local.yaml` (to derive the XSE
-/// Folder) through `yaml_file_cache`, so its path/mtime cache entries and
-/// hit/miss counters land only there and no other facade's YAML cache clear
-/// can evict them. All handles are opaque and chosen by the caller (a
-/// binding facade selects its own at facade entry); unscoped callers use
+/// All handles are opaque and chosen by the caller; unscoped callers use
 /// [`execute`], which passes the process defaults.
 ///
 /// # Errors
@@ -341,7 +333,6 @@ pub async fn execute_in_scopes(
     request: Request,
     version_registry: VersionRegistryScope,
     file_hash: FileHashScope,
-    yaml_file_cache: YamlFileCacheScope,
     cancellation: &Cancellation,
     observer: Option<&mut dyn Observer>,
     observer_failure_policy: ObserverFailurePolicy,
@@ -350,7 +341,6 @@ pub async fn execute_in_scopes(
         request,
         version_registry,
         file_hash,
-        yaml_file_cache,
         cancellation,
         observer,
         observer_failure_policy,
@@ -374,7 +364,6 @@ pub(crate) async fn execute_with_test_hooks(
         request,
         VersionRegistryScope::default_scope(),
         FileHashScope::default_scope(),
-        YamlFileCacheScope::default_scope(),
         cancellation,
         observer,
         observer_failure_policy,

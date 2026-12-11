@@ -27,41 +27,30 @@ dhat = { version = "0.3", optional = true }
 
 # Async runtime (ONE RUNTIME RULE)
 tokio = { workspace = true }
-futures = { workspace = true }
 
 # Error handling
 thiserror = { workspace = true }
-anyhow = { workspace = true }
 
 # Performance and caching
 dashmap = { workspace = true }
-parking_lot = { workspace = true }
 rayon = { workspace = true }
 
 # String optimization
-string_cache = { workspace = true }
 smartstring = { workspace = true }
 lasso = { workspace = true }
 
-# Hashing
-rustc-hash = { workspace = true }
-xxhash-rust = { workspace = true }
-
 # Logging
 log = { workspace = true }
-# Logical-key and YAML-file cache hit/miss trace events
+# YAML-file cache hit/miss trace events
 tracing = { workspace = true }
 
 # Serialization
 serde = { workspace = true }
 
-# Generic YAML parsing, loaders, and the bounded logical-key and
-# path/mtime-aware YAML-file caches
+# Generic YAML parsing, loaders, and the process-global path/mtime-aware
+# YAML-file cache
 yaml-rust2 = { workspace = true }
 quick_cache = { workspace = true }
-
-# Ordered collections (preserves YAML key order in YamlOperations accessors)
-indexmap = { workspace = true }
 
 # Loose version parsing (`version` module) and PE version-resource extraction
 # (`version::pe_version`)

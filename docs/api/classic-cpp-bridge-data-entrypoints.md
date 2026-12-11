@@ -44,9 +44,10 @@ content is preserved by the Rust owner, and operational failures retain stable
 core error codes in the CXX error message.
 
 The `YamlOps` handle (`yaml_ops_new`, `yaml_ops_load_file`, `yaml_ops_get_string`)
-reads one string value from a caller-chosen YAML file. The generic settings
-cache, YAML setters, validators, the legacy TUI import and in-memory plan
-reversal left the bridge with no frontend caller (#309); they remain Rust API.
+reads one string value from a caller-chosen YAML file over the process-global
+path/mtime YAML-file cache. YAML setters, validators, the legacy TUI import, and
+in-memory plan reversal left the bridge with no frontend caller (#309) and remain
+Rust API; the generic logical-key settings cache was retired in #339.
 
 ### Frontend projection into scan requests
 
@@ -74,8 +75,8 @@ frontends call (consumer-driven bridge, #308):
 
 There is no YAML Data loader on the bridge. Explicit, Installed, and Local
 Ignore recovery loading, the `YamlData` getters, the Display Label resolvers for
-the configuration enums, the main-YAML version reader, and the settings-cache
-aliases stay Rust-only: no frontend production code called them. Native scan
+the configuration enums, and the main-YAML version reader stay Rust-only: no
+frontend production code called them. Native scan
 frontends reach Installed YAML Data only through the Crash Log Scan Run, whose
 result carries the selected-file metadata and its own Display Labels (see
 [Scan-run Display Labels](#scan-run-display-labels)).

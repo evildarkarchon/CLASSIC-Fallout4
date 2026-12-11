@@ -103,9 +103,7 @@ The sole owner of the domain-neutral loose version and PE helpers. See [Loose ve
 The sole owner of domain-neutral YAML rules. See [Generic YAML](#generic-yaml-yaml).
 
 - parsing and sync/async loaders, multi-document and merge-key (`<<`) merging
-- the bounded logical-key cache (`load_settings_*`, `get_cached`, `cache_stats`, ...)
-- `YamlOperations` and its path/mtime-aware YAML-file cache (`yaml_cache_stats`, `clear_global_yaml_cache`, ...)
-- opaque cache scope handles for both caches (`LogicalKeyCacheScope`, `YamlFileCacheScope`)
+- `YamlOperations` and the process-global path/mtime-aware YAML-file cache (`yaml_cache_stats`, `reset_yaml_cache_stats`, `clear_global_yaml_cache`, `YamlCacheStats`)
 - scalar `validators` and `schema_version` compatibility checks
 - `SettingsError`, `SettingsSource`, `YamlError`, `YamlSchemaError`
 
@@ -513,7 +511,7 @@ Source-observed limitation:
 
 ## Generic YAML (`yaml`)
 
-`classic_shared_core::yaml` is the single owner of CLASSIC's domain-neutral YAML rules. The generic rules and logical-key cache moved here from `classic-settings-core` in issue #239, and `YamlOperations` with its path/mtime-aware YAML-file cache followed in issue #240.
+`classic_shared_core::yaml` is the single owner of CLASSIC's domain-neutral YAML rules. The generic rules moved here from `classic-settings-core` in issue #239, and `YamlOperations` with its path/mtime-aware YAML-file cache followed in issue #240. The zero-caller logical-key cache and cache scope handles were retired in issue #339.
 
 The former `classic-settings-core` crate, a re-export facade over this module, was retired in issue #257. Its `classic_settings_core::*` import paths, including `classic_settings_core::validators::*`, end with no forwarding shim; Rust callers import `classic_shared_core::yaml` directly (for example `classic_shared_core::yaml::validators::SettingType`); do not restore `classic-settings-core` as an owner. The CXX `settings` bridge module keeps its published names and calls this module directly.
 
@@ -523,18 +521,17 @@ CLASSIC-specific file identity is deliberately **not** here; it is the config-ow
 
 ### Module map
 
-- `SettingsError`, `Result<T>` - loader/merge/cache error type and alias
+- `SettingsError`, `Result<T>` - loader/merge error type and alias
 - `SettingsSource` - distinguishes path-backed and label-backed parse sources
 - `Yaml` - re-export of `yaml_rust2::Yaml`
 - loaders: `parse_yaml_content`, `load_yaml_sync`, `load_yaml_async`, `load_yaml_merged_sync`, `load_yaml_merged_async`, `load_yaml_batch_sync`, `load_yaml_batch_async`
 - merging: `merge_yaml_documents`, `merge_keys`
-- logical-key cache: `load_settings_sync`, `load_settings_async`, `load_batch_sync`, `load_batch_async`, `get_cached`, `is_cached`, `invalidate`, `clear_cache`, `cache_size`, `cache_keys`, `cache_stats`, `reset_cache_stats`, `CacheStats`, and the scope handle `LogicalKeyCacheScope`
-- YAML-file operations and cache: `YamlOperations`, `YamlCacheStats`, `yaml_cache_stats`, `reset_yaml_cache_stats`, `clear_global_yaml_cache`, and the scope handle `YamlFileCacheScope`
+- YAML-file operations and cache: `YamlOperations`, `YamlCacheStats`, `yaml_cache_stats`, `reset_yaml_cache_stats`, `clear_global_yaml_cache`
 - schema compatibility: `SchemaVersion`, `SchemaParseError`, `SchemaCompat`, `Compatibility`, `schema_compat_check`, `extract_schema_version`, `YamlSchemaError`, `SCHEMA_VERSION_KEY`
 - `YamlError` - error type for merge-key resolution and every `YamlOperations` method
 - public submodule `validators`: `SettingType`, `CoercedValue`, `validate_setting_value`, `coerce_setting_value`
 
-`accessors`, `error`, `file_cache`, `loader`, `logical_key_cache`, `merge`, `operation_error`, `operations`, and `schema_version` are private submodules; their items are reachable only through the `yaml` re-exports.
+`accessors`, `error`, `file_cache`, `loader`, `merge`, `operation_error`, `operations`, and `schema_version` are private submodules; their items are reachable only through the `yaml` re-exports.
 
 ### `SettingsSource`
 
@@ -557,14 +554,12 @@ Variants:
 - `IoError { path, source }` - disk read failure for a path-backed load
 - `YamlParseError { source, message }` - YAML syntax failure tagged with `SettingsSource`
 - `EmptyDocument { source }` - empty YAML stream or stream where every document is `BadValue`
-- `KeyNotFound(String)` - cache lookup miss for APIs that treat a missing key as an error
 - `InvalidYamlStructure { source, index, found }` - merge-time failure when any document is not a mapping
 - `TaskJoinError { path, source }` - async batch task failed to join
 
 Behavior worth knowing:
 
 - `IoError` and `YamlParseError` are used by raw load helpers; `EmptyDocument` and `InvalidYamlStructure` by merge helpers; `TaskJoinError` by async batch loading when a spawned task fails to join
-- `KeyNotFound` remains part of the public error surface for cache-oriented APIs even though no current call path in this module returns it
 - only `IoError` and `TaskJoinError` expose an underlying `source()` error through `std::error::Error`
 - parse and merge helpers use `SettingsSource::Label(...)` for in-memory content and `SettingsSource::Path(...)` for file-backed content
 
@@ -601,70 +596,13 @@ The raw loaders never reduce input to the first document; multi-document YAML st
 
 No loader applies merge-key resolution automatically; it is opt-in.
 
-### Logical-key cache
-
-The cache stores parsed YAML documents in a bounded concurrent store per [cache scope](#cache-scopes). The free functions below use the process default scope, of which there is one per linked library image:
-
-- key type: caller-chosen `String`
-- value type: `Arc<Vec<Yaml>>`, so callers can cheaply clone values and compare `Arc` identity across reads
-- backing store: one `quick_cache::sync::Cache<String, Arc<Vec<Yaml>>>` plus hit/miss counters per scope; the default scope is created lazily on first use
-- configured capacity: `64` per scope; `quick_cache` uses bounded eviction, so tests should check that the cache stays within capacity rather than asserting an exact victim order
-
-Population:
-
-- `load_settings_sync(key, path)` / `load_settings_async(key, path)` load through `load_yaml_*`, wrap the documents in `Arc`, insert them under `key`, and return the inserted `Arc`. Re-loading an existing key replaces its value.
-- `load_batch_sync(paths)` / `load_batch_async(paths)` load every file, then insert each result under `path.display().to_string()`. On success they return `paths.len()`, not a separately computed insert count.
-
-Freshness: the cache never consults file mtimes, content hashes, or other freshness signals. A key changes only when the caller loads it again or evicts it.
-
-Access and management:
-
-- `get_cached(key) -> Option<Arc<Vec<Yaml>>>` returns a cloned `Arc` if present
-- `is_cached(key) -> bool` checks existence without touching hit/miss counters
-- `invalidate(key) -> bool` removes one entry and reports whether it existed
-- `clear_cache()` removes all entries but leaves counters unchanged
-- `cache_size() -> usize` returns the entry count
-- `cache_keys() -> Vec<String>` returns all keys in no stable order
-
-`CacheStats`, `cache_stats()`, and `reset_cache_stats()`:
-
-- `CacheStats` fields: `hits`, `misses`, `hit_rate`, `size`, `capacity` (`Serialize`)
-- hit/miss counters are per-scope `AtomicU64` values updated **only** by `get_cached()`; loading does not count as a hit or miss
-- `capacity` reports the configured bound, `64`
-- `reset_cache_stats()` resets counters only; it does not clear entries
-
-`LogicalKeyCacheScope` exposes the same operations as methods (`load_settings_sync`, `load_settings_async`, `load_batch_sync`, `load_batch_async`, `get_cached`, `is_cached`, `invalidate`, `clear_cache`, `cache_size`, `cache_keys`, `cache_stats`, `reset_cache_stats`); each free function is exactly the method of the same name on `LogicalKeyCacheScope::default_scope()`.
-
-This cache is distinct from the path-keyed, mtime-aware [YAML-file cache](#yaml-file-cache) (capacity `128`, `yaml_cache_stats()`); the two never share entries or counters, and their scope handles are separate types.
-
-### Cache scopes
-
-Both caches keep their state behind an opaque, cheaply cloneable scope handle: `LogicalKeyCacheScope` for the logical-key cache and `YamlFileCacheScope` for the YAML-file cache.
-
-- `default_scope()` returns the process default scope. Every unscoped free function (`load_settings_sync`, `get_cached`, `yaml_cache_stats`, `clear_global_yaml_cache`, ...) and every `YamlOperations::new()` object uses it, so Rust and CXX callers observe one cache per linked library image, exactly as before scopes existed.
-- `new_isolated()` creates an empty scope with the same capacity, freshness, counter, and clear rules that shares no entries or counters with any other scope.
-- Clones of a handle name the same store; `==` compares store identity (not contents). `Debug` reports only whether the handle is the default scope and its entry count.
-- Scopes are never selected from thread-local or task-local state. A caller passes the handle explicitly (or moves a clone into an `async` block), so async work keeps its scope regardless of which runtime thread resumes it.
-
-Why scopes exist: the 18 facades of the retired Python bindings (ADR-0010) were once separate extension images, each linking its own copy of this crate, so each facade's caches were implicitly separate. When they merged into one native extension (issue #259), the Python adapter preserved that separation by selecting a scope per former facade. The scopes remain available to any Rust caller that needs caches of its own:
-
-- A Crash Log Scan Run executed through `scan_run::contract::execute_in_scopes` reads the installation's Game Local document through its own `YamlFileCacheScope` (`classic_scangame_core::resolve_xse_folder_for_scan_in_scopes` → `classic_config_core::read_game_local_facts_in_yaml_file_cache_scope`).
-- `classic-version-registry-core` and `classic-user-settings-core` use no YAML-file cache at all. Their cores call `YamlOperations::new()` only for stateless parse, dump, and dot-path get/set helpers, never for `load_yaml_file`, `save_yaml_file`, or `load_yaml_files_batch`, so there is nothing for them to scope. The core probes `first_use_leaves_the_shared_yaml_file_cache_untouched` (`classic-version-registry-core/tests/version_registry_scopes.rs`) and `classic-user-settings-core/tests/yaml_file_cache_unused.rs` fail if that changes.
-
-Parity: the scope handles and `YamlOperations::with_cache_scope` / `cache_scope` are deliberately Rust-only. Bindings never hand a scope to their callers; the CXX adapter keeps the unscoped default paths.
-
 ### `YamlOperations`
 
-`YamlOperations` is the integration type for parsing, serializing, saving, and reading dot-path values from single YAML documents, with an optional path/mtime-aware file cache. It moved here from `classic-settings-core` (issue #240); that crate has since retired (issue #257).
+`YamlOperations` is a zero-sized integration handle for parsing, serializing, saving, and reading dot-path values from single YAML documents over the process-global path/mtime-aware file cache. It moved here from `classic-settings-core` (issue #240); that crate retired in issue #257, and `YamlFileCacheScope`, the cache toggle, and unused batch/ordered extractors were removed in issue #339.
 
-Construction and cache control:
+Construction:
 
-- `YamlOperations::new()` - caching enabled, default `YamlFileCacheScope`
-- `YamlOperations::with_cache_scope(scope)` - caching enabled, the given scope
-- `cache_scope() -> &YamlFileCacheScope`
-- `set_cache_enabled(enabled)` / `is_cache_enabled() -> bool`
-- `clear_cache()` - evicts every entry in the object's scope, including entries other objects loaded into it; counters are kept
-- `get_cache_stats() -> HashMap<String, usize>` - `cached_files`, `capacity`, and `total_bytes` (raw YAML text retained) for the object's scope
+- `YamlOperations::new()` / `YamlOperations::default()` - zero-sized handle (`Copy`, `Clone`, `Debug`, `Default`)
 
 Parsing and file I/O:
 
@@ -672,13 +610,11 @@ Parsing and file I/O:
 - `dump_yaml(yaml) -> Result<String, YamlError>`
 - `load_yaml_file(path) -> Result<Yaml, YamlError>`
 - `save_yaml_file(path, yaml) -> Result<(), YamlError>`
-- `load_yaml_files_batch(paths) -> HashMap<String, Yaml>` - loads in parallel with Rayon and silently skips files that fail
 
 Generic nested access helpers:
 
 - `get_setting(yaml, key_path) -> Option<Yaml>`
 - `set_setting(yaml, key_path, value) -> Result<Yaml, YamlError>`
-- `get_settings_batch(yaml, key_paths) -> HashMap<String, Yaml>`
 - `set_settings_batch(yaml, settings) -> Result<Yaml, YamlError>`
 
 Typed extraction helpers:
@@ -686,9 +622,6 @@ Typed extraction helpers:
 - `get_string_value(data, key_path, default) -> String`
 - `get_vec_value(data, key_path) -> Vec<String>`
 - `get_hashmap_value(data, key_path) -> HashMap<String, String>`
-- `get_indexmap_value(data, key_path) -> IndexMap<String, String>`
-- `get_hashmap_vec_value(data, key_path) -> HashMap<String, Vec<String>>`
-- `get_indexmap_vec_value(data, key_path) -> IndexMap<String, Vec<String>>`
 
 Behavior worth knowing:
 
@@ -701,28 +634,28 @@ Behavior worth knowing:
 
 ### YAML-file cache
 
+`load_yaml_file(path)` and `save_yaml_file(path, yaml)` always use one private `LazyLock`-backed process-global path/mtime cache store (fixed capacity `128`).
+
 `load_yaml_file(path)` flow:
 
-1. If the object's caching is enabled, look up the exact `PathBuf` in the object's scope (path spelling is **not** canonicalized).
+1. Look up the exact `PathBuf` in the process-global store (path spelling is **not** canonicalized).
 2. If an entry exists and the file's current modification time is not newer than the cached one, count a hit and return a clone.
-3. Otherwise remove any stale entry, count a miss, read with `std::fs::read_to_string`, parse with `YamlLoader`, keep the first document, and (if caching is enabled) insert it with its mtime and raw text.
+3. Otherwise remove any stale entry, count a miss, read with `std::fs::read_to_string`, parse with `YamlLoader`, keep the first document, and insert it with its mtime.
 
-A load with caching disabled always counts a miss and never inserts.
+`save_yaml_file(path, yaml)` serializes with `dump_yaml()`, writes `path.with_extension("yaml.tmp")`, renames it onto the target, and removes the target path from the process-global cache.
 
-`save_yaml_file(path, yaml)` serializes with `dump_yaml()`, writes `path.with_extension("yaml.tmp")`, renames it onto the target, and, if caching is enabled, removes the target path from the object's scope only.
-
-Observability, all on the default scope unless called through a `YamlFileCacheScope` handle:
+Observability and cache management (used by tests, surviving conformance, and cache-bypass sentinel probes):
 
 - `YamlCacheStats` - `hits`, `misses`, `hit_rate`, `size`, `capacity` (`Serialize`, exactly these five fields)
-- `yaml_cache_stats()` / `YamlFileCacheScope::stats()` - counters plus current size and capacity (`128`)
-- `reset_yaml_cache_stats()` / `YamlFileCacheScope::reset_stats()` - reset hit/miss counters only; entries stay
-- `clear_global_yaml_cache()` / `YamlFileCacheScope::clear()` - remove all entries; counters stay
+- `yaml_cache_stats()` - counters plus current size and capacity (`128`)
+- `reset_yaml_cache_stats()` - reset hit/miss counters only; entries stay
+- `clear_global_yaml_cache()` - remove all entries; counters stay
 
-The `yaml_cache_stats` / `YamlCacheStats` names deliberately differ from the logical-key cache's `cache_stats` / `CacheStats` so the two caches are never confused.
+Cache-bypass note: `classic-version-registry-core` and `classic-user-settings-core` do not use `load_yaml_file` or `save_yaml_file` (they call `YamlOperations::new()` only for stateless parse, dump, and dot-path helpers). Core probes assert that `yaml_cache_stats()` stays unchanged across their operations.
 
 ### C++ bridge surface
 
-The C++ bridge module `classic::settings` exposes this surface through `yaml_ops_*` functions (parse, dump, load, save, get/set setting, typed getters, `yaml_ops_cache_stats`, `yaml_ops_cache_size`, `yaml_ops_clear_cache`) on an opaque `YamlOps` handle, plus `YamlCacheStatsDto`. They always use the default scopes. See [`classic-cpp-bridge-data-entrypoints.md`](classic-cpp-bridge-data-entrypoints.md) for the full entry-point list.
+The C++ bridge module `classic::settings` exposes only the `YamlOps` operations native frontends call (`yaml_ops_new`, `yaml_ops_load_file`, `yaml_ops_get_string`) on an opaque `YamlOps` handle. See [`classic-cpp-bridge-data-entrypoints.md`](classic-cpp-bridge-data-entrypoints.md) for the full entry-point list.
 
 ### Validators (`yaml::validators`)
 
@@ -762,15 +695,14 @@ Sync loaders use `std::fs`; async loaders use `tokio::fs` and run on whatever ru
 ### Example
 
 ```rust
-use classic_shared_core::yaml::{get_cached, load_settings_sync};
+use classic_shared_core::yaml::{YamlOperations, yaml_cache_stats};
 use std::path::Path;
 
-let docs = load_settings_sync("ignore", Path::new("CLASSIC Ignore.yaml"))?;
+let ops = YamlOperations::new();
+let doc = ops.load_yaml_file(Path::new("CLASSIC Ignore.yaml"))?;
+let _stats = yaml_cache_stats();
 
-let cached = get_cached("ignore").expect("document should be cached after load");
-assert!(std::sync::Arc::ptr_eq(&docs, &cached));
-
-# Ok::<(), classic_shared_core::yaml::SettingsError>(())
+# Ok::<(), classic_shared_core::yaml::YamlError>(())
 ```
 
 Use a non-User-Settings document; first-party production code must use [`classic-user-settings-core`](classic-user-settings-core.md) for `CLASSIC Settings.yaml`.
@@ -982,17 +914,15 @@ Contributor note:
 
 Important direct dependencies:
 
-- `tokio` and `futures` - shared runtime and async foundation
-- `thiserror` and `anyhow` - error ergonomics
-- `dashmap` and `parking_lot` - concurrent/shared helper state
+- `tokio` - shared runtime and async foundation
+- `thiserror` - error ergonomics
+- `dashmap` - concurrent/shared helper state
 - `rayon` - parallel batch work in path/string helpers
 - `lasso` and `smartstring` - string interning and compact string operations
-- `rustc-hash` and `xxhash-rust` - present as foundation dependencies, though the current public source in this crate does not visibly expose hashing APIs
 - `log` - logging for path canonicalization and async bridge dispatch failures
 - `yaml-rust2` - YAML parsing and the exposed `yaml::Yaml` type
-- `quick_cache` - bounded logical-key and YAML-file cache stores
-- `indexmap` - insertion-ordered `YamlOperations` extraction helpers
-- `tracing` - logical-key and YAML-file cache hit/miss trace events
+- `quick_cache` - bounded process-global YAML-file cache store
+- `tracing` - YAML-file cache hit/miss trace events
 - `semver` and `regex` - the `version` module's normalized 3-part versions and text extraction
 - `pelite` - PE resource parsing for `version::pe_version::extract_pe_version()`
 
@@ -1064,6 +994,6 @@ If you extend this crate, update this document when you change:
 - `ClassicError` variants, conversion rules, or context-wrapping behavior
 - public module types in `path_core`, `performance_core`, `strings_core`, `version`, `yaml`, or `async_bridge`
 - loose version acceptance rules, extraction regexes or precedence, or PE validation and extraction behavior
-- logical-key or YAML-file cache capacity, freshness, counter, clear, or scope behavior
+- YAML-file cache capacity, freshness, counter, or clear behavior
 - the `YamlOperations` surface, typed extraction semantics, or merge-key handling
 - feature-gated GUI bridge behavior or dispatcher assumptions

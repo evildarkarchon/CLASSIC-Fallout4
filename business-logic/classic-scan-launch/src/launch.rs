@@ -11,7 +11,6 @@ use classic_scanlog_core::{
     StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
 };
 use classic_shared_core::GameId;
-use classic_shared_core::yaml::YamlFileCacheScope;
 use classic_user_settings_core::{
     CrashLogScanSettings, GameSetupSettings, GameVersionSelection, UserSettings,
 };
@@ -104,8 +103,8 @@ impl CrashLogScanLaunchRequest {
 ///   [`classic_scangame_core::resolve_xse_log_for_scan_in_scopes`]. Missing folders are
 ///   not an error; FCX setup validation reports them.
 ///
-/// Version Registry metadata and the Game Local document are read through the process
-/// default scopes; see [`prepare_launch_in_scopes`] for caller-owned scopes.
+/// Version Registry metadata is read through the process default scope; see
+/// [`prepare_launch_in_scopes`] for a caller-owned scope.
 ///
 /// # Errors
 ///
@@ -123,17 +122,15 @@ pub fn prepare_launch(
         intent,
         overrides,
         &VersionRegistryScope::default_scope(),
-        &YamlFileCacheScope::default_scope(),
     )
 }
 
 /// Builds the Crash Log Scan Run request like [`prepare_launch`], reading Version
-/// Registry metadata only from `version_registry` and the Game Local document only through
-/// `yaml_file_cache`.
+/// Registry metadata only from `version_registry`.
 ///
-/// A binding facade that executes its runs in its own scopes passes them here, so the FCX
-/// setup facts it launches with come from the same snapshot its run reads. The scopes are
-/// read only when FCX Mode is on.
+/// A caller that executes its runs in its own Version Registry scope passes it here, so
+/// the FCX setup facts it launches with come from the same snapshot its run reads. The
+/// scope is read only when FCX Mode is on.
 ///
 /// # Errors
 ///
@@ -143,7 +140,6 @@ pub fn prepare_launch_in_scopes(
     intent: CrashLogScanIntent,
     overrides: &CrashLogScanLaunchOverrides,
     version_registry: &VersionRegistryScope,
-    yaml_file_cache: &YamlFileCacheScope,
 ) -> Result<CrashLogScanLaunchRequest, CrashLogScanLaunchError> {
     if matches!(&intent, CrashLogScanIntent::Targeted(inputs) if inputs.is_empty()) {
         return Err(CrashLogScanLaunchError::TargetedWithoutInputs);
@@ -171,7 +167,6 @@ pub fn prepare_launch_in_scopes(
             &saved,
             &configuration,
             version_registry,
-            yaml_file_cache,
         )?)
     } else {
         None
@@ -366,7 +361,6 @@ fn setup_context(
     saved: &SavedForGame<'_>,
     configuration: &Configuration,
     version_registry: &VersionRegistryScope,
-    yaml_file_cache: &YamlFileCacheScope,
 ) -> Result<CrashLogScanSetupContext, CrashLogScanLaunchError> {
     let game_root = saved_path(saved.game_root);
     let docs_root = saved_path(saved.documents_root);
@@ -381,7 +375,6 @@ fn setup_context(
         &configuration.game_version,
         docs_root.as_deref(),
         version_registry,
-        yaml_file_cache,
     )
     .map_err(CrashLogScanLaunchError::from_xse_log_error)?;
     Ok(CrashLogScanSetupContext {

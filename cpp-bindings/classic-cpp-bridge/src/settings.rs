@@ -6,7 +6,7 @@
 //!
 //! 1. **YAML operations**: File loading and string settings access via
 //!    dot-notation keys. Delegates to `classic_shared_core::yaml::YamlOperations`,
-//!    which uses the default (unscoped) path/mtime-aware YAML-file cache of this
+//!    which uses the process-global path/mtime-aware YAML-file cache of this
 //!    linked library.
 //! 2. **User Settings**: Opens the deep User Settings module from an explicit
 //!    CLASSIC root, returns typed Update, Crash Log Scan, and Game Setup groups,

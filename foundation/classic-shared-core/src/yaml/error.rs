@@ -1,4 +1,4 @@
-//! Error types for settings cache operations.
+//! Error types for YAML loading and document merging.
 
 use std::fmt;
 use std::io;
@@ -64,7 +64,7 @@ impl fmt::Display for SettingsSource {
     }
 }
 
-/// Error type for settings cache operations.
+/// Error type for YAML loading and document merging.
 #[derive(Debug)]
 pub enum SettingsError {
     /// File I/O error
@@ -88,9 +88,6 @@ pub enum SettingsError {
         /// The path or logical source with no documents
         source: SettingsSource,
     },
-
-    /// Cache key not found
-    KeyNotFound(String),
 
     /// Invalid YAML structure
     InvalidYamlStructure {
@@ -123,7 +120,6 @@ impl fmt::Display for SettingsError {
             Self::EmptyDocument { source } => {
                 write!(f, "Empty YAML document stream: {}", source)
             }
-            Self::KeyNotFound(key) => write!(f, "Cache key not found: {}", key),
             Self::InvalidYamlStructure {
                 source,
                 index,
@@ -155,5 +151,5 @@ impl std::error::Error for SettingsError {
     }
 }
 
-/// Result type for settings cache operations.
+/// Result type for YAML loading and document merging.
 pub type Result<T> = std::result::Result<T, SettingsError>;

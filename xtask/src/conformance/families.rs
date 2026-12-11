@@ -31,7 +31,6 @@ mod autoscan_report;
 mod aux_operations;
 mod installation_paths;
 mod scan_run;
-mod settings_load;
 mod update_services;
 mod user_settings;
 mod user_settings_migration;
@@ -309,9 +308,6 @@ pub(crate) fn validate_inputs(context: &InputContext<'_>) -> Vec<Issue> {
         "xse-folder" => xse_folder::validate(context),
         "installation-paths" => installation_paths::validate(context),
         "update-services" => update_services::validate(context),
-        "settings-load" => settings_load::validate_load(context),
-        "settings-yaml" => settings_load::validate_yaml(context),
-        "settings-yaml-batch" => settings_load::validate_yaml_batch(context),
         "user-settings" => user_settings::validate(context),
         "crash-log-scan-run" | "autoscan-report" => scan_run::validate_run(context),
         "crash-log-scan-launch" => scan_run::validate_launch(context),
@@ -325,13 +321,6 @@ pub(crate) fn has_exact_keys(value: &Value, keys: &[&str]) -> bool {
     value
         .as_object()
         .is_some_and(|map| map.len() == keys.len() && keys.iter().all(|key| map.contains_key(*key)))
-}
-
-/// Whether `value` is an array of strings.
-pub(crate) fn is_string_list(value: &Value) -> bool {
-    value
-        .as_array()
-        .is_some_and(|items| items.iter().all(Value::is_string))
 }
 
 /// Decodes canonical (lowercase, even-length) hexadecimal; `None` for any
