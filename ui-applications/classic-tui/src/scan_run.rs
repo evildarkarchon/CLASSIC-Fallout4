@@ -28,21 +28,12 @@ mod tests;
 use classic_scan_launch::CrashLogScanLaunchDiagnostic;
 use classic_scan_presentation::{
     DisplayLine, DisplaySegment, DisplaySeverity, RecoveryDecisionDescription, RecoveryPrompt,
-    render_event, render_infrastructure_error, render_launch_diagnostics, render_resume_error,
-    render_run_result,
+    ScanProgressTracker, render_event, render_infrastructure_error, render_launch_diagnostics,
+    render_resume_error, render_run_result,
 };
-use classic_scanlog_core::ScanProgressPhase;
 use classic_scanlog_core::scan_run::contract::{
-    Event, InfrastructureError, LocalIgnoreRecoveryDecision, LogEvent, ResumeError, RunResult,
+    Event, InfrastructureError, LocalIgnoreRecoveryDecision, ResumeError, RunResult,
 };
-
-// Coarse weights make in-flight lifecycle events visibly advance the gauge without pretending
-// that the phases are equal-cost; App keeps the resulting aggregate monotonic across concurrent logs.
-const STARTED_CONTRIBUTION: f64 = 0.08;
-const SETUP_CONTRIBUTION: f64 = 0.15;
-const PARSE_CONTRIBUTION: f64 = 0.40;
-const ANALYZE_CONTRIBUTION: f64 = 0.82;
-const FINALIZE_CONTRIBUTION: f64 = 0.95;
 
 /// One core display line, flattened into the text this frontend will draw.
 ///
@@ -384,10 +375,12 @@ pub(crate) struct EventPresentation {
 
 /// Formats every stable final-contract event for the TUI progress display.
 ///
-/// The words are core's. What is decided here is the gauge: which lifecycle step advances the bar
-/// and by how much, and whether the resulting percentage leads the status line at all. A discovery
-/// or a concurrency selection reports no progress, so neither carries a percentage.
-pub(crate) fn format_event(event: &Event) -> EventPresentation {
+/// Both the words and the monotonic phase-weighted percentage are core's (via [`render_event`] and
+/// [`ScanProgressTracker`]). What is decided here is Display Layout alone: whether the resulting
+/// percentage leads the single-row status line. A discovery or a concurrency selection reports no
+/// completed-work prefix on the status row.
+pub(crate) fn format_event(event: &Event, tracker: &mut ScanProgressTracker) -> EventPresentation {
+    let percent = tracker.observe(event);
     let lines = render_event(event);
     let status = present_status(&lines);
     let severity = present_severity(&lines);
@@ -395,53 +388,19 @@ pub(crate) fn format_event(event: &Event) -> EventPresentation {
     match event {
         Event::DiscoveryCompleted(_) | Event::EffectiveConcurrencySelected { .. } => {
             EventPresentation {
-                percent: 0.0,
+                percent,
                 status,
                 severity,
             }
         }
-        Event::LogQueued(log) => log_progress(log, 0.0, status, severity),
-        Event::LogStarted(log) => log_progress(log, STARTED_CONTRIBUTION, status, severity),
-        // Only the gauge weighting is decided here. The words come from the core crate that owns
-        // the phase, so this frontend cannot drift from the CLI and the GUI about what a phase is
-        // called — the phase reaches the line as a Display Label inside a segment.
-        Event::LogPhase { log, phase } => {
-            log_progress(log, phase_contribution(*phase), status, severity)
-        }
-        Event::LogFinished { log, .. } => log_progress(log, 0.0, status, severity),
-    }
-}
-
-/// Returns the share of one Crash Log's work that reaching `phase` represents.
-///
-/// Coarse and deliberately unequal: the phases are not equal-cost, and a gauge that pretended
-/// otherwise would stall visibly through analysis.
-const fn phase_contribution(phase: ScanProgressPhase) -> f64 {
-    match phase {
-        ScanProgressPhase::Setup => SETUP_CONTRIBUTION,
-        ScanProgressPhase::Parse => PARSE_CONTRIBUTION,
-        ScanProgressPhase::Analyze => ANALYZE_CONTRIBUTION,
-        ScanProgressPhase::Finalize => FINALIZE_CONTRIBUTION,
-    }
-}
-
-/// Prefixes a log-scoped status line with the aggregate progress its event implies.
-fn log_progress(
-    log: &LogEvent,
-    in_flight_contribution: f64,
-    status: String,
-    severity: DisplaySeverity,
-) -> EventPresentation {
-    let percent = if log.total == 0 {
-        0.0
-    } else {
-        ((log.completed as f64 + in_flight_contribution) / log.total as f64) * 100.0
-    };
-
-    EventPresentation {
-        percent,
-        status: format!("{percent:.0}% - {status}"),
-        severity,
+        Event::LogQueued(_)
+        | Event::LogStarted(_)
+        | Event::LogPhase { .. }
+        | Event::LogFinished { .. } => EventPresentation {
+            percent,
+            status: format!("{percent:.0}% - {status}"),
+            severity,
+        },
     }
 }
 
@@ -501,12 +460,7 @@ pub(crate) struct TerminalPresentation {
 /// guessing an index would be the structural assumption this consolidation removes.
 pub(crate) fn format_result(result: &RunResult) -> TerminalPresentation {
     let lines = render_run_result(result);
-    let completed = result.succeeded + result.failed + result.unsolved;
-    let percent = if result.total == 0 {
-        0.0
-    } else {
-        (completed as f64 / result.total as f64) * 100.0
-    };
+    let percent = ScanProgressTracker::terminal_percent(result);
     let status = present_headline(&lines);
     let severity = present_severity(&lines);
 

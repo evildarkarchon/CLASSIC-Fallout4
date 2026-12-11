@@ -7,7 +7,7 @@ use classic_scan_launch::{
     CrashLogScanLaunchRequest, prepare_launch,
 };
 use classic_scan_presentation::{
-    DisplaySeverity, PendingRecoveryWithPrompt, take_pending_recovery,
+    DisplaySeverity, PendingRecoveryWithPrompt, ScanProgressTracker, take_pending_recovery,
 };
 use classic_scanlog_core::scan_run::contract::{
     self as scan_run_contract, Cancellation, Event as ScanRunEvent, InfrastructureError,
@@ -372,6 +372,7 @@ pub struct App {
 
     pub scan_in_progress: bool,
     pub scan_progress: f64,
+    scan_progress_tracker: ScanProgressTracker,
     pub scan_status: String,
     /// The severity core gave the status row, paired with the exact text it applied to.
     ///
@@ -512,6 +513,7 @@ impl App {
             results: ResultsState::default(),
             scan_in_progress: false,
             scan_progress: 0.0,
+            scan_progress_tracker: ScanProgressTracker::new(),
             scan_status: initial_status,
             // The startup status is this frontend's own, so it carries no core severity.
             scan_status_severity: None,
@@ -584,6 +586,7 @@ impl App {
         {
             self.scan_status = "Ready".to_string();
             self.scan_progress = 0.0;
+            self.scan_progress_tracker = ScanProgressTracker::new();
             self.status_clear_at = None;
         }
 
@@ -599,8 +602,8 @@ impl App {
     pub fn handle_async_message(&mut self, message: AsyncMessage) {
         match message {
             AsyncMessage::ScanEvent(event) => {
-                let presentation = format_event(&event);
-                self.scan_progress = self.scan_progress.max(presentation.percent);
+                let presentation = format_event(&event, &mut self.scan_progress_tracker);
+                self.scan_progress = presentation.percent;
                 self.set_scan_status(presentation.status, presentation.severity);
             }
             AsyncMessage::ScanFinished(outcome) => {
@@ -624,6 +627,7 @@ impl App {
                     Err(error) => {
                         let presentation = format_error(&error);
                         self.scan_progress = presentation.percent;
+                        self.scan_progress_tracker = ScanProgressTracker::new();
                         self.set_scan_status(presentation.status, presentation.severity);
                         self.status_clear_at =
                             Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
@@ -640,6 +644,7 @@ impl App {
                     Err(error) => {
                         let presentation = format_resume_error(&error);
                         self.scan_progress = presentation.percent;
+                        self.scan_progress_tracker = ScanProgressTracker::new();
                         self.set_scan_status(presentation.status, presentation.severity);
                         // Typed recovery failures stay actionable; they never silently expire.
                         self.status_clear_at = None;
@@ -698,6 +703,7 @@ impl App {
         drop(result.take_pending_recovery());
         let presentation = format_result(&result);
         self.scan_progress = presentation.percent;
+        self.scan_progress_tracker = ScanProgressTracker::new();
         self.set_scan_status(presentation.status, presentation.severity);
         let should_switch_to_results = completed_with_scanned_logs(&result);
         self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
@@ -726,6 +732,7 @@ impl App {
         let prompt = describe_local_ignore_recovery(&result, recovery.prompt());
         let already_cancelled = recovery.cancellation_requested();
         self.scan_progress = 0.0;
+        self.scan_progress_tracker = ScanProgressTracker::new();
         self.local_ignore_recovery_scroll = 0;
         self.pending_local_ignore_recovery = Some(PendingLocalIgnoreRecovery {
             recovery,
@@ -800,6 +807,7 @@ impl App {
         self.active_overlay = None;
         self.scan_in_progress = true;
         self.scan_progress = -1.0;
+        self.scan_progress_tracker = ScanProgressTracker::new();
         self.scan_status = match decision {
             Some(_) => prompt.resume_status(),
             None => "Cancelling; Local Ignore will not be modified...".to_string(),
@@ -1108,6 +1116,7 @@ impl App {
 
         self.scan_in_progress = true;
         self.scan_progress = -1.0;
+        self.scan_progress_tracker = ScanProgressTracker::new();
         self.scan_status = "Discovering crash logs...".to_string();
         self.status_clear_at = None;
 
