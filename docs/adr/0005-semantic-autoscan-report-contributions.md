@@ -1,6 +1,6 @@
 # Use semantic contributions and private Autoscan Report Assembly
 
-*Partly superseded by ADR-0010 (binding projection) and ADR-0012 (analyzers borrow their per-call facts); see them for what still holds.*
+*Partly superseded by ADR-0013 (consumer-driven CXX bridge) and ADR-0012 (analyzers borrow their per-call facts); see them for what still holds.*
 
 Report-relevant analysis is owned by six public Focused Semantic Analyzers: Crashgen Settings, Crash Suspect, Mod Guidance, Plugin Evidence, FormID Finding, and Named Record Finding. Each analyzer accepts owned facts and returns typed semantic findings, counts, states, and authored YAML Data guidance without report lines or presentation mechanics. A private collector coordinates those results for a complete Crash Log Scan Run; a present empty result means analysis completed without a match, absence means the analysis was not performed, and failure is represented only by the typed error path. Private Autoscan Report Assembly alone owns canonical section order, grouping, sorting, headings, separators, padding, icons, markdown, and code-authored prose.
 

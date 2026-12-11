@@ -8,8 +8,8 @@ This file supplements `AGENTS.md`. Keep always-on architecture rules there; keep
 | --- | --- | --- |
 | Rust-only crates | `cargo fmt`, `cargo clippy`, focused `cargo test` | Affected `docs/api/` pages for public contracts |
 | `classic-cli/` or `classic-gui/` | PowerShell wrappers in `Native C++ Wrappers` | Packaging/install output only when requested; CLI integration fixtures may require submodules |
-| `cpp-bindings/classic-cpp-bridge/` or Rust APIs exposed through C++ | `cargo xtask cxx-bridge-gate`, then CLI/GUI wrapper tests for changed consumers | `docs/api/cxx-bridge-policy.md`; `tests/conformance/participants.json` when the change alters which conformance families CXX runs |
-| `tests/conformance/` packs or catalogs, or CI conformance steps | `cargo xtask conformance check`, then `cargo xtask conformance run` for the affected participants | `docs/development/conformance.md`, `docs/development/repository-gates.md` |
+| `cpp-bindings/classic-cpp-bridge/` or Rust APIs exposed through C++ | `cargo xtask cxx-bridge-gate`, then CLI/GUI wrapper tests for changed consumers | `docs/api/cxx-bridge-policy.md` and affected `docs/api/` pages |
+| Repository gates or `xtask/` tooling | `cargo test -p xtask`, plus `cargo xtask cxx-bridge-gate`, `user-settings-ownership`, and `scan-run-contract` | `docs/development/repository-gates.md` |
 | `CLASSIC Data/databases/` or schema-version behavior | `classic-config-core` schema-version test and YAML publish validator | `docs/api/yaml-update-delivery.md` for loader, manifest, or delivery contract changes |
 | `CLASSIC Data/app-notification.yaml` or notification publish tooling | Notification source validator, dry-run harness, publish-tool tests | `docs/api/app-update-notification-delivery.md` and affected update/path/error API docs |
 | Linux or cloud validation | Rust-only subsets and source-only gates first | Note any skipped Windows/MSVC-native checks explicitly |
@@ -44,9 +44,9 @@ pwsh -ExecutionPolicy Bypass -File classic-cli/build_cli.ps1 -Test -CTestName "T
 pwsh -ExecutionPolicy Bypass -File classic-cli/build_cli.ps1 -Test -IntegrationTestName help,version
 pwsh -ExecutionPolicy Bypass -File classic-gui/build_gui.ps1 -Test -CTestName classic-gui-test-scan-settings-wiring
 
-# Reuse a completed build in the same checkout for a separate CI receipt test.
-pwsh -ExecutionPolicy Bypass -File classic-cli/build_cli.ps1 -Test -TestOnly -CTestName classic-cxx-conformance
-pwsh -ExecutionPolicy Bypass -File classic-gui/build_gui.ps1 -Test -TestOnly -CTestName classic-gui-consumer-conformance
+# Reuse a completed build in the same checkout without reconfiguring or rebuilding.
+pwsh -ExecutionPolicy Bypass -File classic-cli/build_cli.ps1 -Test -TestOnly -CTestName "ThreadPool executes all enqueued tasks"
+pwsh -ExecutionPolicy Bypass -File classic-gui/build_gui.ps1 -Test -TestOnly -CTestName classic-gui-test-scan-settings-wiring
 
 # Clean rebuild, install, or package
 pwsh -ExecutionPolicy Bypass -File classic-cli/build_cli.ps1 -Clean
@@ -80,35 +80,17 @@ cargo build --workspace --release
 
 Repository tooling is the `cargo xtask` crate (`cargo xtask --help`); its tests run with `cargo test -p xtask`.
 
-## Conformance And Bridge Workflows
+## Repository Gates And Bridge Workflows
 
-The conformance engine is `cargo xtask conformance` (`docs/development/conformance.md`).
-`run` executes every family that requires one participant and writes each
-family's plan, receipt, attempt and report under `--artifact-root` (default
-`target/conformance`); `verdict` certifies the repository only over a directory
-holding every required participant and execution instance:
+The repository gates CI runs directly are listed in `docs/development/repository-gates.md`:
 
 ```powershell
-cargo xtask conformance check
-cargo xtask conformance run --participant rust [--family <family>]
-cargo xtask conformance run --participant tui
-# cxx, cli and gui reuse a completed wrapper build of the same commit (-Test -TestOnly)
-cargo xtask conformance run --participant cxx --compiler msvc
-cargo xtask conformance run --participant cli --compiler clang-cl
-cargo xtask conformance run --participant gui --compiler msvc [--preset <preset>]
-cargo xtask conformance verdict --receipts target/conformance --output target/conformance-verdict.json
+cargo xtask cxx-bridge-gate
+cargo xtask user-settings-ownership
+cargo xtask scan-run-contract
 ```
 
-Use a fresh `--artifact-root` per run of an execution instance: two runs of one
-instance under one directory are duplicate evidence to the verdict. Missing or
-stale receipts fail the verdict; one participant's run cannot certify the
-repository. `tests/conformance/participants.json` declares which families CXX
-runs, and `tests/conformance/consumer-obligations.json` registers the CLI, GUI
-and TUI consumers. The checks CI runs as direct steps are listed in
-`docs/development/repository-gates.md`. The command below is a focused source
-diagnostic; it does not grant runtime proof.
-
-### CXX
+### CXX Bridge Gate
 
 Use this when bridge source, `cpp-bindings/classic-cpp-bridge/build.rs`, or a Rust public API exposed through the bridge changes.
 
@@ -152,10 +134,9 @@ Primary workflows:
 
 | Workflow | Purpose |
 | --- | --- |
-| `ci-binding-compliance.yml` | Blocking umbrella: same-revision reusable `rust` and `native` participant workflows, then `cargo xtask conformance verdict` over every uploaded conformance artifact |
-| `ci-cpp.yml` | CXX bridge gate (orphan exports) plus CLI and GUI build/test pipeline, with the `cxx`, `cli` and `gui` conformance runs on both compilers |
-| `ci-rust.yml` | Rust format, lint (plus the `cargo xtask user-settings-ownership` gate and the `cargo xtask conformance check` gate), build, and test pipeline, with the `rust` and `tui` conformance runs |
-| `benchmarks.yml` | Benchmark and performance pipeline |
+| `ci.yml` | Blocking umbrella: calls `ci-rust.yml` and `ci-cpp.yml` at the same revision, then verifies both succeeded in the lightweight `CI` (`ci-pass`) summary job |
+| `ci-cpp.yml` | CXX bridge gate (orphan exports) plus CLI and GUI build/test pipeline on both MSVC and clang-cl |
+| `ci-rust.yml` | Rust format, lint (including `cargo xtask user-settings-ownership` and `cargo xtask scan-run-contract`), build, test, and `xtask-linux` publish validation |
 | `publish-yaml-data.yml` | Maintainer YAML-data release workflow for `yaml-data-v*` tags |
 | `publish-app-notification.yml` | Maintainer app-update notification workflow for `app-notification-v*` tags |
 

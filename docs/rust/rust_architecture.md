@@ -17,14 +17,14 @@ ui-applications/classic-tui
           -> foundation/*
 ```
 
-The Python and Node bindings retired with ADR-0010.
+The Python and Node bindings retired under ADR-0013.
 
 ## Rules
 
 - Keep business logic in `business-logic/*-core`.
-- Keep the C++ bridge layer thin.
+- Keep the C++ bridge layer thin and consumer-driven.
 - Preserve the shared Tokio runtime provided by Rust core facilities.
-- Avoid duplicating the same logic across bindings.
+- Avoid duplicating the same logic across frontends.
 
 ## Key current-state notes
 

@@ -4,15 +4,15 @@
     "should_trigger": true
   },
   {
-    "query": "I changed the C++ bridge and touched code in `classic-cli/`. What's the repo-approved way to run the native tests afterward, and what parity gate applies to the bridge surface now?",
+    "query": "I changed the C++ bridge and touched code in `classic-cli/`. What's the repo-approved way to run the native tests afterward, and what CXX bridge gate applies to the bridge surface now?",
     "should_trigger": true
   },
   {
-    "query": "The `full` job in `ci-binding-compliance.yml` started failing after a bridge change. Map out what this repo considers part of the CXX parity surface, which files are supposed to stay fresh, and what local commands mirror CI.",
+    "query": "The `cxx-bridge-gate` job in `ci-cpp.yml` (called from `ci.yml`) started failing after a bridge change. Map out what this repo's consumer-driven CXX bridge policy enforces, which docs should stay fresh, and what local commands mirror CI.",
     "should_trigger": true
   },
   {
-    "query": "I'm changing a Rust API that is surfaced through the C++ bridge. Walk me through the parity checklist so I don't miss tracked artifacts or validation commands.",
+    "query": "I'm changing a Rust API that is surfaced through the C++ bridge. Walk me through the CXX bridge and docs checklist so I don't miss validation commands or affected documentation.",
     "should_trigger": true
   },
   {
@@ -44,7 +44,7 @@
     "should_trigger": false
   },
   {
-    "query": "I'm planning a new scanlog capability that the CLI needs now but the GUI and bindings may reuse later. Should it start in `classic-cli/` or in a Rust core crate?",
+    "query": "I'm planning a new scanlog capability that the CLI needs now but the GUI and TUI may reuse later. Should it start in `classic-cli/` or in a Rust core crate?",
     "should_trigger": false
   },
   {

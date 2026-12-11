@@ -2,11 +2,11 @@
 
 This guide covers async patterns and best practices for CLASSIC's Rust crates and the C++ bridge.
 
-The Python runtime and the Python and Node bindings are retired (ADR-0010, in [`docs/adr/`](../adr/)). Async guidance for the retired Python runtime (AsyncBridge and its async-first scripts) lives under [`docs/archive/python-era/`](../archive/python-era) as historical record only; earlier revisions of this guide also carried it.
+The Python runtime and the Python and Node bindings are retired (ADR-0013, in [`docs/adr/`](../adr/)). Async guidance for the retired Python runtime (AsyncBridge and its async-first scripts) lives under [`docs/archive/python-era/`](../archive/python-era) as historical record only; earlier revisions of this guide also carried it.
 
 ## Native Async Solution
 
-CLASSIC uses one shared Tokio runtime owned by `foundation/classic-shared-core`. The **ONE RUNTIME RULE** means crates and bindings must use `classic_shared_core::get_runtime()` or a surface-specific helper that wraps it; they must not create additional runtimes.
+CLASSIC uses one shared Tokio runtime owned by `foundation/classic-shared-core`. The **ONE RUNTIME RULE** means crates and the CXX bridge must use `classic_shared_core::get_runtime()` or a surface-specific helper that wraps it; they must not create additional runtimes.
 
 Clippy enforces the rule. The workspace `clippy.toml` disallows `tokio::runtime::Runtime::new`, `Builder::new_multi_thread`, `Builder::new_current_thread` and `#[tokio::main]`, so `cargo clippy --workspace --all-targets --all-features -- -D warnings` (ci-rust `lint`) fails on any runtime constructed outside `classic-shared-core`. Because `#[tokio::test]` expands to a runtime builder, every test file that uses it starts with an inner `#![allow(clippy::disallowed_methods)]` and a one-line reason; a new test file fails clippy until it opts in. The few test and bench sites that construct a runtime directly carry a targeted `#[allow(clippy::disallowed_methods)]` with a reason.
 
@@ -20,7 +20,7 @@ pub fn get_runtime() -> &'static tokio::runtime::Runtime {
     &RUNTIME
 }
 
-// Sync CXX bridge adapter: use the bridge helper.
+// Sync CXX bridge entrypoint: use the bridge helper.
 fn bridge_call(arg: &str) -> Result<String, String> {
     crate::runtime_support::block_on_result(core_async_call(arg))
 }
@@ -29,7 +29,7 @@ fn bridge_call(arg: &str) -> Result<String, String> {
 ### Benefits of Native Async Solution
 
 1. **Single runtime** - Prevents nested-runtime errors and cross-runtime deadlocks.
-2. **Thin adapters** - Bindings centralize runtime handoff without reimplementing business logic.
+2. **Thin bridge** - The CXX bridge centralizes runtime handoff without reimplementing business logic.
 3. **Better debugging** - Runtime ownership is explicit and process-wide.
 4. **Full Rust async ecosystem** - All Tokio features remain available through the shared runtime.
 
@@ -72,7 +72,7 @@ In the C++ bridge, prefer `crate::runtime_support::block_on(...)` or `block_on_r
 ### ✅ DO: Use the shared runtime through the surface helper
 
 ```rust
-// ✅ CORRECT for a synchronous adapter
+// ✅ CORRECT for a synchronous bridge entrypoint
 pub fn process_data(data: String) -> Result<String> {
     crate::runtime_support::block_on_result(async move {
         async_operation(data).await

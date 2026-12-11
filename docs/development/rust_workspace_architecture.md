@@ -28,12 +28,12 @@ The active Cargo workspace is rooted at the repository root.
 - Lives under `business-logic/`
 - Uses crate names like `classic-config-core`, `classic-scanlog-core`, `classic-version-registry-core`
 - Contains product logic, validation rules, parsing, matching, persistence rules, and shared behavior
-- Should not depend on binding-framework or C++ bridge code
+- Should not depend on CXX bridge or FFI glue code
 
-### Binding layers
+### CXX bridge layer
 
-- C++ bindings live under `cpp-bindings/` (the Python and Node bindings retired with ADR-0010)
-- These layers should stay thin and delegate real logic to Rust core crates
+- The C++ bridge lives under `cpp-bindings/` (the Python and Node bindings retired under ADR-0013)
+- This layer stays thin, consumer-driven, and delegates real logic to Rust core crates
 
 ## Naming conventions
 
@@ -49,12 +49,12 @@ Examples:
 Dependencies should flow downward only:
 
 ```text
-Consumers (CLI / GUI / TUI / bindings)
+Consumers (CLI / GUI / TUI / CXX bridge)
         -> business-logic core crates
         -> foundation crates
 ```
 
-Bindings should not become alternate homes for business logic.
+The CXX bridge should not become an alternate home for business logic.
 
 ## Important current-state notes
 

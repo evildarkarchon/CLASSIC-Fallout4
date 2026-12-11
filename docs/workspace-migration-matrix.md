@@ -4,9 +4,9 @@ Use this page as the single source of truth for translating legacy `ClassicLib-r
 
 ## Quick Rules
 
-- Run Cargo, conformance, and wrapper workflows from the repository root unless a row below says to change directories first.
+- Run Cargo, `cargo xtask`, and wrapper workflows from the repository root unless a row below says to change directories first.
 - Use repo-root layer paths: `foundation/`, `business-logic/`, `cpp-bindings/classic-cpp-bridge/`, and `ui-applications/classic-tui/`.
-- The Python and Node binding trees, their commands, and their artifacts have no live translation: they were deleted when the bindings retired (ADR-0010, in [`docs/adr/`](adr/)), and an annotated `archive/` tag on the commit before that change preserves the last tree.
+- The Python and Node binding trees, their commands, and their artifacts have no live translation: they were deleted when the bindings retired (ADR-0013, in [`docs/adr/`](adr/)), and an annotated `archive/` tag on the commit before that change preserves the last tree.
 - **D-07:** `ClassicLib-rs` may appear only inside clearly labeled migration or historical notes. Never use it as live workspace-root guidance.
 
 ## Command Translation

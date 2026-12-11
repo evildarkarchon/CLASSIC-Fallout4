@@ -5,11 +5,11 @@ This page describes the current maintained parser surface for scanlog work.
 ## Current location
 
 - Core parser logic lives in `business-logic/classic-scanlog-core`.
-- C++-facing parser APIs are surfaced through `cpp-bindings/classic-cpp-bridge` (the Python and Node bindings retired with ADR-0010).
+- C++-facing parser APIs are surfaced through `cpp-bindings/classic-cpp-bridge` where frontends consume them (the Python and Node bindings retired under ADR-0013).
 
 ## Current rule
 
-Parser behavior belongs in the Rust core crate. Binding crates should expose wrappers, not alternate parser implementations.
+Parser behavior belongs in the Rust core crate. The CXX bridge should expose thin wrappers only where frontends consume them, never alternate parser implementations.
 
 ## Validation
 
