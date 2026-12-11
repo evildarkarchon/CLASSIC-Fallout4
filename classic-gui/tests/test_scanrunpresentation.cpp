@@ -159,6 +159,7 @@ private slots:
     void a_path_segment_renders_as_selectable_actionable_text();
     void every_severity_maps_to_this_frontends_own_styling();
     void rendered_lines_reach_the_terminal_presentation_in_rust_order();
+    void present_display_lines_preserves_severity_and_typed_segments();
 
     // There is no Display Label coverage block here any more, and that is deliberate. The last two
     // enums this frontend labelled itself — Local Ignore state and YAML Data provenance — served
@@ -865,6 +866,55 @@ void ScanRunPresentationTests::rendered_lines_reach_the_terminal_presentation_in
     QCOMPARE(presentation.message, QStringLiteral("unreal first\nunreal second\nunreal third"));
     QVERIFY(presentation.richText.indexOf(QStringLiteral("unreal first")) <
             presentation.richText.indexOf(QStringLiteral("unreal third")));
+}
+
+void ScanRunPresentationTests::present_display_lines_preserves_severity_and_typed_segments()
+{
+    using Kind = classic::scanner::ScanRunDisplaySegmentKind;
+    using Severity = classic::scanner::ScanRunDisplaySeverity;
+
+    rust::Vec<classic::scanner::ScanRunDisplayLine> lines;
+
+    classic::scanner::ScanRunDisplayLine first{};
+    first.severity = Severity::Success;
+    first.segments.push_back(segment(Kind::Text, "sentinel text"));
+    first.segments.push_back(segment(Kind::Count, "sprockets", "", 12));
+    first.segments.push_back(segment(Kind::Path, "", "C:/CLASSIC/Crash Logs/crash-AUTOSCAN.md"));
+    lines.push_back(std::move(first));
+
+    classic::scanner::ScanRunDisplayLine second{};
+    second.severity = Severity::Warning;
+    second.segments.push_back(segment(Kind::Label, "sentinel label"));
+    second.segments.push_back(segment(Kind::Name, "sentinel name"));
+    second.segments.push_back(segment(Kind::Emphasis, "sentinel emphasis"));
+    lines.push_back(std::move(second));
+
+    const auto presented = classic::gui::presentScanRunDisplayLines(lines);
+
+    QCOMPARE(presented.size(), 2);
+    QCOMPARE(presented[0].severity, Severity::Success);
+    QCOMPARE(presented[0].segments.size(), 3);
+    QCOMPARE(presented[0].segments[0].kind, Kind::Text);
+    QCOMPARE(presented[0].segments[0].text, QStringLiteral("sentinel text"));
+    QCOMPARE(presented[0].segments[0].path, QString());
+    QCOMPARE(presented[0].segments[0].count, quint64{0});
+    QCOMPARE(presented[0].segments[1].kind, Kind::Count);
+    QCOMPARE(presented[0].segments[1].text, QStringLiteral("sprockets"));
+    QCOMPARE(presented[0].segments[1].path, QString());
+    QCOMPARE(presented[0].segments[1].count, quint64{12});
+    QCOMPARE(presented[0].segments[2].kind, Kind::Path);
+    QCOMPARE(presented[0].segments[2].text, QString());
+    QCOMPARE(presented[0].segments[2].path, QStringLiteral("C:/CLASSIC/Crash Logs/crash-AUTOSCAN.md"));
+    QCOMPARE(presented[0].segments[2].count, quint64{0});
+
+    QCOMPARE(presented[1].severity, Severity::Warning);
+    QCOMPARE(presented[1].segments.size(), 3);
+    QCOMPARE(presented[1].segments[0].kind, Kind::Label);
+    QCOMPARE(presented[1].segments[0].text, QStringLiteral("sentinel label"));
+    QCOMPARE(presented[1].segments[1].kind, Kind::Name);
+    QCOMPARE(presented[1].segments[1].text, QStringLiteral("sentinel name"));
+    QCOMPARE(presented[1].segments[2].kind, Kind::Emphasis);
+    QCOMPARE(presented[1].segments[2].text, QStringLiteral("sentinel emphasis"));
 }
 
 void ScanRunPresentationTests::consumed_resume_error_preserves_typed_context()
