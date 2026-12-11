@@ -14,6 +14,8 @@
 #include "../src/scanner.h"
 #include "../src/yaml_update.h"
 
+#include "classic_cxx_bridge/config.h"
+
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -116,5 +118,108 @@ TEST_CASE("CLI finds the Installation Root through Config's shared search", "[cl
         const CliProcessLocation executable_only{tree.executable_dir().string(), ""};
 
         REQUIRE_FALSE(locate_cli_installation_root(executable_only).has_value());
+    }
+}
+
+TEST_CASE("CXX locate_installation_root covers all six search candidates and precedence without writing",
+          "[bridge][installation-root]") {
+    SECTION("executable folder holds CLASSIC Data") {
+        const SearchTree tree;
+        fs::create_directories(tree.executable_dir() / "CLASSIC Data");
+        const auto before = tree.inventory();
+
+        const std::string located(
+            classic::config::locate_installation_root(tree.executable_dir().string(), tree.working_dir().string()));
+
+        REQUIRE(fs::path(located) == tree.executable_dir());
+        REQUIRE(tree.inventory() == before);
+    }
+
+    SECTION("working directory holds CLASSIC Data") {
+        const SearchTree tree;
+        fs::create_directories(tree.working_dir() / "CLASSIC Data");
+        const auto before = tree.inventory();
+
+        const std::string located(
+            classic::config::locate_installation_root(tree.executable_dir().string(), tree.working_dir().string()));
+
+        REQUIRE(fs::path(located) == tree.working_dir());
+        REQUIRE(tree.inventory() == before);
+    }
+
+    SECTION("executable parent holds CLASSIC Data") {
+        const SearchTree tree;
+        const fs::path parent = tree.root / "build";
+        fs::create_directories(parent / "CLASSIC Data");
+        const auto before = tree.inventory();
+
+        const std::string located(
+            classic::config::locate_installation_root(tree.executable_dir().string(), tree.working_dir().string()));
+
+        REQUIRE(fs::path(located) == parent);
+        REQUIRE(tree.inventory() == before);
+    }
+
+    SECTION("development build grandparent holds CLASSIC Data") {
+        const SearchTree tree;
+        fs::create_directories(tree.root / "CLASSIC Data");
+        const auto before = tree.inventory();
+
+        const std::string located(
+            classic::config::locate_installation_root(tree.executable_dir().string(), tree.working_dir().string()));
+
+        REQUIRE(fs::path(located) == tree.root);
+        REQUIRE(tree.inventory() == before);
+    }
+
+    SECTION("executable parent install subdir holds CLASSIC Data") {
+        const SearchTree tree;
+        const fs::path parent_install = tree.root / "build" / "install";
+        fs::create_directories(parent_install / "CLASSIC Data");
+        const auto before = tree.inventory();
+
+        const std::string located(
+            classic::config::locate_installation_root(tree.executable_dir().string(), tree.working_dir().string()));
+
+        REQUIRE(fs::path(located) == parent_install);
+        REQUIRE(tree.inventory() == before);
+    }
+
+    SECTION("working directory install subdir holds CLASSIC Data") {
+        const SearchTree tree;
+        const fs::path work_install = tree.working_dir() / "install";
+        fs::create_directories(work_install / "CLASSIC Data");
+        const auto before = tree.inventory();
+
+        const std::string located(
+            classic::config::locate_installation_root(tree.executable_dir().string(), tree.working_dir().string()));
+
+        REQUIRE(fs::path(located) == work_install);
+        REQUIRE(tree.inventory() == before);
+    }
+
+    SECTION("first match wins when multiple candidates hold CLASSIC Data") {
+        const SearchTree tree;
+        fs::create_directories(tree.working_dir() / "CLASSIC Data");
+        fs::create_directories(tree.root / "CLASSIC Data");
+        fs::create_directories(tree.working_dir() / "install" / "CLASSIC Data");
+        const auto before = tree.inventory();
+
+        const std::string located(
+            classic::config::locate_installation_root(tree.executable_dir().string(), tree.working_dir().string()));
+
+        REQUIRE(fs::path(located) == tree.working_dir());
+        REQUIRE(tree.inventory() == before);
+    }
+
+    SECTION("returns empty string and writes nothing when CLASSIC Data is absent") {
+        const SearchTree tree;
+        const auto before = tree.inventory();
+
+        const std::string located(
+            classic::config::locate_installation_root(tree.executable_dir().string(), tree.working_dir().string()));
+
+        REQUIRE(located.empty());
+        REQUIRE(tree.inventory() == before);
     }
 }
