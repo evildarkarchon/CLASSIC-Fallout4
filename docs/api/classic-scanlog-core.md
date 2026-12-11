@@ -38,19 +38,8 @@ metadata only from the supplied
 Standard XSE Folder discovery, FCX setup, Installed YAML Data metadata, the
 analysis configuration, and per-log crashgen and plugin-limit analysis. A
 pending recovery returned for Local Ignore recovery keeps the scope, so
-`settle` reads it too. `execute` uses the process default scope. This variant still
-hashes FCX setup inputs through the process default `FileHashScope`.
-
-`scan_run::contract::execute_in_scopes(request, version_registry, file_hash,
-cancellation, observer, observer_failure_policy)` additionally carries an opaque
-[`FileHashScope`](classic-file-io-core.md#file-hash-scopes). The FCX Game Setup
-Intake step hashes the game executable and XSE scripts through
-`GameSetupIntake::run_in_scopes(&file_hash, &version_registry)`, so those cache
-entries and hit/miss counters land only in `file_hash`. A Local Ignore pending
-recovery keeps every scope. `execute` and `execute_in_version_registry_scope`
-pass the process default hash scope, so unscoped Rust and CXX scan runs keep
-hashing exactly as before. Public-interface probes: `tests/file_hash_scope.rs`
-and `tests/version_registry_scope.rs`.
+`settle` reads it too. `execute` uses the process default scope. Public-interface
+probe: `tests/version_registry_scope.rs`.
 
 Malformed Local Ignore is a meaningful `LocalIgnoreRecoveryRequired` result.
 That result privately retains a single-use continuation; callers reach it only

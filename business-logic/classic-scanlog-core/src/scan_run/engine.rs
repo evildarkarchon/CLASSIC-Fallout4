@@ -29,7 +29,6 @@ use classic_config_core::{
     LocalIgnoreResetOutcome, load_installed_yaml_data_in_version_registry_scope,
 };
 use classic_database_core::DatabasePool;
-use classic_file_io_core::FileHashScope;
 use classic_scangame_core::resolve_xse_folder_for_scan_in_version_registry_scope;
 use classic_scangame_core::{
     ConfigFileCache, GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult, ModIniScanner,
@@ -264,11 +263,9 @@ impl CrashLogScanRunContinuation {
 }
 
 /// Shared execution implementation for the public contract and its request-scoped test harness.
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn execute_inner(
     request: Request,
     version_registry: VersionRegistryScope,
-    file_hash: FileHashScope,
     cancellation: &Cancellation,
     observer: Option<&mut dyn Observer>,
     observer_failure_policy: ObserverFailurePolicy,
@@ -294,7 +291,6 @@ pub(super) async fn execute_inner(
     let outcome = execute_validated(
         request,
         version_registry,
-        file_hash,
         cancellation,
         &mut dispatch,
         #[cfg(test)]
@@ -318,11 +314,9 @@ pub(super) async fn execute_inner(
     Ok((result, continuation))
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn execute_validated(
     request: Request,
     version_registry: VersionRegistryScope,
-    file_hash: FileHashScope,
     cancellation: &Cancellation,
     dispatch: &mut ObserverDispatch<'_, '_>,
     #[cfg(test)] test_hooks: ScanRunTestHooks,
@@ -388,19 +382,15 @@ async fn execute_validated(
         ));
     }
 
-    let (setup, setup_failed) = evaluate_setup_for_scan(
-        &configuration,
-        setup_context.as_ref(),
-        &file_hash,
-        &version_registry,
-    )
-    .map_err(|error| {
-        InfrastructureError::new(
-            InfrastructureErrorStage::Intake,
-            intake_path.clone(),
-            error.to_string(),
-        )
-    })?;
+    let (setup, setup_failed) =
+        evaluate_setup_for_scan(&configuration, setup_context.as_ref(), &version_registry)
+            .map_err(|error| {
+                InfrastructureError::new(
+                    InfrastructureErrorStage::Intake,
+                    intake_path.clone(),
+                    error.to_string(),
+                )
+            })?;
     if setup_failed {
         let message = setup
             .as_ref()
@@ -1373,7 +1363,6 @@ async fn discover_scan_source(
 fn evaluate_setup_for_scan(
     configuration: &Configuration,
     setup_context: Option<&CrashLogScanSetupContext>,
-    file_hash: &FileHashScope,
     version_registry: &VersionRegistryScope,
 ) -> Result<(Option<CrashLogScanSetupResult>, bool)> {
     let Some(context) = setup_context else {
@@ -1394,9 +1383,9 @@ fn evaluate_setup_for_scan(
         intake = intake.with_xse_log_path(path);
     }
 
-    // FCX setup hashes through this run's file-hash scope and reads this run's
-    // Version Registry scope; unscoped runs carry the process defaults for both.
-    let game_setup = intake.run_in_scopes(file_hash, version_registry);
+    // FCX setup reads this run's Version Registry scope; unscoped runs carry
+    // the process default.
+    let game_setup = intake.run_in_scopes(version_registry);
     let configuration_issues = detect_setup_configuration_issues(
         game_setup.paths.game_root.as_deref(),
         context.game_root.as_deref(),

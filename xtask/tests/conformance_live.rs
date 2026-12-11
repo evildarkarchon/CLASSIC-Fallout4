@@ -365,11 +365,11 @@ fn every_pack_validates_correct_receipts_and_rejects_a_mutated_observation() {
     let corpus = Corpus::load();
     let (outcome, launches) =
         run_all(&|family, _, id, expected| correct(&corpus, family, id, expected));
-    assert_eq!(launches, 72, "one Rust invocation per pack");
+    assert_eq!(launches, 70, "one Rust invocation per pack");
     assert_eq!(
         outcome,
         Outcome::Pass {
-            summary: "conformance run rust/rust: 72 families passed".into(),
+            summary: "conformance run rust/rust: 70 families passed".into(),
             report: None,
         }
     );
@@ -384,7 +384,7 @@ fn every_pack_validates_correct_receipts_and_rejects_a_mutated_observation() {
     let Outcome::Fail { findings, summary } = outcome else {
         panic!("mutated observations must fail");
     };
-    assert!(summary.contains("72 of 72 families failed"), "{summary}");
+    assert!(summary.contains("70 of 70 families failed"), "{summary}");
     let mut failed: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for finding in &findings {
         let family = finding
@@ -398,7 +398,7 @@ fn every_pack_validates_correct_receipts_and_rejects_a_mutated_observation() {
             .or_default()
             .push(format!("{}: {}", finding.rule, finding.message));
     }
-    assert_eq!(failed.len(), 72, "{failed:#?}");
+    assert_eq!(failed.len(), 70, "{failed:#?}");
     for (family, messages) in &failed {
         assert_eq!(messages.len(), 1, "{family}: {messages:#?}");
         assert!(

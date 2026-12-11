@@ -62,8 +62,6 @@ mod game_integrity;
 mod game_orchestration;
 #[path = "semantic_conformance/game_setup_intake.rs"]
 mod game_setup_intake;
-#[path = "semantic_conformance/hash_cache_controls.rs"]
-mod hash_cache_controls;
 #[path = "semantic_conformance/log_collection.rs"]
 mod log_collection;
 #[path = "semantic_conformance/mod_ini.rs"]
@@ -87,8 +85,6 @@ mod yaml_update_operations;
 
 #[path = "semantic_conformance/aux_operations.rs"]
 mod aux_operations;
-#[path = "semantic_conformance/file_fingerprint.rs"]
-mod file_fingerprint;
 #[path = "semantic_conformance/installation_paths.rs"]
 mod installation_paths;
 #[path = "semantic_conformance/message_logging.rs"]
@@ -575,7 +571,6 @@ fn execute(plan: &Value, scenario: &Value) -> RunnerResult<Value> {
             | "fallout4-paths"
             | "fallout4-metadata",
         ) => return version_values::execute(&text(&plan["familyId"])?, &fixture),
-        Some("file-fingerprint") => return file_fingerprint::execute(&fixture),
         Some("settings-validation") => {
             return settings_extended::execute(&fixture);
         }
@@ -633,7 +628,6 @@ fn execute(plan: &Value, scenario: &Value) -> RunnerResult<Value> {
         Some("formid-finding") => return formid_finding::observe(&fixture),
         Some("ba2-scan") => return ba2_scan::observe(&fixture),
         Some("unpacked-scan") => return unpacked_scan::observe(&fixture),
-        Some("hash-cache-controls") => return hash_cache_controls::observe(&fixture),
         Some("crashgen-check") => return crashgen_check::observe(&fixture),
         Some("papyrus-monitor") => return papyrus_monitor::observe(&fixture),
         Some("file-operations") => {
