@@ -1,0 +1,3360 @@
+<!DOCTYPE html>
+<!--
+  PROTOTYPE (THROWAWAY — NOT PRODUCTION CODE)
+  Wayfinder Map #356 / Ticket #363:
+  "Three structurally distinct UI variants (A: Command Workbench, B: Pip-Boy Field Terminal, C: Editorial Studio)
+   for the modernized classic-iced desktop Display Layout and dark visual system, switchable via ?variant=A|B|C."
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CLASSIC Iced — Display Layout &amp; Visual System Prototype (#363)</title>
+<link rel="icon" href="data:image/png;base64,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" />
+<style>
+  /* Bundled Inter typeface (repo-local relative path when opened from docs/prototypes/) */
+  @font-face {
+    font-family: 'Inter';
+    src: url('../../classic-gui/resources/fonts/Inter/Inter-Regular.ttf') format('truetype');
+    font-weight: 400;
+    font-style: normal;
+  }
+  @font-face {
+    font-family: 'Inter';
+    src: url('../../classic-gui/resources/fonts/Inter/Inter-Italic.ttf') format('truetype');
+    font-weight: 400;
+    font-style: italic;
+  }
+  @font-face {
+    font-family: 'Inter';
+    src: url('../../classic-gui/resources/fonts/Inter/Inter-Bold.ttf') format('truetype');
+    font-weight: 700;
+    font-style: normal;
+  }
+  @font-face {
+    font-family: 'Inter';
+    src: url('../../classic-gui/resources/fonts/Inter/Inter-BoldItalic.ttf') format('truetype');
+    font-weight: 700;
+    font-style: italic;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --font-sans: 'Inter', 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    --font-mono: 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Courier New', monospace;
+  }
+
+  /* ════════════════════════════════════════════════════════════════
+     VARIANT A — COMMAND WORKBENCH (Crisp Slate + Restrained Phosphor)
+     ════════════════════════════════════════════════════════════════ */
+  body[data-variant="A"] {
+    --bg-canvas: #12151B;
+    --bg-rail: #0E1116;
+    --bg-surface: #181D25;
+    --bg-surface-2: #202733;
+    --bg-input: #0F1319;
+    --bg-hover: #252D3B;
+    --bg-selected: rgba(74, 222, 98, 0.11);
+    --border-subtle: #252D3A;
+    --border-strong: #354154;
+    --text-primary: #E6ECF3;
+    --text-secondary: #9AA7B8;
+    --text-muted: #6C788A;
+    --accent-primary: #4ADE62;
+    --accent-primary-hover: #64EA7A;
+    --accent-primary-fg: #09170C;
+    --accent-primary-border: #2DA844;
+    --accent-link: #58A6FF;
+    --accent-info-bg: rgba(88, 166, 255, 0.12);
+    --accent-info-border: rgba(88, 166, 255, 0.35);
+    --warn: #E8B339;
+    --warn-bg: rgba(232, 179, 57, 0.12);
+    --warn-border: rgba(232, 179, 57, 0.38);
+    --danger: #FF6B6B;
+    --danger-bg: rgba(255, 107, 107, 0.12);
+    --danger-border: rgba(255, 107, 107, 0.40);
+    --radius-sm: 4px;
+    --radius-md: 6px;
+    --radius-lg: 8px;
+    --rail-width: 196px;
+    --card-border: 1px solid var(--border-subtle);
+    --shadow-elev: 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+
+  /* ════════════════════════════════════════════════════════════════
+     VARIANT B — PIP-BOY FIELD TERMINAL (Obsidian Instrument Deck)
+     ════════════════════════════════════════════════════════════════ */
+  body[data-variant="B"] {
+    --bg-canvas: #0C100D;
+    --bg-rail: #090C0A;
+    --bg-surface: #121814;
+    --bg-surface-2: #18211B;
+    --bg-input: #0A0E0B;
+    --bg-hover: #1D2921;
+    --bg-selected: rgba(82, 255, 82, 0.14);
+    --border-subtle: #213024;
+    --border-strong: #2F4834;
+    --text-primary: #E1ECE2;
+    --text-secondary: #92A896;
+    --text-muted: #5F7564;
+    --accent-primary: #52FF52;
+    --accent-primary-hover: #75FF75;
+    --accent-primary-fg: #071407;
+    --accent-primary-border: #2FAE2F;
+    --accent-link: #66B8FF;
+    --accent-info-bg: rgba(102, 184, 255, 0.10);
+    --accent-info-border: rgba(102, 184, 255, 0.32);
+    --warn: #F0B93A;
+    --warn-bg: rgba(240, 185, 58, 0.12);
+    --warn-border: rgba(240, 185, 58, 0.42);
+    --danger: #FF6464;
+    --danger-bg: rgba(255, 100, 100, 0.12);
+    --danger-border: rgba(255, 100, 100, 0.45);
+    --radius-sm: 2px;
+    --radius-md: 3px;
+    --radius-lg: 4px;
+    --rail-width: 188px;
+    --card-border: 1px solid var(--border-subtle);
+    --shadow-elev: 0 8px 28px rgba(0, 0, 0, 0.65);
+  }
+
+  /* ════════════════════════════════════════════════════════════════
+     VARIANT C — EDITORIAL STUDIO (Warm Tonal Elevation & Calm Focus)
+     ════════════════════════════════════════════════════════════════ */
+  body[data-variant="C"] {
+    --bg-canvas: #16161A;
+    --bg-rail: #121216;
+    --bg-surface: #1E1E24;
+    --bg-surface-2: #26262F;
+    --bg-input: #141419;
+    --bg-hover: #2C2C36;
+    --bg-selected: rgba(56, 217, 100, 0.12);
+    --border-subtle: rgba(255, 255, 255, 0.065);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --text-primary: #ECECF1;
+    --text-secondary: #A1A1B0;
+    --text-muted: #707082;
+    --accent-primary: #38D964;
+    --accent-primary-hover: #52E57B;
+    --accent-primary-fg: #08180C;
+    --accent-primary-border: #28A94B;
+    --accent-link: #60A5FA;
+    --accent-info-bg: rgba(96, 165, 250, 0.12);
+    --accent-info-border: rgba(96, 165, 250, 0.28);
+    --warn: #F2BC45;
+    --warn-bg: rgba(242, 188, 69, 0.11);
+    --warn-border: rgba(242, 188, 69, 0.30);
+    --danger: #F87171;
+    --danger-bg: rgba(248, 113, 113, 0.12);
+    --danger-border: rgba(248, 113, 113, 0.32);
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --rail-width: 200px;
+    --card-border: 1px solid var(--border-subtle);
+    --shadow-elev: 0 18px 48px rgba(0, 0, 0, 0.50);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text-primary);
+    background: #08090C;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 20px 84px;
+    overflow-x: hidden;
+  }
+
+  /* ── Desktop Window Frame (simulates 1120×740 Windows Iced window) ── */
+  .desktop-stage {
+    width: 100%;
+    max-width: 1220px;
+    position: relative;
+  }
+
+  .os-window {
+    width: 100%;
+    height: 740px;
+    min-height: 600px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    box-shadow: var(--shadow-elev);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .os-titlebar {
+    height: 34px;
+    background: var(--bg-rail);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px 0 12px;
+    user-select: none;
+    flex-shrink: 0;
+  }
+
+  .os-titlebar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .os-titlebar-left img {
+    width: 16px;
+    height: 16px;
+    image-rendering: auto;
+  }
+
+  .os-titlebar-right {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .os-win-btn {
+    width: 34px;
+    height: 26px;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12px;
+    display: grid;
+    place-items: center;
+  }
+  .os-win-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .os-win-btn.close:hover { background: #C42B1C; color: #FFFFFF; }
+
+  /* ── Main App Shell: Rail + Content Column ── */
+  .app-shell {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    position: relative;
+  }
+
+  /* ── Fixed Labeled Left Navigation Rail (188–200 px) ── */
+  .nav-rail {
+    width: var(--rail-width);
+    flex-shrink: 0;
+    background: var(--bg-rail);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 14px 10px 12px;
+    user-select: none;
+  }
+
+  .rail-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 8px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 10px;
+  }
+
+  .rail-brand img {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+  }
+
+  .rail-brand-title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--text-primary);
+    line-height: 1.15;
+  }
+
+  .rail-brand-sub {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+  }
+
+  body[data-variant="B"] .rail-brand-title {
+    color: var(--accent-primary);
+    letter-spacing: 0.08em;
+  }
+
+  .rail-section-label {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--text-muted);
+    padding: 4px 10px 6px;
+  }
+
+  .rail-nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .rail-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+    position: relative;
+    transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
+  }
+
+  .rail-item:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .rail-item:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  .rail-item.active {
+    background: var(--bg-selected);
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+
+  /* Variant-specific active rail styling */
+  body[data-variant="A"] .rail-item.active {
+    border-color: rgba(74, 222, 98, 0.22);
+  }
+  body[data-variant="A"] .rail-item.active::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accent-primary);
+  }
+
+  body[data-variant="B"] .rail-item.active {
+    border-color: var(--accent-primary-border);
+    color: var(--accent-primary);
+  }
+
+  body[data-variant="C"] .rail-item.active {
+    background: var(--bg-surface-2);
+    color: var(--text-primary);
+  }
+  body[data-variant="C"] .rail-item.active .rail-icon {
+    color: var(--accent-primary);
+  }
+
+  .rail-icon {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    display: inline-grid;
+    place-items: center;
+    opacity: 0.85;
+  }
+
+  .rail-badge {
+    margin-left: auto;
+    font-size: 10.5px;
+    font-weight: 700;
+    font-family: var(--font-mono);
+    padding: 1px 6px;
+    border-radius: 99px;
+    background: rgba(74, 222, 98, 0.16);
+    color: var(--accent-primary);
+    border: 1px solid rgba(74, 222, 98, 0.30);
+  }
+
+  .rail-live-dot {
+    margin-left: auto;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent-primary);
+    box-shadow: 0 0 8px var(--accent-primary);
+    animation: pulse 1.2s infinite ease-in-out;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.8); }
+  }
+
+  .rail-footer {
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .rail-lock-note {
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-border);
+    color: var(--warn);
+    font-size: 11px;
+    line-height: 1.3;
+  }
+
+  /* ── Right Main Column: Top Strip + Banners + Workspace + Bottom Status Bar ── */
+  .main-column {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-canvas);
+  }
+
+  /* Compact Persistent Top Context Strip */
+  .top-strip {
+    height: 44px;
+    padding: 0 18px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  body[data-variant="C"] .top-strip {
+    background: var(--bg-canvas);
+    height: 48px;
+    padding: 0 24px;
+  }
+
+  .top-strip-left, .top-strip-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .context-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface-2);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .context-pill:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+
+  body[data-variant="B"] .context-pill {
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+
+  .badge-fcx {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 99px;
+    background: rgba(74, 222, 98, 0.12);
+    border: 1px solid rgba(74, 222, 98, 0.32);
+    color: var(--accent-primary);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+  }
+
+  body[data-variant="B"] .badge-fcx { border-radius: var(--radius-sm); font-family: var(--font-mono); }
+
+  .pill-papyrus {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface-2);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .pill-papyrus:hover { color: var(--text-primary); background: var(--bg-hover); }
+  .pill-papyrus.active {
+    background: rgba(74, 222, 98, 0.16);
+    border-color: var(--accent-primary-border);
+    color: var(--accent-primary);
+  }
+  body[data-variant="B"] .pill-papyrus { border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 11.5px; }
+
+  .dot-ind {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-muted);
+  }
+  .pill-papyrus.active .dot-ind {
+    background: var(--accent-primary);
+    box-shadow: 0 0 6px var(--accent-primary);
+  }
+
+  /* Banners beneath Top Context Strip */
+  .shell-banner {
+    padding: 8px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12.5px;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+  }
+  .shell-banner.info {
+    background: var(--accent-info-bg);
+    border-bottom-color: var(--accent-info-border);
+    color: var(--text-primary);
+  }
+  .shell-banner.warn {
+    background: var(--warn-bg);
+    border-bottom-color: var(--warn-border);
+    color: var(--text-primary);
+  }
+  .shell-banner.danger {
+    background: var(--danger-bg);
+    border-bottom-color: var(--danger-border);
+    color: var(--text-primary);
+  }
+  .banner-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+  /* Workspace Scroll Container */
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 20px 22px;
+    position: relative;
+  }
+  body[data-variant="B"] .workspace { padding: 14px 16px; }
+  body[data-variant="C"] .workspace { padding: 24px 28px; }
+  .workspace.no-pad { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+
+  /* Dedicated Bottom Scan Status / Progress Bar */
+  .bottom-bar {
+    height: 44px;
+    padding: 0 16px;
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  body[data-variant="B"] .bottom-bar {
+    background: var(--bg-rail);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+
+  .status-line {
+    font-size: 12px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 180px;
+    max-width: 420px;
+  }
+  .status-line strong { color: var(--text-primary); font-weight: 600; }
+
+  .progress-track {
+    flex: 1;
+    height: 8px;
+    border-radius: 99px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    overflow: hidden;
+    min-width: 120px;
+  }
+  body[data-variant="B"] .progress-track { border-radius: 2px; height: 10px; }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--accent-primary);
+    transition: width 180ms linear;
+  }
+  .progress-fill.indeterminate {
+    width: 34% !important;
+    animation: indet 1.25s infinite ease-in-out;
+  }
+  @keyframes indet {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(320%); }
+  }
+
+  .progress-pct {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    min-width: 36px;
+    text-align: right;
+  }
+
+  /* ── Shared Controls & Primitives ── */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 7px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface-2);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 110ms ease, border-color 110ms ease, opacity 110ms ease;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--text-muted); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .btn-primary {
+    background: var(--accent-primary);
+    color: var(--accent-primary-fg);
+    border-color: var(--accent-primary-border);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--accent-primary-hover);
+    border-color: var(--accent-primary);
+  }
+
+  .btn-hero {
+    padding: 12px 20px;
+    font-size: 14px;
+    font-weight: 700;
+    border-radius: var(--radius-md);
+  }
+
+  .btn-danger {
+    background: var(--danger-bg);
+    color: var(--danger);
+    border-color: var(--danger-border);
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: rgba(255, 107, 107, 0.22);
+    border-color: var(--danger);
+  }
+
+  .btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-secondary);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+    border-color: transparent;
+  }
+
+  .btn-sm { padding: 4px 10px; font-size: 11.5px; }
+
+  .input, .select {
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-input);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    outline: none;
+  }
+  .input.mono { font-family: var(--font-mono); font-size: 11.5px; }
+  .input:focus, .select:focus { border-color: var(--accent-link); }
+  .input.error { border-color: var(--danger); }
+
+  .panel {
+    background: var(--bg-surface);
+    border: var(--card-border);
+    border-radius: var(--radius-lg);
+    padding: 16px;
+  }
+  body[data-variant="C"] .panel {
+    padding: 20px;
+    border-color: var(--border-subtle);
+  }
+
+  .page-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .page-title {
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+  body[data-variant="B"] .page-title {
+    font-size: 16px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-family: var(--font-mono);
+    color: var(--accent-primary);
+  }
+  .page-subtitle {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    margin-top: 2px;
+  }
+
+  .field-label {
+    display: block;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 5px;
+  }
+  body[data-variant="B"] .field-label {
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    font-size: 10.5px;
+    letter-spacing: 0.05em;
+  }
+
+  .field-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .field-hint {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    margin-top: 4px;
+  }
+  .field-error {
+    font-size: 11.5px;
+    color: var(--danger);
+    margin-top: 4px;
+  }
+
+  .link-btn {
+    color: var(--accent-link);
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .link-btn:hover { opacity: 0.85; }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 99px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: var(--bg-surface-2);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+  }
+  .tag.new {
+    background: rgba(74, 222, 98, 0.14);
+    border-color: rgba(74, 222, 98, 0.35);
+    color: var(--accent-primary);
+  }
+  .tag.warn {
+    background: var(--warn-bg);
+    border-color: var(--warn-border);
+    color: var(--warn);
+  }
+
+  /* Toggle Switch */
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .toggle-row:last-child { border-bottom: none; }
+  .toggle-title { font-size: 13px; font-weight: 500; color: var(--text-primary); }
+  .toggle-desc { font-size: 11.5px; color: var(--text-muted); margin-top: 1px; }
+
+  .switch {
+    width: 38px;
+    height: 21px;
+    border-radius: 99px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-strong);
+    position: relative;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  .switch::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: var(--text-secondary);
+    transition: transform 120ms ease, background 120ms ease;
+  }
+  .switch.on {
+    background: rgba(74, 222, 98, 0.25);
+    border-color: var(--accent-primary-border);
+  }
+  .switch.on::after {
+    transform: translateX(17px);
+    background: var(--accent-primary);
+  }
+
+  /* ════════════════════════════════════════════════════════════════
+     SCAN WORKSPACE — 3 STRUCTURALLY DIFFERENT LAYOUTS
+     ════════════════════════════════════════════════════════════════ */
+
+  /* Variant A: Two-Column Command Workbench */
+  .scan-layout-a {
+    display: grid;
+    grid-template-columns: 1.32fr 0.95fr;
+    gap: 16px;
+    height: calc(100% - 54px);
+    min-height: 440px;
+  }
+  .scan-a-left { display: flex; flex-direction: column; gap: 14px; }
+  .scan-a-actions {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 12px;
+  }
+  .action-card {
+    background: var(--bg-surface);
+    border: var(--card-border);
+    border-radius: var(--radius-lg);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .action-card.primary-card {
+    border-color: rgba(74, 222, 98, 0.30);
+    background: linear-gradient(180deg, rgba(74, 222, 98, 0.06) 0%, var(--bg-surface) 60%);
+  }
+
+  /* Variant B: Vertical Field Terminal Console */
+  .scan-layout-b {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .scan-b-paths {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .scan-b-console {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-left: 3px solid var(--accent-primary);
+    border-radius: var(--radius-md);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .scan-b-console-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .scan-b-utilities {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+  .util-tile-b {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 11px 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    color: var(--text-primary);
+    text-align: left;
+  }
+  .util-tile-b:hover { background: var(--bg-hover); border-color: var(--accent-primary-border); }
+
+  /* Variant C: Centered Editorial Studio */
+  .scan-layout-c {
+    max-width: 820px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .segmented-c {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: var(--radius-md);
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    gap: 2px;
+  }
+  .segmented-c button {
+    padding: 6px 14px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .segmented-c button.active {
+    background: var(--bg-surface-2);
+    color: var(--text-primary);
+  }
+
+  /* Drop Zone (shared mechanics, styled per variant) */
+  .drop-zone {
+    border: 1.5px dashed var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--bg-input);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: border-color 120ms ease, background 120ms ease;
+    min-height: 150px;
+  }
+  .drop-zone.drag-over {
+    border-color: var(--accent-primary);
+    background: rgba(74, 222, 98, 0.08);
+  }
+  .drop-file-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 210px;
+    overflow-y: auto;
+  }
+  .drop-file-chip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface-2);
+    border: 1px solid var(--border-subtle);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+  .ack-strip {
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--accent-info-bg);
+    border: 1px solid var(--accent-info-border);
+    font-size: 11.5px;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  /* ════════════════════════════════════════════════════════════════
+     RESULTS WORKSPACE — SPLIT PANE MARKDOWN VIEWER
+     ════════════════════════════════════════════════════════════════ */
+  .results-shell {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+  .results-list-pane {
+    background: var(--bg-surface);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-width: 220px;
+    max-width: 60%;
+    flex-shrink: 0;
+  }
+  body[data-variant="C"] .results-list-pane {
+    background: var(--bg-rail);
+  }
+  .results-list-top {
+    padding: 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .results-list-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  body[data-variant="B"] .results-list-scroll { padding: 4px; gap: 2px; }
+
+  .report-row {
+    width: 100%;
+    text-align: left;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    padding: 8px 10px;
+    cursor: pointer;
+    color: var(--text-primary);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .report-row:hover { background: var(--bg-hover); }
+  .report-row.active {
+    background: var(--bg-selected);
+    border-color: rgba(74, 222, 98, 0.30);
+  }
+  body[data-variant="B"] .report-row {
+    padding: 6px 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  body[data-variant="C"] .report-row {
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+  }
+  .report-name {
+    font-weight: 600;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .report-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+  }
+
+  .splitter-handle {
+    width: 5px;
+    cursor: col-resize;
+    background: transparent;
+    flex-shrink: 0;
+    transition: background 120ms ease;
+  }
+  .splitter-handle:hover { background: var(--accent-primary); }
+
+  .results-viewer-pane {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-canvas);
+  }
+  .viewer-toolbar {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  body[data-variant="C"] .viewer-toolbar {
+    background: var(--bg-canvas);
+    padding: 12px 24px;
+  }
+
+  .viewer-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px 24px;
+  }
+  .md-doc {
+    line-height: 1.62;
+    color: var(--text-primary);
+  }
+  body[data-variant="C"] .md-doc {
+    max-width: 74ch;
+    margin: 0 auto;
+  }
+  .md-doc h1 { font-size: 1.45em; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--border-subtle); }
+  .md-doc h2 { font-size: 1.15em; margin: 18px 0 8px; color: var(--accent-primary); }
+  .md-doc h3 { font-size: 1.0em; margin: 12px 0 6px; color: var(--text-primary); }
+  .md-doc p { margin-bottom: 10px; color: var(--text-primary); }
+  .md-doc ul { padding-left: 20px; margin-bottom: 12px; }
+  .md-doc li { margin-bottom: 5px; }
+  .md-doc code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    background: var(--bg-surface-2);
+    padding: 2px 5px;
+    border-radius: 3px;
+  }
+  .md-doc pre {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 11px 13px;
+    overflow-x: auto;
+    margin: 10px 0 14px;
+    line-height: 1.5;
+  }
+  .md-doc blockquote {
+    border-left: 3px solid var(--warn);
+    background: var(--warn-bg);
+    padding: 8px 12px;
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    margin: 10px 0 14px;
+  }
+
+  /* ════════════════════════════════════════════════════════════════
+     BACKUPS WORKSPACE — 3 STRUCTURALLY DIFFERENT LAYOUTS
+     ════════════════════════════════════════════════════════════════ */
+  /* Variant A: 2x2 Cards */
+  .backups-grid-a {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 14px;
+  }
+  /* Variant B: Operational Ledger Table */
+  .backups-ledger-b {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--bg-surface);
+  }
+  .ledger-row-b {
+    display: grid;
+    grid-template-columns: 1.4fr 0.9fr 1.6fr auto;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .ledger-row-b.head {
+    background: var(--bg-rail);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    padding: 8px 14px;
+  }
+  .ledger-row-b:last-child { border-bottom: none; }
+  /* Variant C: Master-Detail Inspector */
+  .backups-split-c {
+    display: grid;
+    grid-template-columns: 260px 1fr;
+    gap: 18px;
+    min-height: 360px;
+  }
+
+  /* ════════════════════════════════════════════════════════════════
+     ARTICLES WORKSPACE — 3 STRUCTURALLY DIFFERENT LAYOUTS
+     ════════════════════════════════════════════════════════════════ */
+  .articles-grid-a {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .articles-list-b {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+  .articles-sections-c {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    max-width: 860px;
+  }
+
+  /* ════════════════════════════════════════════════════════════════
+     SETTINGS WORKSPACE — 3 STRUCTURALLY DIFFERENT LAYOUTS
+     ════════════════════════════════════════════════════════════════ */
+  .settings-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  .settings-body-a {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 170px 1fr;
+    gap: 18px;
+    overflow: hidden;
+  }
+  .settings-scroll {
+    overflow-y: auto;
+    padding-right: 6px;
+  }
+  .settings-body-c {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1fr 160px;
+    gap: 22px;
+    overflow: hidden;
+  }
+  .settings-footer {
+    border-top: 1px solid var(--border-subtle);
+    padding: 12px 20px;
+    background: var(--bg-surface);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  /* ════════════════════════════════════════════════════════════════
+     DETACHED PAPYRUS MONITOR OS WINDOW
+     ════════════════════════════════════════════════════════════════ */
+  .papyrus-window {
+    position: fixed;
+    top: 86px;
+    right: 36px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--accent-primary-border);
+    border-radius: 10px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.72);
+    z-index: 60;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .papyrus-window.var-a { width: 420px; }
+  .papyrus-window.var-b { width: 560px; }
+  .papyrus-window.var-c { width: 370px; }
+
+  .papyrus-kpi-a {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .kpi-tile {
+    background: var(--bg-surface);
+    border: var(--card-border);
+    border-radius: var(--radius-md);
+    padding: 10px;
+  }
+  .kpi-val {
+    font-family: var(--font-mono);
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+  .kpi-lbl {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+
+  .papyrus-hud-b {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    border-top: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+  }
+  .hud-cell {
+    padding: 10px 8px;
+    border-right: 1px solid var(--border-subtle);
+    text-align: center;
+  }
+  .hud-cell:last-child { border-right: none; }
+
+  /* ════════════════════════════════════════════════════════════════
+     BLOCKING IN-WINDOW MODAL OVERLAY (opaque() simulation)
+     ════════════════════════════════════════════════════════════════ */
+  .modal-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(6, 8, 12, 0.74);
+    backdrop-filter: blur(2px);
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+  }
+  .modal-card {
+    width: 100%;
+    max-width: 560px;
+    max-height: 90%;
+    overflow-y: auto;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.7);
+    display: flex;
+    flex-direction: column;
+  }
+  .modal-head {
+    padding: 15px 18px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .modal-body {
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .modal-foot {
+    padding: 12px 18px;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-rail);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  /* ════════════════════════════════════════════════════════════════
+     FLOATING PROTOTYPE SWITCHER & STATE INSPECTOR (NOT PART OF APP)
+     ════════════════════════════════════════════════════════════════ */
+  .proto-dock {
+    position: fixed;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    max-width: 96vw;
+  }
+
+  .proto-drawer {
+    background: #141720;
+    color: #E6ECF3;
+    border: 1px solid #3B465E;
+    border-radius: 12px;
+    padding: 12px 14px;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.75);
+    width: min(980px, 94vw);
+    display: grid;
+    grid-template-columns: 1.5fr 1fr;
+    gap: 14px;
+    font-size: 12px;
+  }
+
+  .proto-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: #F4F6FA;
+    color: #10131A;
+    border: 2px solid #2563EB;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  .proto-pill button {
+    border: none;
+    background: #E2E7F2;
+    color: #10131A;
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-weight: 700;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .proto-pill button:hover { background: #CBD5E9; }
+  .proto-pill .proto-tag {
+    background: #2563EB;
+    color: #FFFFFF;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .token-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 5px;
+    margin-top: 6px;
+  }
+  .token-chip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    background: #0D1016;
+    border: 1px solid #262E3E;
+    border-radius: 5px;
+    padding: 4px 6px;
+  }
+  .swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    border: 1px solid rgba(255,255,255,0.25);
+    flex-shrink: 0;
+  }
+
+  .toast {
+    position: fixed;
+    top: 16px;
+    right: 20px;
+    z-index: 120;
+    background: #1B2433;
+    color: #EEF3FA;
+    border: 1px solid #4ADE62;
+    border-radius: 8px;
+    padding: 9px 14px;
+    font-size: 12.5px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.6);
+  }
+</style>
+</head>
+<body data-variant="A">
+  <div id="root" class="desktop-stage"></div>
+  <div id="papyrus-mount"></div>
+  <div id="proto-dock" class="proto-dock"></div>
+  <div id="toast-mount"></div>
+
+<script>
+(() => {
+  const ICON_URI = 'data:image/png;base64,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';
+
+  const VARIANTS = [
+    {
+      key: 'A',
+      name: 'Command Workbench',
+      summary: 'Crisp bordered slate panels, restrained Pip-Boy green CTAs, 2-column Scan workbench, 2×2 Backups cards, left-nav Settings, 2×3 Papyrus KPIs.',
+      tokens: [
+        ['canvas', '#12151B'], ['rail', '#0E1116'], ['surface', '#181D25'],
+        ['border', '#252D3A'], ['primary', '#4ADE62'], ['link', '#58A6FF'],
+        ['warn', '#E8B339'], ['danger', '#FF6B6B']
+      ]
+    },
+    {
+      key: 'B',
+      name: 'Pip-Boy Field Terminal',
+      summary: 'Obsidian-phosphor instrument deck, authentic #52FF52 accents & tabular monospace metrics, unified Scan drop-console, tabular Backups ledger, top-tab Settings, horizontal Papyrus HUD.',
+      tokens: [
+        ['canvas', '#0C100D'], ['rail', '#090C0A'], ['surface', '#121814'],
+        ['border', '#213024'], ['primary', '#52FF52'], ['link', '#66B8FF'],
+        ['warn', '#F0B93A'], ['danger', '#FF6464']
+      ]
+    },
+    {
+      key: 'C',
+      name: 'Editorial Studio',
+      summary: 'Warm borderless tonal elevation, calm emerald accent, centered progressive-disclosure Scan hero, 74ch reading column, master-detail Backups inspector, continuous scroll Settings.',
+      tokens: [
+        ['canvas', '#16161A'], ['rail', '#121216'], ['surface', '#1E1E24'],
+        ['elevated', '#26262F'], ['primary', '#38D964'], ['link', '#60A5FA'],
+        ['warn', '#F2BC45'], ['danger', '#F87171']
+      ]
+    }
+  ];
+
+  const ARTICLES = [
+    { title: 'BUFFOUT 4 INSTALLATION', cat: 'Essential Guides', domain: 'nexusmods.com', desc: 'Step-by-step Buffout 4 & xSE PluginPreloader setup.', url: 'https://www.nexusmods.com/fallout4/articles/3115' },
+    { title: 'FALLOUT 4 SETUP TIPS', cat: 'Essential Guides', domain: 'nexusmods.com', desc: 'Recommended stability, INI, and load-order foundations.', url: 'https://www.nexusmods.com/fallout4/articles/4141' },
+    { title: 'IMPORTANT PATCHES LIST', cat: 'Essential Guides', domain: 'nexusmods.com', desc: 'Curated bugfix and compatibility patches for Fallout 4.', url: 'https://www.nexusmods.com/fallout4/articles/3769' },
+    { title: 'BUFFOUT 4 NEXUS', cat: 'CLASSIC & Buffout 4', domain: 'nexusmods.com', desc: 'Crash logger & engine fixes mod page on Nexus Mods.', url: 'https://www.nexusmods.com/fallout4/mods/47359' },
+    { title: 'CLASSIC NEXUS', cat: 'CLASSIC & Buffout 4', domain: 'nexusmods.com', desc: 'CLASSIC official Nexus Mods release page & changelog.', url: 'https://www.nexusmods.com/fallout4/mods/56255' },
+    { title: 'CLASSIC GITHUB', cat: 'CLASSIC & Buffout 4', domain: 'github.com', desc: 'Source repository, issue tracker, and releases.', url: 'https://github.com/evildarkarchon/CLASSIC-Fallout4' },
+    { title: 'DDS TEXTURE SCANNER', cat: 'Companion Tools', domain: 'nexusmods.com', desc: 'Scan BA2 archives and loose DDS files for corrupt textures.', url: 'https://www.nexusmods.com/fallout4/mods/71588' },
+    { title: 'BETHINI PIE', cat: 'Companion Tools', domain: 'nexusmods.com', desc: 'Safe INI optimizer for Fallout 4 performance and shadows.', url: 'https://www.nexusmods.com/site/mods/631' },
+    { title: 'WRYE BASH', cat: 'Companion Tools', domain: 'nexusmods.com', desc: 'Bashed patch builder and plugin master inspection.', url: 'https://www.nexusmods.com/fallout4/mods/20032' }
+  ];
+
+  const BACKUP_TARGETS = [
+    {
+      id: 'xse',
+      name: 'Script Extender (XSE)',
+      status: 'Backed up',
+      lastBackup: '2026-12-08 19:42',
+      files: 'f4se_loader.exe, f4se_1_10_163.dll, Data/F4SE/*',
+      desc: 'Backs up F4SE loader, runtime DLLs, and scripts inside your Fallout 4 root folder to CLASSIC_Backups.'
+    },
+    {
+      id: 'reshade',
+      name: 'ReShade',
+      status: 'Backed up',
+      lastBackup: '2026-12-02 14:11',
+      files: 'dxgi.dll, ReShade.ini, reshade-shaders/*',
+      desc: 'Preserves ReShade injector binaries, presets, and shader cache for quick clean-boot testing.'
+    },
+    {
+      id: 'vulkan',
+      name: 'Vulkan',
+      status: 'No backup',
+      lastBackup: '—',
+      files: 'd3d11.dll, dxgi.dll (DXVK), dxvk.conf',
+      desc: 'Manages DXVK / Vulkan translation layer DLLs in the Fallout 4 installation directory.'
+    },
+    {
+      id: 'enb',
+      name: 'ENB',
+      status: 'Backed up',
+      lastBackup: '2026-12-10 08:27',
+      files: 'd3d11.dll, d3dcompiler_46e.dll, enbseries/*',
+      desc: 'Stores ENB binaries, enblocal.ini, and preset folders so you can temporarily disable ENB safely.'
+    }
+  ];
+
+  const REPORTS = [
+    {
+      id: 'r1',
+      filename: 'crash-2026-12-11-14-52-09-AUTOSCAN.md',
+      date: '2026-12-11 14:52:09',
+      relDate: '4 min ago',
+      size: '14.8 KB',
+      isNew: true,
+      kind: 'Crash Log',
+      content: `
+        <h1>CLASSIC Autoscan Report — crash-2026-12-11-14-52-09.log</h1>
+        <p><strong>Crash Log Scan Run:</strong> Fallout 4 (Original 1.10.163) · Buffout 4 v1.28.6 · <code>FCX Mode: Enabled</code></p>
+        <blockquote><strong>Probable Suspects Detected:</strong> 1 high-confidence plugin conflict and 1 missing master check require attention.</blockquote>
+        <h2>1. Main Error &amp; Suspect Stack</h2>
+        <pre>Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x7FF7A41B9204 Fallout4.exe+1D09204
+PROBABLE CALL STACK:
+  [0] 0x7FF7A41B9204 Fallout4.exe+1D09204 (TESObjectREFR::GetInventoryObjectCount)
+  [1] 0x7FF8B12E48A0 Buffout4.dll+00548A0</pre>
+        <h2>2. Detected Suspects &amp; Recommendations</h2>
+        <ul>
+          <li><strong>[!] Precombine / Previsibines Conflict:</strong> Detected overlapping cell edits in <code>BostonFPSFixAIO.esp</code> and <code>PRP.esp</code>. Remove legacy Boston FPS Fix when using Previsibines Repair Pack.</li>
+          <li><strong>[!] FormID Reference:</strong> <code>0x0002A8F4</code> resolves to <code>DiamondCityMarketCell</code> (Fallout4.esm).</li>
+          <li><strong>[✓] Memory Manager:</strong> Buffout 4 TBBMalloc active; OS Allocators configured cleanly.</li>
+        </ul>
+        <h2>3. Local Paths &amp; References</h2>
+        <p>Source log: <button class="link-btn" data-action="open-file" data-path="C:\\Users\\evild\\Documents\\My Games\\Fallout4\\F4SE\\crash-2026-12-11-14-52-09.log">file:///C:/Users/evild/Documents/My%20Games/Fallout4/F4SE/crash-2026-12-11-14-52-09.log</button></p>
+        <p>Reference guide: <button class="link-btn" data-action="open-url" data-url="https://www.nexusmods.com/fallout4/articles/3769">Important Patches List (Nexus Mods)</button></p>
+      `
+    },
+    {
+      id: 'r2',
+      filename: 'GameFiles-2026-12-11-14-18-40-AUTOSCAN.md',
+      date: '2026-12-11 14:18:40',
+      relDate: '38 min ago',
+      size: '6.2 KB',
+      isNew: true,
+      kind: 'Game Files',
+      content: `
+        <h1>Game Files Scan Report</h1>
+        <p><strong>Installation Root:</strong> <code>D:\\Games\\Steam\\steamapps\\common\\Fallout 4</code></p>
+        <p><strong>Status:</strong> <code>Attention Recommended (1 action item)</code></p>
+        <h2>Game Setup Intake Findings</h2>
+        <ul>
+          <li><strong>[✓] Executable:</strong> <code>Fallout4.exe</code> verified (v1.10.163.0 — Original).</li>
+          <li><strong>[✓] Script Extender:</strong> <code>f4se_loader.exe</code> &amp; runtime DLLs match installed Fallout 4 version.</li>
+          <li><strong>[!] INI Configuration:</strong> <code>Fallout4Custom.ini</code> is missing <code>bInvalidateOlderFiles=1</code> under <code>[Archive]</code>.</li>
+        </ul>
+        <h2>Recommended Next Step</h2>
+        <p>Inspect <button class="link-btn" data-action="open-file" data-path="C:\\Users\\evild\\Documents\\My Games\\Fallout4\\Fallout4Custom.ini">file:///C:/Users/evild/Documents/My%20Games/Fallout4/Fallout4Custom.ini</button> or run BethINI Pie from the <strong>Articles</strong> workspace.</p>
+      `
+    },
+    {
+      id: 'r3',
+      filename: 'crash-2026-12-09-22-14-03-AUTOSCAN.md',
+      date: '2026-12-09 22:14:03',
+      relDate: '2 days ago',
+      size: '11.4 KB',
+      isNew: false,
+      kind: 'Crash Log',
+      content: `
+        <h1>CLASSIC Autoscan Report — crash-2026-12-09-22-14-03.log</h1>
+        <p><strong>Crash Log Scan Run:</strong> Fallout 4 (Original 1.10.163) · Buffout 4 v1.28.6</p>
+        <h2>Summary</h2>
+        <p>No known mod conflict signature matched. Log was preserved under <code>CLASSIC Backup/Unsolved Logs</code> for manual inspection.</p>
+        <pre>Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x7FF7A38910C2 Fallout4.exe+13E10C2</pre>
+      `
+    },
+    {
+      id: 'r4',
+      filename: 'crash-2026-12-05-18-04-55-AUTOSCAN.md',
+      date: '2026-12-05 18:04:55',
+      relDate: '6 days ago',
+      size: '19.1 KB',
+      isNew: false,
+      kind: 'Crash Log',
+      content: `
+        <h1>CLASSIC Autoscan Report — crash-2026-12-05-18-04-55.log</h1>
+        <p><strong>Crash Log Scan Run:</strong> Fallout 4 (Original 1.10.163)</p>
+        <h2>Detected Suspects</h2>
+        <ul>
+          <li><strong>[!] Weapon Debris Crash:</strong> NVIDIA Flex / Weapon Debris enabled on RTX hardware. Install Weapon Debris Crash Fix or disable Weapon Debris in Launcher.</li>
+        </ul>
+      `
+    }
+  ];
+
+  // ── Prototype In-Memory State (No Persistence) ──
+  const params = new URLSearchParams(window.location.search);
+  const initialVariant = ['A', 'B', 'C'].includes((params.get('variant') || '').toUpperCase())
+    ? params.get('variant').toUpperCase()
+    : 'A';
+
+  const savedSettings = {
+    gameVersion: 'Original',
+    updateSource: 'GitHub',
+    updateCheck: true,
+    fcxMode: true,
+    simplifyLogs: false,
+    showStatistics: true,
+    showFormIdValues: true,
+    moveUnsolvedLogs: false,
+    unsolvedLogsDest: '',
+    autoSwitchAfterScan: true,
+    maxConcurrentScans: 0,
+    gameRoot: 'D:\\Games\\Steam\\steamapps\\common\\Fallout 4',
+    documentsRoot: 'C:\\Users\\evild\\Documents\\My Games\\Fallout4',
+    formIdDbs: ['D:\\Modding\\CustomFormIDs\\FO4_Extra.db']
+  };
+
+  const state = {
+    variant: initialVariant,
+    workspace: 'scan', // scan | results | backups | articles | settings
+    settingsTab: 'general', // general | scanning | paths | updates
+    scanModeC: 'standard', // Variant C segmented toggle: standard | targeted
+    selectedBackupId: 'xse', // Variant C master-detail selection
+    stagingFolder: 'D:\\Modding\\MO2\\Fallout4\\mods',
+    customScanFolder: '',
+    customScanError: '',
+    targetedFiles: [
+      'crash-2026-12-11-15-04-12.log',
+      'crash-2026-12-11-15-09-44.log'
+    ],
+    dragOver: false,
+    dropAck: '',
+    // Scan simulation state
+    scanState: 'idle', // idle | running | cancelling | completed
+    scanProgress: 0,
+    scanIndeterminate: false,
+    scanStatusLine: 'Ready — Fallout 4 (Original) · 2 new Autoscan Reports this session',
+    hasLastSummary: true,
+    // Results state
+    reports: REPORTS.map(r => ({ ...r })),
+    selectedReportId: 'r1',
+    reportSearch: '',
+    resultsZoom: 100,
+    resultsSplitPct: 30,
+    // Banners & overlays
+    appUpdateBanner: 'none', // none | available | deprecated
+    degradedSettingsBanner: false,
+    activeModal: null, // null | help | about | recovery | intake | summary | degradedDetails | dirtyGuard | cancelExit
+    pendingNavTarget: null,
+    // Settings draft & YAML lock
+    settingsDraft: { ...savedSettings, formIdDbs: [...savedSettings.formIdDbs] },
+    settingsDirty: false,
+    settingsConflict: false,
+    yamlUpdateBusy: false,
+    yamlStatus: 'Installed YAML Data v9.4.2 (checked 2026-12-11). Up to date.',
+    yamlCanApply: false,
+    // Detached Papyrus window
+    papyrusOpen: false,
+    papyrusStats: { dumps: 3, stacks: 142, warnings: 27, errors: 4, lines: 8412, ratio: 0.02 },
+    // Prototype controls drawer
+    protoDrawerOpen: false
+  };
+
+  let scanTimer = null;
+  let papyrusTimer = null;
+  let toastTimer = null;
+
+  function showToast(msg) {
+    const el = document.getElementById('toast-mount');
+    el.innerHTML = `<div class="toast">${escapeHtml(msg)}</div>`;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.innerHTML = ''; }, 2800);
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  }
+
+  function setVariant(v) {
+    state.variant = v;
+    document.body.setAttribute('data-variant', v);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('variant', v);
+      window.history.replaceState({}, '', url.toString());
+    } catch (_) {}
+    render();
+  }
+
+  function cycleVariant(dir) {
+    const idx = VARIANTS.findIndex(v => v.key === state.variant);
+    const next = VARIANTS[(idx + dir + VARIANTS.length) % VARIANTS.length];
+    setVariant(next.key);
+  }
+
+  function navigateWorkspace(target) {
+    if (state.yamlUpdateBusy && state.workspace === 'settings' && target !== 'settings') {
+      showToast('Navigation locked while YAML Data Update is running.');
+      return;
+    }
+    if (state.workspace === 'settings' && state.settingsDirty && target !== 'settings') {
+      state.pendingNavTarget = target;
+      state.activeModal = 'dirtyGuard';
+      render();
+      return;
+    }
+    state.workspace = target;
+    render();
+  }
+
+  function startScan(kind) {
+    if (state.scanState === 'running' || state.scanState === 'cancelling') return;
+    state.scanState = 'running';
+    state.scanProgress = kind === 'game' ? 0 : 8;
+    state.scanIndeterminate = kind === 'game';
+    state.scanStatusLine = kind === 'game'
+      ? 'Scanning Game Files & INI setup…'
+      : `Scanning Crash Logs (${state.targetedFiles.length > 0 ? state.targetedFiles.length + ' targeted' : 'Standard folder'})…`;
+    render();
+    clearInterval(scanTimer);
+    scanTimer = setInterval(() => {
+      if (state.scanState === 'cancelling') {
+        clearInterval(scanTimer);
+        state.scanState = 'idle';
+        state.scanProgress = 0;
+        state.scanIndeterminate = false;
+        state.scanStatusLine = 'Crash Log Scan Run cancelled — 1 of 4 logs processed.';
+        state.hasLastSummary = true;
+        state.activeModal = 'summary';
+        render();
+        return;
+      }
+      if (state.scanIndeterminate) {
+        state.scanProgress += 25;
+      } else {
+        state.scanProgress = Math.min(100, state.scanProgress + 18);
+      }
+      if (state.scanProgress >= 100) {
+        clearInterval(scanTimer);
+        state.scanState = 'completed';
+        state.scanIndeterminate = false;
+        state.scanProgress = 100;
+        state.scanStatusLine = kind === 'game'
+          ? 'Game Files scan completed — 1 item requires attention.'
+          : 'Crash Log Scan Run completed cleanly — 2 reports generated.';
+        state.hasLastSummary = true;
+        if (state.settingsDraft.autoSwitchAfterScan && kind !== 'game') {
+          state.workspace = 'results';
+          showToast('Clean run completed — auto-switched to Results (ADR-0007)');
+        } else {
+          state.activeModal = 'summary';
+        }
+      }
+      render();
+    }, 650);
+  }
+
+  function cancelScan() {
+    if (state.scanState !== 'running') return;
+    state.scanState = 'cancelling';
+    state.scanStatusLine = 'Cancelling scan cleanly…';
+    render();
+  }
+
+  function togglePapyrus() {
+    state.papyrusOpen = !state.papyrusOpen;
+    clearInterval(papyrusTimer);
+    if (state.papyrusOpen) {
+      papyrusTimer = setInterval(() => {
+        state.papyrusStats.lines += Math.floor(Math.random() * 45) + 12;
+        state.papyrusStats.stacks += Math.floor(Math.random() * 4);
+        if (Math.random() > 0.72) state.papyrusStats.warnings += 1;
+        if (Math.random() > 0.90) state.papyrusStats.dumps += 1;
+        state.papyrusStats.ratio = +(state.papyrusStats.dumps / Math.max(1, state.papyrusStats.stacks)).toFixed(2);
+        renderPapyrus();
+      }, 1000);
+    }
+    render();
+  }
+
+  function simulateDrop(sampleNames) {
+    if (state.workspace !== 'scan' || state.activeModal) {
+      showToast('Drop ignored: Scan-only drag-and-drop policy (#360).');
+      return;
+    }
+    let added = 0, dup = 0, unsupported = 0;
+    for (const f of sampleNames) {
+      if (!f.toLowerCase().endsWith('.log')) { unsupported++; continue; }
+      if (state.targetedFiles.includes(f)) { dup++; continue; }
+      state.targetedFiles.push(f);
+      added++;
+    }
+    state.dragOver = false;
+    state.scanModeC = 'targeted';
+    const parts = [];
+    if (added) parts.push(`${added} log added`);
+    if (dup) parts.push(`${dup} duplicate skipped`);
+    if (unsupported) parts.push(`${unsupported} unsupported file ignored`);
+    state.dropAck = parts.join(' · ') || 'No valid .log files dropped.';
+    render();
+  }
+
+  function newReportCount() {
+    return state.reports.filter(r => r.isNew).length;
+  }
+
+  // ── SVG UI Icons (small 16px stroke icons for navigation & controls, never app logo) ──
+  const ICONS = {
+    scan: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/><path d="M11 8v6M8 11h6"/></svg>',
+    results: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+    backups: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    articles: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
+    settings: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+    help: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+    about: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>'
+  };
+
+  // ════════════════════════════════════════════════════════════════
+  // RENDERERS BY WORKSPACE (STRUCTURALLY DISTINCT PER VARIANT)
+  // ════════════════════════════════════════════════════════════════
+
+  function renderScanWorkspace() {
+    const isBusy = state.scanState === 'running' || state.scanState === 'cancelling';
+    const targetedCount = state.targetedFiles.length;
+    const scanBtnLabel = targetedCount > 0
+      ? `Scan ${targetedCount} Targeted Log${targetedCount === 1 ? '' : 's'}`
+      : 'Scan Crash Logs';
+
+    const dropZoneHtml = `
+      <div class="drop-zone ${state.dragOver ? 'drag-over' : ''}" id="drop-zone">
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span style="font-weight:700;font-size:13px;">Targeted Crash Log Queue</span>
+              ${targetedCount ? `<span class="tag new">${targetedCount} staged</span>` : ''}
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0;">
+              <button class="btn btn-sm" data-action="sim-drop">+ Simulate Drop</button>
+              ${targetedCount ? `<button class="btn btn-sm btn-ghost" data-action="clear-targeted">Clear</button>` : ''}
+            </div>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-muted);">Drop <code>.log</code> files here (Scan workspace only) to run a Targeted Crash Log Scan Run.</div>
+        </div>
+        ${state.dropAck ? `
+          <div class="ack-strip">
+            <span>${escapeHtml(state.dropAck)}</span>
+            <button class="btn btn-sm btn-ghost" data-action="dismiss-ack">×</button>
+          </div>
+        ` : ''}
+        ${targetedCount ? `
+          <div class="drop-file-list">
+            ${state.targetedFiles.map((f, i) => `
+              <div class="drop-file-chip">
+                <span style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(f)}</span>
+                <button class="btn btn-sm btn-ghost" style="padding:1px 6px;" data-action="remove-targeted" data-idx="${i}">×</button>
+              </div>
+            `).join('')}
+          </div>
+        ` : `
+          <div style="flex:1;display:grid;place-items:center;padding:18px;text-align:center;color:var(--text-muted);font-size:12px;">
+            No targeted logs queued — Standard Scan will scan your active Crash Logs folder.
+          </div>
+        `}
+      </div>
+    `;
+
+    // ── VARIANT A: Asymmetric 2-Column Command Workbench ──
+    if (state.variant === 'A') {
+      return `
+        <div class="page-header">
+          <div>
+            <div class="page-title">Scan &amp; Diagnostics</div>
+            <div class="page-subtitle">Run Standard or Targeted Crash Log Scan Runs, or verify Fallout 4 Game Files integrity.</div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-sm" data-action="open-crash-logs">Open Crash Logs Folder</button>
+          </div>
+        </div>
+        <div class="scan-layout-a">
+          <div class="scan-a-left">
+            <div class="scan-a-actions">
+              <div class="action-card primary-card">
+                <div>
+                  <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:var(--accent-primary);">Primary Diagnostic</div>
+                  <div style="font-size:16px;font-weight:700;margin-top:4px;">Crash Log Scan Run</div>
+                  <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">
+                    ${targetedCount > 0 ? `Targeted mode active (${targetedCount} queued .log files).` : 'Scans Crash Logs using Installed YAML Data and active FCX rules.'}
+                  </div>
+                </div>
+                <button class="btn btn-primary btn-hero" data-action="start-crash-scan" ${isBusy ? 'disabled' : ''}>${scanBtnLabel}</button>
+              </div>
+              <div class="action-card">
+                <div>
+                  <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:var(--text-muted);">Setup Integrity</div>
+                  <div style="font-size:16px;font-weight:700;margin-top:4px;">Game Files Scan</div>
+                  <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">Checks executable, XSE loader, and INI settings; writes an Autoscan report.</div>
+                </div>
+                <button class="btn" data-action="start-game-scan" ${isBusy ? 'disabled' : ''}>Scan Game Files</button>
+              </div>
+            </div>
+
+            <div class="panel" style="display:flex;flex-direction:column;gap:12px;flex:1;">
+              <div style="font-weight:700;font-size:13px;">Scan Locations</div>
+              <div>
+                <label class="field-label">Staging Mods Folder (MO2 / Vortex)</label>
+                <div class="field-row">
+                  <input class="input mono" data-bind="stagingFolder" value="${escapeHtml(state.stagingFolder)}" placeholder="Path to mod manager staging folder..." />
+                  <button class="btn" data-action="browse-staging">Browse</button>
+                </div>
+              </div>
+              <div>
+                <label class="field-label">Custom Scan Folder (Optional override)</label>
+                <div class="field-row">
+                  <input class="input mono ${state.customScanError ? 'error' : ''}" data-bind="customScanFolder" value="${escapeHtml(state.customScanFolder)}" placeholder="Leave empty for default Crash Logs folder..." />
+                  <button class="btn" data-action="browse-custom">Browse</button>
+                </div>
+                ${state.customScanError
+                  ? `<div class="field-error">${escapeHtml(state.customScanError)}</div>`
+                  : `<div class="field-hint">Validated against &lt;Installation Root&gt;/Crash Logs and Simplified Logs before saving.</div>`}
+              </div>
+            </div>
+          </div>
+
+          <div class="panel" style="display:flex;flex-direction:column;gap:12px;">
+            ${dropZoneHtml}
+            <div style="margin-top:auto;padding-top:10px;border-top:1px solid var(--border-subtle);display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--text-muted);">
+              <span>Mode: <strong style="color:var(--text-primary);">${targetedCount > 0 ? 'Targeted Scan' : 'Standard Scan'}</strong></span>
+              <span>FCX: <strong style="color:var(--accent-primary);">${state.settingsDraft.fcxMode ? 'ON' : 'OFF'}</strong></span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // ── VARIANT B: Vertical Field Terminal Console ──
+    if (state.variant === 'B') {
+      return `
+        <div class="page-header" style="margin-bottom:12px;">
+          <div>
+            <div class="page-title">// SCAN CONSOLE</div>
+            <div class="page-subtitle">Direct crash-log analyzer &amp; Game Setup Intake runner.</div>
+          </div>
+          <span class="tag">${targetedCount > 0 ? `MODE: TARGETED (${targetedCount})` : 'MODE: STANDARD FOLDER'}</span>
+        </div>
+        <div class="scan-layout-b">
+          <div class="scan-b-paths">
+            <div class="panel" style="padding:12px;">
+              <label class="field-label">STAGING_MODS_DIR</label>
+              <div class="field-row">
+                <input class="input mono" data-bind="stagingFolder" value="${escapeHtml(state.stagingFolder)}" />
+                <button class="btn btn-sm" data-action="browse-staging">Browse</button>
+              </div>
+            </div>
+            <div class="panel" style="padding:12px;">
+              <label class="field-label">CUSTOM_SCAN_DIR (OPTIONAL)</label>
+              <div class="field-row">
+                <input class="input mono ${state.customScanError ? 'error' : ''}" data-bind="customScanFolder" value="${escapeHtml(state.customScanFolder)}" placeholder="Default: <Documents>/F4SE" />
+                <button class="btn btn-sm" data-action="browse-custom">Browse</button>
+              </div>
+              ${state.customScanError ? `<div class="field-error">${escapeHtml(state.customScanError)}</div>` : ''}
+            </div>
+          </div>
+
+          <div class="scan-b-console">
+            <div class="scan-b-console-top">
+              <div>
+                <div style="font-family:var(--font-mono);font-size:11px;color:var(--accent-primary);">[ PRIMARY EXECUTION DECK ]</div>
+                <div style="font-size:16px;font-weight:700;margin-top:2px;">${targetedCount > 0 ? `Targeted Queue Ready — ${targetedCount} Log File${targetedCount === 1 ? '' : 's'}` : 'Standard Crash Log Scan Ready'}</div>
+              </div>
+              <button class="btn btn-primary btn-hero" data-action="start-crash-scan" ${isBusy ? 'disabled' : ''}>▶ ${scanBtnLabel.toUpperCase()}</button>
+            </div>
+            ${dropZoneHtml}
+          </div>
+
+          <div class="scan-b-utilities">
+            <button class="util-tile-b" data-action="start-game-scan" ${isBusy ? 'disabled' : ''}>
+              <div>
+                <div style="font-weight:700;font-size:12.5px;">SCAN GAME FILES</div>
+                <div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">EXE · XSE · INI audit</div>
+              </div>
+              <span style="color:var(--accent-primary);font-family:var(--font-mono);">→</span>
+            </button>
+            <button class="util-tile-b" data-action="open-crash-logs">
+              <div>
+                <div style="font-weight:700;font-size:12.5px;">OPEN CRASH LOGS</div>
+                <div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">Explorer folder</div>
+              </div>
+              <span style="color:var(--accent-link);font-family:var(--font-mono);">↗</span>
+            </button>
+            <button class="util-tile-b" data-action="toggle-papyrus">
+              <div>
+                <div style="font-weight:700;font-size:12.5px;">PAPYRUS MONITOR</div>
+                <div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">${state.papyrusOpen ? 'ACTIVE · 1s poll' : 'Detached window'}</div>
+              </div>
+              <span style="color:${state.papyrusOpen ? 'var(--accent-primary)' : 'var(--text-muted)'};font-family:var(--font-mono);">●</span>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    // ── VARIANT C: Centered Progressive-Disclosure Editorial Studio ──
+    return `
+      <div class="scan-layout-c">
+        <div class="page-header" style="margin-bottom:4px;">
+          <div>
+            <div class="page-title">Scan Crash Logs</div>
+            <div class="page-subtitle">Analyze Buffout 4 crash logs or run a Game Files setup integrity check.</div>
+          </div>
+          <div class="segmented-c">
+            <button class="${state.scanModeC === 'standard' ? 'active' : ''}" data-action="scan-mode-c" data-mode="standard">Standard Folder</button>
+            <button class="${state.scanModeC === 'targeted' ? 'active' : ''}" data-action="scan-mode-c" data-mode="targeted">Targeted Queue ${targetedCount ? `(${targetedCount})` : ''}</button>
+          </div>
+        </div>
+
+        <div class="panel" style="display:flex;flex-direction:column;gap:16px;">
+          ${state.scanModeC === 'standard' ? `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:18px;">
+              <div>
+                <div style="font-size:16px;font-weight:700;">Ready to scan Fallout 4 crash logs</div>
+                <div style="font-size:12.5px;color:var(--text-secondary);margin-top:4px;">
+                  Reads logs from <code>${escapeHtml(state.customScanFolder || 'Default Crash Logs folder')}</code> · Drop <code>.log</code> files anywhere on this screen to switch to Targeted mode.
+                </div>
+              </div>
+              <button class="btn btn-primary btn-hero" data-action="start-crash-scan" ${isBusy ? 'disabled' : ''}>Scan Crash Logs</button>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;padding-top:10px;border-top:1px solid var(--border-subtle);">
+              <button class="btn btn-sm" data-action="open-crash-logs">Open Crash Logs</button>
+              <button class="btn btn-sm btn-ghost" data-action="sim-drop">Simulate Drag &amp; Drop onto Window</button>
+            </div>
+          ` : `
+            ${dropZoneHtml}
+            <div style="display:flex;justify-content:flex-end;gap:10px;">
+              <button class="btn btn-primary btn-hero" data-action="start-crash-scan" ${isBusy ? 'disabled' : ''}>${scanBtnLabel}</button>
+            </div>
+          `}
+        </div>
+
+        <div class="panel" style="display:flex;flex-direction:column;gap:12px;">
+          <div style="font-weight:700;font-size:13.5px;">Scan Folders</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+            <div>
+              <label class="field-label">Staging Mods Folder</label>
+              <div class="field-row">
+                <input class="input mono" data-bind="stagingFolder" value="${escapeHtml(state.stagingFolder)}" />
+                <button class="btn btn-sm" data-action="browse-staging">Browse</button>
+              </div>
+            </div>
+            <div>
+              <label class="field-label">Custom Scan Folder</label>
+              <div class="field-row">
+                <input class="input mono ${state.customScanError ? 'error' : ''}" data-bind="customScanFolder" value="${escapeHtml(state.customScanFolder)}" placeholder="Default folder" />
+                <button class="btn btn-sm" data-action="browse-custom">Browse</button>
+              </div>
+              ${state.customScanError ? `<div class="field-error">${escapeHtml(state.customScanError)}</div>` : ''}
+            </div>
+          </div>
+        </div>
+
+        <div class="panel" style="display:flex;align-items:center;justify-content:space-between;gap:16px;">
+          <div>
+            <div style="font-weight:700;font-size:14px;">Game Files Setup Integrity</div>
+            <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;">Verify Fallout 4 executable, F4SE loader, and INI configuration and generate a setup report.</div>
+          </div>
+          <button class="btn" data-action="start-game-scan" ${isBusy ? 'disabled' : ''}>Scan Game Files</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderResultsWorkspace() {
+    const query = state.reportSearch.trim().toLowerCase();
+    const filtered = state.reports.filter(r => r.filename.toLowerCase().includes(query) || r.kind.toLowerCase().includes(query));
+    const current = filtered.find(r => r.id === state.selectedReportId) || filtered[0] || null;
+    const splitPct = state.variant === 'B' ? Math.max(24, state.resultsSplitPct - 2) : state.resultsSplitPct;
+
+    return `
+      <div class="results-shell">
+        <div class="results-list-pane" style="width:${splitPct}%;">
+          <div class="results-list-top">
+            <input class="input" data-bind="reportSearch" value="${escapeHtml(state.reportSearch)}" placeholder="Filter *-AUTOSCAN.md reports..." />
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm" style="flex:1;" data-action="refresh-reports">Refresh</button>
+              <button class="btn btn-sm" data-action="open-results-folder">Open Folder</button>
+              <button class="btn btn-sm btn-danger" data-action="delete-report" ${current ? '' : 'disabled'}>Delete</button>
+            </div>
+          </div>
+          <div class="results-list-scroll">
+            ${filtered.map(r => `
+              <button class="report-row ${current && r.id === current.id ? 'active' : ''}" data-action="select-report" data-id="${r.id}">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span class="report-name">${escapeHtml(r.filename)}</span>
+                  ${r.isNew ? '<span class="tag new" style="margin-left:auto;">NEW</span>' : ''}
+                </div>
+                <div class="report-meta">
+                  <span>${state.variant === 'C' ? escapeHtml(r.relDate) : escapeHtml(r.date)}</span>
+                  <span>${escapeHtml(r.size)}</span>
+                </div>
+              </button>
+            `).join('') || '<div style="padding:18px;text-align:center;color:var(--text-muted);">No matching reports.</div>'}
+          </div>
+        </div>
+
+        <div class="splitter-handle" title="Drag width simulated via UI.iced.results_list_width_percent (20–60%)"></div>
+
+        <div class="results-viewer-pane">
+          ${current ? `
+            <div class="viewer-toolbar">
+              <div style="min-width:0;">
+                <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(current.filename)}</div>
+                <div style="font-size:11.5px;color:var(--text-muted);font-family:var(--font-mono);">${escapeHtml(current.date)} · ${escapeHtml(current.size)} · ${escapeHtml(current.kind)}</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button class="btn btn-sm" data-action="copy-report">Copy All</button>
+                <div style="display:inline-flex;align-items:center;gap:2px;background:var(--bg-input);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:2px;">
+                  <button class="btn btn-sm btn-ghost" style="padding:2px 7px;" data-action="zoom-out">−</button>
+                  <span style="font-family:var(--font-mono);font-size:11.5px;padding:0 5px;">${state.resultsZoom}%</span>
+                  <button class="btn btn-sm btn-ghost" style="padding:2px 7px;" data-action="zoom-in">+</button>
+                  <button class="btn btn-sm btn-ghost" style="padding:2px 6px;" data-action="zoom-reset">Reset</button>
+                </div>
+              </div>
+            </div>
+            <div class="viewer-scroll">
+              <div class="md-doc" style="font-size:${(13 * state.resultsZoom / 100).toFixed(1)}px;">
+                ${current.content}
+              </div>
+            </div>
+          ` : `
+            <div style="flex:1;display:grid;place-items:center;color:var(--text-muted);">Select an Autoscan report to inspect.</div>
+          `}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderBackupsWorkspace() {
+    const header = `
+      <div class="page-header">
+        <div>
+          <div class="page-title">${state.variant === 'B' ? '// FILE BACKUP MANAGER' : 'File Backups'}</div>
+          <div class="page-subtitle">Backup, restore, or remove Script Extender, ReShade, Vulkan, and ENB files inside <code>&lt;game_root&gt;\\CLASSIC_Backups</code>.</div>
+        </div>
+        <button class="btn" data-action="open-backups-folder">Open CLASSIC Backups</button>
+      </div>
+    `;
+
+    // Variant A: 2×2 Target Cards
+    if (state.variant === 'A') {
+      return header + `
+        <div class="backups-grid-a">
+          ${BACKUP_TARGETS.map(t => `
+            <div class="panel" style="display:flex;flex-direction:column;gap:12px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div style="font-size:15px;font-weight:700;">${escapeHtml(t.name)}</div>
+                <span class="tag ${t.status === 'Backed up' ? 'new' : ''}">${escapeHtml(t.status)}</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-secondary);">${escapeHtml(t.desc)}</div>
+              <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);background:var(--bg-input);padding:7px 9px;border-radius:var(--radius-sm);border:1px solid var(--border-subtle);">
+                ${escapeHtml(t.files)}
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-top:auto;padding-top:8px;border-top:1px solid var(--border-subtle);">
+                <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">Last: ${escapeHtml(t.lastBackup)}</span>
+                <div style="display:flex;gap:6px;">
+                  <button class="btn btn-sm btn-primary" data-action="backup-op" data-op="Backup" data-target="${escapeHtml(t.name)}">Backup</button>
+                  <button class="btn btn-sm" data-action="backup-op" data-op="Restore" data-target="${escapeHtml(t.name)}">Restore</button>
+                  <button class="btn btn-sm btn-danger" data-action="backup-op" data-op="Remove" data-target="${escapeHtml(t.name)}">Remove</button>
+                </div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // Variant B: Dense Single-Column Operational Ledger Table
+    if (state.variant === 'B') {
+      return header + `
+        <div class="backups-ledger-b">
+          <div class="ledger-row-b head">
+            <div>Target</div>
+            <div>Status</div>
+            <div>Tracked Files / Last Snapshot</div>
+            <div>Actions</div>
+          </div>
+          ${BACKUP_TARGETS.map(t => `
+            <div class="ledger-row-b">
+              <div style="font-weight:700;">${escapeHtml(t.name)}</div>
+              <div><span class="tag ${t.status === 'Backed up' ? 'new' : ''}">${escapeHtml(t.status)}</span></div>
+              <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-secondary);">
+                <div>${escapeHtml(t.files)}</div>
+                <div style="color:var(--text-muted);margin-top:2px;">Last snapshot: ${escapeHtml(t.lastBackup)}</div>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn-sm btn-primary" data-action="backup-op" data-op="Backup" data-target="${escapeHtml(t.name)}">BACKUP</button>
+                <button class="btn btn-sm" data-action="backup-op" data-op="Restore" data-target="${escapeHtml(t.name)}">RESTORE</button>
+                <button class="btn btn-sm btn-danger" data-action="backup-op" data-op="Remove" data-target="${escapeHtml(t.name)}">REMOVE</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // Variant C: Master-Detail Split Inspector
+    const sel = BACKUP_TARGETS.find(t => t.id === state.selectedBackupId) || BACKUP_TARGETS[0];
+    return header + `
+      <div class="backups-split-c">
+        <div class="panel" style="padding:10px;display:flex;flex-direction:column;gap:6px;">
+          ${BACKUP_TARGETS.map(t => `
+            <button class="report-row ${t.id === sel.id ? 'active' : ''}" data-action="select-backup" data-id="${t.id}">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <span style="font-weight:600;font-size:13px;">${escapeHtml(t.name)}</span>
+                <span class="dot-ind" style="background:${t.status === 'Backed up' ? 'var(--accent-primary)' : 'var(--text-muted)'};"></span>
+              </div>
+              <div style="font-size:11.5px;color:var(--text-muted);">${escapeHtml(t.status)} · ${escapeHtml(t.lastBackup)}</div>
+            </button>
+          `).join('')}
+        </div>
+        <div class="panel" style="display:flex;flex-direction:column;gap:16px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <div>
+              <div style="font-size:18px;font-weight:700;">${escapeHtml(sel.name)}</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Last snapshot: ${escapeHtml(sel.lastBackup)}</div>
+            </div>
+            <span class="tag ${sel.status === 'Backed up' ? 'new' : ''}">${escapeHtml(sel.status)}</span>
+          </div>
+          <p style="color:var(--text-secondary);">${escapeHtml(sel.desc)}</p>
+          <div>
+            <div class="field-label">Managed File Set</div>
+            <div style="font-family:var(--font-mono);font-size:12px;background:var(--bg-input);padding:10px 12px;border-radius:var(--radius-md);">${escapeHtml(sel.files)}</div>
+          </div>
+          <div style="margin-top:auto;display:flex;gap:10px;padding-top:14px;border-top:1px solid var(--border-subtle);">
+            <button class="btn btn-primary" data-action="backup-op" data-op="Backup" data-target="${escapeHtml(sel.name)}">Create Backup</button>
+            <button class="btn" data-action="backup-op" data-op="Restore" data-target="${escapeHtml(sel.name)}">Restore Backup</button>
+            <button class="btn btn-danger" style="margin-left:auto;" data-action="backup-op" data-op="Remove" data-target="${escapeHtml(sel.name)}">Remove Files</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderArticlesWorkspace() {
+    const header = `
+      <div class="page-header">
+        <div>
+          <div class="page-title">${state.variant === 'B' ? '// CURATED ARTICLES & TOOLS' : 'Articles &amp; Resources'}</div>
+          <div class="page-subtitle">9 curated Fallout 4 modding, Buffout 4, and stability links sourced from <code>classic-web-core</code>.</div>
+        </div>
+      </div>
+    `;
+
+    if (state.variant === 'A') {
+      return header + `
+        <div class="articles-grid-a">
+          ${ARTICLES.map(a => `
+            <button class="panel" style="text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:8px;" data-action="open-url" data-url="${escapeHtml(a.url)}">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span class="tag">${escapeHtml(a.cat)}</span>
+                <span style="color:var(--accent-link);font-size:12px;">↗</span>
+              </div>
+              <div style="font-weight:700;font-size:13.5px;color:var(--text-primary);">${escapeHtml(a.title)}</div>
+              <div style="font-size:12px;color:var(--text-secondary);">${escapeHtml(a.desc)}</div>
+              <div style="margin-top:auto;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">${escapeHtml(a.domain)}</div>
+            </button>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    if (state.variant === 'B') {
+      return header + `
+        <div class="articles-list-b">
+          ${ARTICLES.map((a, i) => `
+            <button class="util-tile-b" data-action="open-url" data-url="${escapeHtml(a.url)}">
+              <div style="min-width:0;">
+                <div style="font-family:var(--font-mono);font-size:12px;font-weight:700;">[${String(i + 1).padStart(2, '0')}] ${escapeHtml(a.title)}</div>
+                <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">${escapeHtml(a.desc)}</div>
+              </div>
+              <span style="font-family:var(--font-mono);font-size:11px;color:var(--accent-link);flex-shrink:0;">${escapeHtml(a.domain)} ↗</span>
+            </button>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    const groups = ['Essential Guides', 'CLASSIC & Buffout 4', 'Companion Tools'];
+    return header + `
+      <div class="articles-sections-c">
+        ${groups.map(g => `
+          <div>
+            <div style="font-size:12px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:8px;">${escapeHtml(g)}</div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              ${ARTICLES.filter(a => a.cat === g).map(a => `
+                <button class="panel" style="padding:13px 16px;text-align:left;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:14px;" data-action="open-url" data-url="${escapeHtml(a.url)}">
+                  <div>
+                    <div style="font-weight:700;font-size:13.5px;color:var(--text-primary);">${escapeHtml(a.title)}</div>
+                    <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">${escapeHtml(a.desc)}</div>
+                  </div>
+                  <span style="font-size:12px;color:var(--accent-link);white-space:nowrap;">Open ↗</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function renderSettingsSection(sec) {
+    const d = state.settingsDraft;
+    if (sec === 'general') {
+      return `
+        <div class="panel" style="display:flex;flex-direction:column;gap:14px;">
+          <div style="font-weight:700;font-size:14px;">General</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+            <div>
+              <label class="field-label">Game Version</label>
+              <select class="select" data-setting="gameVersion">
+                ${['Auto','Original','NextGen','AnniversaryEdition','VR'].map(v => `<option ${d.gameVersion===v?'selected':''}>${v}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Update Source</label>
+              <select class="select" data-setting="updateSource">
+                ${['GitHub','Both'].map(v => `<option ${d.updateSource===v?'selected':''}>${v}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-title">Check for Updates on Startup</div>
+              <div class="toggle-desc">Payload-free App Update Notification check against GitHub Releases.</div>
+            </div>
+            <button class="switch ${d.updateCheck?'on':''}" data-toggle-setting="updateCheck"></button>
+          </div>
+        </div>
+      `;
+    }
+    if (sec === 'scanning') {
+      return `
+        <div class="panel" style="display:flex;flex-direction:column;gap:6px;">
+          <div style="font-weight:700;font-size:14px;margin-bottom:4px;">Scanning</div>
+          ${[
+            ['fcxMode', 'FCX Mode', 'Enable FCX local file checks for crash logs from your own installation.'],
+            ['simplifyLogs', 'Simplify Logs', 'Write condensed simplified crash logs alongside full reports.'],
+            ['showStatistics', 'Show Scan Statistics', 'Include timing and processing summary in scan output.'],
+            ['showFormIdValues', 'Show FormID Values', 'Resolve FormIDs against built-in and additional FormID databases.'],
+            ['moveUnsolvedLogs', 'Move Unsolved Logs', 'Move crash logs without known suspects to the Unsolved Logs destination.'],
+            ['autoSwitchAfterScan', 'Auto Switch to Results After Scan', 'Shared UI.preferences setting — opens Results automatically on clean runs.']
+          ].map(([k, title, desc]) => `
+            <div class="toggle-row">
+              <div>
+                <div class="toggle-title">${title}</div>
+                <div class="toggle-desc">${desc}</div>
+              </div>
+              <button class="switch ${d[k]?'on':''}" data-toggle-setting="${k}"></button>
+            </div>
+          `).join('')}
+          <div style="display:grid;grid-template-columns:1.6fr 0.7fr;gap:14px;padding-top:10px;">
+            <div>
+              <label class="field-label">Unsolved Logs Destination</label>
+              <input class="input mono" data-setting="unsolvedLogsDest" value="${escapeHtml(d.unsolvedLogsDest)}" placeholder="Leave empty for canonical CLASSIC Backup/Unsolved Logs..." />
+            </div>
+            <div>
+              <label class="field-label">Max Concurrent Scans (0 = auto)</label>
+              <input class="input mono" type="number" min="0" max="32" data-setting="maxConcurrentScans" value="${d.maxConcurrentScans}" />
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    if (sec === 'paths') {
+      return `
+        <div class="panel" style="display:flex;flex-direction:column;gap:14px;">
+          <div style="font-weight:700;font-size:14px;">Paths &amp; Databases</div>
+          <div>
+            <label class="field-label">Game Folder</label>
+            <div class="field-row">
+              <input class="input mono" data-setting="gameRoot" value="${escapeHtml(d.gameRoot)}" />
+              <button class="btn btn-sm" data-action="noop-browse">Browse</button>
+            </div>
+          </div>
+          <div>
+            <label class="field-label">INI / Documents Folder</label>
+            <div class="field-row">
+              <input class="input mono" data-setting="documentsRoot" value="${escapeHtml(d.documentsRoot)}" />
+              <button class="btn btn-sm" data-action="noop-browse">Browse</button>
+            </div>
+          </div>
+          <div>
+            <label class="field-label">Additional FormID Databases</label>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              ${d.formIdDbs.map((db, i) => `
+                <div class="drop-file-chip">
+                  <span>${escapeHtml(db)}</span>
+                  <button class="btn btn-sm btn-ghost" data-action="remove-db" data-idx="${i}">Remove</button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    return `
+      <div class="panel" style="display:flex;flex-direction:column;gap:14px;">
+        <div style="font-weight:700;font-size:14px;">Application Updates &amp; YAML Data Update Channel</div>
+        <div style="padding:12px;border-radius:var(--radius-md);background:var(--bg-input);border:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:12px;">
+          <div>
+            <div style="font-weight:600;">Application Update Notification</div>
+            <div style="font-size:12px;color:var(--text-secondary);">Checks for new binary releases (notification-only; no automatic download).</div>
+          </div>
+          <button class="btn btn-sm" data-action="check-app-update">Check for Updates Now</button>
+        </div>
+        <div style="padding:12px;border-radius:var(--radius-md);background:var(--bg-input);border:1px solid ${state.yamlUpdateBusy ? 'var(--warn-border)' : 'var(--border-subtle)'};display:flex;flex-direction:column;gap:10px;">
+          <div>
+            <div style="font-weight:600;">YAML Data File Updates</div>
+            <div style="font-size:12px;color:var(--text-secondary);">Manual, user-reviewed crash-signature and mod-conflict YAML Data updates. Navigation &amp; close lock while in-flight.</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-sm" data-action="yaml-check" ${state.yamlUpdateBusy ? 'disabled' : ''}>${state.yamlUpdateBusy ? 'Working…' : 'Check for Data Updates'}</button>
+            <button class="btn btn-sm btn-primary" data-action="yaml-apply" ${(!state.yamlCanApply || state.yamlUpdateBusy) ? 'disabled' : ''}>Apply Data Updates</button>
+            <button class="btn btn-sm" data-action="yaml-rollback" ${state.yamlUpdateBusy ? 'disabled' : ''}>Rollback Data Update</button>
+          </div>
+          <div style="font-size:12px;font-family:var(--font-mono);color:${state.yamlUpdateBusy ? 'var(--warn)' : 'var(--text-secondary)'};">${escapeHtml(state.yamlStatus)}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSettingsWorkspace() {
+    const conflictHtml = state.settingsConflict ? `
+      <div class="shell-banner warn" style="margin-bottom:12px;border-radius:var(--radius-md);border:1px solid var(--warn-border);">
+        <span><strong>Settings Conflict (ADR-0004):</strong> Expected revision <code>rev-14</code>, found <code>rev-15</code> on disk. Reload before saving.</span>
+        <button class="btn btn-sm" data-action="reload-settings">Reload Latest Settings</button>
+      </div>
+    ` : '';
+
+    const footerHtml = `
+      <div class="settings-footer">
+        <button class="btn btn-sm" data-action="reset-settings">Reset to Defaults</button>
+        <div style="display:flex;align-items:center;gap:10px;">
+          ${state.settingsDirty ? '<span class="tag warn">Unsaved changes</span>' : '<span style="font-size:12px;color:var(--text-muted);">Synced with CLASSIC Settings.yaml</span>'}
+          <button class="btn" data-action="discard-settings" ${state.settingsDirty ? '' : 'disabled'}>Discard</button>
+          <button class="btn btn-primary" data-action="save-settings" ${state.settingsDirty ? '' : 'disabled'}>Save Settings</button>
+        </div>
+      </div>
+    `;
+
+    const tabs = [['general','General'],['scanning','Scanning'],['paths','Paths'],['updates','Updates']];
+
+    // Variant A: Left Sub-Nav inside Settings
+    if (state.variant === 'A') {
+      return `
+        <div class="settings-shell">
+          <div style="padding:18px 22px 0;flex:1;min-height:0;display:flex;flex-direction:column;">
+            <div class="page-header" style="margin-bottom:12px;">
+              <div>
+                <div class="page-title">Settings</div>
+                <div class="page-subtitle">Shared behavioral User Settings in <code>CLASSIC Settings.yaml</code> (explicit Save/Discard commit).</div>
+              </div>
+            </div>
+            ${conflictHtml}
+            <div class="settings-body-a">
+              <div style="display:flex;flex-direction:column;gap:4px;">
+                ${tabs.map(([id, lbl]) => `
+                  <button class="rail-item ${state.settingsTab === id ? 'active' : ''}" data-action="settings-tab" data-tab="${id}">${lbl}</button>
+                `).join('')}
+              </div>
+              <div class="settings-scroll">${renderSettingsSection(state.settingsTab)}</div>
+            </div>
+          </div>
+          ${footerHtml}
+        </div>
+      `;
+    }
+
+    // Variant B: Horizontal Top Segmented Tabs
+    if (state.variant === 'B') {
+      return `
+        <div class="settings-shell">
+          <div style="padding:14px 16px 0;flex:1;min-height:0;display:flex;flex-direction:column;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+              <div class="page-title">// USER SETTINGS</div>
+              <div style="display:flex;gap:4px;">
+                ${tabs.map(([id, lbl]) => `
+                  <button class="btn btn-sm ${state.settingsTab === id ? 'btn-primary' : ''}" data-action="settings-tab" data-tab="${id}">${lbl.toUpperCase()}</button>
+                `).join('')}
+              </div>
+            </div>
+            ${conflictHtml}
+            <div class="settings-scroll" style="flex:1;">${renderSettingsSection(state.settingsTab)}</div>
+          </div>
+          ${footerHtml}
+        </div>
+      `;
+    }
+
+    // Variant C: Continuous Scroll Sheet + Sticky Jump Rail
+    return `
+      <div class="settings-shell">
+        <div style="padding:20px 26px 0;flex:1;min-height:0;display:flex;flex-direction:column;">
+          <div class="page-header" style="margin-bottom:12px;">
+            <div>
+              <div class="page-title">Settings</div>
+              <div class="page-subtitle">All User Settings on one scrollable sheet with quick section jump links.</div>
+            </div>
+          </div>
+          ${conflictHtml}
+          <div class="settings-body-c">
+            <div class="settings-scroll" style="display:flex;flex-direction:column;gap:16px;padding-bottom:18px;">
+              <div id="set-sec-general">${renderSettingsSection('general')}</div>
+              <div id="set-sec-scanning">${renderSettingsSection('scanning')}</div>
+              <div id="set-sec-paths">${renderSettingsSection('paths')}</div>
+              <div id="set-sec-updates">${renderSettingsSection('updates')}</div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:4px;padding-top:4px;">
+              <div class="rail-section-label" style="padding-left:6px;">Sections</div>
+              ${tabs.map(([id, lbl]) => `
+                <button class="btn btn-sm btn-ghost" style="justify-content:flex-start;" data-action="jump-settings" data-tab="${id}">${lbl}</button>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+        ${footerHtml}
+      </div>
+    `;
+  }
+
+  function renderModal() {
+    if (!state.activeModal) return '';
+    if (state.activeModal === 'recovery') {
+      return `
+        <div class="modal-backdrop">
+          <div class="modal-card">
+            <div class="modal-head">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="tag warn">Paused Scan</span>
+                <strong>Local Ignore Recovery Required</strong>
+              </div>
+            </div>
+            <div class="modal-body">
+              <p>Your Local Ignore file is malformed, so this Crash Log Scan is paused until you choose how to continue.</p>
+              <div style="background:var(--bg-input);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                <button class="link-btn" style="font-family:var(--font-mono);font-size:11.5px;text-align:left;" data-action="open-file" data-path="H:\\CLASSIC-Fallout4\\CLASSIC Ignore.yaml">file:///H:/CLASSIC-Fallout4/CLASSIC%20Ignore.yaml</button>
+                <button class="btn btn-sm" data-action="copy-text" data-text="H:\\CLASSIC-Fallout4\\CLASSIC Ignore.yaml">Copy Path</button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--text-secondary);">
+                <div><strong style="color:var(--text-primary);">Proceed Without Ignore</strong> — Scan now with an empty ignore list. Your malformed Local Ignore file is left exactly as it is, and this choice applies to this scan only.</div>
+                <div><strong style="color:var(--text-primary);">Reset To Default</strong> — Back up your malformed Local Ignore file byte-exactly, replace it with the selected Main defaults, then scan.</div>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn" data-action="resolve-recovery" data-choice="ProceedWithoutIgnore">Proceed Without Ignore</button>
+              <button class="btn btn-danger" data-action="resolve-recovery" data-choice="ResetToDefault">Reset To Default</button>
+              <button class="btn btn-primary" data-action="close-modal">Cancel (Esc)</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    if (state.activeModal === 'intake') {
+      return `
+        <div class="modal-backdrop">
+          <div class="modal-card">
+            <div class="modal-head">
+              <strong>Game Setup Intake — Fallout 4</strong>
+              <span class="tag new">First-Run Setup</span>
+            </div>
+            <div class="modal-body">
+              <p style="color:var(--text-secondary);">Confirm your Fallout 4 installation and Documents INI folder. Detected path updates and manual folders are committed as a single User Settings update.</p>
+              <div>
+                <label class="field-label">Game Installation Folder (expected: <code>Fallout4.exe</code> &amp; <code>f4se_loader.exe</code>)</label>
+                <div class="field-row">
+                  <input class="input mono" value="${escapeHtml(state.settingsDraft.gameRoot)}" />
+                  <button class="btn btn-sm" data-action="noop-browse">Browse</button>
+                </div>
+              </div>
+              <div>
+                <label class="field-label">Documents / INI Folder (expected: <code>Fallout4.ini</code>)</label>
+                <div class="field-row">
+                  <input class="input mono" value="${escapeHtml(state.settingsDraft.documentsRoot)}" />
+                  <button class="btn btn-sm" data-action="noop-browse">Browse</button>
+                </div>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn" data-action="close-modal">Skip for Now</button>
+              <button class="btn btn-primary" data-action="confirm-intake">Save Setup &amp; Continue</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    if (state.activeModal === 'summary') {
+      return `
+        <div class="modal-backdrop">
+          <div class="modal-card">
+            <div class="modal-head">
+              <strong>Crash Log Scan Summary</strong>
+              <button class="btn btn-sm" data-action="copy-text" data-text="Crash Log Scan Run summary copied.">Copy Summary</button>
+            </div>
+            <div class="modal-body">
+              <div style="font-family:var(--font-mono);font-size:12px;background:var(--bg-input);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:12px;line-height:1.6;">
+                <div>${escapeHtml(state.scanStatusLine)}</div>
+                <div style="margin-top:6px;color:var(--text-secondary);">Processed: 2 logs · Suspects found: 1 · Warnings: 0</div>
+                <div style="margin-top:6px;">Output: <button class="link-btn" data-action="open-file" data-path="H:\\CLASSIC-Fallout4\\Crash Logs\\crash-2026-12-11-14-52-09-AUTOSCAN.md">crash-2026-12-11-14-52-09-AUTOSCAN.md</button></div>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn" data-action="goto-results-close">Open in Results</button>
+              <button class="btn btn-primary" data-action="close-modal">Close</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    if (state.activeModal === 'about') {
+      return `
+        <div class="modal-backdrop">
+          <div class="modal-card" style="max-width:440px;">
+            <div class="modal-head">
+              <strong>About CLASSIC</strong>
+              <button class="btn btn-sm btn-ghost" data-action="close-modal">×</button>
+            </div>
+            <div class="modal-body" style="align-items:center;text-align:center;">
+              <img src="${ICON_URI}" alt="CLASSIC Icon" style="width:64px;height:64px;" />
+              <div style="font-size:18px;font-weight:700;margin-top:4px;">CLASSIC <span style="font-family:var(--font-mono);font-size:12px;color:var(--accent-primary);">classic-iced</span></div>
+              <div style="font-size:12.5px;color:var(--text-secondary);">
+                Crash Log Auto Scanner &amp; Setup Integrity Checker<br/>
+                Version 9.4.2 · Rust Iced Frontend
+              </div>
+              <div style="font-size:12px;color:var(--text-secondary);line-height:1.6;">
+                Developed by evildarkarchon · Based on original CLASSIC by Poet<br/>
+                Special credits to wxMichael, kittivelae, and AtomicFallout757
+              </div>
+              <button class="link-btn" data-action="open-url" data-url="https://github.com/evildarkarchon/CLASSIC-Fallout4">github.com/evildarkarchon/CLASSIC-Fallout4</button>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:6px;">
+                UI font: Inter by Rasmus Andersson (SIL Open Font License 1.1).
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn btn-sm" data-action="check-app-update">Check for Updates</button>
+              <button class="btn btn-primary" data-action="close-modal">Close</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    if (state.activeModal === 'help') {
+      return `
+        <div class="modal-backdrop">
+          <div class="modal-card">
+            <div class="modal-head">
+              <strong>CLASSIC Help</strong>
+              <button class="btn btn-sm btn-ghost" data-action="close-modal">×</button>
+            </div>
+            <div class="modal-body" style="color:var(--text-secondary);font-size:12.5px;line-height:1.6;">
+              <p><strong style="color:var(--text-primary);">Source:</strong> <code>CLASSIC_Interface.help_popup_main</code> via <code>classic-config-core</code>.</p>
+              <p>1. Place Buffout 4 crash logs in your default F4SE Crash Logs folder or drag &amp; drop <code>.log</code> files directly onto the <strong>Scan</strong> workspace for a Targeted Crash Log Scan Run.</p>
+              <p>2. Click <strong>Scan Crash Logs</strong> to generate <code>*-AUTOSCAN.md</code> reports and inspect them in <strong>Results</strong>.</p>
+              <p>3. Use <strong>Game Files Scan</strong> to check Fallout 4 executables, XSE loader matching, and INI archives.</p>
+            </div>
+            <div class="modal-foot">
+              <button class="btn btn-primary" data-action="close-modal">Close</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    if (state.activeModal === 'degradedDetails') {
+      return `
+        <div class="modal-backdrop">
+          <div class="modal-card">
+            <div class="modal-head">
+              <strong>User Settings Diagnostics (Blocked / Untrusted)</strong>
+              <button class="btn btn-sm btn-ghost" data-action="close-modal">×</button>
+            </div>
+            <div class="modal-body">
+              <p style="color:var(--text-secondary);">CLASSIC loaded published fallback defaults so read-only Crash Log scans stay available. Saving Settings is blocked until the file issue is resolved.</p>
+              <pre style="font-family:var(--font-mono);font-size:11.5px;background:var(--bg-input);padding:10px;border-radius:var(--radius-sm);border:1px solid var(--border-subtle);">code: invalid_yaml_syntax
+path: H:\\CLASSIC-Fallout4\\CLASSIC Settings.yaml
+line: 42 — expected mapping key</pre>
+            </div>
+            <div class="modal-foot">
+              <button class="btn" data-action="open-file" data-path="H:\\CLASSIC-Fallout4\\CLASSIC Settings.yaml">Open Settings File</button>
+              <button class="btn btn-primary" data-action="close-modal">Close</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    if (state.activeModal === 'dirtyGuard') {
+      return `
+        <div class="modal-backdrop">
+          <div class="modal-card" style="max-width:440px;">
+            <div class="modal-head"><strong>Unsaved Settings Changes</strong></div>
+            <div class="modal-body">
+              <p style="color:var(--text-secondary);">You have unsaved edits in <strong>Settings</strong>. Save them to <code>CLASSIC Settings.yaml</code> before leaving?</p>
+            </div>
+            <div class="modal-foot">
+              <button class="btn" data-action="dirty-stay">Stay</button>
+              <button class="btn btn-danger" data-action="dirty-discard">Discard &amp; Leave</button>
+              <button class="btn btn-primary" data-action="dirty-save">Save &amp; Leave</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    if (state.activeModal === 'cancelExit') {
+      return `
+        <div class="modal-backdrop">
+          <div class="modal-card" style="max-width:440px;">
+            <div class="modal-head"><strong>Scan In Progress</strong></div>
+            <div class="modal-body">
+              <p style="color:var(--text-secondary);">A scan is currently running. Cancel the scan cleanly and exit CLASSIC?</p>
+            </div>
+            <div class="modal-foot">
+              <button class="btn" data-action="close-modal">Keep Running</button>
+              <button class="btn btn-danger" data-action="confirm-cancel-exit">Cancel Scan &amp; Exit</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    return '';
+  }
+
+  function renderPapyrus() {
+    const mount = document.getElementById('papyrus-mount');
+    if (!state.papyrusOpen) { mount.innerHTML = ''; return; }
+    const s = state.papyrusStats;
+    const metrics = [
+      ['Dumps', s.dumps],
+      ['Stacks', s.stacks],
+      ['Warnings', s.warnings],
+      ['Errors', s.errors],
+      ['Lines Processed', s.lines.toLocaleString()],
+      ['Dumps/Stacks', s.ratio.toFixed(2)]
+    ];
+
+    let bodyHtml = '';
+    if (state.variant === 'A') {
+      bodyHtml = `
+        <div style="padding:14px;display:flex;flex-direction:column;gap:12px;">
+          <div class="papyrus-kpi-a">
+            ${metrics.map(([l, v]) => `
+              <div class="kpi-tile">
+                <div class="kpi-val">${v}</div>
+                <div class="kpi-lbl">${l}</div>
+              </div>
+            `).join('')}
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding-top:6px;border-top:1px solid var(--border-subtle);">
+            <span style="font-size:12px;color:var(--accent-primary);">● Monitoring Papyrus.0.log (1s)</span>
+            <button class="btn btn-sm btn-danger" data-action="toggle-papyrus">Stop Monitoring</button>
+          </div>
+        </div>
+      `;
+    } else if (state.variant === 'B') {
+      bodyHtml = `
+        <div class="papyrus-hud-b">
+          ${metrics.map(([l, v]) => `
+            <div class="hud-cell">
+              <div style="font-family:var(--font-mono);font-size:17px;font-weight:700;color:var(--accent-primary);">${v}</div>
+              <div style="font-family:var(--font-mono);font-size:9.5px;color:var(--text-muted);text-transform:uppercase;margin-top:2px;">${l}</div>
+            </div>
+          `).join('')}
+        </div>
+        <div style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;">
+          <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-secondary);">LIVE TELEMETRY · Papyrus.0.log</span>
+          <button class="btn btn-sm btn-danger" data-action="toggle-papyrus">STOP MONITORING</button>
+        </div>
+      `;
+    } else {
+      bodyHtml = `
+        <div style="padding:16px;display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <div style="font-weight:700;font-size:15px;">Live Papyrus Log</div>
+            <span class="tag new">Active · 1s</span>
+          </div>
+          <div style="display:flex;flex-direction:column;">
+            ${metrics.map(([l, v]) => `
+              <div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--border-subtle);font-size:12.5px;">
+                <span style="color:var(--text-secondary);">${l}</span>
+                <span style="font-family:var(--font-mono);font-weight:700;">${v}</span>
+              </div>
+            `).join('')}
+          </div>
+          <button class="btn btn-danger" style="margin-top:4px;border-radius:99px;" data-action="toggle-papyrus">Stop Monitoring</button>
+        </div>
+      `;
+    }
+
+    mount.innerHTML = `
+      <div class="papyrus-window var-${state.variant.toLowerCase()}">
+        <div class="os-titlebar">
+          <div class="os-titlebar-left">
+            <img src="${ICON_URI}" alt="CLASSIC" />
+            <span>Papyrus Monitor (Detached OS Window)</span>
+          </div>
+          <div class="os-titlebar-right">
+            <button class="os-win-btn close" title="Close stops monitoring" data-action="toggle-papyrus">✕</button>
+          </div>
+        </div>
+        ${bodyHtml}
+      </div>
+    `;
+  }
+
+  function renderPrototypeDock() {
+    const vObj = VARIANTS.find(v => v.key === state.variant);
+    const dock = document.getElementById('proto-dock');
+    dock.innerHTML = `
+      ${state.protoDrawerOpen ? `
+        <div class="proto-drawer">
+          <div>
+            <div style="font-weight:700;margin-bottom:6px;color:#93C5FD;">Interactive Scenario &amp; State Simulator (Prototype Only)</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+              <button class="btn btn-sm" data-action="sim-banner" data-val="none">Update Banner: Off</button>
+              <button class="btn btn-sm" data-action="sim-banner" data-val="available">UpdateAvailable</button>
+              <button class="btn btn-sm" data-action="sim-banner" data-val="deprecated">Deprecated</button>
+              <button class="btn btn-sm" data-action="toggle-degraded">Degraded Settings: ${state.degradedSettingsBanner ? 'ON' : 'OFF'}</button>
+              <button class="btn btn-sm" data-action="open-modal" data-modal="recovery">Local Ignore Modal</button>
+              <button class="btn btn-sm" data-action="open-modal" data-modal="intake">Game Setup Intake</button>
+              <button class="btn btn-sm" data-action="toggle-conflict">Settings Conflict: ${state.settingsConflict ? 'ON' : 'OFF'}</button>
+              <button class="btn btn-sm" data-action="sim-custom-err">Custom Folder Error</button>
+            </div>
+            <div style="font-family:var(--font-mono);font-size:11px;color:#9AA7B8;background:#0A0D12;padding:7px 9px;border-radius:6px;border:1px solid #262E3E;">
+              variant=${state.variant} · workspace=${state.workspace} · scan=${state.scanState} · papyrus=${state.papyrusOpen} · dirtySettings=${state.settingsDirty} · yamlLock=${state.yamlUpdateBusy} · modal=${state.activeModal || 'none'}
+            </div>
+          </div>
+          <div>
+            <div style="font-weight:700;color:#93C5FD;">Variant ${vObj.key} — ${vObj.name}</div>
+            <div style="font-size:11.5px;color:#A8B3C5;margin-top:3px;">${vObj.summary}</div>
+            <div class="token-grid">
+              ${vObj.tokens.map(([k, hex]) => `
+                <div class="token-chip">
+                  <span class="swatch" style="background:${hex};"></span>
+                  <span>${k}: ${hex}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      ` : ''}
+      <div class="proto-pill">
+        <span class="proto-tag">Prototype #363</span>
+        <button data-action="prev-variant" title="Previous variant (←)">←</button>
+        <span style="padding:0 4px;">${vObj.key} (${vObj.name})</span>
+        <button data-action="next-variant" title="Next variant (→)">→</button>
+        <button data-action="toggle-proto-drawer" style="margin-left:4px;background:${state.protoDrawerOpen ? '#2563EB' : '#E2E7F2'};color:${state.protoDrawerOpen ? '#FFF' : '#10131A'};">${state.protoDrawerOpen ? 'Hide Controls' : 'State & Tokens ▲'}</button>
+      </div>
+    `;
+  }
+
+  function render() {
+    const isBusy = state.scanState === 'running' || state.scanState === 'cancelling';
+    const newCount = newReportCount();
+    const noPad = state.workspace === 'results' || state.workspace === 'settings';
+
+    let workspaceHtml = '';
+    if (state.workspace === 'scan') workspaceHtml = renderScanWorkspace();
+    else if (state.workspace === 'results') workspaceHtml = renderResultsWorkspace();
+    else if (state.workspace === 'backups') workspaceHtml = renderBackupsWorkspace();
+    else if (state.workspace === 'articles') workspaceHtml = renderArticlesWorkspace();
+    else if (state.workspace === 'settings') workspaceHtml = renderSettingsWorkspace();
+
+    const updateBannerHtml = state.appUpdateBanner === 'available' ? `
+      <div class="shell-banner info">
+        <span><strong>Update Available:</strong> CLASSIC v9.5.0 is now available on GitHub Releases (notification only).</span>
+        <div class="banner-actions">
+          <button class="btn btn-sm btn-primary" data-action="open-url" data-url="https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/latest">View Release ↗</button>
+          <button class="btn btn-sm btn-ghost" data-action="sim-banner" data-val="none">Dismiss</button>
+        </div>
+      </div>
+    ` : state.appUpdateBanner === 'deprecated' ? `
+      <div class="shell-banner danger">
+        <span><strong>Version Deprecated:</strong> This CLASSIC build is no longer supported. Update from GitHub Releases for current crash signatures.</span>
+        <div class="banner-actions">
+          <button class="btn btn-sm btn-danger" data-action="open-url" data-url="https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/latest">Open Releases ↗</button>
+        </div>
+      </div>
+    ` : '';
+
+    const degradedBannerHtml = state.degradedSettingsBanner ? `
+      <div class="shell-banner warn">
+        <span><strong>User Settings Degraded (Blocked/Untrusted):</strong> Running with fallback defaults — read-only Crash Log scans remain available.</span>
+        <div class="banner-actions">
+          <button class="btn btn-sm" data-action="open-modal" data-modal="degradedDetails">Details</button>
+        </div>
+      </div>
+    ` : '';
+
+    document.getElementById('root').innerHTML = `
+      <div class="os-window" id="main-window">
+        <div class="os-titlebar">
+          <div class="os-titlebar-left">
+            <img src="${ICON_URI}" alt="CLASSIC Icon" />
+            <span>CLASSIC — Crash Log Auto Scanner &amp; Setup Integrity Checker</span>
+          </div>
+          <div class="os-titlebar-right">
+            <button class="os-win-btn" title="Minimize">─</button>
+            <button class="os-win-btn" title="Maximize (persisted via UI.iced.main_window.maximized)">□</button>
+            <button class="os-win-btn close" title="Close window" data-action="win-close">✕</button>
+          </div>
+        </div>
+
+        <div class="app-shell">
+          <nav class="nav-rail">
+            <div>
+              <div class="rail-brand">
+                <img src="${ICON_URI}" alt="CLASSIC" />
+                <div>
+                  <div class="rail-brand-title">CLASSIC</div>
+                  <div class="rail-brand-sub">v9.4.2 · Iced</div>
+                </div>
+              </div>
+
+              <div class="rail-section-label">Workspaces</div>
+              <div class="rail-nav-list">
+                <button class="rail-item ${state.workspace==='scan'?'active':''}" data-nav="scan" ${state.yamlUpdateBusy && state.workspace==='settings'?'disabled':''}>
+                  <span class="rail-icon">${ICONS.scan}</span>
+                  <span>Scan</span>
+                  ${isBusy ? '<span class="rail-live-dot" title="Scan running"></span>' : ''}
+                </button>
+                <button class="rail-item ${state.workspace==='results'?'active':''}" data-nav="results" ${state.yamlUpdateBusy && state.workspace==='settings'?'disabled':''}>
+                  <span class="rail-icon">${ICONS.results}</span>
+                  <span>Results</span>
+                  ${newCount ? `<span class="rail-badge">${newCount}</span>` : ''}
+                </button>
+                <button class="rail-item ${state.workspace==='backups'?'active':''}" data-nav="backups" ${state.yamlUpdateBusy && state.workspace==='settings'?'disabled':''}>
+                  <span class="rail-icon">${ICONS.backups}</span>
+                  <span>Backups</span>
+                </button>
+                <button class="rail-item ${state.workspace==='articles'?'active':''}" data-nav="articles" ${state.yamlUpdateBusy && state.workspace==='settings'?'disabled':''}>
+                  <span class="rail-icon">${ICONS.articles}</span>
+                  <span>Articles</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="rail-footer">
+              <button class="rail-item ${state.workspace==='settings'?'active':''}" data-nav="settings">
+                <span class="rail-icon">${ICONS.settings}</span>
+                <span>Settings</span>
+                ${state.settingsDirty ? '<span class="rail-badge" style="color:var(--warn);border-color:var(--warn-border);background:var(--warn-bg);">•</span>' : ''}
+              </button>
+              <button class="rail-item" data-action="open-modal" data-modal="help">
+                <span class="rail-icon">${ICONS.help}</span>
+                <span>Help</span>
+              </button>
+              <button class="rail-item" data-action="open-modal" data-modal="about">
+                <span class="rail-icon">${ICONS.about}</span>
+                <span>About</span>
+              </button>
+              ${state.yamlUpdateBusy ? '<div class="rail-lock-note">YAML Data Update in progress — navigation locked.</div>' : ''}
+            </div>
+          </nav>
+
+          <div class="main-column">
+            <header class="top-strip">
+              <div class="top-strip-left">
+                <button class="context-pill" data-nav="settings" title="Click to configure Game Version in Settings">
+                  <span>Fallout 4</span>
+                  <span style="color:var(--text-muted);">·</span>
+                  <span style="color:var(--accent-primary);font-weight:700;">${escapeHtml(state.settingsDraft.gameVersion)}</span>
+                </button>
+                ${state.settingsDraft.fcxMode ? '<span class="badge-fcx">FCX MODE</span>' : ''}
+              </div>
+              <div class="top-strip-right">
+                <button class="pill-papyrus ${state.papyrusOpen ? 'active' : ''}" data-action="toggle-papyrus">
+                  <span class="dot-ind"></span>
+                  <span>${state.papyrusOpen ? 'Papyrus: Live' : 'Papyrus Monitor'}</span>
+                </button>
+                <button class="btn btn-sm btn-ghost" data-action="check-app-update" title="Manual update check">Check Updates</button>
+              </div>
+            </header>
+
+            ${updateBannerHtml}
+            ${degradedBannerHtml}
+
+            <main class="workspace ${noPad ? 'no-pad' : ''}">
+              ${workspaceHtml}
+            </main>
+
+            <footer class="bottom-bar">
+              <div class="status-line" title="${escapeHtml(state.scanStatusLine)}">${escapeHtml(state.scanStatusLine)}</div>
+              <div class="progress-track">
+                <div class="progress-fill ${state.scanIndeterminate ? 'indeterminate' : ''}" style="width:${state.scanProgress}%;"></div>
+              </div>
+              <div class="progress-pct">${state.scanIndeterminate ? '…' : `${state.scanProgress}%`}</div>
+              ${isBusy ? `
+                <button class="btn btn-sm btn-danger" data-action="cancel-scan" ${state.scanState === 'cancelling' ? 'disabled' : ''}>
+                  ${state.scanState === 'cancelling' ? 'Cancelling…' : 'Cancel'}
+                </button>
+              ` : state.hasLastSummary ? `
+                <button class="btn btn-sm" data-action="open-modal" data-modal="summary">View Scan Summary</button>
+              ` : ''}
+            </footer>
+          </div>
+
+          ${renderModal()}
+        </div>
+      </div>
+    `;
+
+    renderPapyrus();
+    renderPrototypeDock();
+  }
+
+  // ── Delegated Event Handling ──
+  document.addEventListener('click', (e) => {
+    const navBtn = e.target.closest('[data-nav]');
+    if (navBtn) {
+      navigateWorkspace(navBtn.getAttribute('data-nav'));
+      return;
+    }
+
+    const toggleBtn = e.target.closest('[data-toggle-setting]');
+    if (toggleBtn) {
+      const k = toggleBtn.getAttribute('data-toggle-setting');
+      state.settingsDraft[k] = !state.settingsDraft[k];
+      state.settingsDirty = true;
+      render();
+      return;
+    }
+
+    const actEl = e.target.closest('[data-action]');
+    if (!actEl) return;
+    const action = actEl.getAttribute('data-action');
+
+    switch (action) {
+      case 'prev-variant': cycleVariant(-1); break;
+      case 'next-variant': cycleVariant(1); break;
+      case 'toggle-proto-drawer': state.protoDrawerOpen = !state.protoDrawerOpen; renderPrototypeDock(); break;
+      case 'sim-banner': state.appUpdateBanner = actEl.getAttribute('data-val'); render(); break;
+      case 'toggle-degraded': state.degradedSettingsBanner = !state.degradedSettingsBanner; render(); break;
+      case 'toggle-conflict': state.settingsConflict = !state.settingsConflict; state.workspace = 'settings'; render(); break;
+      case 'sim-custom-err':
+        state.workspace = 'scan';
+        state.customScanFolder = 'H:\\CLASSIC-Fallout4\\Crash Logs';
+        state.customScanError = 'Custom Scan Folder cannot be inside <Installation Root>/Crash Logs (InsideCrashLogs).';
+        render();
+        break;
+      case 'open-modal': state.activeModal = actEl.getAttribute('data-modal'); render(); break;
+      case 'close-modal': state.activeModal = null; render(); break;
+      case 'start-crash-scan': startScan('crash'); break;
+      case 'start-game-scan': startScan('game'); break;
+      case 'cancel-scan': cancelScan(); break;
+      case 'toggle-papyrus': togglePapyrus(); break;
+      case 'scan-mode-c': state.scanModeC = actEl.getAttribute('data-mode'); render(); break;
+      case 'sim-drop':
+        simulateDrop(['crash-2026-12-11-15-18-02.log', 'crash-2026-12-11-15-04-12.log', 'readme.txt']);
+        break;
+      case 'clear-targeted': state.targetedFiles = []; state.dropAck = ''; render(); break;
+      case 'remove-targeted':
+        state.targetedFiles.splice(Number(actEl.getAttribute('data-idx')), 1);
+        render();
+        break;
+      case 'dismiss-ack': state.dropAck = ''; render(); break;
+      case 'select-report':
+        state.selectedReportId = actEl.getAttribute('data-id');
+        render();
+        break;
+      case 'refresh-reports': showToast('Refreshed *-AUTOSCAN.md report list.'); break;
+      case 'delete-report':
+        state.reports = state.reports.filter(r => r.id !== state.selectedReportId);
+        state.selectedReportId = state.reports[0]?.id || null;
+        showToast('Report deleted.');
+        render();
+        break;
+      case 'copy-report': showToast('Copied full Autoscan Markdown report to clipboard.'); break;
+      case 'copy-text': showToast(`Copied: ${actEl.getAttribute('data-text')}`); break;
+      case 'zoom-in': state.resultsZoom = Math.min(200, state.resultsZoom + 10); render(); break;
+      case 'zoom-out': state.resultsZoom = Math.max(80, state.resultsZoom - 10); render(); break;
+      case 'zoom-reset': state.resultsZoom = 100; render(); break;
+      case 'select-backup': state.selectedBackupId = actEl.getAttribute('data-id'); render(); break;
+      case 'backup-op': showToast(`${actEl.getAttribute('data-op')} completed for ${actEl.getAttribute('data-target')}.`); break;
+      case 'open-crash-logs': showToast('Opened Crash Logs folder in Windows Explorer.'); break;
+      case 'open-results-folder': showToast('Revealed selected Autoscan report in Explorer (/select).'); break;
+      case 'open-backups-folder': showToast('Opened <game_root>\\CLASSIC_Backups in Explorer.'); break;
+      case 'open-file': showToast(`Opened local path: ${actEl.getAttribute('data-path')}`); break;
+      case 'open-url': showToast(`External HTTPS URL: ${actEl.getAttribute('data-url')}`); break;
+      case 'browse-staging': case 'browse-custom': case 'noop-browse':
+        showToast('Native OS folder picker (rfd::AsyncFileDialog) would open here.');
+        break;
+      case 'settings-tab': state.settingsTab = actEl.getAttribute('data-tab'); render(); break;
+      case 'jump-settings': {
+        const el = document.getElementById('set-sec-' + actEl.getAttribute('data-tab'));
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        break;
+      }
+      case 'remove-db':
+        state.settingsDraft.formIdDbs.splice(Number(actEl.getAttribute('data-idx')), 1);
+        state.settingsDirty = true;
+        render();
+        break;
+      case 'save-settings':
+        if (state.settingsConflict) { showToast('Cannot save: resolve Settings conflict first.'); break; }
+        Object.assign(savedSettings, state.settingsDraft, { formIdDbs: [...state.settingsDraft.formIdDbs] });
+        state.settingsDirty = false;
+        showToast('Committed User Settings update to CLASSIC Settings.yaml.');
+        render();
+        break;
+      case 'discard-settings':
+        state.settingsDraft = { ...savedSettings, formIdDbs: [...savedSettings.formIdDbs] };
+        state.settingsDirty = false;
+        showToast('Discarded unsaved Settings edits.');
+        render();
+        break;
+      case 'reset-settings':
+        state.settingsDraft.fcxMode = false;
+        state.settingsDraft.simplifyLogs = false;
+        state.settingsDraft.autoSwitchAfterScan = true;
+        state.settingsDirty = true;
+        showToast('Loaded published defaults into Settings controls (UI.iced untouched).');
+        render();
+        break;
+      case 'reload-settings':
+        state.settingsConflict = false;
+        state.settingsDirty = false;
+        showToast('Reloaded latest CLASSIC Settings.yaml (rev-15).');
+        render();
+        break;
+      case 'check-app-update':
+        state.appUpdateBanner = 'available';
+        showToast('App Update check: v9.5.0 available (notification only).');
+        render();
+        break;
+      case 'yaml-check':
+        state.yamlUpdateBusy = true;
+        state.yamlStatus = 'Checking YAML Data Update Channel… (rail navigation & close locked)';
+        render();
+        setTimeout(() => {
+          state.yamlUpdateBusy = false;
+          state.yamlCanApply = true;
+          state.yamlStatus = 'YAML Data v9.4.3 available (+14 crash signatures). Review & click Apply Data Updates.';
+          render();
+        }, 2000);
+        break;
+      case 'yaml-apply':
+        state.yamlUpdateBusy = true;
+        state.yamlStatus = 'Applying reviewed YAML Data Update…';
+        render();
+        setTimeout(() => {
+          state.yamlUpdateBusy = false;
+          state.yamlCanApply = false;
+          state.yamlStatus = 'Applied YAML Data v9.4.3 cleanly. Previous snapshot preserved for rollback.';
+          showToast('YAML Data updated to v9.4.3.');
+          render();
+        }, 1600);
+        break;
+      case 'yaml-rollback':
+        state.yamlStatus = 'Rolled back to YAML Data v9.4.2 (.prev restored).';
+        showToast('YAML Data rolled back.');
+        render();
+        break;
+      case 'resolve-recovery':
+        state.activeModal = null;
+        showToast(`Settled PendingRecovery with ${actEl.getAttribute('data-choice')}.`);
+        render();
+        break;
+      case 'confirm-intake':
+        state.activeModal = null;
+        showToast('Committed Game Setup Intake paths in one User Settings update.');
+        render();
+        break;
+      case 'goto-results-close':
+        state.activeModal = null;
+        state.workspace = 'results';
+        render();
+        break;
+      case 'dirty-stay': state.activeModal = null; state.pendingNavTarget = null; render(); break;
+      case 'dirty-discard':
+        state.settingsDraft = { ...savedSettings, formIdDbs: [...savedSettings.formIdDbs] };
+        state.settingsDirty = false;
+        state.activeModal = null;
+        if (state.pendingNavTarget) state.workspace = state.pendingNavTarget;
+        state.pendingNavTarget = null;
+        render();
+        break;
+      case 'dirty-save':
+        Object.assign(savedSettings, state.settingsDraft, { formIdDbs: [...state.settingsDraft.formIdDbs] });
+        state.settingsDirty = false;
+        state.activeModal = null;
+        if (state.pendingNavTarget) state.workspace = state.pendingNavTarget;
+        state.pendingNavTarget = null;
+        showToast('Saved Settings.');
+        render();
+        break;
+      case 'win-close':
+        if (state.yamlUpdateBusy) {
+          showToast('Close blocked while YAML Data Update is in progress (#360).');
+        } else if (state.scanState === 'running') {
+          state.activeModal = 'cancelExit';
+          render();
+        } else if (state.workspace === 'settings' && state.settingsDirty) {
+          state.pendingNavTarget = null;
+          state.activeModal = 'dirtyGuard';
+          render();
+        } else {
+          showToast('Clean exit: Papyrus stopped, UI.iced window geometry persisted.');
+        }
+        break;
+      case 'confirm-cancel-exit':
+        state.activeModal = null;
+        cancelScan();
+        showToast('Cancelling scan cleanly before exiting…');
+        break;
+    }
+  });
+
+  document.addEventListener('input', (e) => {
+    const bind = e.target.getAttribute('data-bind');
+    if (bind) {
+      state[bind] = e.target.value;
+      if (bind === 'customScanFolder') state.customScanError = '';
+      if (bind === 'reportSearch') render();
+      return;
+    }
+    const setting = e.target.getAttribute('data-setting');
+    if (setting) {
+      state.settingsDraft[setting] = e.target.type === 'number' ? Number(e.target.value) : e.target.value;
+      state.settingsDirty = true;
+      render();
+    }
+  });
+
+  // Interactive draggable Results splitter (clamped to UI.iced.results_list_width_percent 20..=60)
+  let draggingSplit = false;
+  document.addEventListener('mousedown', (e) => {
+    if (e.target.closest('.splitter-handle')) {
+      draggingSplit = true;
+      e.preventDefault();
+    }
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (!draggingSplit) return;
+    const shell = document.querySelector('.results-shell');
+    if (!shell) return;
+    const rect = shell.getBoundingClientRect();
+    const pct = Math.round(((e.clientX - rect.left) / rect.width) * 100);
+    state.resultsSplitPct = Math.max(20, Math.min(60, pct));
+    const pane = shell.querySelector('.results-list-pane');
+    if (pane) pane.style.width = state.resultsSplitPct + '%';
+  });
+  document.addEventListener('mouseup', () => {
+    if (draggingSplit) {
+      draggingSplit = false;
+      renderPrototypeDock();
+    }
+  });
+
+  // Real drag-and-drop onto the desktop window (enforces Scan-only rule!)
+  document.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    if (state.workspace === 'scan' && !state.activeModal && !state.dragOver) {
+      state.dragOver = true;
+      render();
+    }
+  });
+  document.addEventListener('dragleave', (e) => {
+    if (e.relatedTarget === null && state.dragOver) {
+      state.dragOver = false;
+      render();
+    }
+  });
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    state.dragOver = false;
+    const names = Array.from(e.dataTransfer?.files || []).map(f => f.name);
+    simulateDrop(names.length ? names : ['dropped-crash-2026-12-11.log']);
+  });
+
+  // Keyboard shortcuts: Left / Right arrows switch variants unless focused in an input; Escape closes safe modals
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target.tagName || '').toLowerCase();
+    const editing = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable;
+    if (!editing && e.key === 'ArrowLeft') { e.preventDefault(); cycleVariant(-1); }
+    if (!editing && e.key === 'ArrowRight') { e.preventDefault(); cycleVariant(1); }
+    if (e.key === 'Escape' && state.activeModal) {
+      e.preventDefault();
+      state.activeModal = null;
+      render();
+    }
+  });
+
+  document.body.setAttribute('data-variant', state.variant);
+  render();
+})();
+</script>
+</body>
+</html>
