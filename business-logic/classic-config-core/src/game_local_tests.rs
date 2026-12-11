@@ -118,10 +118,6 @@ fn game_local_yaml_path_names_the_per_game_document_in_the_data_dir() {
         game_local_yaml_path(Path::new("CLASSIC Data"), "Fallout4VR"),
         PathBuf::from("CLASSIC Data/CLASSIC Fallout4VR Local.yaml")
     );
-    assert_eq!(
-        game_local_yaml_path(Path::new("CLASSIC Data"), "Fallout4"),
-        crate::YamlSource::GameLocal.path("Fallout4")
-    );
 }
 
 #[test]

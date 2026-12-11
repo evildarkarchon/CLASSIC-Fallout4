@@ -7,8 +7,6 @@ This document describes the different caching patterns used in the CLASSIC Rust 
 | Pattern | Crate | Key Type | Value Type | Invalidation | Use Case |
 |---------|-------|----------|------------|--------------|----------|
 | File Mod-Time Cache | `classic-shared-core` (`yaml`) | `PathBuf` | YAML + metadata | Automatic (file change) | Config files |
-| String-Key Cache | `classic-shared-core` (`yaml`) | `String` | `Arc<Vec<Yaml>>` | Manual | Loaded YAML settings |
-| Dynamic Registry | `classic-registry-core` | `String` | `Arc<dyn Any>` | Manual | Application state |
 | Path Hash Cache | `classic-file-io-core` | `PathBuf` | `String` | Manual | File integrity |
 | Time Series Metrics | `classic-shared-core` (`performance_core`) | `String` | Rolling `Duration` stats | Manual | Performance data |
 | Typed FormID Lookup Cache | `classic-database-core` | `CacheKey` | `CacheEntry` | TTL + capacity eviction | FormID DB lookups |
@@ -19,24 +17,23 @@ This document describes the different caching patterns used in the CLASSIC Rust 
 
 **Location**: `foundation/classic-shared-core/src/yaml/file_cache.rs` and `operations.rs` (moved from `classic-settings-core`, which absorbed the former `classic-yaml-core` in v9.1.0 Phase 1 and retired in #257)
 
-**Scopes**: the store lives behind a `YamlFileCacheScope` handle. `YamlOperations::new()` and the free functions use the process default scope; `YamlOperations::with_cache_scope(YamlFileCacheScope::new_isolated())` gives a caller its own entries and counters. The String-Key Cache below has the matching `LogicalKeyCacheScope`.
+**Store**: one private `LazyLock`-backed process-global bounded `quick_cache` store (capacity `128`). `YamlOperations` is a zero-sized handle whose `load_yaml_file` and `save_yaml_file` methods read, populate, and invalidate this process-global store directly; `yaml_cache_stats()`, `reset_yaml_cache_stats()`, and `clear_global_yaml_cache()` provide test/probe observability and cleanup. (`YamlFileCacheScope` and the separate logical-key YAML cache were retired in #339.)
 
 **Purpose**: Cache parsed YAML files with automatic invalidation when the source file changes.
 
 **Key Features**:
 - Stores file modification timestamp alongside cached data
 - Automatically reloads when file is newer than cache
-- Preserves raw content for format-aware operations
+- Invalidates the cached entry when saved through `YamlOperations::save_yaml_file`
 
 **Data Structure**:
 ```rust
 struct CachedYaml {
     data: Arc<Yaml>,
     modified: SystemTime,
-    raw_content: Option<String>,
 }
 
-static CACHE: LazyLock<DashMap<PathBuf, CachedYaml>> = LazyLock::new(DashMap::new);
+static GLOBAL_YAML_CACHE: LazyLock<YamlFileCacheStore> = LazyLock::new(YamlFileCacheStore::new);
 ```
 
 **When to Use**:
@@ -58,88 +55,7 @@ if let Some(cached) = CACHE.get(&path) {
 
 ---
 
-### 2. String-Key Cache (Settings)
-
-**Location**: `foundation/classic-shared-core/src/yaml/logical_key_cache.rs` (moved from `classic-settings-core`, since retired in #257)
-
-**Purpose**: Cache loaded YAML settings with logical names for fast lookup.
-
-**Key Features**:
-- Uses string keys (logical names or file paths)
-- Thread-safe with DashMap
-- Supports batch loading operations
-- Provides sync and async APIs
-
-**Data Structure**:
-```rust
-static SETTINGS_CACHE: Lazy<DashMap<String, Arc<Vec<Yaml>>>> = Lazy::new(DashMap::new);
-```
-
-**When to Use**:
-- Caching configuration data loaded at startup
-- When files are identified by logical names (e.g., "game_config", "user_prefs")
-- Batch loading multiple configuration files
-
-**Example Usage**:
-```rust
-// Load and cache
-load_settings_sync("game_config", Path::new("config.yaml"))?;
-
-// Retrieve cached
-if let Some(docs) = get_cached("game_config") {
-    // Use cached YAML documents
-}
-
-// Check/invalidate
-if is_cached("game_config") {
-    invalidate("game_config");
-}
-```
-
----
-
-### 3. Dynamic Registry
-
-**Location**: `business-logic/classic-registry-core/src/registry.rs`
-
-**Purpose**: Store application-wide state with dynamic typing.
-
-**Key Features**:
-- Stores any `Send + Sync + 'static` type
-- Type-safe retrieval with `downcast_ref`
-- Predefined keys for common values
-- Convenience getters for typed access
-
-**Data Structure**:
-```rust
-type RegistryValue = Arc<dyn Any + Send + Sync>;
-static REGISTRY: Lazy<DashMap<String, RegistryValue>> = Lazy::new(DashMap::new);
-```
-
-**When to Use**:
-- Global application state (current game, GUI mode, paths)
-- Sharing data across modules without tight coupling
-- When value types vary (strings, bools, paths, custom types)
-
-**Example Usage**:
-```rust
-// Register values
-register(Keys::GAME, "Fallout4".to_string());
-register(Keys::IS_GUI_MODE, true);
-register(Keys::LOCAL_DIR, PathBuf::from("/app/path"));
-
-// Retrieve with type specification
-let game: Option<String> = get(Keys::GAME);
-let gui_mode: Option<bool> = get(Keys::IS_GUI_MODE);
-
-// Use convenience functions
-let game = get_game(); // Returns String with default
-let is_gui = is_gui_mode(); // Returns bool
-```
-
----
-
-### 4. Path Hash Cache
+### 2. Path Hash Cache
 
 **Location**: `business-logic/classic-file-io-core/src/hash.rs`
 
@@ -147,21 +63,13 @@ let is_gui = is_gui_mode(); // Returns bool
 
 **Key Features**:
 - Path-based keys for direct file lookup
-- Bounded 1024-entry capacity per scope (`quick_cache`)
-- Parallel batch hashing with Rayon
-- Explicit cache management
-- Independent scopes: each `FileHashScope` owns its own entries and hit/miss counters
+- Bounded 1024-entry capacity (`quick_cache`) in a single private process-global store
+- Explicit cache clearing via `FileHasher::clear_cache()`
 
 **Data Structure**:
 ```rust
-// One store per scope; `FileHasher` uses the process default scope.
-struct FileHashStore {
-    entries: quick_cache::sync::Cache<PathBuf, String>,
-    hits: AtomicU64,
-    misses: AtomicU64,
-}
-pub struct FileHashScope { store: Arc<FileHashStore> }
-static DEFAULT_SCOPE: LazyLock<FileHashScope> = LazyLock::new(FileHashScope::new_isolated);
+static HASH_CACHE: LazyLock<quick_cache::sync::Cache<PathBuf, String>> =
+    LazyLock::new(|| quick_cache::sync::Cache::new(HASH_CACHE_CAPACITY));
 ```
 
 **When to Use**:
@@ -171,26 +79,16 @@ static DEFAULT_SCOPE: LazyLock<FileHashScope> = LazyLock::new(FileHashScope::new
 
 **Example Usage**:
 ```rust
-// Single file (uses cache)
+// Single file (uses process-global bounded cache)
 let hash = FileHasher::hash_file(Path::new("game.exe"))?;
 
-// Batch parallel (all use cache)
-let files = vec![Path::new("a.bin"), Path::new("b.bin")];
-let hashes = FileHasher::hash_files_parallel(&files)?;
-
-// Cache management
+// Cache cleanup
 FileHasher::clear_cache();
-let size = FileHasher::cache_size();
-
-// A caller-owned scope shares nothing with the default
-let scope = FileHashScope::new_isolated();
-let hash = scope.hash_file(Path::new("game.exe"))?;
-let stats = scope.cache_stats();
 ```
 
 ---
 
-### 5. Time Series Metrics
+### 3. Time Series Metrics
 
 **Location**: `foundation/classic-shared-core/src/performance_core.rs` (the former `classic-perf-core` seconds facade was retired in #256)
 
@@ -232,7 +130,7 @@ clear_metrics();
 
 ---
 
-### 6. Typed FormID Lookup Cache
+### 4. Typed FormID Lookup Cache
 
 **Location**: `business-logic/classic-database-core/src/pool_sqlx.rs`
 
@@ -280,25 +178,17 @@ if let Some(entry) = query_cache.get(&key) {
 
 1. **Is the data loaded from a file?**
    - Yes, and file may change externally → **File Mod-Time Cache**
-   - Yes, loaded once at startup → **String-Key Cache**
    - No → Continue
 
 2. **Is the data a computed result?**
    - Yes, file hash → **Path Hash Cache**
    - Yes, timing measurement → **Time Series Metrics**
-   - No → Continue
-
-3. **Is the data application state?**
-   - Yes → **Dynamic Registry**
 
 ### Quick Reference
 
 | Scenario | Pattern |
 |----------|---------|
 | Parse config file once, reload if changed | File Mod-Time Cache |
-| Load multiple config files at startup | String-Key Cache |
-| Store current game name | Dynamic Registry |
-| Store GUI mode flag | Dynamic Registry |
 | Cache file SHA256 hashes | Path Hash Cache |
 | Track operation performance | Time Series Metrics |
 ---

@@ -91,47 +91,6 @@ settings:
         );
     }
 
-    /// Test batch file loading workflow
-    #[test]
-    #[serial]
-    fn test_batch_file_loading_workflow() {
-        clear_global_yaml_cache();
-
-        let temp_dir = tempdir().expect("Failed to create temp dir");
-
-        // Create multiple config files
-        let configs = [
-            ("main.yaml", "version: 1.0\nname: main"),
-            ("game.yaml", "game: Fallout4\nlevel: hard"),
-            ("mods.yaml", "mods:\n  - mod1\n  - mod2"),
-        ];
-
-        let paths: Vec<_> = configs
-            .iter()
-            .map(|(name, content)| {
-                let path = temp_dir.path().join(name);
-                fs::write(&path, content).expect("Failed to write file");
-                path
-            })
-            .collect();
-
-        let ops = YamlOperations::new();
-        let path_refs: Vec<&Path> = paths.iter().map(|p| p.as_path()).collect();
-        let results = ops.load_yaml_files_batch(&path_refs);
-
-        assert_eq!(results.len(), 3, "Should load all 3 files");
-
-        // Verify each file was loaded correctly
-        for path in &paths {
-            let key = path.to_string_lossy().to_string();
-            assert!(
-                results.keys().any(|loaded_path| loaded_path == &key),
-                "Should contain {}",
-                key
-            );
-        }
-    }
-
     /// Test atomic write ensures no data corruption on concurrent access
     #[test]
     #[serial]
@@ -382,56 +341,6 @@ mod cache_workflows {
 mod settings_workflows {
     use super::*;
 
-    /// Test loading config and extracting multiple settings
-    #[test]
-    #[serial]
-    fn test_config_extraction_workflow() {
-        let ops = YamlOperations::new();
-
-        let config_yaml = r#"
-CLASSIC_Info:
-  version: "7.31.0"
-  date: "2024-01-15"
-Game_Config:
-  name: Fallout4
-  version: "1.10.163"
-  debug: true
-  log_level: 3
-Features:
-  fcx_mode: true
-  auto_scan: false
-  plugins:
-    - plugin1.esp
-    - plugin2.esp
-"#;
-
-        let yaml = ops.parse_yaml(config_yaml).expect("Parse should succeed");
-
-        // Extract multiple settings at once
-        let keys = vec![
-            "CLASSIC_Info.version",
-            "Game_Config.name",
-            "Game_Config.debug",
-            "Features.fcx_mode",
-            "NonExistent.key",
-        ];
-
-        let results = ops.get_settings_batch(&yaml, &keys);
-
-        assert_eq!(results.len(), 4, "Should find 4 out of 5 keys");
-        assert_eq!(
-            results.get("CLASSIC_Info.version"),
-            Some(&Yaml::String("7.31.0".to_string()))
-        );
-        assert_eq!(
-            results.get("Game_Config.name"),
-            Some(&Yaml::String("Fallout4".to_string()))
-        );
-        assert_eq!(results.get("Game_Config.debug"), Some(&Yaml::Boolean(true)));
-        assert_eq!(results.get("Features.fcx_mode"), Some(&Yaml::Boolean(true)));
-        assert!(!results.keys().any(|key| key == "NonExistent.key"));
-    }
-
     /// Test updating multiple settings in a workflow
     #[test]
     #[serial]
@@ -527,34 +436,6 @@ mod error_recovery {
             Err(e) => panic!("Should be IoError, got {:?}", e),
             Ok(_) => panic!("Should not succeed"),
         }
-    }
-
-    /// Test batch loading with partial failures
-    #[test]
-    #[serial]
-    fn test_batch_load_partial_failure() {
-        clear_global_yaml_cache();
-
-        let temp_dir = tempdir().expect("Failed to create temp dir");
-
-        // Create one valid file
-        let valid_path = temp_dir.path().join("valid.yaml");
-        fs::write(&valid_path, "key: value").expect("Failed to write");
-
-        // One nonexistent file
-        let nonexistent = temp_dir.path().join("nonexistent.yaml");
-
-        let ops = YamlOperations::new();
-        let paths: Vec<&Path> = vec![valid_path.as_path(), nonexistent.as_path()];
-        let results = ops.load_yaml_files_batch(&paths);
-
-        // Should only have the valid file
-        assert_eq!(results.len(), 1, "Should only load valid file");
-        let valid_key = valid_path.to_string_lossy().to_string();
-        assert!(
-            results.keys().any(|loaded_path| loaded_path == &valid_key),
-            "Should contain valid file"
-        );
     }
 }
 

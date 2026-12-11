@@ -179,7 +179,7 @@ fn set(node: &mut Yaml, field: &str, value: Yaml) {
 
 #[test]
 fn the_real_workflows_satisfy_the_real_denominator() {
-    assert_eq!(required().len(), 123);
+    assert_eq!(required().len(), 107);
     assert_eq!(policy(&real_workflows(), required()), Vec::<String>::new());
 }
 

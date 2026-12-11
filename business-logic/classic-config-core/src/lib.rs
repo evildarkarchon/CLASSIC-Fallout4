@@ -27,7 +27,6 @@ pub mod installed_yaml_data;
 // `CLASSIC Main.yaml` are re-exported below.
 pub(crate) mod shippable;
 pub mod yaml_cache;
-pub mod yaml_source;
 pub mod yamldata;
 
 // YAML Data install, one-step rollback, and read-path self-heal (#248). These
@@ -43,12 +42,10 @@ pub use crashgen_rules::*;
 pub use explicit_yaml_data::{
     ExplicitYamlDataLoadError, ExplicitYamlDataRequest, ExplicitYamlDataRole,
     ExplicitYamlDataSnapshot, GameDataRole, YamlDataContentIdentity, load_explicit_yaml_data,
-    load_explicit_yaml_data_in_version_registry_scope,
 };
 
 pub use game_local::{
     GameLocalFacts, game_local_yaml_path, persist_game_local_paths, read_game_local_facts,
-    read_game_local_facts_in_yaml_file_cache_scope,
 };
 // Ignore/Local YAML first-run generation (#248).
 pub use generation::{
@@ -65,7 +62,7 @@ pub use installed_yaml_data::{
     LocalIgnoreResetDurabilityReceipt, LocalIgnoreResetError, LocalIgnoreResetOutcome,
     LocalIgnoreResetPublicationStage, LocalIgnoreResetResult, LocalIgnoreYamlDataState,
     inspect_installed_yaml_data, inspect_installed_yaml_data_with_env, load_installed_yaml_data,
-    load_installed_yaml_data_in_version_registry_scope, load_installed_yaml_data_with_env,
+    load_installed_yaml_data_with_env,
 };
 // Only diagnostics and the typed version reader escape `shippable`. Its
 // low-level selection entry points, and the file-identity and
@@ -82,18 +79,11 @@ pub use shippable::{
 pub use yaml_cache::{
     ensure_yaml_cache_dir, ensure_yaml_cache_dir_with_env, yaml_cache_dir, yaml_cache_dir_with_env,
 };
-pub use yaml_source::YamlSource;
 pub use yamldata::{
     ConfigError, CoreModEntry, CoreModExclude, CrashgenEntryRaw, ModConflictEntry,
     ModSolutionCriteria, ModSolutionEntry, SuspectErrorRule, SuspectStackCountRule,
     SuspectStackRule, YamlDataCore, format_registry_game_version, resolve_registry_version_info,
-    resolve_registry_version_info_in,
 };
 
 // Re-export get_runtime from classic-shared-core for convenience
 pub use classic_shared_core::get_runtime;
-
-// Re-export YAML cache management from its classic-shared-core owner for
-// testing. This clears the default YAML-file cache scope that config's own
-// `YamlOperations::new()` loaders use.
-pub use classic_shared_core::yaml::clear_global_yaml_cache;

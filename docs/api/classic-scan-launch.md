@@ -39,11 +39,10 @@ only the Installation Root's normal locations. Every launch rule from ADR-0009 i
 classic-scan-launch ──► classic-scanlog-core          (owns the request)
                     ├─► classic-user-settings-core     (owns the saved values and FormID rows)
                     ├─► classic-scangame-core          (owns the one XSE log lookup, #283)
-                    ├─► classic-config-core            (Version Registry entry naming the game executable)
-                    └─► classic-version-registry-core  (the registry scope a facade passes)
+                    └─► classic-config-core            (Version Registry entry naming the game executable)
 ```
 
-Scangame, config and the version registry already sit below scanlog core, so the FCX edges add no
+Scangame and config already sit below scanlog core, so the FCX edges add no
 cycle.
 
 The edges are one-way. `classic-scanlog-core` keeps User Settings as a dev-dependency only: the
@@ -59,20 +58,10 @@ pub fn prepare_launch(
     intent: CrashLogScanIntent,
     overrides: &CrashLogScanLaunchOverrides,
 ) -> Result<CrashLogScanLaunchRequest, CrashLogScanLaunchError>;
-
-pub fn prepare_launch_in_scopes(
-    installation_root: impl AsRef<Path>,
-    intent: CrashLogScanIntent,
-    overrides: &CrashLogScanLaunchOverrides,
-    version_registry: &VersionRegistryScope,
-    yaml_file_cache: &YamlFileCacheScope,
-) -> Result<CrashLogScanLaunchRequest, CrashLogScanLaunchError>;
 ```
 
-`prepare_launch` reads Version Registry metadata and the Game Local document through the process
-default scopes. `prepare_launch_in_scopes` reads them only through the caller's scopes, so a caller
-that executes its runs in its own scopes launches with FCX setup facts from the same snapshot. The
-scopes are read only when FCX Mode is on.
+`prepare_launch` reads Version Registry metadata via `classic-config-core` and
+`classic-scangame-core` only when FCX Mode is on.
 
 | Type | Role |
 |---|---|
@@ -149,7 +138,7 @@ binding that projects it, which is how the CXX bridge stays in parity with it.
     game folder the saved executable passes through. The one difference from the GUI is an
     intentional deviation: Fallout 4 VR with game version `auto` derives `Fallout4VR.exe` (the VR
     entry), where the GUI's previous `auto` lookup fell back to the flat-screen `Fallout4.exe`;
-  - the XSE log, from `classic_scangame_core::resolve_xse_log_for_scan_in_scopes` under
+  - the XSE log, from `classic_scangame_core::resolve_xse_log_for_scan` under
     `<Installation Root>/CLASSIC Data` with the scanned game, the selected version and the saved
     documents folder, so Fallout 4 VR gets its own `f4sevr.log`.
 

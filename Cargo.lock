@@ -743,14 +743,11 @@ dependencies = [
  "atomicwrites",
  "classic-durable-publication",
  "classic-file-io-core",
- "classic-registry-core",
  "classic-shared-core",
  "classic-version-registry-core",
  "classic-vocabulary",
- "dirs",
  "indexmap",
  "log",
- "serde",
  "serde_json",
  "serial_test 4.0.1",
  "sha2 0.11.1",
@@ -769,7 +766,6 @@ dependencies = [
  "classic-file-io-core",
  "classic-message-core",
  "classic-path-core",
- "classic-registry-core",
  "classic-resource-core",
  "classic-scan-launch",
  "classic-scan-presentation",
@@ -833,7 +829,6 @@ name = "classic-file-io-core"
 version = "9.1.0"
 dependencies = [
  "anyhow",
- "classic-shared-core",
  "criterion 0.6.0",
  "dashmap",
  "ddsfile",
@@ -883,18 +878,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "classic-registry-core"
-version = "9.1.0"
-dependencies = [
- "dashmap",
- "serde",
- "serde_json",
- "serial_test 4.0.1",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
 name = "classic-resource-core"
 version = "9.1.0"
 dependencies = [
@@ -922,7 +905,6 @@ dependencies = [
  "classic-scanlog-core",
  "classic-shared-core",
  "classic-user-settings-core",
- "classic-version-registry-core",
  "classic-vocabulary",
  "serde_json",
  "tempfile",
@@ -1001,7 +983,6 @@ dependencies = [
  "classic-file-io-core",
  "classic-message-core",
  "classic-path-core",
- "classic-registry-core",
  "classic-resource-core",
  "classic-scangame-core",
  "classic-shared-core",
@@ -1045,31 +1026,24 @@ dependencies = [
 name = "classic-shared-core"
 version = "9.1.0"
 dependencies = [
- "anyhow",
  "criterion 0.8.2",
  "dashmap",
  "dhat",
- "futures",
- "indexmap",
  "lasso",
  "log",
- "parking_lot 0.13.0",
  "pelite",
  "quick_cache",
  "rayon",
  "regex",
- "rustc-hash 2.1.3",
  "semver",
  "serde",
  "serde_json",
  "serial_test 3.5.0",
  "smartstring",
- "string_cache 0.9.0",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "xxhash-rust",
  "yaml-rust2",
 ]
 
@@ -1147,7 +1121,6 @@ name = "classic-version-registry-core"
 version = "9.1.0"
 dependencies = [
  "classic-shared-core",
- "semver",
  "serde",
  "serde_json",
  "tempfile",

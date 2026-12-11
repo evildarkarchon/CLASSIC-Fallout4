@@ -7,7 +7,7 @@ Crate metadata:
 - Crate: `classic-config-core`
 - Description: `Pure Rust configuration loading business logic for CLASSIC`
 
-This crate loads curated CLASSIC YAML Data and generic non-User-Settings YAML sources. Canonical persisted user choices for every maintained interface are owned exclusively by `classic-user-settings-core`.
+This crate loads curated CLASSIC YAML Data and Game Local facts. Canonical persisted user choices for every maintained interface are owned exclusively by `classic-user-settings-core`.
 
 Schema reference: [`classic-config-core-yaml-schema.md`](classic-config-core-yaml-schema.md).
 
@@ -26,7 +26,6 @@ Use this crate when you need to:
 - load three explicitly identified YAML Data files deterministically for tests and tooling
 - apply version-registry-backed metadata fallbacks while building config data
 - hand configuration data to higher layers such as scanlog orchestration or bindings
-- load generic Main, Game, Game Local, Ignore, Test, and Cache YAML sources
 - install, roll back, or self-heal YAML Data in the per-user YAML cache, or generate first-run Ignore/Local YAML files
 
 Do not use this crate for:
@@ -42,12 +41,6 @@ Those concerns live in related crates such as [`classic-scanlog-core`](../../bus
 ---
 
 ## Module Map
-
-### `yaml_source`
-
-The canonical CLASSIC YAML file identity and its per-file policy (issue #246). This is the one six-kind identity for non-User-Settings CLASSIC YAML; the former `classic_settings_core::YamlFile` retired in its favor.
-
-- `YamlSource` - enum of Main, Ignore, Game, Game Local, Test, and Cache, with stable tokens, documented locations, resolved paths, display names, serde form, and per-file schema ranges
 
 ### `yaml_cache`
 
@@ -79,7 +72,6 @@ Game Local facts and independent persistence for runtime-discovered paths in a G
 
 - `GameLocalFacts` - the recorded `Game_Info` folders (`root_folder_game`, `root_folder_docs`, `docs_folder_xse`) as plain trimmed `Option<PathBuf>` values
 - `read_game_local_facts(yaml_dir_data, game)` - fail-soft reader for `<yaml_dir_data>/CLASSIC {game} Local.yaml`
-- `read_game_local_facts_in_yaml_file_cache_scope(yaml_dir_data, game, &YamlFileCacheScope)` - the same reader through a caller-selected YAML-file cache scope
 - `game_local_yaml_path(yaml_dir_data, game)` - the Game Local document path
 - `persist_game_local_paths(path, game_root, docs_root)` - root-reexported writer that updates supplied Game Local path keys without opening User Settings
 
@@ -96,7 +88,7 @@ Bulk YAML dataset loader for scanlog/business logic.
 - `YamlDataCore` - combined view of Main/Game/Ignore YAML data
 - `CrashgenEntryRaw` - raw per-crashgen registry entry extracted from merged game YAML
 - `ConfigError` - typed errors for bulk YAML loading/parsing
-- `resolve_registry_version_info()` / `resolve_registry_version_info_in()` - version-registry lookup helper against the default or a caller-selected snapshot
+- `resolve_registry_version_info()` - version-registry lookup helper against the process-global Version Registry snapshot
 - `format_registry_game_version()` - formatting helper for registry versions
 
 ### `explicit_yaml_data`
@@ -110,7 +102,6 @@ Typed, mutation-free loading for caller-selected Main, game, and Local Ignore YA
 - `ExplicitYamlDataRole` - Main, game, or Local Ignore error attribution
 - `ExplicitYamlDataLoadError` - typed unsupported-game, read, decoding, parse, and role-validation failures
 - `load_explicit_yaml_data()` - async entry point for the deterministic explicit-file operation
-- `load_explicit_yaml_data_in_version_registry_scope()` - the same operation reading Version Registry metadata only from a caller-selected scope
 
 ### `installed_yaml_data`
 
@@ -129,7 +120,6 @@ Config-owned selection and immutable loading of Installed YAML Data.
 - `LocalIgnoreYamlDataState::{Existing, Generated, ProceedWithoutIgnore, ResetToDefault}` - distinguishes preserved user content, successful initialization, operation-scoped empty ignores, and accepted reset state
 - `InstalledYamlDataLoadError` - typed fatal selection, I/O, default, publication, and parsed-data failures
 - `load_installed_yaml_data()` - production installed snapshot entry point
-- `load_installed_yaml_data_in_version_registry_scope()` - the same production load reading Version Registry metadata only from a caller-selected scope
 - `load_installed_yaml_data_with_env()` - deterministic Rust test/tooling seam for cache-environment injection
 
 ### Vocabulary Tokens and Display Labels
@@ -171,7 +161,6 @@ Changing a token is breaking for every binding consumer; rewording a label is no
 ### Re-exports from `lib.rs`
 
 - `get_runtime` from [`classic-shared-core`](../../foundation/classic-shared-core)
-- `clear_global_yaml_cache` from [`classic_shared_core::yaml`](classic-shared-core.md#yaml-file-cache) (moved there from `classic-settings-core` in issue #240; historical note: that crate absorbed the former `classic-yaml-core` crate in v9.1.0 Phase 1 and was itself retired in issue #257)
 - crashgen rule-model and Crashgen Expectation Parser types/functions from `crashgen_rules` and `crashgen_expectation_parser`
 - Installed YAML Data request/result/snapshot/provenance/diagnostic/error types and loading/inspection functions from `installed_yaml_data`
 - `yaml_cache_dir`, `yaml_cache_dir_with_env`, `ensure_yaml_cache_dir`, `ensure_yaml_cache_dir_with_env` from `yaml_cache`
@@ -180,59 +169,22 @@ Changing a token is breaking for every binding consumer; rewording a label is no
 - `install_atomic`, `rollback`, `self_heal`, `InstallOutcome`, `RollbackOutcome`, `SelfHealOutcome` from `atomic_install`
 - `FileGenerator`, `FileGeneratorConfig`, `generate_ignore_file`, `generate_local_yaml` from `generation`
 
-`clear_global_yaml_cache` is re-exported mainly for tests and cache-sensitive consumers. It clears the default YAML-file cache scope, which is the one config's own `YamlOperations::new()` loaders fill.
-
 ---
 
 ## Public API Surface
 
-## `YamlSource`
+## Client Schema Ranges
 
-`YamlSource` is the canonical CLASSIC YAML file identity: the one enum for generic CLASSIC YAML files that are not User Settings. `classic-user-settings-core` separately owns the source and root-relative location of `CLASSIC Settings.yaml`.
-
-Variants, with their stable token (`as_str()`) and documented location (`description()`):
-
-| Variant | `as_str()` | `description()` | Resolved by `path(game)` |
-| --- | --- | --- | --- |
-| `Main` | `Main` | `CLASSIC Data/databases/CLASSIC Main.yaml` | same |
-| `Ignore` | `Ignore` | `CLASSIC Ignore.yaml` | same |
-| `Game` | `Game` | `CLASSIC Data/databases/CLASSIC {Game}.yaml` | `Fallout4VR` resolves to the shared `CLASSIC Fallout4.yaml` |
-| `GameLocal` | `GameLocal` | `CLASSIC Data/CLASSIC {Game} Local.yaml` | `game` used verbatim (Fallout 4 VR keeps its own Local file) |
-| `Test` | `Test` | `tests/test_settings.yaml` | same |
-| `Cache` | `Cache` | `User config dir/CLASSIC/cache.yaml` | user config dir, with application-relative compatibility fallback |
-
-Important methods:
-
-- `all() -> [YamlSource; 6]` - every kind in the stable order above
-- `as_str(&self) -> &'static str` - the stable token; also the `Display` form and the serde form (`"Main"`, `"GameLocal"`, ...)
-- `description(&self) -> &'static str` - the documented location with a `{Game}` placeholder
-- `schema_compat(&self, game: &str) -> Option<SchemaCompat>` - the client schema range for this file, see [Per-file schema ranges](#per-file-schema-ranges)
-- `path(&self, game: &str) -> PathBuf`
-- `path_in_registry_scope(&self, game: &str, registry: &classic_registry_core::RegistryScope) -> PathBuf`
-- `display_name(&self) -> &'static str` - the human-facing label (`Main Database`, `Game Local Config`, ...), distinct from `as_str()`
-- `display_name_with_game(&self, game: &str) -> String`
-- `load(&self, game: &str) -> anyhow::Result<yaml_rust2::Yaml>`
-
-`YamlSource` derives `Serialize`/`Deserialize`, `Copy`, `Eq`, and `Hash`. The tokens, descriptions, order, `Display`, and serialization are exactly those of the retired `classic_settings_core::YamlFile`; that import path ended in issue #246 with no forwarding re-export. No binding projects it: the CXX `classic::settings::YamlFile` projection left the bridge with no frontend caller (#309). The `yaml-file-values` and `yaml-source-values` conformance packs pin the Rust behaviour.
-
-Contributor notes:
-
-- `YamlSource::Game` and `YamlSource::GameLocal` require a non-empty `game` string and will panic otherwise.
-- `YamlSource::Cache` uses the `CLASSIC` base directory for user config/cache paths.
-- The `Cache` fallback reads the application-directory override from a registry scope: `path()` and `load()` use the default scope, while `path_in_registry_scope()` reads only the caller's scope (falling back to the executable directory, never to another scope). A caller that must not share the application directory with other callers passes its own scope.
-- `load()` reads the full YAML stream, merges documents with `classic_shared_core::yaml`, and returns one merged mapping. A file with a declared schema range (`schema_compat` returns `Some`) loads through the cache-aware shippable selection instead, gated by that range.
-
-### Per-file schema ranges
-
-The client schema ranges are config-owned file policy. The range values live in `client_schemas` (`MAIN_YAML`, `GAME_FALLOUT4_YAML`, and `shippable_schema_entries()` for the YAML Data Update Channel); `YamlSource::schema_compat(game)` is the per-file lookup:
+The client schema ranges are config-owned file policy. The range values live in `client_schemas` (`MAIN_YAML`, `GAME_FALLOUT4_YAML`, and `shippable_schema_entries()` for the YAML Data Update Channel):
 
 | File | Range |
 | --- | --- |
-| `Main` | `client_schemas::MAIN_YAML` |
-| `Game` for `Fallout4` or `Fallout4VR` | `client_schemas::GAME_FALLOUT4_YAML` |
-| `Game` for any other game, `Ignore`, `GameLocal`, `Test`, `Cache` | `None` (no declared range; not update-eligible) |
+| `CLASSIC Main.yaml` | `client_schemas::MAIN_YAML` |
+| `CLASSIC Fallout4.yaml` (shared by `Fallout4` and `Fallout4VR`) | `client_schemas::GAME_FALLOUT4_YAML` |
 
 No other crate declares a CLASSIC file's range. First-party YAML Data update checks take them from `shippable_schema_entries()`; the binding update APIs that accept caller-built client schema entries are explicit-input seams, not a second declaration.
+
+Historical note: the former `YamlSource` enum (which had replaced `classic_settings_core::YamlFile` in issue #246) was retired in issue #338 alongside `classic-registry-core`.
 
 ## YAML Cache Location
 
@@ -247,7 +199,7 @@ This location moved from `classic-path-core` in issue #246, so config no longer 
 
 ## Game Local Facts
 
-The Game Local document (`CLASSIC Data/CLASSIC {game} Local.yaml`, `YamlSource::GameLocal`) records per-installation folders under `Game_Info`. Config owns its location and keys.
+The Game Local document (`CLASSIC Data/CLASSIC {game} Local.yaml`) records per-installation folders under `Game_Info`. Config owns its location and keys.
 
 `read_game_local_facts(yaml_dir_data: &Path, game: &str) -> GameLocalFacts` reads `game_local_yaml_path(yaml_dir_data, game)` and returns:
 
@@ -257,9 +209,9 @@ The Game Local document (`CLASSIC Data/CLASSIC {game} Local.yaml`, `YamlSource::
 | `root_folder_docs` | `Game_Info.Root_Folder_Docs` | the game's documents folder |
 | `docs_folder_xse` | `Game_Info.Docs_Folder_XSE` | explicit XSE Folder override |
 
-Each value is trimmed; an absent, non-string, or blank value is `None`. The reader is fail-soft: a missing, unreadable, or malformed document returns `GameLocalFacts::default()`, because these facts only refine path discovery. It reads through the default-scope path/mtime YAML-file cache (`YamlOperations::new()`). `read_game_local_facts_in_yaml_file_cache_scope(..., &YamlFileCacheScope)` reads, fills, and counts only the caller's [scope](classic-shared-core.md#cache-scopes) instead; a scan run executed in its own scopes reaches it, so clearing another scope cannot evict its entries (#234). `GameLocalFacts::from_yaml(&Yaml)` extracts the same facts from an already-loaded document.
+Each value is trimmed; an absent, non-string, or blank value is `None`. The reader is fail-soft: a missing, unreadable, or malformed document returns `GameLocalFacts::default()`, because these facts only refine path discovery. It reads through the process-global path/mtime YAML-file cache (`YamlOperations::new()`). `GameLocalFacts::from_yaml(&Yaml)` extracts the same facts from an already-loaded document.
 
-`GameLocalFacts` carries no YAML and no policy, so crates that must not depend on config consume its plain paths. The XSE Folder resolver takes them as `classic_xse_core::XseGameLocalFacts` through `resolve_xse_folder_from_game_local_facts[_in_version_registry_scope]`; [`classic_scangame_core::resolve_xse_folder_for_scan[_in_version_registry_scope]`](classic-scangame-core.md#xse-folder-from-the-game-local-document) is the composing caller: it reads the facts here and copies `docs_folder_xse` and `root_folder_docs` across, and every setup, scan, and C++ bridge caller resolves through it (#252). There is no XSE-to-config Cargo edge, and XSE no longer reads Local.yaml itself.
+`GameLocalFacts` carries no YAML and no policy, so crates that must not depend on config consume its plain paths. The XSE Folder resolver takes them as `classic_xse_core::XseGameLocalFacts` through `resolve_xse_folder_from_game_local_facts`; [`classic_scangame_core::resolve_xse_folder_for_scan`](classic-scangame-core.md#xse-folder-from-the-game-local-document) is the composing caller: it reads the facts here and copies `docs_folder_xse` and `root_folder_docs` across, and every setup, scan, and C++ bridge caller resolves through it (#252). There is no XSE-to-config Cargo edge, and XSE no longer reads Local.yaml itself.
 
 ## Game Local Path Persistence
 
@@ -307,7 +259,7 @@ Issue #248 moved these operations here from `classic-file-io-core`, next to the 
 
 - `install_atomic(target, source_tmp, expected_sha256) -> Result<InstallOutcome, FileIOError>` - requires `source_tmp` in the same directory as `target` (`InvalidPath` otherwise) and to be a regular file (`NotFound` / `InvalidPath`). The durability sequence is [`classic-durable-publication`](classic-durable-publication.md)'s `install_verified`: it takes the `<target>.install.lock` lock, verifies the digest case-insensitively, deletes `source_tmp` and returns `ChecksumMismatch` on mismatch (target and any `.prev` untouched), synchronizes the staged bytes, rotates `<target>` to `<target>.prev`, and moves the staged file into place. `InstallOutcome` reports the target, whether a `.prev` was created, and the verified lowercase digest. Lock and rename failures are `WriteError`; an unreadable staged file is `IoError`.
 - `rollback(target) -> Result<RollbackOutcome, FileIOError>` - under the same lock, swaps `<target>` and `<target>.prev` (so one step remains available in the other direction), promotes `.prev` when `target` is missing, or returns `NoPreviousVersion` with no filesystem change.
-- `self_heal(target) -> Result<SelfHealOutcome, FileIOError>` - promotes `.prev` only when `target` is missing and never swaps. It checks unlocked first so steady-state reads pay no lock cost, then re-checks under the lock. The shippable loader behind Installed YAML Data and `YamlSource::load` uses this, never `rollback`, so an updated file is not reverted on read.
+- `self_heal(target) -> Result<SelfHealOutcome, FileIOError>` - promotes `.prev` only when `target` is missing and never swaps. It checks unlocked first so steady-state reads pay no lock cost, then re-checks under the lock. The shippable loader behind Installed YAML Data uses this, never `rollback`, so an updated file is not reverted on read.
 
 The `.prev` suffix and the install lock come from Durable Publication, so the operations that consume a rollback generation cannot drift from the one that creates it. Local Ignore YAML Data never reaches `install_verified`, which is what keeps ADR-0006's ban on `.prev` state for Local Ignore structural. The YAML Data Update Channel (`classic-update-core`) drives `install_atomic` and `rollback`; release and app-notification channels do not touch these operations. See [`yaml-update-delivery.md`](yaml-update-delivery.md).
 
@@ -373,7 +325,7 @@ The remaining keys are interpreted by `YamlDataCore` according to the schema and
 
 Explicit loading performs no source selection beyond the three supplied paths. It never:
 
-- resolves an installation layout, bundled-data directory, platform cache, or `YamlSource`
+- resolves an installation layout, bundled-data directory, or platform cache
 - consults or promotes a `.prev` cache sibling
 - retries with a bundled, cached, or alternate file
 - creates a missing Local Ignore file
@@ -471,7 +423,6 @@ Representative field groups:
 Important methods:
 
 - `from_yaml_content(main_content, game_content, ignore_content, game, selected_game_version) -> Result<YamlDataCore, ConfigError>`
-- `from_yaml_content_in_version_registry_scope(main_content, game_content, ignore_content, game, selected_game_version, &VersionRegistryScope) -> Result<YamlDataCore, ConfigError>`
 - `get_crashgen_name(&self) -> &str`
 - `get_crashgen_ignore(&self) -> &[String]`
 - `get_game_root_name(&self) -> &str`
@@ -517,20 +468,11 @@ Variants:
 ## Registry Helpers
 
 - `resolve_registry_version_info(main_root_name, selected_game_version) -> Option<VersionInfo>`
-- `resolve_registry_version_info_in(&VersionRegistry, main_root_name, selected_game_version) -> Option<VersionInfo>`
 - `format_registry_game_version(version: &RegistryGameVersion) -> String`
 
 These helpers bridge the config layer to [`classic-version-registry-core`](../../business-logic/classic-version-registry-core). They are used both inside this crate and by downstream analysis code.
 
-### Version Registry scope
-
-Building a `YamlDataCore` backfills crashgen name, latest crashgen version, XSE acronym, and game version from Version Registry metadata, but only when the game YAML sets `Game_Info.Main_Root_Name`. Every construction path reads that metadata from one [`VersionRegistryScope`](classic-version-registry-core.md#version-registry-scopes):
-
-- `from_yaml_content()`, `load_installed_yaml_data()`, `load_explicit_yaml_data()`, and `resolve_registry_version_info()` read the process default scope, as Rust and CXX callers always have
-- the `*_in_version_registry_scope()` forms read only the caller's scope, including the eager Local Ignore recovery snapshots built during an installed load; `resolve_registry_version_info_in()` reads only the snapshot it is given
-- the scope's snapshot is taken lazily, so a document without `Main_Root_Name` never takes it
-
-A caller that passes its own scope to the `*_in_version_registry_scope()` forms is isolated from every other caller, so another caller's first use cannot decide its registry metadata.
+Building a `YamlDataCore` backfills crashgen name, latest crashgen version, XSE acronym, and game version from the process-global Version Registry snapshot, but only when the game YAML sets `Game_Info.Main_Root_Name` (so a document without `Main_Root_Name` never forces lazy initialization).
 
 ---
 
@@ -583,12 +525,6 @@ The crate uses distinct error styles depending on API family.
 
 `load_explicit_yaml_data()` returns `ExplicitYamlDataLoadError`. It preserves the typed game or file role and exact requested path wherever applicable, and it separates filesystem, UTF-8, YAML parsing, and role-validation failures. Model-construction errors originate in consumed Game data and are therefore returned as Game-role validation failures rather than as an unattributed category. The loader does not hide a failed explicit source behind fallback.
 
-## `YamlSource`
-
-These APIs return `anyhow::Result<_>` and add human-readable context with `anyhow::Context`.
-
-This is convenient for application-facing code, but it means callers generally match on strings or root causes rather than a dedicated enum.
-
 ## `YamlDataCore`
 
 These APIs return `Result<_, ConfigError>`.
@@ -608,7 +544,7 @@ Malformed optional substructures inside `Crashgen_Registry` are usually not fata
 
 This crate performs async file I/O and assumes the shared CLASSIC Tokio runtime model.
 
-- The crate exposes async APIs such as `YamlSource::load()` and `load_explicit_yaml_data()`. Installed selection (`load_installed_yaml_data`, `inspect_installed_yaml_data`) is synchronous by design so its Local Ignore critical section cannot be interleaved.
+- The crate exposes async APIs such as `load_explicit_yaml_data()` and `persist_game_local_paths()`. Installed selection (`load_installed_yaml_data`, `inspect_installed_yaml_data`) is synchronous by design so its Local Ignore critical section cannot be interleaved.
 - `lib.rs` re-exports `get_runtime` from [`classic-shared-core`](../../foundation/classic-shared-core).
 - The crate-level docs explicitly say it should use the shared global runtime rather than creating its own runtime.
 - FFI/binding layers in this repo call these async APIs via `get_runtime().block_on(...)` rather than constructing separate runtimes.

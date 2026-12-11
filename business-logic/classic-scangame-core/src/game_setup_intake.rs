@@ -7,14 +7,14 @@
 
 use std::path::{Path, PathBuf};
 
-use classic_file_io_core::FileHashScope;
+use classic_file_io_core::FileHasher;
 use classic_path_core::{DocsPathFinder, GamePathFinder};
 use classic_shared_core::GameId;
 use classic_shared_core::version::{extract_pe_version, parse_version};
 use classic_user_settings_core::GameSetupSettings;
 use classic_version_registry_core::{
     GameVersion as RegistryGameVersion, MatchConfidence, VersionInfo, VersionRegistry,
-    VersionRegistryScope,
+    get_version_registry,
 };
 use classic_vocabulary::Vocabulary;
 use classic_xse_core::{
@@ -491,44 +491,10 @@ impl GameSetupIntake {
     /// top-level status becomes `ActionRequired` only when the caller needs to
     /// collect missing setup input before all relevant checks can run.
     ///
-    /// Executable and XSE script hashes go through the process default
-    /// [`FileHashScope`]; use [`GameSetupIntake::run_in_hash_scope`] to keep
-    /// them in a caller-owned scope instead.
+    /// Executable and XSE script hashes go through [`FileHasher::hash_file`].
     #[must_use]
     pub fn run(&self) -> GameSetupIntakeResult {
-        self.run_in_hash_scope(&FileHashScope::default_scope())
-    }
-
-    /// Run Game Setup Intake, hashing files only through `hash_scope`.
-    ///
-    /// Behaves exactly like [`GameSetupIntake::run`], except that executable and
-    /// XSE script hashes are read from and cached in `hash_scope`, and its
-    /// hit/miss statistics count them. No other hash-cache scope, including the
-    /// process default, is read or changed. This lets a binding facade keep its
-    /// hash cache and statistics independent of other callers in the same
-    /// process.
-    #[must_use]
-    pub fn run_in_hash_scope(&self, hash_scope: &FileHashScope) -> GameSetupIntakeResult {
-        self.run_in_scopes(hash_scope, &VersionRegistryScope::default_scope())
-    }
-
-    /// Run Game Setup Intake through caller-selected hash-cache and Version
-    /// Registry scopes.
-    ///
-    /// Behaves exactly like [`GameSetupIntake::run_in_hash_scope`], and
-    /// additionally reads every Version Registry fact (version detection,
-    /// expectations, and known Address Library files) only from
-    /// `version_registry`'s snapshot. No other hash-cache scope or registry
-    /// snapshot, including the process defaults, is read or changed. This lets
-    /// a binding facade keep both independent of other callers in the same
-    /// process.
-    #[must_use]
-    pub fn run_in_scopes(
-        &self,
-        hash_scope: &FileHashScope,
-        version_registry: &VersionRegistryScope,
-    ) -> GameSetupIntakeResult {
-        let registry = version_registry.registry();
+        let registry = get_version_registry();
         let mut checks = Vec::new();
         let mut actions = Vec::new();
         let mut path_updates = Vec::new();
@@ -547,7 +513,6 @@ impl GameSetupIntake {
             self,
             auto_detection_exe_path.as_deref(),
             registry,
-            hash_scope,
         );
         let mut version_facts = version_context.facts;
         checks.extend(version_context.checks);
@@ -579,12 +544,8 @@ impl GameSetupIntake {
             ));
         }
 
-        let detected_runtime = run_executable_checks(
-            &paths,
-            version_context.info.as_ref(),
-            hash_scope,
-            &mut checks,
-        );
+        let detected_runtime =
+            run_executable_checks(&paths, version_context.info.as_ref(), &mut checks);
         run_documents_checks(
             documents_game_name(self.game_id, version_context.info.as_ref()),
             &paths,
@@ -596,7 +557,6 @@ impl GameSetupIntake {
             version_context.info.as_ref(),
             detected_runtime.as_ref(),
             registry,
-            hash_scope,
             &mut checks,
         );
 
@@ -748,7 +708,6 @@ fn resolve_version_context_with_registry(
     intake: &GameSetupIntake,
     exe_path: Option<&Path>,
     registry: &VersionRegistry,
-    hash_scope: &FileHashScope,
 ) -> VersionContext {
     let selected = normalize_game_setup_version_selection(&intake.selected_game_version);
     let mut facts = GameSetupVersionFacts {
@@ -776,7 +735,7 @@ fn resolve_version_context_with_registry(
     let info = if selected == "auto" {
         match exe_path {
             Some(path) if path.exists() => {
-                detect_registry_info_from_exe(path, &candidates, hash_scope, &mut facts)
+                detect_registry_info_from_exe(path, &candidates, &mut facts)
             }
             _ => None,
         }
@@ -812,7 +771,6 @@ fn resolve_version_context_with_registry(
 fn detect_registry_info_from_exe(
     exe_path: &Path,
     candidates: &[VersionInfo],
-    hash_scope: &FileHashScope,
     facts: &mut GameSetupVersionFacts,
 ) -> Option<VersionInfo> {
     if let Ok((major, minor, patch, build)) = extract_pe_version(exe_path) {
@@ -839,7 +797,7 @@ fn detect_registry_info_from_exe(
         facts.match_confidence = Some(match_confidence_name(MatchConfidence::Unknown).to_string());
     }
 
-    let hash = hash_scope.hash_file(exe_path).ok()?;
+    let hash = FileHasher::hash_file(exe_path).ok()?;
     candidates
         .iter()
         .find(|info| {
@@ -1041,7 +999,6 @@ fn docs_relative_path(docs_name: &str) -> String {
 fn run_executable_checks(
     paths: &GameSetupResolvedPaths,
     info: Option<&VersionInfo>,
-    hash_scope: &FileHashScope,
     checks: &mut Vec<GameSetupCheck>,
 ) -> Option<RegistryGameVersion> {
     let Some(exe_path) = &paths.game_exe_path else {
@@ -1100,7 +1057,7 @@ fn run_executable_checks(
     }
 
     match (
-        hash_scope.hash_file(exe_path),
+        FileHasher::hash_file(exe_path),
         info.and_then(|info| info.exe_hash.as_deref()),
     ) {
         (Ok(actual), Some(expected)) => {
@@ -1205,7 +1162,6 @@ fn run_xse_checks(
     info: Option<&VersionInfo>,
     detected_runtime: Option<&RegistryGameVersion>,
     registry: &VersionRegistry,
-    hash_scope: &FileHashScope,
     checks: &mut Vec<GameSetupCheck>,
 ) {
     let Some(game_root) = &paths.game_root else {
@@ -1279,7 +1235,7 @@ fn run_xse_checks(
     }
 
     run_address_library_check(paths, info, registry, checks);
-    run_xse_script_hash_checks(paths, info, hash_scope, checks);
+    run_xse_script_hash_checks(paths, info, checks);
 }
 
 /// A runtime DLL found for the detected game runtime, with its XSE version.
@@ -1546,7 +1502,6 @@ fn run_address_library_check(
 fn run_xse_script_hash_checks(
     paths: &GameSetupResolvedPaths,
     info: Option<&VersionInfo>,
-    hash_scope: &FileHashScope,
     checks: &mut Vec<GameSetupCheck>,
 ) {
     let Some(xse) = info.and_then(|info| info.xse.as_ref()) else {
@@ -1587,7 +1542,7 @@ fn run_xse_script_hash_checks(
             }
             continue;
         }
-        match hash_scope.hash_file(&script_path) {
+        match FileHasher::hash_file(&script_path) {
             Ok(actual) if actual.eq_ignore_ascii_case(expected_hash) => {}
             Ok(actual) => {
                 mismatched += 1;

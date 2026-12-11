@@ -1,31 +1,17 @@
-//! Version registry snapshots and their scope handles.
+//! Process-global version registry snapshot.
 //!
 //! This module provides the main `VersionRegistry` type that manages game version
 //! metadata, loaded from YAML with fallback to the embedded `CLASSIC Main.yaml`.
 //!
-//! # Scopes
-//!
-//! Every registry snapshot lives behind a [`VersionRegistryScope`] handle. A
-//! scope takes one immutable snapshot lazily, on first use: it searches the
-//! relative YAML locations against the working directory at that moment and
-//! falls back to the embedded data. Later working-directory or file changes
-//! never reload it, and there is no reset operation.
-//!
-//! The unscoped [`get_version_registry`] and [`VersionRegistry::get_instance`]
-//! use one process default scope, which is what Rust and CXX callers
-//! have always observed. A binding adapter that links several former
-//! extension images into one library (originally the merged Python extension,
-//! retired with ADR-0010) creates
-//! [`VersionRegistryScope::new_isolated`] handles so each facade keeps its own
-//! first-use snapshot. Scope selection is always explicit: callers hold a
-//! handle and pass it (or move it into async work); nothing is selected
-//! through thread-local or ambient state, which would not follow a task that
-//! resumes on another worker thread.
+//! [`get_version_registry`] initializes one process-global `VersionRegistry`
+//! snapshot lazily on first use: it searches the relative YAML locations against
+//! the working directory at that moment, reading any discovered file directly
+//! without touching the shared YAML-file cache, and falls back to the embedded
+//! `CLASSIC Main.yaml`. Later working-directory or file changes never reload it.
 
 use std::collections::HashMap;
-use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::OnceLock;
 
 use classic_shared_core::yaml::{YamlError, YamlOperations};
 
@@ -39,95 +25,15 @@ use crate::{GameVersion, VersionRegistryError};
 const EMBEDDED_CLASSIC_MAIN_YAML: &str =
     include_str!("../../../CLASSIC Data/databases/CLASSIC Main.yaml");
 
-/// Process default scope used by the unscoped accessors.
-///
-/// Held in a `static` so the default snapshot can be lent out for `'static`,
-/// which the unscoped [`get_version_registry`] contract has always promised.
-static DEFAULT_SCOPE: LazyLock<VersionRegistryScope> =
-    LazyLock::new(VersionRegistryScope::new_isolated);
-
-/// Opaque handle to one lazily taken Version Registry snapshot.
-///
-/// Cloning a handle shares the same snapshot; two handles compare equal
-/// exactly when they name the same snapshot.
-/// [`VersionRegistryScope::default_scope`] is the snapshot behind
-/// [`get_version_registry`]. [`VersionRegistryScope::new_isolated`] creates a
-/// scope whose snapshot shares nothing with any other scope.
-///
-/// The snapshot is taken on the first [`registry`](Self::registry) call, not
-/// when the handle is created: the relative YAML locations are resolved
-/// against the working directory at that moment, with fallback to the
-/// embedded `CLASSIC Main.yaml`. After that the snapshot is immutable for the
-/// scope's lifetime.
-///
-/// Handles are `Send + Sync + 'static`, so an adapter can move one into async
-/// work and the work keeps naming the same snapshot wherever it resumes.
-///
-/// # Example
-///
-/// ```rust,no_run
-/// use classic_version_registry_core::{VersionRegistryScope, get_version_registry};
-///
-/// let scope = VersionRegistryScope::new_isolated();
-/// let og = scope.registry().get_by_id("FO4_OG");
-/// assert!(!std::ptr::eq(scope.registry(), get_version_registry()));
-/// # let _ = og;
-/// ```
-#[derive(Clone)]
-pub struct VersionRegistryScope {
-    snapshot: Arc<OnceLock<VersionRegistry>>,
-}
-
-impl VersionRegistryScope {
-    /// Return a handle to the process default scope used by
-    /// [`get_version_registry`] and [`VersionRegistry::get_instance`].
-    #[must_use]
-    pub fn default_scope() -> Self {
-        DEFAULT_SCOPE.clone()
-    }
-
-    /// Create a new scope whose snapshot is shared with no other scope,
-    /// including the default one. No data is loaded until first use.
-    #[must_use]
-    pub fn new_isolated() -> Self {
-        Self {
-            snapshot: Arc::new(OnceLock::new()),
-        }
-    }
-
-    /// Return this scope's snapshot, taking it now if this is the first use.
-    ///
-    /// Concurrent first uses initialize the snapshot exactly once; every
-    /// caller observes the same value afterwards.
-    #[must_use]
-    pub fn registry(&self) -> &VersionRegistry {
-        self.snapshot.get_or_init(VersionRegistry::initialize)
-    }
-}
-
-impl PartialEq for VersionRegistryScope {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.snapshot, &other.snapshot)
-    }
-}
-
-impl Eq for VersionRegistryScope {}
-
-impl fmt::Debug for VersionRegistryScope {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("VersionRegistryScope")
-            .field("snapshot", &Arc::as_ptr(&self.snapshot))
-            .field("initialized", &self.snapshot.get().is_some())
-            .finish()
-    }
-}
+/// Process-global lazy Version Registry snapshot backing [`get_version_registry`].
+static VERSION_REGISTRY: OnceLock<VersionRegistry> = OnceLock::new();
 
 /// Thread-safe version registry for game version metadata.
 ///
-/// A `VersionRegistry` is one immutable snapshot of version metadata, owned by
-/// a [`VersionRegistryScope`]. It loads version data from YAML configuration,
-/// falling back to the embedded `CLASSIC Main.yaml` if loading fails. The
-/// unscoped accessors return the process default scope's snapshot.
+/// A `VersionRegistry` is an immutable snapshot of version metadata loaded
+/// lazily on first use from YAML configuration, falling back to the embedded
+/// `CLASSIC Main.yaml` if loading fails. [`get_version_registry`] returns the
+/// process-global snapshot.
 ///
 /// # Usage
 ///
@@ -149,21 +55,6 @@ pub struct VersionRegistry {
 }
 
 impl VersionRegistry {
-    /// Get the process default scope's registry snapshot.
-    ///
-    /// The snapshot is taken on first access. This is thread-safe and
-    /// guaranteed to return the same instance; it is the snapshot behind
-    /// [`VersionRegistryScope::default_scope`].
-    ///
-    /// # Panics
-    ///
-    /// This function should not panic under normal circumstances.
-    /// If runtime YAML loading fails, it falls back to the embedded `CLASSIC Main.yaml`.
-    #[must_use]
-    pub fn get_instance() -> &'static Self {
-        DEFAULT_SCOPE.registry()
-    }
-
     /// Initialize the registry, loading from YAML or using defaults.
     fn initialize() -> Self {
         // Try to find and load YAML configuration
@@ -201,13 +92,10 @@ impl VersionRegistry {
     /// Load the registry from a YAML file.
     ///
     /// Reads and parses the file directly instead of through the shared
-    /// path/mtime YAML-file cache. Each scope loads its file exactly once, so
-    /// the cache would save nothing, and its default scope belongs to another
-    /// owner (the unscoped callers; originally the config facade of the merged
-    /// Python extension, retired with ADR-0010): routing a
-    /// snapshot load through it would add that owner's entries and move its
-    /// counters, and its path-keyed entries could hand a scope first used from
-    /// one root another root's cached parse of the same relative path.
+    /// path/mtime YAML-file cache. The process-global registry loads its file
+    /// at most once, so the cache would save nothing, and bypassing it keeps
+    /// Version Registry initialization from adding entries or moving counters
+    /// on the shared YAML-file cache.
     fn load_from_yaml(yaml_path: &Path) -> Result<Self, VersionRegistryError> {
         let content = std::fs::read_to_string(yaml_path).map_err(YamlError::from)?;
         let yaml = YamlOperations::new().parse_yaml(&content)?;
@@ -626,36 +514,6 @@ impl VersionRegistry {
         versions
     }
 
-    /// Get correct versions for current mode (VR or non-VR).
-    ///
-    /// Returns versions that match the specified VR mode.
-    ///
-    /// # Arguments
-    ///
-    /// * `is_vr` - Whether VR mode is active
-    #[must_use]
-    pub fn get_correct_versions(&self, is_vr: bool) -> Vec<&VersionInfo> {
-        self.versions
-            .values()
-            .filter(|v| v.is_vr == is_vr)
-            .collect()
-    }
-
-    /// Get wrong versions for current mode (opposite of is_vr).
-    ///
-    /// Returns versions that do NOT match the specified VR mode.
-    ///
-    /// # Arguments
-    ///
-    /// * `is_vr` - Whether VR mode is active
-    #[must_use]
-    pub fn get_wrong_versions(&self, is_vr: bool) -> Vec<&VersionInfo> {
-        self.versions
-            .values()
-            .filter(|v| v.is_vr != is_vr)
-            .collect()
-    }
-
     // === Public Matching API ===
 
     /// Match a detected version to the registry.
@@ -679,32 +537,6 @@ impl VersionRegistry {
     pub fn match_version(&self, detected: &GameVersion, game: &str, is_vr: bool) -> MatchResult {
         let matcher = VersionMatcher::new(self);
         matcher.match_version(detected, game, is_vr)
-    }
-
-    /// Get Address Library filename for a version.
-    ///
-    /// Convenience method to get just the Address Library filename.
-    ///
-    /// # Arguments
-    ///
-    /// * `version` - The game version
-    /// * `is_vr` - Whether VR mode is active
-    ///
-    /// # Returns
-    ///
-    /// The Address Library filename, or `None` if not found.
-    #[must_use]
-    pub fn get_address_library_filename(
-        &self,
-        version: &GameVersion,
-        is_vr: bool,
-    ) -> Option<String> {
-        let result = self.match_version(version, "Fallout4", is_vr);
-        result
-            .version_info
-            .as_ref()
-            .and_then(|v| v.address_library.as_ref())
-            .map(|al| al.filename.clone())
     }
 
     // === Crashgen API ===
@@ -807,10 +639,10 @@ impl VersionRegistry {
     }
 }
 
-/// Get the process default scope's version registry snapshot.
+/// Get the process-global version registry snapshot.
 ///
-/// Convenience function for accessing the registry; equivalent to
-/// `VersionRegistryScope::default_scope().registry()` but lent for `'static`.
+/// Lazily initializes the registry on first call by searching relative paths
+/// for `CLASSIC Main.yaml` and falling back to the embedded copy.
 ///
 /// # Examples
 ///
@@ -822,7 +654,7 @@ impl VersionRegistry {
 /// ```
 #[must_use]
 pub fn get_version_registry() -> &'static VersionRegistry {
-    VersionRegistry::get_instance()
+    VERSION_REGISTRY.get_or_init(VersionRegistry::initialize)
 }
 
 #[cfg(test)]

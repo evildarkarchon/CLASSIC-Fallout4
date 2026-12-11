@@ -25,7 +25,7 @@ mod main_version;
 // `LoadSource`/`LoadedShippable`/`load_shippable_yaml_with_env` are reached
 // through `super::loader` by the submodules that need them and are
 // deliberately not re-exported even at crate scope.
-pub(crate) use loader::{ShippableFile, load_shippable_yaml};
+pub(crate) use loader::ShippableFile;
 // Diagnostics: public, because `MainYamlVersionError::Load` exposes them and
 // frontends render the per-candidate rejection reasons.
 pub use loader::{CandidateRejection, YamlLoadError};

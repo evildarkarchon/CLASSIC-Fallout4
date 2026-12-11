@@ -17,7 +17,6 @@
     {
       "id": "game-version-parse.observe",
       "rustSymbols": [
-        "NULL_VERSION",
         "parse",
         "GameVersion"
       ],

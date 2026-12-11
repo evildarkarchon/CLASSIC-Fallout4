@@ -16,7 +16,6 @@
 
 #include "classic_cxx_bridge/config.h"
 #include "classic_cxx_bridge/message.h"
-#include "classic_cxx_bridge/registry.h"
 #include "classic_cxx_bridge/runtime.h"
 #include "rust/cxx.h"
 
@@ -124,10 +123,6 @@ int main(int argc, char* argv[])
 #error "CLASSIC_GUI_VERSION must be defined by the build system (see classic-gui/CMakeLists.txt)"
 #endif
     app.setApplicationVersion(QStringLiteral(CLASSIC_GUI_VERSION));
-
-    // Register as GUI mode in the global registry
-    classic::registry::registry_set_bool("is_gui_mode", true);
-    classic::registry::registry_set_game("Fallout4");
 
     // Create and show the main window
     MainWindow window;

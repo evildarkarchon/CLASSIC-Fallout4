@@ -230,9 +230,9 @@ fn aux_operations_accept_only_exact_requests() {
     );
     assert_reports(
         &hook(
-            "version-f4se",
+            "version-extraction",
             vec![case(
-                "version-f4se.observe",
+                "version-extraction.observe",
                 json!({"request": {"version": "1"}}),
             )],
         ),
@@ -353,80 +353,6 @@ fn installation_paths_locate_stays_in_the_owned_tree() {
             )],
         ),
         "owned cache directories",
-    );
-}
-
-#[test]
-fn settings_load_candidates_have_exact_shapes() {
-    let load =
-        json!({"files": {"a.yaml": "x: 1"}, "request": {"single": "a.yaml", "batch": ["a.yaml"]}});
-    assert!(
-        hook(
-            "settings-load",
-            vec![case("settings-load.execute", load.clone())]
-        )
-        .is_empty()
-    );
-    let mut escaping = load;
-    escaping["request"]["single"] = json!("../a.yaml");
-    assert_reports(
-        &hook(
-            "settings-load",
-            vec![case("settings-load.execute", escaping)],
-        ),
-        "contained single path",
-    );
-
-    let yaml = json!({"kind": "yaml", "content": "", "updates": {"name": "n", "ready": true, "size": 1, "values": ["v"]}, "updateOrder": ["name", "ready", "size", "values"]});
-    assert!(
-        hook(
-            "settings-yaml",
-            vec![case("settings-yaml.execute", yaml.clone())]
-        )
-        .is_empty()
-    );
-    let mut reordered = yaml.clone();
-    reordered["updateOrder"] = json!(["size", "name", "ready", "values"]);
-    assert_reports(
-        &hook(
-            "settings-yaml",
-            vec![case("settings-yaml.execute", reordered)],
-        ),
-        "explicit common order",
-    );
-    let mut untyped = yaml;
-    untyped["updates"]["ready"] = json!("yes");
-    assert_reports(
-        &hook(
-            "settings-yaml",
-            vec![case("settings-yaml.execute", untyped)],
-        ),
-        "ready (bool)",
-    );
-    assert_reports(
-        &hook(
-            "settings-yaml",
-            vec![case("settings-load.execute", json!({}))],
-        ),
-        "must use the settings-yaml.execute action",
-    );
-
-    let batch = json!({"kind": "yaml-batch", "content": "", "keys": ["k"], "updates": {"k": "v"}});
-    assert!(
-        hook(
-            "settings-yaml-batch",
-            vec![case("settings-yaml-batch.execute", batch.clone())]
-        )
-        .is_empty()
-    );
-    let mut numeric = batch;
-    numeric["updates"]["k"] = json!(1);
-    assert_reports(
-        &hook(
-            "settings-yaml-batch",
-            vec![case("settings-yaml-batch.execute", numeric)],
-        ),
-        "updates: {string: string}",
     );
 }
 

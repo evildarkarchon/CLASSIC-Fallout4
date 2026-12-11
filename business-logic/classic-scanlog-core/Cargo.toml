@@ -26,10 +26,10 @@ classic-file-io-core = { path = "../classic-file-io-core" }
 classic-scangame-core = { path = "../classic-scangame-core" }
 classic-database-core = { path = "../classic-database-core" }
 classic-version-registry-core = { path = "../classic-version-registry-core" }
-# Standard discovery resolves the XSE Folder through the run's own Version
-# Registry scope via scangame's `resolve_xse_folder_for_scan_in_version_registry_scope`,
-# which composes config's Game Local facts with XSE's derivation (#252), so
-# scanlog no longer needs a direct XSE edge outside its tests.
+# Standard discovery resolves the XSE Folder via scangame's
+# `resolve_xse_folder_for_scan`, which composes config's Game Local facts with
+# XSE's derivation (#252), so scanlog no longer needs a direct XSE edge outside
+# its tests.
 
 # Workspace-internal Vocabulary naming contract: the Crash Log Scan Run
 # contract's enums implement it directly (and `LocalIgnoreRunState` delegates
@@ -94,7 +94,6 @@ serde_json = { workspace = true }
 [dev-dependencies]
 # Setup conformance exercises the typed settings-to-intake conversion directly.
 classic-user-settings-core = { path = "../classic-user-settings-core" }
-classic-registry-core = { path = "../classic-registry-core" }
 classic-web-core = { path = "../classic-web-core" }
 classic-resource-core = { path = "../classic-resource-core" }
 classic-update-core = { path = "../classic-update-core" }

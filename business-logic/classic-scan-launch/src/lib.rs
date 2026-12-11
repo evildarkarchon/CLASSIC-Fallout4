@@ -35,7 +35,5 @@ pub use diagnostic::{
     CrashLogScanLaunchDiagnostic, CrashLogScanLaunchDiagnosticKind, SavedGameSpecificValue,
 };
 pub use error::{CrashLogScanLaunchError, CrashLogScanLaunchErrorKind};
-pub use launch::{
-    CrashLogScanIntent, CrashLogScanLaunchRequest, prepare_launch, prepare_launch_in_scopes,
-};
+pub use launch::{CrashLogScanIntent, CrashLogScanLaunchRequest, prepare_launch};
 pub use overrides::{CrashLogScanLaunchOverrides, MaxConcurrency};

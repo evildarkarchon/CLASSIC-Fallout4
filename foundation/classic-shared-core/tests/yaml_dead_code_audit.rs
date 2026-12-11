@@ -7,12 +7,8 @@ const YAML_BENCHMARKS_RS: &str = include_str!("../benches/yaml_benchmarks.rs");
 #[test]
 fn yaml_format_configuration_dead_api_stays_removed() {
     assert!(
-        LIB_RS.contains("pub struct YamlOperations"),
-        "classic-shared-core should continue exposing YamlOperations"
-    );
-    assert!(
-        LIB_RS.contains("cache_enabled: bool"),
-        "YamlOperations should remain the simplified cache-enabled wrapper"
+        LIB_RS.contains("pub struct YamlOperations;"),
+        "classic-shared-core should continue exposing zero-sized YamlOperations"
     );
 
     for forbidden in [
@@ -20,10 +16,12 @@ fn yaml_format_configuration_dead_api_stays_removed() {
         "with_config(",
         "format_config:",
         "test_custom_format_config",
+        "cache_enabled",
+        "YamlFileCacheScope",
     ] {
         assert!(
             !LIB_RS.contains(forbidden),
-            "lib.rs should not reintroduce removed YAML formatting API: {forbidden}"
+            "operations.rs should not reintroduce removed YAML API: {forbidden}"
         );
     }
 

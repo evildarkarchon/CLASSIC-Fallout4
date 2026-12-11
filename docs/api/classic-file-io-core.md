@@ -83,8 +83,7 @@ Game-target validation (`DDSAnalyzer`, `DDSIssue`, `GameTarget`) lives in `class
 
 File hashing helpers.
 
-- `FileHasher` - SHA256 hashing with a process default cache and Rayon batch helpers
-- `FileHashScope` - opaque handle to one hash-cache store and its statistics, for callers that need their own cache
+- `FileHasher` - SHA256 hashing with a process-global bounded cache (`hash_file`, `clear_cache`)
 
 
 ### `similarity`
@@ -214,60 +213,18 @@ Contributor notes:
 
 ## `FileHasher`
 
-`FileHasher` exposes SHA256 helpers backed by the process default `FileHashScope`.
+`FileHasher` exposes SHA256 file hashing backed by a single private process-global bounded `quick_cache` store.
 
 - `hash_file(path) -> Result<String, FileIOError>`
-- `hash_files_parallel(paths) -> Result<Vec<(PathBuf, Option<String>)>, FileIOError>`
-- `hash_files_to_map(paths) -> Result<HashMap<PathBuf, String>, FileIOError>`
-- `cache_stats() -> CacheStats`
-- `reset_cache_stats()`
 - `clear_cache()`
-- `cache_size() -> usize`
-
-`CacheStats` exposes the canonical Phase 4 cache contract:
-
-- `hits: u64`
-- `misses: u64`
-- `hit_rate: f64`
-- `size: usize`
-- `capacity: usize`
 
 Contributor notes:
 
-- the unscoped `FileHasher` cache is the process default scope and is keyed only by `PathBuf`
+- the process-global `FileHasher` cache is keyed only by `PathBuf`
 - the hash cache is bounded to 1024 entries through `quick_cache::sync::Cache`
 - the implementation does not compare mtimes or file size before returning a cached hash
-- callers that hash mutable files should clear the cache explicitly when freshness matters
-- `clear_cache()` empties cached entries only; `reset_cache_stats()` clears hit/miss counters without dropping entries
-- Phase 4 validates bounded `quick_cache` eviction semantics rather than strict LRU victim order, because the locked cache implementation is `quick_cache`
-- batch hashing is fail-soft per file: the overall call succeeds and failed files get `None`
-
-## File Hash Scopes
-
-Every hash-cache store sits behind an opaque `FileHashScope` handle, so an
-adapter can give each caller its own cached hashes and statistics
-while unscoped callers keep the process default.
-
-- `FileHashScope::default_scope()` - the store behind every unscoped `FileHasher` function
-- `FileHashScope::new_isolated()` - a fresh, empty store that shares no entries or counters with any other scope
-- `hash_file`, `hash_files_parallel`, `hash_files_to_map`, `cache_stats`, `reset_cache_stats`, `clear_cache`, `cache_size` - same contract as the `FileHasher` function of the same name, applied to this scope only
-
-Contract:
-
-- cloning a handle shares its store; two handles compare equal exactly when they name the same store
-- every scope has the same 1024-entry bounded capacity, eviction, hit/miss counting, and clear/reset rules; filling one scope never evicts another scope's entries
-- hashing, clearing, and resetting through one scope never changes another scope's entries or statistics, including the default scope
-- handles are `Send + Sync + 'static` and keep naming the same store when moved into Rayon or async work
-
-Current owners: the Rust and CXX `FileHasher` surfaces use the default scope.
-(The retired Python extension held three isolated scopes of its own; see
-ADR-0010.) A caller that needs independent caches and statistics selects a
-scope: Game Setup Intake with `GameSetupIntake::run_in_hash_scope` /
-`run_in_scopes` (see `classic-scangame-core.md`), and a Crash Log Scan Run
-through `scan_run::contract::execute_in_scopes` (see
-`classic-scanlog-core.md`), while the unscoped `execute` keeps the default
-scope. A binding that later needs hash-cache controls for an isolated caller
-must select its own isolated scope rather than expose the default one.
+- callers that hash mutable files should call `FileHasher::clear_cache()` explicitly when freshness matters
+- bounded `quick_cache` eviction is used rather than strict LRU victim order
 
 ## Similarity helpers
 
@@ -341,7 +298,6 @@ Most operational APIs use `FileIOError`, including:
 
 Several APIs intentionally avoid failing the entire batch:
 
-- `FileHasher::hash_files_parallel()` returns `None` for files that fail to hash
 - `FileIOCore::read_dds_headers_batch()` maps per-file failures to `None`
 - `walk_directory()` skips per-entry traversal errors instead of surfacing them
 
@@ -370,8 +326,8 @@ Concurrency and caching patterns visible in source:
 - metadata and path caches use `DashMap`
 - DDS headers use an async `RwLock<LruCache<...>>`
 - `read_multiple_files()` and `write_multiple_files()` use adaptive `buffer_unordered()` concurrency
-- DDS header batch reads and hash batch operations use Rayon
-- `FileHasher` uses the process default `FileHashScope`; isolated scopes and `FileIOCore` caches are per-handle but shared across clones because the internals live behind `Arc`
+- DDS header batch reads use Rayon
+- `FileHasher` uses a single private process-global bounded `quick_cache` store; `FileIOCore` caches are per-handle but shared across clones because the internals live behind `Arc`
 
 Contributor rule: keep runtime ownership outside this crate. If you add new async work here, do not introduce a second independent Tokio runtime.
 
@@ -387,7 +343,7 @@ Important direct dependencies:
 - `walkdir` - directory traversal
 - `encoding_rs` - UTF-8 and Windows-1252 decoding
 - `ddsfile` - DDS header parsing
-- `rayon` - parallel hashing and DDS header batch reads
+- `rayon` - parallel DDS header batch reads
 - `sha2` - SHA256 hashing
 
 Related CLASSIC crates:
@@ -401,7 +357,7 @@ Related CLASSIC crates:
 
 Source-observed notes:
 
-- `Cargo.toml` declares a dependency on [`classic-shared-core`](../../foundation/classic-shared-core), but the current `src/` files do not visibly expose or call shared-runtime APIs directly.
+- The crate has no `classic-shared-core` dependency (removed in #340).
 - The crate has no `classic-xse-core` or `classic-durable-publication` dependency; `tests/dependency_boundary.rs` guards that inward boundary.
 
 ---
@@ -446,7 +402,7 @@ If the caller needs a guaranteed fresh read after out-of-band file changes, call
 
 - The public API is a mix of direct modules plus root-level re-exports; adding or removing exports in `src/lib.rs` changes the contributor-facing surface.
 - `FileIOCore` caches are freshness-blind today. They do not compare mtimes or file contents before returning cached text or DDS headers.
-- `FileHasher` and every `FileHashScope` have the same freshness limitation; the cache key is only the path.
+- `FileHasher` has the same freshness limitation; the cache key is only the path.
 - `default_encoding` is stored in `FileIOCore`, but current read logic visibly relies on automatic detection instead of using that configured encoding as an override.
 - `write_file()` does not create parent directories even though some other write helpers do.
 - `walk_directory()` can hide unreadable-entry problems because it drops traversal errors.

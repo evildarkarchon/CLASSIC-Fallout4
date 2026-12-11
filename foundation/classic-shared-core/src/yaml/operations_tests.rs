@@ -175,66 +175,6 @@ nested:
     );
 }
 
-#[test]
-#[serial_test::serial]
-fn test_load_yaml_files_batch() {
-    // Clear cache before test
-    clear_global_yaml_cache();
-
-    let mut temp1 = NamedTempFile::new().expect("Failed to create temp file");
-    let mut temp2 = NamedTempFile::new().expect("Failed to create temp file");
-
-    writeln!(temp1, "file1: true").expect("Write failed");
-    writeln!(temp2, "file2: true").expect("Write failed");
-
-    let ops = YamlOperations::new();
-    let paths = vec![temp1.path(), temp2.path()];
-    let results = ops.load_yaml_files_batch(&paths);
-
-    assert_eq!(results.len(), 2);
-}
-
-#[test]
-#[serial_test::serial]
-fn test_load_yaml_files_batch_larger_batch() {
-    // Clear cache before test
-    clear_global_yaml_cache();
-
-    let mut temp_files = Vec::new();
-    for index in 0..8 {
-        let mut temp_file = NamedTempFile::new().expect("Failed to create temp file");
-        writeln!(temp_file, "file{}: true", index).expect("Write failed");
-        temp_files.push(temp_file);
-    }
-
-    let ops = YamlOperations::new();
-    let paths: Vec<_> = temp_files.iter().map(NamedTempFile::path).collect();
-    let results = ops.load_yaml_files_batch(&paths);
-
-    assert_eq!(results.len(), 8);
-    assert!(results.contains_key(&paths[0].to_string_lossy().to_string()));
-    assert!(results.contains_key(&paths[7].to_string_lossy().to_string()));
-}
-
-#[test]
-#[serial_test::serial]
-fn test_load_yaml_files_batch_with_missing() {
-    // Clear cache before test
-    clear_global_yaml_cache();
-
-    let mut temp = NamedTempFile::new().expect("Failed to create temp file");
-    writeln!(temp, "exists: true").expect("Write failed");
-
-    let ops = YamlOperations::new();
-    let missing_path = Path::new("/nonexistent/file.yaml");
-    let paths = vec![temp.path(), missing_path];
-    let results = ops.load_yaml_files_batch(&paths);
-
-    // Only the existing file should be in results
-    assert_eq!(results.len(), 1);
-    assert!(results.contains_key(&temp.path().to_string_lossy().to_string()));
-}
-
 // ============================================================================
 // Cache Tests
 // ============================================================================
@@ -297,11 +237,14 @@ fn test_parse_invalid_yaml() {
 
 #[test]
 #[serial_test::serial]
-fn test_yaml_operations_default_trait() {
-    let ops1 = YamlOperations::new();
-    let ops2 = YamlOperations::default();
+fn test_yaml_operations_default_and_zero_sized() {
+    assert_eq!(std::mem::size_of::<YamlOperations>(), 0);
 
-    assert_eq!(ops1.is_cache_enabled(), ops2.is_cache_enabled());
+    let ops1 = YamlOperations::new();
+    let ops2: YamlOperations = Default::default();
+    let doc1 = ops1.parse_yaml("key: value").expect("Parse should succeed");
+    let doc2 = ops2.parse_yaml("key: value").expect("Parse should succeed");
+    assert_eq!(doc1, doc2);
 }
 
 #[test]
@@ -473,7 +416,3 @@ fn test_dump_yaml_scalar() {
     let dumped = ops.dump_yaml(&yaml).expect("Dump should succeed");
     assert!(dumped.contains("hello world"));
 }
-
-// ============================================================================
-// save_yaml_file with cache disabled
-// ============================================================================

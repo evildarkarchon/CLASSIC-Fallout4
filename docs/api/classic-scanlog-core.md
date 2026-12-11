@@ -31,37 +31,6 @@ optional observer, and the [observer failure
 policy](#observer-delivery-failure-policy). It returns either a meaningful
 terminal `RunResult` or a typed run-wide `InfrastructureError`.
 
-`scan_run::contract::execute_in_version_registry_scope(request, version_registry,
-cancellation, observer, observer_failure_policy)` runs the same operation but reads Version Registry
-metadata only from the supplied
-[`VersionRegistryScope`](classic-version-registry-core.md#version-registry-scopes):
-Standard XSE Folder discovery, FCX setup, Installed YAML Data metadata, the
-analysis configuration, and per-log crashgen and plugin-limit analysis. A
-pending recovery returned for Local Ignore recovery keeps the scope, so
-`settle` reads it too. `execute` uses the process default scope. This variant still
-hashes FCX setup inputs through the process default `FileHashScope`.
-
-`scan_run::contract::execute_in_scopes(request, version_registry, file_hash,
-yaml_file_cache, cancellation, observer, observer_failure_policy)` additionally carries an opaque
-[`FileHashScope`](classic-file-io-core.md#file-hash-scopes) and an opaque
-[`YamlFileCacheScope`](classic-shared-core.md#cache-scopes). The FCX Game Setup
-Intake step hashes the game executable and XSE scripts through
-`GameSetupIntake::run_in_scopes(&file_hash, &version_registry)`, so those cache
-entries and hit/miss counters land only in `file_hash`. Standard discovery
-reads the installation's Game Local document (to derive the XSE Folder)
-through `classic_scangame_core::resolve_xse_folder_for_scan_in_scopes`, so its
-path/mtime YAML-file cache entries and counters land only in `yaml_file_cache`
-(issue #234). A Local Ignore pending recovery keeps every scope. `execute` and
-`execute_in_version_registry_scope` pass the process default hash and
-YAML-file cache scopes, so unscoped Rust and CXX scan runs keep hashing
-and reading exactly as before. A caller that runs every scan through
-`execute_in_scopes` with its own isolated Version Registry scope,
-`FileHashScope`, and `YamlFileCacheScope` keeps its FCX hashing out of every
-other caller's caches and statistics, and clearing another scope cannot evict
-its cached Game Local reads. (The retired Python `classic_scanlog` facade was
-the caller this was built for; see ADR-0010.) Public-interface probes: `tests/file_hash_scope.rs`,
-`tests/yaml_file_cache_scope.rs`, and `tests/version_registry_scope.rs`.
-
 Malformed Local Ignore is a meaningful `LocalIgnoreRecoveryRequired` result.
 That result privately retains a single-use continuation; callers reach it only
 as a pending recovery and explicitly choose
@@ -514,8 +483,7 @@ Behavior worth knowing:
 - for complete Crash Log Scan Runs, crate-private cancellation-aware entry points take an explicit cancellation flag rather than task-local state and check only at safe boundaries between completed directory/file operations and enumeration entries; cancellation discards the accumulator and returns the zero/empty sentinel, which the scan-run engine distinguishes by reading the same monotonic `Cancellation` control; completed moves and copies are not rolled back
 
 The Crash Log Scan Run does not call `new_for_scan`: it derives the XSE Folder
-from the run's own Version Registry scope with
-`classic_scangame_core::resolve_xse_folder_for_scan_in_version_registry_scope` and passes it to
+with `classic_scangame_core::resolve_xse_folder_for_scan` and passes it to
 `LogCollector::new`.
 
 ### `resolve_targeted_inputs`
@@ -706,12 +674,11 @@ only a complete Crash Log Scan Run needs to coordinate all six results.
 - `PluginAnalyzer` retains independently useful load-order parsing, plugin-limit,
   filtering, and batch detection utilities; its former report-producing match
   methods are removed. Plugin-limit checks classify the detected game version
-  from the process default Version Registry snapshot unless
-  `with_version_registry_scope(scope)` selects another scope. A complete run
-  feeds the check the game and crashgen versions from each log's own header
-  (the configured versions only when the header lacks one), and when the limit
-  is hit renders the authored `Mods_Warn.Mods_Plugin_Limit` text at the head
-  of the report's plugin section. A disabled check (NG with a pre-1.37
+  from the process-global Version Registry snapshot (`get_version_registry()`).
+  A complete run feeds the check the game and crashgen versions from each log's
+  own header (the configured versions only when the header lacks one), and when
+  the limit is hit renders the authored `Mods_Warn.Mods_Plugin_Limit` text at
+  the head of the report's plugin section. A disabled check (NG with a pre-1.37
   crashgen) renders nothing.
 - `RecordScanner` remains a utility-only raw record extractor and lazily caches
   its per-instance Aho-Corasick matchers with `std::sync::OnceLock`. Its former

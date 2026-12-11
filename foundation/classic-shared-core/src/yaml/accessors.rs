@@ -2,7 +2,6 @@
 
 use super::YamlError;
 use super::operations::YamlOperations;
-use indexmap::IndexMap;
 use std::collections::HashMap;
 use yaml_rust2::Yaml;
 
@@ -23,23 +22,6 @@ fn string_pairs(map: &yaml_rust2::yaml::Hash) -> impl Iterator<Item = (String, S
             (Some(key), Some(value)) => Some((key.to_string(), value.to_string())),
             _ => None,
         })
-}
-
-fn string_vec_pairs(
-    map: &yaml_rust2::yaml::Hash,
-) -> impl Iterator<Item = (String, Vec<String>)> + '_ {
-    map.iter().filter_map(|(k, v)| {
-        let key = k.as_str()?.to_string();
-        let values = match v {
-            Yaml::String(s) => vec![s.clone()],
-            Yaml::Array(arr) => arr
-                .iter()
-                .filter_map(|item| item.as_str().map(String::from))
-                .collect(),
-            _ => return None,
-        };
-        Some((key, values))
-    })
 }
 
 impl YamlOperations {
@@ -88,17 +70,6 @@ impl YamlOperations {
         Ok(root_yaml)
     }
 
-    /// Get multiple settings at once.
-    pub fn get_settings_batch(&self, yaml: &Yaml, key_paths: &[&str]) -> HashMap<String, Yaml> {
-        let mut results = HashMap::with_capacity(key_paths.len());
-        for key_path in key_paths {
-            if let Some(value) = self.get_setting(yaml, key_path) {
-                results.insert(key_path.to_string(), value);
-            }
-        }
-        results
-    }
-
     /// Set multiple settings at once.
     pub fn set_settings_batch(
         &self,
@@ -136,38 +107,6 @@ impl YamlOperations {
         match navigate(data, key_path) {
             Some(Yaml::Hash(map)) => string_pairs(map).collect(),
             _ => HashMap::new(),
-        }
-    }
-
-    /// Get an IndexMap of string key-value pairs from YAML data, preserving insertion order.
-    pub fn get_indexmap_value(&self, data: &Yaml, key_path: &str) -> IndexMap<String, String> {
-        match navigate(data, key_path) {
-            Some(Yaml::Hash(map)) => string_pairs(map).collect(),
-            _ => IndexMap::new(),
-        }
-    }
-
-    /// Get a HashMap where values are arrays of strings (`Vec<String>`) from YAML data.
-    pub fn get_hashmap_vec_value(
-        &self,
-        data: &Yaml,
-        key_path: &str,
-    ) -> HashMap<String, Vec<String>> {
-        match navigate(data, key_path) {
-            Some(Yaml::Hash(map)) => string_vec_pairs(map).collect(),
-            _ => HashMap::new(),
-        }
-    }
-
-    /// Get an IndexMap where values are arrays of strings (`Vec<String>`) from YAML data.
-    pub fn get_indexmap_vec_value(
-        &self,
-        data: &Yaml,
-        key_path: &str,
-    ) -> IndexMap<String, Vec<String>> {
-        match navigate(data, key_path) {
-            Some(Yaml::Hash(map)) => string_vec_pairs(map).collect(),
-            _ => IndexMap::new(),
         }
     }
 }

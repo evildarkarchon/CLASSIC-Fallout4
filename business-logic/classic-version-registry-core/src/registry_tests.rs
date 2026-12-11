@@ -220,18 +220,6 @@ fn test_get_all_for_game() {
 }
 
 #[test]
-fn test_get_correct_wrong_versions() {
-    let registry = create_test_registry();
-
-    let correct_non_vr = registry.get_correct_versions(false);
-    assert_eq!(correct_non_vr.len(), 3); // OG, NG, AE
-
-    let wrong_for_non_vr = registry.get_wrong_versions(false);
-    assert_eq!(wrong_for_non_vr.len(), 1);
-    assert!(wrong_for_non_vr[0].is_vr);
-}
-
-#[test]
 fn test_match_version_exact() {
     let registry = create_test_registry();
 
@@ -240,15 +228,6 @@ fn test_match_version_exact() {
     assert!(result.is_exact());
     assert!(!result.should_warn());
     assert_eq!(result.version_info.as_ref().unwrap().id, "FO4_OG");
-}
-
-#[test]
-fn test_get_address_library_filename() {
-    let registry = create_test_registry();
-
-    let filename = registry.get_address_library_filename(&GameVersion::new(1, 10, 163, 0), false);
-
-    assert_eq!(filename, Some("version-1-10-163-0.bin".to_string()));
 }
 
 #[test]
@@ -805,4 +784,42 @@ Version_Registry:
     assert_eq!(xse.runtime_versions.len(), 1);
     assert_eq!(xse.runtime_versions[0].0.to_string(), "1.11.240.0");
     assert_eq!(xse.runtime_versions[0].1, "0.7.9");
+}
+
+#[test]
+fn load_from_yaml_leaves_shared_yaml_file_cache_untouched() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let yaml_path = dir.path().join("CLASSIC Main.yaml");
+    std::fs::write(
+        &yaml_path,
+        r#"Version_Registry:
+  versions:
+    - id: FO4_OG
+      game: Fallout4
+      is_vr: false
+      version: "1.10.163.0"
+      display_name: Cache Probe Original
+      short_name: OG
+      docs_name: Fallout4
+      xse:
+        acronym: F4SE
+        compatible_version: "0.6.23"
+"#,
+    )
+    .expect("write probe YAML");
+
+    let before = classic_shared_core::yaml::yaml_cache_stats();
+    let registry = VersionRegistry::load_from_yaml(&yaml_path).expect("probe YAML should load");
+    assert_eq!(
+        version_entry(&registry, "FO4_OG").display_name,
+        "Cache Probe Original"
+    );
+
+    // Version Registry file reads must bypass the shared path/mtime YAML-file
+    // cache so initialization neither adds entries nor moves its counters.
+    let after = classic_shared_core::yaml::yaml_cache_stats();
+    assert_eq!(
+        (after.hits, after.misses, after.size),
+        (before.hits, before.misses, before.size)
+    );
 }

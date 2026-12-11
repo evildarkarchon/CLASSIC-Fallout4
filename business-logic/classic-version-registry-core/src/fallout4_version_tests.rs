@@ -1,11 +1,6 @@
 use super::*;
 
 #[test]
-fn test_null_version() {
-    assert_eq!(NULL_VERSION, Version::new(0, 0, 0));
-}
-
-#[test]
 fn test_fallout4_version_is_vr() {
     assert!(!Fallout4Version::Original.is_vr());
     assert!(!Fallout4Version::NextGen.is_vr());
@@ -38,17 +33,6 @@ fn test_fallout4_version_steam_app_id() {
     assert_eq!(Fallout4Version::Original.steam_app_id(), 377160);
     assert_eq!(Fallout4Version::NextGen.steam_app_id(), 377160);
     assert_eq!(Fallout4Version::Vr.steam_app_id(), 611660);
-}
-
-#[test]
-fn test_fallout4_version_version_semver() {
-    let og_version = Fallout4Version::Original.version_semver();
-    let ng_version = Fallout4Version::NextGen.version_semver();
-    let vr_version = Fallout4Version::Vr.version_semver();
-
-    assert_eq!(og_version.major, 1);
-    assert_eq!(ng_version.major, 1);
-    assert_eq!(vr_version.major, 1);
 }
 
 #[test]
