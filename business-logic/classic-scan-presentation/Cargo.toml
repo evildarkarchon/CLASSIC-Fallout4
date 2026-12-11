@@ -28,8 +28,6 @@ classic-config-core = { path = "../classic-config-core" }
 
 [dev-dependencies]
 classic-shared-core = { path = "../../foundation/classic-shared-core" }
-serde = { workspace = true }
-serde_json = { workspace = true }
 temp-env = "0.3.6"
 tempfile = { workspace = true }
 

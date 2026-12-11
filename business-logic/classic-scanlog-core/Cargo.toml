@@ -92,15 +92,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-# Setup conformance exercises the typed settings-to-intake conversion directly.
-classic-user-settings-core = { path = "../classic-user-settings-core" }
-classic-web-core = { path = "../classic-web-core" }
-classic-resource-core = { path = "../classic-resource-core" }
-classic-update-core = { path = "../classic-update-core" }
-classic-message-core = { path = "../classic-message-core" }
-# The xse-operations semantic conformance runner exercises XSE loader probes
-# directly.
-classic-xse-core = { path = "../classic-xse-core" }
 tempfile = { workspace = true }
 criterion = { version = "0.6.0", features = ["html_reports"] }
 sqlx = { workspace = true }
