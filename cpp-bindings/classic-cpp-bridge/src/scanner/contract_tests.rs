@@ -2153,3 +2153,115 @@ fn an_out_of_range_observer_failure_policy_is_rejected_before_anything_runs() {
     .expect("a valid policy should settle");
     assert_eq!(settled.result.status, ffi::ScanRunContractStatus::Cancelled);
 }
+
+// --- Installed YAML Data warning lines -------------------------------------------------
+
+#[test]
+/// Clean first-run Local Ignore generation leaves `installed_yaml_data_warning_lines` empty
+/// while keeping the structured `ScanRunInstalledYamlDataRunDataDto` intact.
+fn clean_generated_local_ignore_emits_no_installed_yaml_data_warning_lines() {
+    let temp = tempdir().expect("create generated Local Ignore fixture root");
+    let data = temp.path().join("CLASSIC Data");
+    write_minimal_scan_yaml_tree(temp.path(), &data);
+    std::fs::remove_file(data.join("CLASSIC Ignore.yaml"))
+        .expect("fixture Local Ignore should be removable");
+    let log = temp.path().join("crash-bridge-warning-clean-generated.log");
+    std::fs::write(&log, FIXTURE_LOG_SMALL).expect("write accepted Crash Log fixture");
+    let mut configuration = sample_configuration();
+    configuration.installation_root = temp.path().to_string_lossy().into_owned();
+    configuration.game_version = "Original".to_string();
+    let source = ffi::ScanRunTargetedSourceDto {
+        inputs: vec![log.to_string_lossy().into_owned()],
+    };
+    let request = targeted_request(&configuration, &source)
+        .expect("valid generated-ignore request should be constructible");
+
+    // SAFETY: null is the documented representation of an omitted observer.
+    let mut operation = unsafe {
+        scan_run_contract_execute(
+            &request,
+            &scan_run_cancellation_new(),
+            std::ptr::null(),
+            ffi::ScanRunObserverFailurePolicy::ContinueRun,
+        )
+        .expect("a valid observer failure policy should run")
+    };
+    let execution = scan_run_contract_execution_take_result(&mut operation);
+
+    assert!(execution.has_result, "{}", execution.error.message);
+    assert!(execution.result.has_installed_yaml_data);
+    assert_eq!(
+        execution.result.installed_yaml_data.local_ignore_state,
+        ffi::ScanRunLocalIgnoreYamlDataState::Generated
+    );
+    assert!(execution.installed_yaml_data_warning_lines.is_empty());
+}
+
+#[test]
+/// Paused recovery and `ProceedWithoutIgnore` emit no warning lines, while `ResetToDefault`
+/// projects the focused actionable warning block with durable backup/replacement paths and
+/// retains structured `ScanRunInstalledYamlDataRunDataDto`.
+fn recovery_and_reset_project_installed_yaml_data_warning_lines_without_dropping_structured_dto() {
+    let mut paused_proceed = paused_cxx_run("crash-bridge-warning-proceed.log");
+    assert!(paused_proceed.initial.installed_yaml_data_warning_lines.is_empty());
+    let pending_proceed =
+        scan_run_contract_execution_take_pending_recovery(&mut paused_proceed.execution)
+            .expect("paused run should offer pending recovery");
+    let proceeded = settle(
+        &pending_proceed,
+        Some(ffi::ScanRunLocalIgnoreRecoveryDecision::ProceedWithoutIgnore),
+    );
+    assert!(proceeded.has_result, "{}", proceeded.error.message);
+    assert!(proceeded.result.has_installed_yaml_data);
+    assert_eq!(
+        proceeded.result.installed_yaml_data.local_ignore_state,
+        ffi::ScanRunLocalIgnoreYamlDataState::ProceedWithoutIgnore
+    );
+    assert!(proceeded.installed_yaml_data_warning_lines.is_empty());
+
+    let mut paused_reset = paused_cxx_run("crash-bridge-warning-reset.log");
+    assert!(paused_reset.initial.installed_yaml_data_warning_lines.is_empty());
+    let pending_reset =
+        scan_run_contract_execution_take_pending_recovery(&mut paused_reset.execution)
+            .expect("paused run should offer pending recovery");
+    let reset = settle(
+        &pending_reset,
+        Some(ffi::ScanRunLocalIgnoreRecoveryDecision::ResetToDefault),
+    );
+    assert!(reset.has_result, "{}", reset.error.message);
+    assert!(reset.result.has_installed_yaml_data);
+    assert_eq!(
+        reset.result.installed_yaml_data.local_ignore_state,
+        ffi::ScanRunLocalIgnoreYamlDataState::ResetToDefault
+    );
+    assert!(reset.result.installed_yaml_data.has_local_ignore_reset);
+
+    let backup_path = &reset.result.installed_yaml_data.local_ignore_reset.backup_path;
+    let replacement_path = &reset
+        .result
+        .installed_yaml_data
+        .local_ignore_reset
+        .local_ignore_path;
+    assert!(!backup_path.is_empty());
+    assert!(!replacement_path.is_empty());
+    assert!(!reset.installed_yaml_data_warning_lines.is_empty());
+
+    let paths: Vec<&str> = reset
+        .installed_yaml_data_warning_lines
+        .iter()
+        .flat_map(|line| line.segments.iter())
+        .filter(|segment| segment.kind == ffi::ScanRunDisplaySegmentKind::Path)
+        .map(|segment| segment.path.as_str())
+        .collect();
+    assert!(paths.contains(&backup_path.as_str()));
+    assert!(paths.contains(&replacement_path.as_str()));
+    // Must never leak unrelated per-log or discovery lines into the warning block.
+    assert!(
+        !paths
+            .iter()
+            .any(|path| path.contains("crash-bridge-warning-reset.log"))
+    );
+
+    let empty = empty_execution_result_dto();
+    assert!(empty.installed_yaml_data_warning_lines.is_empty());
+}

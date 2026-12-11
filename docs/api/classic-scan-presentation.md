@@ -72,6 +72,8 @@ pub struct RecoveryDecisionDescription {
 }
 
 pub fn render_run_result(result: &RunResult) -> Vec<DisplayLine>;
+pub fn render_installed_yaml_data(data: &InstalledYamlDataRunData) -> Vec<DisplayLine>;
+pub fn render_installed_yaml_data_warning(data: &InstalledYamlDataRunData) -> Vec<DisplayLine>;
 pub fn render_event(event: &Event) -> Vec<DisplayLine>;
 pub fn render_infrastructure_error(error: &InfrastructureError) -> Vec<DisplayLine>;
 pub fn render_resume_error(error: &ResumeError) -> Vec<DisplayLine>;
@@ -82,6 +84,29 @@ pub fn render_launch_diagnostic(diagnostic: &CrashLogScanLaunchDiagnostic) -> Di
 
 All of these entry points are pure over a borrowed value, so wording can be pinned without running
 a scan.
+
+### Standalone Installed YAML Data and actionable warnings
+
+`render_installed_yaml_data` exposes the run-level Installed YAML Data block on its own (header,
+selected Main and game files, Local Ignore state and identity, optional durable reset backup and
+replacement lines, and diagnostics), sharing the single internal block renderer with
+`render_run_result` so standalone callers and full run results stay byte-identical.
+
+`render_installed_yaml_data_warning` owns the actionable-warning selection policy in Rust and
+returns only the focused Installed YAML Data warning block — never discovery or per-log outcomes —
+or an empty vector when nothing warrants interrupting the user:
+
+- Returns empty for `RecoveryRequired` (handled by the recovery prompt).
+- Excludes `LocalIgnoreGenerated` so clean first-run default generation stays silent.
+- Under `ProceedWithoutIgnore` or `ResetToDefault`, excludes Local Ignore diagnostics (those with
+  no Main/game role, including `LocalIgnoreReset`, because the durable backup and replacement lines
+  already carry those facts with `Path` segments attached).
+- Returns the focused warning block when any remaining degraded selection diagnostic exists or a
+  durable Local Ignore reset occurred, preserving `Path` segments for durable backup and
+  replacement files.
+
+Whether and how to present the returned lines (for example, inside a modal dialog under a bold
+section header) remains frontend Display Layout.
 
 ### Launch diagnostics
 
@@ -316,7 +341,10 @@ core-resolved noun. Any seam consumes that one flattening, which is what lets a 
 every consumer without separate readings of the same segment.
 
 The bridge has one execution envelope with presence flags, so a single `display_lines` on it covers
-the run result, the infrastructure error, and the resume error.
+the run result, the infrastructure error, and the resume error. The same envelope also carries
+`installed_yaml_data_warning_lines` populated from `render_installed_yaml_data_warning` whenever
+`result.installed_yaml_data` is present (and empty otherwise), so C++ frontends render actionable
+Installed YAML Data warnings directly without filtering whole-run display lines.
 
 Events carry it too, and so does a launch: the bridge's `ScanRunLaunchRequestDto.display_lines`
 holds one line per launch diagnostic, in the same order as the typed `diagnostics` beside it.
@@ -363,12 +391,7 @@ Beyond one exact-sequence test per locked item, three tests guard the crate's in
 - Every registered noun reaches the test corpus in **both** grammatical numbers, so a fixture that
   stops covering the singular fails loudly instead of leaving the agreement test checking nothing.
 
-The Installed YAML Data line renderers are `pub(crate)` rather than private, and its header is a
-function rather than an inline literal, for one reason: `InspectedYamlDataFile` and
-`InstalledYamlDataRunDiagnostic` are accessor-only with no public constructor, so no test can
-assemble an `InstalledYamlDataRunData` to feed through `render_run_result`. Pinning that block means
-calling its line renderers with the same facts `render_run_result` reads out of those types.
-
-What that leaves untested is the block's assembly order — the six-line sequence inside
-`append_installed_yaml_data`. Every line it emits is pinned individually; only their order is not,
-and closing that would mean widening `classic-config-core`'s public API purely for a test.
+The Installed YAML Data line renderers remain `pub(crate)` so individual line shapes stay pinned
+directly in `src/lib_tests.rs`, while `render_installed_yaml_data` and
+`render_installed_yaml_data_warning` are also pinned end-to-end (including full block assembly order
+and actionable warning filtering) using isolated `classic-config-core` fixtures.

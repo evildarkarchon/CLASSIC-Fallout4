@@ -10,8 +10,9 @@
 
 use super::{
     DisplayLine, DisplaySegment, DisplaySeverity, render_event, render_infrastructure_error,
-    render_launch_diagnostic, render_launch_diagnostics, render_local_ignore_recovery,
-    render_resume_error, render_run_result,
+    render_installed_yaml_data, render_installed_yaml_data_warning, render_launch_diagnostic,
+    render_launch_diagnostics, render_local_ignore_recovery, render_resume_error,
+    render_run_result,
 };
 use crate::display::{
     BYTE, CONCURRENT_SCAN, CRASH_LOG, CountedNoun, LOG, SEARCHED_LOCATION, TARGETED_INPUT,
@@ -22,18 +23,20 @@ use crate::render::{
     render_local_ignore_reset, render_yaml_data_file,
 };
 use classic_config_core::{
-    InstalledYamlDataProvenance, InstalledYamlDataRole, YamlDataContentIdentity,
+    InstalledYamlDataLoadOutcome, InstalledYamlDataLoadRequest, InstalledYamlDataProvenance,
+    InstalledYamlDataRole, LocalIgnoreResetOutcome, LocalIgnoreYamlDataState,
+    YamlDataContentIdentity, load_installed_yaml_data_with_env, yaml_cache_dir_with_env,
 };
 use classic_scan_launch::{
     CrashLogScanIntent, CrashLogScanLaunchDiagnostic, CrashLogScanLaunchOverrides,
     SavedGameSpecificValue, prepare_launch,
 };
 use classic_scanlog_core::scan_run::contract::{
-    Event, InfrastructureError, InfrastructureErrorStage, InstalledYamlDataRunDiagnosticKind,
-    LocalIgnoreResetConflictError, LocalIgnoreResetDurabilityUnknownError, LocalIgnoreResetFailure,
-    LocalIgnoreResetFailureStage, LocalIgnoreResetRunData, LocalIgnoreRunState, LogDisposition,
-    LogEvent, LogFailure, LogFailureStage, LogResult, ResumeError, RunResult, RunStatus,
-    SettledRunResult,
+    Event, InfrastructureError, InfrastructureErrorStage, InstalledYamlDataRunData,
+    InstalledYamlDataRunDiagnosticKind, LocalIgnoreResetConflictError,
+    LocalIgnoreResetDurabilityUnknownError, LocalIgnoreResetFailure, LocalIgnoreResetFailureStage,
+    LocalIgnoreResetRunData, LocalIgnoreRunState, LogDisposition, LogEvent, LogFailure,
+    LogFailureStage, LogResult, ResumeError, RunResult, RunStatus, SettledRunResult,
 };
 use classic_scanlog_core::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRejectedInput,
@@ -932,6 +935,416 @@ fn installed_yaml_data_omits_absent_diagnostic_context() {
 
     assert_eq!(line.severity, Notice);
     assert_eq!(line.segments.len(), 3);
+}
+
+const SCAN_RUN_FIXTURE_ROOT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/crash_log_scan_run"
+);
+
+/// How Local Ignore is staged in a synthetic Installed YAML Data fixture.
+enum FixtureLocalIgnore {
+    Existing,
+    Missing,
+    Malformed,
+}
+
+/// Optional incompatible updated cache file staged beside bundled YAML Data.
+enum FixtureDegradedCache {
+    None,
+    IncompatibleMain,
+    IncompatibleGame,
+}
+
+/// Stages an isolated installation root and per-user cache, returning the env lookup closure
+/// and loaded `InstalledYamlDataLoadOutcome` without running a Crash Log Scan.
+fn load_fixture_installed_yaml_data(
+    local_ignore: FixtureLocalIgnore,
+    degraded_cache: FixtureDegradedCache,
+) -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    InstalledYamlDataLoadOutcome,
+) {
+    let root = tempfile::tempdir().expect("fixture installation root should be created");
+    let cache_root = tempfile::tempdir().expect("fixture cache root should be created");
+    let fixtures = std::path::Path::new(SCAN_RUN_FIXTURE_ROOT);
+    let databases = root.path().join("CLASSIC Data/databases");
+    std::fs::create_dir_all(&databases).expect("databases directory should be created");
+    for name in ["CLASSIC Main.yaml", "CLASSIC Fallout4.yaml"] {
+        std::fs::copy(
+            fixtures.join("CLASSIC Data/databases").join(name),
+            databases.join(name),
+        )
+        .expect("bundled YAML Data fixture should be copied");
+    }
+
+    match local_ignore {
+        FixtureLocalIgnore::Existing => {
+            std::fs::copy(
+                fixtures.join("CLASSIC Data/CLASSIC Ignore.yaml"),
+                root.path().join("CLASSIC Data/CLASSIC Ignore.yaml"),
+            )
+            .expect("existing Local Ignore fixture should be copied");
+        }
+        FixtureLocalIgnore::Missing => {}
+        FixtureLocalIgnore::Malformed => {
+            std::fs::copy(
+                fixtures.join("malformed-local-ignore.yaml"),
+                root.path().join("CLASSIC Data/CLASSIC Ignore.yaml"),
+            )
+            .expect("malformed Local Ignore fixture should be copied");
+        }
+    }
+
+    let cache_root_string = cache_root.path().to_string_lossy().into_owned();
+    let env = move |name: &str| match name {
+        "LOCALAPPDATA" | "XDG_CACHE_HOME" | "HOME" => Some(cache_root_string.clone()),
+        _ => None,
+    };
+    let yaml_cache = yaml_cache_dir_with_env(&env).expect("fixture cache directory should resolve");
+    match degraded_cache {
+        FixtureDegradedCache::None => {}
+        FixtureDegradedCache::IncompatibleMain => {
+            std::fs::create_dir_all(&yaml_cache).expect("cache dir should be created");
+            std::fs::write(
+                yaml_cache.join("CLASSIC Main.yaml"),
+                "schema_version: \"99.0\"\nCLASSIC_Info:\n  version: \"99.0\"\n",
+            )
+            .expect("incompatible Main cache file should be written");
+        }
+        FixtureDegradedCache::IncompatibleGame => {
+            std::fs::create_dir_all(&yaml_cache).expect("cache dir should be created");
+            std::fs::write(
+                yaml_cache.join("CLASSIC Fallout4.yaml"),
+                "schema_version: \"99.0\"\n",
+            )
+            .expect("incompatible game cache file should be written");
+        }
+    }
+
+    let outcome = load_installed_yaml_data_with_env(
+        InstalledYamlDataLoadRequest {
+            installation_root: root.path().to_path_buf(),
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        },
+        env,
+    )
+    .expect("fixture Installed YAML Data should load");
+    (root, cache_root, outcome)
+}
+
+/// Converts a config-core snapshot into the scan-run `InstalledYamlDataRunData` shape.
+fn run_data_from_snapshot(
+    snapshot: &classic_config_core::InstalledYamlDataSnapshot,
+) -> InstalledYamlDataRunData {
+    let local_ignore_state = match snapshot.local_ignore_state() {
+        LocalIgnoreYamlDataState::Existing => LocalIgnoreRunState::Existing,
+        LocalIgnoreYamlDataState::Generated => LocalIgnoreRunState::Generated,
+        LocalIgnoreYamlDataState::ProceedWithoutIgnore => LocalIgnoreRunState::ProceedWithoutIgnore,
+        LocalIgnoreYamlDataState::ResetToDefault => LocalIgnoreRunState::ResetToDefault,
+    };
+    InstalledYamlDataRunData {
+        main: snapshot.main().clone(),
+        game_file: snapshot.game_file().clone(),
+        local_ignore_state,
+        local_ignore_identity: snapshot.local_ignore_identity().clone(),
+        diagnostics: snapshot.diagnostics().to_vec(),
+        local_ignore_reset_available: false,
+        local_ignore_reset: None,
+    }
+}
+
+/// Verifies `render_installed_yaml_data` exposes the standalone block in canonical order and
+/// produces the exact same sequence embedded by `render_run_result`.
+#[test]
+fn render_installed_yaml_data_matches_run_result_embedded_block() {
+    let (_root, _cache, outcome) = load_fixture_installed_yaml_data(
+        FixtureLocalIgnore::Malformed,
+        FixtureDegradedCache::IncompatibleMain,
+    );
+    let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(plan) = outcome else {
+        panic!("malformed Local Ignore should require recovery");
+    };
+    let LocalIgnoreResetOutcome::Reset(reset_result) = plan
+        .reset_to_default()
+        .expect("fixture Main YAML should allow Reset To Default")
+    else {
+        panic!("clean fixture reset should not conflict");
+    };
+    let mut data = run_data_from_snapshot(reset_result.snapshot());
+    data.local_ignore_reset = Some(LocalIgnoreResetRunData {
+        local_ignore_path: reset_result.local_ignore_path().to_path_buf(),
+        backup_path: reset_result.backup_path().to_path_buf(),
+        malformed_identity: reset_result.malformed_local_ignore_identity().clone(),
+        backup_identity: reset_result.backup_identity().clone(),
+        replacement_identity: reset_result.replacement_identity().clone(),
+    });
+
+    let standalone = render_installed_yaml_data(&data);
+
+    let mut expected = vec![
+        render_installed_yaml_data_header(),
+        render_yaml_data_file(
+            data.main.role(),
+            data.main.provenance(),
+            data.main.schema_version(),
+            data.main.identity(),
+        ),
+        render_yaml_data_file(
+            data.game_file.role(),
+            data.game_file.provenance(),
+            data.game_file.schema_version(),
+            data.game_file.identity(),
+        ),
+        render_local_ignore(data.local_ignore_state, &data.local_ignore_identity),
+    ];
+    expected.extend(render_local_ignore_reset(
+        data.local_ignore_reset.as_ref().unwrap(),
+    ));
+    for diagnostic in &data.diagnostics {
+        expected.push(render_installed_yaml_data_diagnostic(
+            diagnostic.role(),
+            diagnostic.candidate(),
+            diagnostic.path(),
+            diagnostic.kind(),
+            diagnostic.message(),
+        ));
+    }
+    assert_eq!(standalone, expected);
+
+    // `render_run_result` embeds the exact same block between terminal status and outcomes.
+    let mut result = run_result(RunStatus::Completed);
+    result.installed_yaml_data = Some(data);
+    let full = render_run_result(&result);
+    assert_eq!(&full[1..1 + standalone.len()], standalone.as_slice());
+}
+
+/// Converts a config-core recovery plan into the paused `InstalledYamlDataRunData` shape.
+fn run_data_from_recovery_plan(
+    plan: &classic_config_core::LocalIgnoreRecoveryPlan,
+) -> InstalledYamlDataRunData {
+    InstalledYamlDataRunData {
+        main: plan.main().clone(),
+        game_file: plan.game_file().clone(),
+        local_ignore_state: LocalIgnoreRunState::RecoveryRequired,
+        local_ignore_identity: plan.malformed_local_ignore_identity().clone(),
+        diagnostics: plan.diagnostics().to_vec(),
+        local_ignore_reset_available: plan.default_local_ignore_identity().is_some(),
+        local_ignore_reset: None,
+    }
+}
+
+/// Verifies clean runs, clean first-run `LocalIgnoreGenerated`, and `RecoveryRequired` produce no
+/// actionable Installed YAML Data warning lines.
+#[test]
+fn render_installed_yaml_data_warning_is_empty_for_clean_generated_and_recovery_required() {
+    let (_root, _cache, clean_outcome) =
+        load_fixture_installed_yaml_data(FixtureLocalIgnore::Existing, FixtureDegradedCache::None);
+    let InstalledYamlDataLoadOutcome::Ready(clean_snapshot) = clean_outcome else {
+        panic!("clean fixture should be ready");
+    };
+    let clean = run_data_from_snapshot(&clean_snapshot);
+    assert!(clean.diagnostics.is_empty());
+    assert!(render_installed_yaml_data_warning(&clean).is_empty());
+
+    let (_root, _cache, generated_outcome) =
+        load_fixture_installed_yaml_data(FixtureLocalIgnore::Missing, FixtureDegradedCache::None);
+    let InstalledYamlDataLoadOutcome::Ready(generated_snapshot) = generated_outcome else {
+        panic!("missing Local Ignore fixture should generate and be ready");
+    };
+    let generated = run_data_from_snapshot(&generated_snapshot);
+    assert_eq!(generated.local_ignore_state, LocalIgnoreRunState::Generated);
+    assert!(
+        generated
+            .diagnostics
+            .iter()
+            .any(|d| d.kind() == InstalledYamlDataRunDiagnosticKind::LocalIgnoreGenerated)
+    );
+    assert!(render_installed_yaml_data_warning(&generated).is_empty());
+
+    let (_root, _cache, paused_outcome) = load_fixture_installed_yaml_data(
+        FixtureLocalIgnore::Malformed,
+        FixtureDegradedCache::IncompatibleMain,
+    );
+    let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(plan) = paused_outcome else {
+        panic!("malformed Local Ignore fixture should pause for recovery");
+    };
+    let paused = run_data_from_recovery_plan(&plan);
+    assert!(render_installed_yaml_data_warning(&paused).is_empty());
+}
+
+/// Verifies degraded Main or game fallback produces the focused Installed YAML Data warning block
+/// and still excludes expected `LocalIgnoreGenerated` diagnostics.
+#[test]
+fn render_installed_yaml_data_warning_reports_degraded_selection_and_excludes_generated_ignore() {
+    let (_root, _cache, degraded_main) = load_fixture_installed_yaml_data(
+        FixtureLocalIgnore::Existing,
+        FixtureDegradedCache::IncompatibleMain,
+    );
+    let InstalledYamlDataLoadOutcome::Ready(main_snapshot) = degraded_main else {
+        panic!("degraded Main cache should fall back to bundled Main");
+    };
+    let main_data = run_data_from_snapshot(&main_snapshot);
+    assert_eq!(
+        render_installed_yaml_data_warning(&main_data),
+        render_installed_yaml_data(&main_data)
+    );
+
+    let (_root, _cache, degraded_game_with_generated) = load_fixture_installed_yaml_data(
+        FixtureLocalIgnore::Missing,
+        FixtureDegradedCache::IncompatibleGame,
+    );
+    let InstalledYamlDataLoadOutcome::Ready(game_snapshot) = degraded_game_with_generated else {
+        panic!("degraded game cache with missing Local Ignore should fall back and generate");
+    };
+    let game_data = run_data_from_snapshot(&game_snapshot);
+    assert!(
+        game_data
+            .diagnostics
+            .iter()
+            .any(|d| d.kind() == InstalledYamlDataRunDiagnosticKind::LocalIgnoreGenerated)
+    );
+    assert!(
+        game_data
+            .diagnostics
+            .iter()
+            .any(|d| d.role() == Some(InstalledYamlDataRole::Game))
+    );
+
+    let warning = render_installed_yaml_data_warning(&game_data);
+    let expected_diagnostics: Vec<_> = game_data
+        .diagnostics
+        .iter()
+        .filter(|d| d.kind() != InstalledYamlDataRunDiagnosticKind::LocalIgnoreGenerated)
+        .map(|d| {
+            render_installed_yaml_data_diagnostic(
+                d.role(),
+                d.candidate(),
+                d.path(),
+                d.kind(),
+                d.message(),
+            )
+        })
+        .collect();
+    assert_eq!(warning.len(), 4 + expected_diagnostics.len());
+    assert_eq!(warning[0], render_installed_yaml_data_header());
+    assert_eq!(&warning[4..], expected_diagnostics.as_slice());
+}
+
+/// Verifies `ProceedWithoutIgnore` stays silent when only Local Ignore had diagnostics, and warns
+/// only about concurrent Main/game degradation without restating the answered Local Ignore error.
+#[test]
+fn render_installed_yaml_data_warning_respects_proceed_without_ignore() {
+    let (_root, _cache, local_only_outcome) =
+        load_fixture_installed_yaml_data(FixtureLocalIgnore::Malformed, FixtureDegradedCache::None);
+    let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(local_only_plan) =
+        local_only_outcome
+    else {
+        panic!("malformed Local Ignore should pause");
+    };
+    let proceeded_clean = run_data_from_snapshot(&local_only_plan.proceed_without_ignore());
+    assert_eq!(
+        proceeded_clean.local_ignore_state,
+        LocalIgnoreRunState::ProceedWithoutIgnore
+    );
+    assert!(!proceeded_clean.diagnostics.is_empty());
+    assert!(render_installed_yaml_data_warning(&proceeded_clean).is_empty());
+
+    let (_root, _cache, degraded_outcome) = load_fixture_installed_yaml_data(
+        FixtureLocalIgnore::Malformed,
+        FixtureDegradedCache::IncompatibleGame,
+    );
+    let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(degraded_plan) = degraded_outcome
+    else {
+        panic!("malformed Local Ignore with degraded game cache should pause");
+    };
+    let proceeded_degraded = run_data_from_snapshot(&degraded_plan.proceed_without_ignore());
+    let warning = render_installed_yaml_data_warning(&proceeded_degraded);
+    assert!(!warning.is_empty());
+    assert_eq!(warning[0], render_installed_yaml_data_header());
+    let expected_diagnostics: Vec<_> = proceeded_degraded
+        .diagnostics
+        .iter()
+        .filter(|d| d.role().is_some())
+        .map(|d| {
+            render_installed_yaml_data_diagnostic(
+                d.role(),
+                d.candidate(),
+                d.path(),
+                d.kind(),
+                d.message(),
+            )
+        })
+        .collect();
+    assert_eq!(expected_diagnostics.len(), 1);
+    assert_eq!(&warning[4..], expected_diagnostics.as_slice());
+}
+
+/// Verifies `ResetToDefault` always emits the warning block with clickable backup and replacement
+/// `Path` segments, excludes resolved Local Ignore diagnostics (including `LocalIgnoreReset`),
+/// and retains any concurrent Main/game fallback diagnostic.
+#[test]
+fn render_installed_yaml_data_warning_emits_durable_reset_paths_without_restating_local_ignore() {
+    for (degraded_cache, expected_extra_diagnostics) in [
+        (FixtureDegradedCache::None, 0_usize),
+        (FixtureDegradedCache::IncompatibleMain, 1_usize),
+    ] {
+        let (_root, _cache, outcome) =
+            load_fixture_installed_yaml_data(FixtureLocalIgnore::Malformed, degraded_cache);
+        let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(plan) = outcome else {
+            panic!("malformed Local Ignore should pause");
+        };
+        let LocalIgnoreResetOutcome::Reset(reset_result) = plan
+            .reset_to_default()
+            .expect("fixture Main YAML should allow Reset To Default")
+        else {
+            panic!("clean fixture reset should not conflict");
+        };
+        let mut data = run_data_from_snapshot(reset_result.snapshot());
+        let reset = LocalIgnoreResetRunData {
+            local_ignore_path: reset_result.local_ignore_path().to_path_buf(),
+            backup_path: reset_result.backup_path().to_path_buf(),
+            malformed_identity: reset_result.malformed_local_ignore_identity().clone(),
+            backup_identity: reset_result.backup_identity().clone(),
+            replacement_identity: reset_result.replacement_identity().clone(),
+        };
+        data.local_ignore_reset = Some(reset.clone());
+
+        assert!(
+            data.diagnostics
+                .iter()
+                .any(|d| d.kind() == InstalledYamlDataRunDiagnosticKind::LocalIgnoreReset)
+        );
+        assert!(data.diagnostics.iter().any(|d| d.role().is_none()
+            && d.kind() != InstalledYamlDataRunDiagnosticKind::LocalIgnoreReset));
+
+        let warning = render_installed_yaml_data_warning(&data);
+        // Header + Main + game + Local Ignore + 2 durable reset lines + any Main/game diagnostics.
+        assert_eq!(warning.len(), 6 + expected_extra_diagnostics);
+        assert_eq!(warning[0], render_installed_yaml_data_header());
+        assert_eq!(&warning[4..6], &render_local_ignore_reset(&reset));
+        assert!(warning[4].segments.contains(&Path(reset.backup_path)));
+        assert!(warning[5].segments.contains(&Path(reset.local_ignore_path)));
+        if expected_extra_diagnostics == 1 {
+            let main_diag = data
+                .diagnostics
+                .iter()
+                .find(|d| d.role() == Some(InstalledYamlDataRole::Main))
+                .expect("degraded Main diagnostic should exist");
+            assert_eq!(
+                warning[6],
+                render_installed_yaml_data_diagnostic(
+                    main_diag.role(),
+                    main_diag.candidate(),
+                    main_diag.path(),
+                    main_diag.kind(),
+                    main_diag.message(),
+                )
+            );
+        }
+    }
 }
 
 // -- per-event progress line ------------------------------------------------------------

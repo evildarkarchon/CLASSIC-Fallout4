@@ -385,6 +385,17 @@ cancelled one, so it describes itself here like any other; a frontend never has
 to write the cancellation sentence. A moved-from envelope leaves it empty, as it
 does every other field.
 
+Beside `display_lines`, the envelope carries `installed_yaml_data_warning_lines`:
+the focused actionable Installed YAML Data warning block rendered by
+`classic_scan_presentation::render_installed_yaml_data_warning` when
+`result.installed_yaml_data` is present, and empty when nothing in the Installed
+YAML Data snapshot warrants interrupting the user (clean runs,
+`RecoveryRequired`, clean first-run `LocalIgnoreGenerated`,
+`ProceedWithoutIgnore` without concurrent Main/game degradation, and
+error/empty envelopes). Structured `result.installed_yaml_data`
+(`ScanRunInstalledYamlDataRunDataDto`) stays intact on the result for
+non-display metadata consumers.
+
 Rendering happens on the Rust side while the run value is still live, because
 C++ receives a projected copy and cannot render from the Rust value later. The
 pending recovery is taken out of the result before the result is rendered; that

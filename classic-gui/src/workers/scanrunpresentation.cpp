@@ -8,7 +8,6 @@
 #include <QStringList>
 #include <QUrl>
 
-#include <algorithm>
 #include <utility>
 
 namespace classic::gui {
@@ -345,72 +344,14 @@ QString renderScanRunDisplayLinesAsRichText(const QVector<ScanRunDisplayLinePres
 
 QString formatInstalledYamlDataWarning(const ScanRunInstalledYamlDataPresentation& installedYamlData)
 {
-    if (installedYamlData.localIgnoreState == classic::scanner::ScanRunLocalIgnoreYamlDataState::RecoveryRequired) {
-        // This is the pre-decision snapshot published while the run still awaits a recovery choice.
-        // The choice dialog is that snapshot's presentation, so a warning here would double-report it
-        // and would interrupt the user before they can answer.
+    if (installedYamlData.warningDisplayLines.isEmpty()) {
         return {};
     }
 
-    using State = classic::scanner::ScanRunLocalIgnoreYamlDataState;
-    const bool localIgnoreWasDecided = installedYamlData.localIgnoreState == State::ProceedWithoutIgnore ||
-                                       installedYamlData.localIgnoreState == State::ResetToDefault;
-
-    // Two decisions come out of this pass, both of them Display Layout. Whether to interrupt the
-    // user at all, and which diagnostics this dialog declines to restate.
-    bool worthInterrupting = installedYamlData.hasLocalIgnoreReset;
-    QSet<QString> withheldDiagnosticMessages;
-    for (const auto& diagnostic : installedYamlData.diagnostics) {
-        if (diagnostic.kind == classic::scanner::ScanRunInstalledYamlDataDiagnosticKind::LocalIgnoreGenerated) {
-            // Generating an absent Local Ignore file is an expected successful path, not a warning.
-            withheldDiagnosticMessages.insert(diagnostic.message);
-            continue;
-        }
-        if (localIgnoreWasDecided && !diagnostic.hasRole) {
-            // Local Ignore diagnostics carry no Main/Game role, which is what distinguishes them
-            // from selection fallback. The recovery dialog already showed this exact problem and the
-            // user answered it, so restating it would warn about a resolved question. What the
-            // answer did not cover — where the malformed bytes went — is stated by the durable
-            // backup and replacement lines Rust renders beside it.
-            withheldDiagnosticMessages.insert(diagnostic.message);
-            continue;
-        }
-        worthInterrupting = true;
-    }
-
-    if (!worthInterrupting || installedYamlData.runDisplayLines.isEmpty()) {
-        return {};
-    }
-
-    // Whole lines are omitted, which is what an adapter may do; nothing inside a kept line is
-    // touched. A withheld line is recognised by the diagnostic message it carries as its `Emphasis`
-    // payload — a value this frontend already holds a typed copy of, and compares rather than
-    // parses. Matching a payload is deliberately not the same as matching prose: the message is the
-    // run's own data, and nothing here reads or depends on the words around it.
-    //
-    // This does couple to *where* Rust puts that payload, which is the one assumption worth naming.
-    // It is not an unpinned one: `installed_yaml_data_pins_a_diagnostic_line` in
-    // `business-logic/classic-scan-presentation/src/lib_tests.rs` asserts the whole segment sequence
-    // for a diagnostic line, message included, so moving the message out of `Emphasis` fails there
-    // before it can silently stop this filter from matching. If that ever becomes a deliberate
-    // change, this is the call site it has to reach.
-    QVector<ScanRunDisplayLinePresentation> shown;
-    shown.reserve(installedYamlData.runDisplayLines.size());
-    for (const auto& line : installedYamlData.runDisplayLines) {
-        const bool withheld = std::any_of(line.segments.cbegin(), line.segments.cend(), [&](const auto& segment) {
-            return segment.kind == classic::scanner::ScanRunDisplaySegmentKind::Emphasis &&
-                   withheldDiagnosticMessages.contains(segment.text);
-        });
-        if (!withheld) {
-            shown.append(line);
-        }
-    }
-
-    // The header is Display Layout and stays this frontend's. The body is the run's own words: the
-    // Installed YAML Data block, the durable backup and replacement paths, and every diagnostic this
-    // dialog has not already answered — rendered once by Rust, shown here with the paths actionable.
+    // Rust owns the actionable-warning selection policy and renders only the focused Installed YAML
+    // Data warning block. The bold section header is Display Layout and stays this frontend's.
     return QStringLiteral("<b>CLASSIC could not use some of its installed YAML Data for this scan.</b><br><br>") +
-           renderScanRunDisplayLinesAsRichText(shown);
+           renderScanRunDisplayLinesAsRichText(installedYamlData.warningDisplayLines);
 }
 
 QString formatScanRunRejections(const classic::scanner::ScanRunContractDiscoveryResult& discovery)
@@ -535,7 +476,8 @@ ScanRunTerminalPresentation presentScanRunExecution(const classic::scanner::Scan
     presentation.hasInstalledYamlData = result.has_installed_yaml_data;
     if (result.has_installed_yaml_data) {
         presentation.installedYamlData = presentInstalledYamlData(result.installed_yaml_data);
-        presentation.installedYamlData.runDisplayLines = presentation.displayLines;
+        presentation.installedYamlData.warningDisplayLines =
+            presentScanRunDisplayLines(execution.installed_yaml_data_warning_lines);
     }
     presentation.logs.reserve(static_cast<qsizetype>(result.logs.size()));
     for (const auto& log : result.logs) {
