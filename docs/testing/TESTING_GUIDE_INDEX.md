@@ -37,14 +37,12 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 ## 2) CI workflow mapping
 
+- [`ci.yml`](../../.github/workflows/ci.yml)
+  - blocking umbrella over `ci-rust.yml` and `ci-cpp.yml` with a lightweight `CI` summary job (`ci-pass`)
 - [`ci-cpp.yml`](../../.github/workflows/ci-cpp.yml)
-  - C++ CLI/GUI build + test jobs on Windows for MSVC and clang-cl
+  - CXX bridge gate plus C++ CLI/GUI build + test jobs on Windows for MSVC and clang-cl
 - [`ci-rust.yml`](../../.github/workflows/ci-rust.yml)
-  - Rust format/lint/build/test jobs
-- [`ci-binding-compliance.yml`](../../.github/workflows/ci-binding-compliance.yml)
-  - umbrella over `ci-rust.yml` and `ci-cpp.yml` plus the conformance-only `full` verdict
-- [`benchmarks.yml`](../../.github/workflows/benchmarks.yml)
-  - benchmark regression checks
+  - Rust format/lint/build/test jobs and `xtask-linux` publish validation
 
 Use local command sets that mirror these workflows before opening PRs.
 
@@ -52,16 +50,15 @@ Use local command sets that mirror these workflows before opening PRs.
 
 ## 3) Repository gates
 
-The Python and Node bindings are retired (ADR-0010, in [`docs/adr/`](../adr/)). Every repository gate runs through `cargo xtask`:
+The Python and Node bindings and the executable conformance engine are retired (ADR-0013, in [`docs/adr/`](../adr/)). Repository gates run through `cargo xtask`:
 
 ```powershell
+cargo xtask cxx-bridge-gate
 cargo xtask user-settings-ownership
-cargo xtask conformance check
-# Conformance for one participant (rust, tui; cxx, cli, gui need --compiler and a wrapper build)
-cargo xtask conformance run --participant rust
+cargo xtask scan-run-contract
 ```
 
-See [Repository gates](../development/repository-gates.md) for where each check runs in CI, and [Conformance](../development/conformance.md) for the conformance commands.
+See [Repository gates](../development/repository-gates.md) for where each check runs in CI.
 
 ---
 
@@ -89,7 +86,7 @@ The pure-Python runtime and its pytest suite have been removed from the repo. Th
 
 - [ ] Ran relevant C++ wrapper script tests (`classic-cli` / `classic-gui`)
 - [ ] Ran Rust format/lint/tests for touched crates
-- [ ] Ran `cargo xtask cxx-bridge-gate` and the conformance checks if bridge-exposed APIs changed
+- [ ] Ran `cargo xtask cxx-bridge-gate` if CXX bridge exports changed
 - [ ] Updated docs when architecture/build/test behavior changed
 
 Canonical policy reference: [`AGENTS.md`](../../AGENTS.md).

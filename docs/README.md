@@ -66,23 +66,24 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 ### Repository tooling
 
-The Python and Node bindings are retired (ADR-0010, in [`docs/adr/`](adr/)). Repository tooling is the `cargo xtask` crate (`cargo xtask --help`):
+The Python and Node bindings and the executable conformance engine are retired (ADR-0013, in [`docs/adr/`](adr/)). Repository tooling is the `cargo xtask` crate (`cargo xtask --help`):
 
 ```powershell
 cargo test -p xtask
-cargo xtask conformance check
+cargo xtask cxx-bridge-gate
+cargo xtask user-settings-ownership
+cargo xtask scan-run-contract
 ```
 
-The checks CI runs as direct steps are listed in [Repository gates](development/repository-gates.md); the conformance engine is described in [Conformance](development/conformance.md).
+The checks CI runs as direct steps are listed in [Repository gates](development/repository-gates.md).
 
 ---
 
 ## CI Workflow Mapping
 
-- [`ci-cpp.yml`](../.github/workflows/ci-cpp.yml) — C++ CLI/GUI build + test on Windows for MSVC and clang-cl
-- [`ci-rust.yml`](../.github/workflows/ci-rust.yml) — Rust format/lint/build/test
-- [`ci-binding-compliance.yml`](../.github/workflows/ci-binding-compliance.yml) — umbrella over `ci-rust.yml` and `ci-cpp.yml` plus the conformance-only `full` verdict
-- [`benchmarks.yml`](../.github/workflows/benchmarks.yml) — benchmark regression detection
+- [`ci.yml`](../.github/workflows/ci.yml) — blocking umbrella over `ci-rust.yml` and `ci-cpp.yml` with a lightweight `CI` summary job (`ci-pass`)
+- [`ci-cpp.yml`](../.github/workflows/ci-cpp.yml) — CXX bridge gate plus C++ CLI/GUI build + test on Windows for MSVC and clang-cl
+- [`ci-rust.yml`](../.github/workflows/ci-rust.yml) — Rust format/lint/build/test and `xtask-linux` publish validation
 
 ---
 

@@ -3,7 +3,7 @@ name: tdd
 description: Test-Driven Development skill for a Rust-first project with a C++ bridge and native frontends. Enforces Red-Green-Refactor cycle with Rust-primary testing patterns and bridge-layer verification.
 ---
 
-This skill guides test-driven development for the CLASSIC project. All business logic lives in Rust core crates under `foundation/` and `business-logic/`, in a Cargo workspace rooted at the repository root. The C++ bridge is the only binding layer (the Python and Node bindings are retired, ADR-0010). Follow the Red-Green-Refactor cycle strictly: write a failing test first, implement minimal code to pass, then refactor while keeping tests green.
+This skill guides test-driven development for the CLASSIC project. All business logic lives in Rust core crates under `foundation/` and `business-logic/`, in a Cargo workspace rooted at the repository root. The consumer-driven CXX bridge is the only native integration layer (the Python and Node bindings are retired, ADR-0013). Follow the Red-Green-Refactor cycle strictly: write a failing test first, implement minimal code to pass, then refactor while keeping tests green.
 
 ## TDD Workflow
 
@@ -11,12 +11,12 @@ This skill guides test-driven development for the CLASSIC project. All business 
 
 Before writing any implementation code:
 
-1. **Identify the layer** - Is this business logic (Rust) or a binding concern?
+1. **Identify the layer** - Is this business logic (Rust) or a CXX bridge / frontend concern?
 2. **Write the test first** - In the correct language for that layer
 3. **Run the test** - Verify it fails for the right reason
 4. **Commit the failing test** - Document the requirement
 
-> **Rule of thumb**: If the logic could exist without any binding, it belongs in a Rust core crate and should be tested in Rust first.
+> **Rule of thumb**: If the logic could exist without the CXX bridge or a specific frontend, it belongs in a Rust core crate and should be tested in Rust first.
 
 ### Phase 2: Green (Make It Pass)
 
@@ -245,7 +245,7 @@ Full CLI binary exercising Rust CXX bridge:
 
 ## Anti-Patterns to Avoid
 
-### Never Test Business Logic in Bindings
+### Never Test Business Logic in the CXX Bridge
 
 Parsing and analysis edge cases belong in the core crate's Rust tests. A bridge or
 frontend test proves only that the C++ surface exposes the Rust behavior and carries
@@ -274,8 +274,8 @@ Before marking a feature complete:
 - [ ] Failing test written first (Red)
 - [ ] Minimal implementation passes test (Green)
 - [ ] Code refactored with tests still passing (Refactor)
-- [ ] Business logic tested in Rust (not in bindings)
-- [ ] Binding tests verify FFI correctness only
+- [ ] Business logic tested in Rust (not in the CXX bridge)
+- [ ] CXX bridge tests verify FFI correctness only
 - [ ] Appropriate tags applied (C++)
 - [ ] Caches/singletons cleaned up in tests
 - [ ] No production YAML modifications

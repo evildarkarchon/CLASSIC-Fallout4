@@ -17,10 +17,10 @@ The Windows-native frontends live at the repo root in `classic-cli/` and `classi
 
 ## Core rules
 
-- Put business logic in Rust core crates, not in bindings.
-- Keep the C++ bridge layer thin (the Python and Node bindings retired with ADR-0010).
+- Put business logic in Rust core crates, not in the CXX bridge or frontends.
+- Keep the C++ bridge layer thin and consumer-driven (the Python and Node bindings retired under ADR-0013).
 - Preserve the shared Tokio runtime design.
-- Update `docs/api/` when public Rust or binding-facing APIs change.
+- Update `docs/api/` when public Rust or CXX bridge APIs change.
 
 ## Rust setup
 
@@ -56,8 +56,8 @@ pwsh -ExecutionPolicy Bypass -File classic-gui/build_gui.ps1 -Test
 
 ## When APIs change
 
-- Rust core API changes may require updates in the C++ bridge layer.
-- Check parity artifacts for binding surfaces.
+- Rust core API changes may require updates in the C++ bridge layer when a frontend consumes them.
+- Run `cargo xtask cxx-bridge-gate` if CXX bridge exports changed.
 - Refresh docs under `docs/api/` if behavior or public contracts changed.
 
 ## Practical recommendation

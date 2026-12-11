@@ -77,7 +77,7 @@ The CLI wrapper also runs its integration scenarios. Do not invoke C++ test exec
 ## Adding behavior
 
 - Add new business behavior to the appropriate Rust core crate first.
-- Update every applicable binding contract when a public core API changes.
+- Update the CXX bridge (`cpp-bindings/classic-cpp-bridge/`) only where `classic-cli` or `classic-gui` consumes the changed capability, and run `cargo xtask cxx-bridge-gate`.
 - Keep CLI/TUI changes limited to argument or input handling, explicit fact projection, presentation, and invocation.
 - Use typed `classic-user-settings-core` projections and transactions for every User Settings read or write.
-- Update the affected pages under `docs/api/` when a public or binding-facing contract changes.
+- Update the affected pages under `docs/api/` when a public Rust or CXX bridge contract changes.

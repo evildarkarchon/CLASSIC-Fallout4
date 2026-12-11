@@ -5,10 +5,10 @@ This page summarizes the current maintained Rust module families in CLASSIC.
 ## Foundation crates
 
 - `foundation/classic-shared-core` - shared runtime, shared helpers, cross-cutting support
-- `foundation/classic-vocabulary` - workspace-internal Vocabulary naming contract for domain enums (no binding surface)
+- `foundation/classic-vocabulary` - workspace-internal Vocabulary naming contract for domain enums (no CXX bridge surface)
 
-The former `foundation/classic-shared-py` helper library and the Python adapter
-crate it was folded into retired with the Python bindings (ADR-0010).
+The former `foundation/classic-shared-py` helper library and the Python wrapper
+crate it was folded into retired with the Python bindings (ADR-0013).
 
 ## Business-logic crates
 
@@ -27,9 +27,9 @@ Representative maintained crates include:
 - `classic-web-core`
 - `classic-xse-core`
 
-## Binding crates
+## CXX bridge crate
 
-The Python and Node binding crates retired with ADR-0010.
+The Python and Node bindings retired under ADR-0013.
 
 ### C++
 
@@ -37,7 +37,7 @@ The Python and Node binding crates retired with ADR-0010.
 
 ## Important note
 
-Older documentation may reference a monolithic `classic_core` facade. The maintained repo now uses split core crates and split binding modules instead.
+Older documentation may reference a monolithic `classic_core` facade. The maintained repo now uses split core crates and split CXX bridge modules instead.
 
 ## Where to look next
 

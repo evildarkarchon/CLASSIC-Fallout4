@@ -9,7 +9,7 @@ This guide describes the current maintained ScanGame Rust surfaces.
 
 ## Current rule
 
-ScanGame behavior should be implemented once in `classic-scangame-core`, with bindings and frontends acting as wrappers over that logic.
+ScanGame behavior should be implemented once in `classic-scangame-core`, with the CXX bridge and frontends acting as wrappers over that logic.
 
 ## Typical validation
 
@@ -17,7 +17,7 @@ ScanGame behavior should be implemented once in `classic-scangame-core`, with bi
 cargo test -p classic-scangame-core
 ```
 
-The Python and Node bindings that also wrapped this crate retired with ADR-0010.
+The Python and Node bindings that also wrapped this crate retired under ADR-0013.
 
 ## Historical note
 

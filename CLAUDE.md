@@ -20,17 +20,18 @@ Domain documentation uses a single-context layout: root `GLOSSARY.md` and root `
 
 Read on demand, not up front:
 
-- `docs/api/README.md` — index of contributor-facing API guides. Read it before changing any public Rust, bridge, GUI-consumer, or binding-facing API (AGENTS.md rule 8).
+- `docs/api/README.md` — index of contributor-facing API guides. Read it before changing any public Rust, CXX bridge, or frontend-facing API (AGENTS.md rule 8).
 - `docs/workspace-migration-matrix.md` — legacy `ClassicLib-rs/` to repo-root path and command translation. Read it only when you hit that retired path root in older docs, specs, or tool config.
 
 ## Repository Tooling Quickstart
 
-The Python and Node bindings are retired (ADR-0010). Repository tooling is the `cargo xtask` crate (`cargo xtask --help`), including the conformance engine (`docs/development/conformance.md`):
+The Python and Node bindings and the executable conformance engine are retired (ADR-0013). Repository tooling is the `cargo xtask` crate (`cargo xtask --help`):
 
 ```powershell
 cargo test -p xtask
-cargo xtask conformance check
-cargo xtask conformance run --participant rust
+cargo xtask cxx-bridge-gate
+cargo xtask user-settings-ownership
+cargo xtask scan-run-contract
 ```
 
 The repository tracks no Python, so there is no Python environment to set up. The repository gates that CI runs directly are listed in `docs/development/repository-gates.md`.
