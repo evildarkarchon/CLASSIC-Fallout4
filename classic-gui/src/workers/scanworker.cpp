@@ -88,31 +88,28 @@ GuiScanRunObserver::on_scan_run_event(const classic::scanner::ScanRunContractEve
 {
     try {
         const float percent = static_cast<float>(event.progress_percent);
+        const QString status = eventStatus(event);
+        int completed = static_cast<int>(event.completed);
+        int total = static_cast<int>(event.total);
         using EventKind = scanner::ScanRunContractEventKind;
         switch (event.kind) {
-        case EventKind::DiscoveryCompleted: {
-            const int total = static_cast<int>(event.discovery.accepted_logs.size());
+        case EventKind::DiscoveryCompleted:
+            completed = 0;
+            total = static_cast<int>(event.discovery.accepted_logs.size());
             Q_EMIT m_worker.discoveryCompleted(total, classic::gui::formatScanRunRejections(event),
                                                classic::gui::scanRunReportDirectories(event.discovery));
-            Q_EMIT m_worker.progress(percent, eventStatus(event));
-            Q_EMIT m_worker.progressDetailed(percent, eventStatus(event), 0, total);
             break;
-        }
         case EventKind::EffectiveConcurrencySelected:
             Q_EMIT m_worker.effectiveConcurrencySelected(static_cast<int>(event.effective_concurrency));
-            Q_EMIT m_worker.progress(percent, eventStatus(event));
-            Q_EMIT m_worker.progressDetailed(percent, eventStatus(event), static_cast<int>(event.completed),
-                                             static_cast<int>(event.total));
             break;
         case EventKind::LogQueued:
         case EventKind::LogStarted:
         case EventKind::LogPhase:
         case EventKind::LogFinished:
-            Q_EMIT m_worker.progress(percent, eventStatus(event));
-            Q_EMIT m_worker.progressDetailed(percent, eventStatus(event), static_cast<int>(event.completed),
-                                             static_cast<int>(event.total));
             break;
         }
+        Q_EMIT m_worker.progress(percent, status);
+        Q_EMIT m_worker.progressDetailed(percent, status, completed, total);
         return {};
     } catch (...) {
         // Qt presentation failure is adapter-local; Rust's cancel-run policy stops the run at
@@ -183,11 +180,9 @@ void ScanWorker::doScan(const QString& installationRoot, const QStringList& targ
             std::optional<scanner::ScanRunLocalIgnoreRecoveryDecision> decision;
             std::exception_ptr promptFailure;
             if (!scanner::scan_run_pending_recovery_cancellation_requested(*pending) && m_localIgnoreRecoveryPrompt) {
-                // The prompt is handed the whole rendered run *and* Rust's own question, already
-                // rendered on this thread. Rust exposes the Installed YAML Data block — the facts this
-                // decision is about — only as part of the rendered run, and picking that block back
-                // out by position would be a structural assumption about a sequence that carries no
-                // structure. The native CLI and the TUI made the same call for the same reason.
+                // The prompt is handed Rust's self-contained `RecoveryPrompt` — focused Installed YAML
+                // Data context (`context_lines`), the pause question with retained-discovery count
+                // (`lines`), and available decisions — already projected into rich text on this thread.
                 //
                 // Rendering happens here rather than in the dialog because the bridged envelope
                 // cannot cross the hop to the GUI thread: `presentScanRunExecution` above has already

@@ -91,7 +91,7 @@ pub(crate) unsafe fn scan_run_contract_execute(
     let policy = map_observer_failure_policy(observer_failure_policy)?;
     // SAFETY: the caller contract requires a non-null pointer to stay live for
     // this synchronous invocation; null explicitly means observation is disabled.
-    let observer = unsafe { observer.as_ref() };
+    let observer = unsafe { observer.as_ref() }.map(CxxScanRunObserver);
     Ok(Box::new(execute_with_observer(
         request,
         cancellation,
@@ -100,10 +100,10 @@ pub(crate) unsafe fn scan_run_contract_execute(
     )))
 }
 
-fn execute_with_observer<S: ScanRunEventSink + ?Sized>(
+fn execute_with_observer<S: ScanRunEventSink>(
     request: &ScanRunRequest,
     cancellation: &ScanRunCancellation,
-    observer: Option<&S>,
+    observer: Option<S>,
     policy: contract::ObserverFailurePolicy,
 ) -> ScanRunContractExecution {
     let result = match observer {
@@ -194,7 +194,7 @@ pub(crate) unsafe fn scan_run_pending_recovery_settle(
     let policy = map_observer_failure_policy(observer_failure_policy)?;
     // SAFETY: the caller contract requires a non-null pointer to stay live for
     // this synchronous invocation; null explicitly means observation is disabled.
-    let observer = unsafe { observer.as_ref() };
+    let observer = unsafe { observer.as_ref() }.map(CxxScanRunObserver);
     // `decision` is meaningful only beside `has_decision`, as with every other `has_` pair on
     // this bridge, so an out-of-range value is rejected only when a decision is claimed.
     let decision = if settlement.has_decision {
@@ -205,10 +205,10 @@ pub(crate) unsafe fn scan_run_pending_recovery_settle(
     Ok(settle_with_observer(pending, decision, observer, policy))
 }
 
-fn settle_with_observer<S: ScanRunEventSink + ?Sized>(
+fn settle_with_observer<S: ScanRunEventSink>(
     pending: &ScanRunPendingRecovery,
     decision: Option<contract::LocalIgnoreRecoveryDecision>,
-    observer: Option<&S>,
+    observer: Option<S>,
     policy: contract::ObserverFailurePolicy,
 ) -> ffi::ScanRunContractExecutionResult {
     let result = match observer {
@@ -234,11 +234,17 @@ fn execution_from_initial_result(
         // out afterwards would borrow across the mutation and not compile.
         Ok(mut result) => {
             // Taken through the presentation crate so the pending recovery carries the prompt
-            // it rendered.
+            // it rendered. Reusing `pending.prompt()` when projecting the execution envelope
+            // guarantees exact parity with `scan_run_pending_recovery_prompt`.
             let pending = take_pending_recovery(&mut result);
+            let result_dto = success_execution_result_dto(
+                result,
+                policy,
+                pending.as_ref().map(PendingRecoveryWithPrompt::prompt),
+            );
             ScanRunContractExecution {
                 pending_recovery: pending.map(|inner| ScanRunPendingRecovery { inner }),
-                result: success_execution_result_dto(result, policy),
+                result: result_dto,
             }
         }
         Err(error) => ScanRunContractExecution {
@@ -257,7 +263,7 @@ fn execution_result_from_settled(
     policy: contract::ObserverFailurePolicy,
 ) -> ffi::ScanRunContractExecutionResult {
     match result {
-        Ok(result) => success_execution_result_dto(result, policy),
+        Ok(result) => success_execution_result_dto(result, policy, None),
         Err(contract::ResumeError::Infrastructure(error)) => {
             infrastructure_execution_result_dto(error, policy)
         }
@@ -290,6 +296,7 @@ fn execution_result_from_settled(
 fn success_execution_result_dto(
     mut result: contract::RunResult,
     policy: contract::ObserverFailurePolicy,
+    pending_prompt: Option<&RecoveryPrompt>,
 ) -> ffi::ScanRunContractExecutionResult {
     let (
         has_observer_delivery_failure,
@@ -313,16 +320,22 @@ fn success_execution_result_dto(
         .unwrap_or_default();
     // Rendered only for the one status that pauses for an answer. Every other status has
     // nothing to ask, and a prompt attached to a finished run would invite a frontend to show
-    // one. This is also exactly when the execution offers a pending recovery to answer with.
+    // one. When a pending recovery was taken, reuse its already-rendered prompt directly so the
+    // execution envelope and `scan_run_pending_recovery_prompt` stay identical even if
+    // `discovery` is absent.
     let has_recovery_prompt = result.status == contract::RunStatus::LocalIgnoreRecoveryRequired;
     let recovery_prompt = if has_recovery_prompt {
-        recovery_prompt_to_dto(&render_local_ignore_recovery(
-            result.installed_yaml_data.as_ref(),
-            result
-                .discovery
-                .as_ref()
-                .map(|discovery| discovery.accepted_logs.len()),
-        ))
+        if let Some(prompt) = pending_prompt {
+            recovery_prompt_to_dto(prompt)
+        } else {
+            recovery_prompt_to_dto(&render_local_ignore_recovery(
+                result.installed_yaml_data.as_ref(),
+                result
+                    .discovery
+                    .as_ref()
+                    .map(|discovery| discovery.accepted_logs.len()),
+            ))
+        }
     } else {
         empty_recovery_prompt_dto()
     };
@@ -517,31 +530,43 @@ fn map_display_severity(value: DisplaySeverity) -> ffi::ScanRunDisplaySeverity {
 
 /// Receives one projected `ScanRunContractEvent` DTO.
 ///
-/// Production code delivers to `ffi::ScanRunObserver`; tests substitute an in-process sink to
+/// Production code delivers to [`CxxScanRunObserver`]; tests substitute an in-process sink to
 /// exercise `CxxObserverAdapter` and its `ScanProgressTracker` across real execute and settle runs.
-trait ScanRunEventSink {
+trait ScanRunEventSink: Send {
     fn deliver_scan_run_event(
         &self,
         event: &ffi::ScanRunContractEvent,
     ) -> ffi::ScanRunObserverDelivery;
 }
 
-impl ScanRunEventSink for ffi::ScanRunObserver {
+/// Borrowed C++ observer handed to a blocking scan-run execution or settlement.
+///
+/// The final core serializes all observer callbacks through `&mut dyn contract::Observer`, so no
+/// two threads invoke `on_scan_run_event` concurrently even when Tokio polls the run on a worker
+/// thread.
+struct CxxScanRunObserver<'a>(&'a ffi::ScanRunObserver);
+
+// SAFETY: `scan_run_contract_execute` and `scan_run_pending_recovery_settle` block until the run
+// completes and borrow the C++ observer for that call; `CxxObserverAdapter` is invoked exclusively
+// through `&mut dyn contract::Observer`, so calls to `on_scan_run_event` are strictly serialized.
+unsafe impl Send for CxxScanRunObserver<'_> {}
+
+impl ScanRunEventSink for CxxScanRunObserver<'_> {
     fn deliver_scan_run_event(
         &self,
         event: &ffi::ScanRunContractEvent,
     ) -> ffi::ScanRunObserverDelivery {
-        self.on_scan_run_event(event)
+        self.0.on_scan_run_event(event)
     }
 }
 
-struct CxxObserverAdapter<'a, S: ScanRunEventSink + ?Sized = ffi::ScanRunObserver> {
-    observer: &'a S,
+struct CxxObserverAdapter<S: ScanRunEventSink> {
+    observer: S,
     progress: ScanProgressTracker,
 }
 
-impl<'a, S: ScanRunEventSink + ?Sized> CxxObserverAdapter<'a, S> {
-    fn new(observer: &'a S) -> Self {
+impl<S: ScanRunEventSink> CxxObserverAdapter<S> {
+    fn new(observer: S) -> Self {
         Self {
             observer,
             progress: ScanProgressTracker::new(),
@@ -549,11 +574,7 @@ impl<'a, S: ScanRunEventSink + ?Sized> CxxObserverAdapter<'a, S> {
     }
 }
 
-// The final core serializes observer calls. The C++ object is borrowed for the
-// blocking execution and its noexcept method may be called from that execution context.
-unsafe impl<S: ScanRunEventSink + ?Sized> Send for CxxObserverAdapter<'_, S> {}
-
-impl<S: ScanRunEventSink + ?Sized> contract::Observer for CxxObserverAdapter<'_, S> {
+impl<S: ScanRunEventSink> contract::Observer for CxxObserverAdapter<S> {
     fn on_event(
         &mut self,
         event: contract::Event,

@@ -586,8 +586,7 @@ impl App {
             && Instant::now() >= clear_at
         {
             self.scan_status = "Ready".to_string();
-            self.scan_progress = 0.0;
-            self.scan_progress_tracker = ScanProgressTracker::new();
+            self.reset_scan_progress(0.0);
             self.status_clear_at = None;
         }
 
@@ -627,8 +626,7 @@ impl App {
                     },
                     Err(error) => {
                         let presentation = format_error(&error);
-                        self.scan_progress = presentation.percent;
-                        self.scan_progress_tracker = ScanProgressTracker::new();
+                        self.reset_scan_progress(presentation.percent);
                         self.set_scan_status(presentation.status, presentation.severity);
                         self.status_clear_at =
                             Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
@@ -644,8 +642,7 @@ impl App {
                     Ok(settled) => self.apply_terminal_run_result(settled.into()),
                     Err(error) => {
                         let presentation = format_resume_error(&error);
-                        self.scan_progress = presentation.percent;
-                        self.scan_progress_tracker = ScanProgressTracker::new();
+                        self.reset_scan_progress(presentation.percent);
                         self.set_scan_status(presentation.status, presentation.severity);
                         // Typed recovery failures stay actionable; they never silently expire.
                         self.status_clear_at = None;
@@ -692,6 +689,12 @@ impl App {
         }
     }
 
+    /// Resets live progress tracking to a fresh tracker and sets the displayed scan progress.
+    fn reset_scan_progress(&mut self, percent: f64) {
+        self.scan_progress = percent;
+        self.scan_progress_tracker = ScanProgressTracker::new();
+    }
+
     /// Applies one meaningful terminal run result to retained TUI presentation state.
     ///
     /// Shared by an initial run and a settled one so both present identical Rust-owned facts.
@@ -703,8 +706,7 @@ impl App {
         // a resumable handle no terminal outcome will ever claim.
         drop(result.take_pending_recovery());
         let presentation = format_result(&result);
-        self.scan_progress = presentation.percent;
-        self.scan_progress_tracker = ScanProgressTracker::new();
+        self.reset_scan_progress(presentation.percent);
         self.set_scan_status(presentation.status, presentation.severity);
         let should_switch_to_results = completed_with_scanned_logs(&result);
         self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
@@ -732,8 +734,7 @@ impl App {
     ) {
         let prompt = describe_local_ignore_recovery(&result, recovery.prompt());
         let already_cancelled = recovery.cancellation_requested();
-        self.scan_progress = 0.0;
-        self.scan_progress_tracker = ScanProgressTracker::new();
+        self.reset_scan_progress(0.0);
         self.local_ignore_recovery_scroll = 0;
         self.pending_local_ignore_recovery = Some(PendingLocalIgnoreRecovery {
             recovery,
@@ -807,8 +808,7 @@ impl App {
 
         self.active_overlay = None;
         self.scan_in_progress = true;
-        self.scan_progress = -1.0;
-        self.scan_progress_tracker = ScanProgressTracker::new();
+        self.reset_scan_progress(-1.0);
         match decision {
             Some(_) => {
                 let resuming = format_status_line(&recovery.resuming_line());
@@ -1121,8 +1121,7 @@ impl App {
         self.scan_launch_diagnostics = format_launch_diagnostics(&diagnostics);
 
         self.scan_in_progress = true;
-        self.scan_progress = -1.0;
-        self.scan_progress_tracker = ScanProgressTracker::new();
+        self.reset_scan_progress(-1.0);
         self.scan_status = "Discovering crash logs...".to_string();
         self.status_clear_at = None;
 

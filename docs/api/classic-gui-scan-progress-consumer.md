@@ -172,7 +172,7 @@ Terminal mapping:
 - `Cancelled` emits `cancelled(...)` with completed and not-started counts
 - `NoCrashLogsFound` emits the dedicated `noLogsFound(...)` signal with searched locations when available; the controller relays `scanNoLogsFound(...)`, and MainWindow restores idle state without presenting an error dialog
 - `SetupFailed` emits `error(...)` with structured setup details
-- `LocalIgnoreRecoveryRequired` calls `promptLocalIgnoreRecoveryChoice(parent, recovery)`, a warning prompt whose buttons are built from `recovery.decisions` — one per decision, labelled with Rust's Display Label — plus a Cancel this frontend owns. `recovery.message` is the paused run rendered as rich text rather than a sentence about it, because Rust exposes the Installed YAML Data block this decision is about only as part of the rendered run — the same call the native CLI and the TUI made. `recovery.prompt` is Rust's own question, and each decision's `description` says what choosing it will do; the dialog writes neither. What stays the GUI's: that this is a modal dialog, that the descriptions sit under the question rather than on the buttons, and Cancel's affordance and wording. The dialog sets `Qt::TextBrowserInteraction` so the paths it shows can be opened. The worker settles the pending recovery with the chosen decision, or with no decision for Cancel, so Rust returns the ordinary cancelled lifecycle without touching Local Ignore. Cancel is both the default and the escape button, so Return, Escape, and closing the window are all non-destructive
+- `LocalIgnoreRecoveryRequired` calls `promptLocalIgnoreRecoveryChoice(parent, recovery)`, a warning prompt whose buttons are built from `recovery.decisions` — one per decision, labelled with Rust's Display Label — plus a Cancel this frontend owns. `recovery.message` is populated from `prompt.context_lines` (the focused Installed YAML Data block rendered by Rust's `render_installed_yaml_data`) rendered as rich text, and `recovery.prompt` is populated from `prompt.lines` (Rust's pause statement, the retained-discovery Crash Log count, and any unavailable-decision notice) rendered as rich text, while each decision's `description` says what choosing it will do; the dialog writes none of those words. What stays the GUI's: that this is a modal dialog, that the descriptions sit under the question rather than on the buttons, and Cancel's affordance and wording. The dialog sets `Qt::TextBrowserInteraction` so the paths it shows can be opened. The worker settles the pending recovery with the chosen decision, or with no decision for Cancel, so Rust returns the ordinary cancelled lifecycle without touching Local Ignore. Cancel is both the default and the escape button, so Return, Escape, and closing the window are all non-destructive
   - `ScanRunLocalIgnoreRecoveryPresentation` is projected by `presentScanRunExecution` on the **worker thread**, from `execution.recovery_prompt` behind `has_recovery_prompt`. It holds only Qt-owned copies and no `rust::Box`, which is what makes the `Qt::BlockingQueuedConnection` hop in `ScanController::makeLocalIgnoreRecoveryPrompt` legal — the bridged envelope cannot cross that hop and cannot be re-rendered on the far side
   - A decision whose `available` is false gets no button. Settling claims the single-use continuation before validating the decision and then fails with a typed reset error: nothing on disk changes, but the run cannot be retried without starting over. Availability travels *on* the decision rather than as a separate flag, which is what makes offering an unavailable one impossible without ignoring a field already in hand — the shape that replaced `offersLocalIgnoreResetToDefault`, whose "silence is not a denial" rule now lives once in Rust's `render_local_ignore_recovery`. Why a decision is missing is stated among `recovery.prompt`'s lines, so the dialog explains no absence of its own
   - The window stays responsive throughout. `BlockingQueuedConnection` parks the *worker* thread while `QMessageBox::exec()` runs a *nested* loop on the GUI thread rather than suspending it; `classic-gui/tests/test_recoverypromptnonblocking.cpp` pins that with heartbeat, repaint, and input probes
@@ -216,46 +216,33 @@ one run-level warning, which `MainWindow::onScanInstalledYamlDataResolved(...)`
 hands to `onScanWarning(...)` — the same presentation Targeted discovery
 rejections reach through `ScanController::scanWarning`.
 
-What that warning *says* is no longer this frontend's. Its body is the run's
-rendered lines under a GUI-owned section header, carried on
-`ScanRunInstalledYamlDataPresentation::runDisplayLines`. It carries the whole run
-rather than the Installed YAML Data block alone because Rust exposes that block
-only as part of `render_run_result`, and selecting it back out by position would
-be a structural assumption about a sequence that deliberately carries no
-structure — the same call the native CLI and the TUI made for their recovery
-prompts.
-
-Which lines the dialog withholds is still deliberately selective, and still this
-frontend's, because omitting whole lines is what an adapter may do. A withheld
-line is recognised by the diagnostic message it carries as its `Emphasis`
-payload, a value this frontend already holds a typed copy of and compares rather
-than parses:
+What that warning *says* — and whether one is shown at all — is owned by Rust.
+`presentScanRunExecution(...)` projects `execution.installed_yaml_data_warning_lines`
+(rendered by `classic_scan_presentation::render_installed_yaml_data_warning`)
+onto `ScanRunInstalledYamlDataPresentation::warningDisplayLines`, retiring the
+former `runDisplayLines` carry-through and GUI-side `Emphasis` payload matching.
+`formatInstalledYamlDataWarning(...)` returns an empty string when
+`warningDisplayLines` is empty; otherwise it renders only those focused lines as
+rich text (preserving severity colours and clickable `file:` anchors) under the
+GUI-owned bold section header (`CLASSIC could not use some of its installed YAML Data for this scan.`):
 
 - degraded selection diagnostics (cache unavailable, missing, read, invalid
   UTF-8, parse, invalid/incompatible schema, invalid role data) are shown with
-  their role, candidate provenance, and path, all of which Rust already renders
-  onto the diagnostic's line
+  their role, candidate provenance, and path
 - a durable Local Ignore reset is shown with its byte-exact backup location and
-  identity, because that is the only way a user recovers the replaced edits.
-  Those are Rust's `Local Ignore backup:` and `Local Ignore replacement:` lines,
-  and their paths are actionable in the dialog
-- `LocalIgnoreGenerated` is excluded: generating an absent Local Ignore file from
-  the selected Main defaults is an expected successful path, so a clean first run
-  never interrupts the user
-- the pre-decision `RecoveryRequired` snapshot is excluded, because the choice
-  dialog is that snapshot's presentation; warning there would double-report the
-  problem and interrupt the user before they can answer
-- once the run state is `ProceedWithoutIgnore` or `ResetToDefault`, Local Ignore
-  diagnostics are excluded as well. Rust attributes a role to Main and game
-  selection diagnostics but not to Local Ignore ones, so the absent role is what
-  separates the two. Both decisions leave the original diagnostic in the resumed
-  snapshot — `ProceedWithoutIgnore` leaves the malformed file in place entirely —
-  and re-reporting it would warn about a question the user just answered. A reset
-  still warns, because its durable backup location is information the dialog
-  could not have given
-- the `LocalIgnoreReset` diagnostic line itself is withheld under those same two
-  states, because the backup and replacement lines beside it say the same thing
-  with the paths attached
+  identity (`Local Ignore backup:` and `Local Ignore replacement:` lines, with
+  actionable `Path` segments)
+- `LocalIgnoreGenerated` is excluded by Rust: generating an absent Local Ignore
+  file from the selected Main defaults is an expected successful path, so a
+  clean first run never interrupts the user
+- the pre-decision `RecoveryRequired` snapshot produces no warning lines,
+  because the choice dialog is that snapshot's presentation; warning there would
+  double-report the problem and interrupt the user before they can answer
+- once the run state is `ProceedWithoutIgnore` or `ResetToDefault`, Rust
+  excludes Local Ignore diagnostics (those without a Main/game role, including
+  `LocalIgnoreReset`) so the user is not re-warned about the question they just
+  answered; a reset still produces warning lines because its durable backup and
+  replacement paths are information the dialog could not have given
 
 These diagnostics are run-level only. Nothing in this path contributes to
 Autoscan Report content.

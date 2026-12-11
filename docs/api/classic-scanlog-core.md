@@ -84,10 +84,13 @@ crate builds a `RunResult` with `RunResult::from(SettledRunResult { .. })`.
   the continuation out of a paused result and returns `Some` exactly when the run
   paused. The rest of the result stays readable for rendering the pause.
 - `PendingRecovery` bundles the single-use continuation, the paused run's own
-  `Cancellation` (the control the caller passed to `execute`), and the typed
+  `Cancellation` (the control the caller passed to `execute`), the typed
   recovery facts (`installed_yaml_data()`, whose `local_ignore_reset_available`
-  decides whether Reset To Default can be offered). A recovery status with no
-  continuation cannot be represented.
+  decides whether Reset To Default can be offered), and the retained discovered
+  Crash Log count (`retained_log_count(&self) -> usize`, captured from
+  `discovery.accepted_logs.len()` with fallback to `total` so presentation
+  renders the exact retained-discovery count in the recovery prompt and resuming
+  line). A recovery status with no continuation cannot be represented.
 - `cancellation_requested()` reads that control live. When it is `true`, a
   frontend does not prompt: it settles with no decision.
 - `settle(decision: Option<LocalIgnoreRecoveryDecision>, observer,

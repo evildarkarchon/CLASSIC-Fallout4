@@ -931,6 +931,7 @@ fn setup_display_lines_project_render_setup_result_and_stay_empty_without_setup(
             observer_delivery_failure: None,
         }),
         contract::ObserverFailurePolicy::ContinueRun,
+        None,
     );
     assert_display_lines_match(&with_setup.setup_display_lines, &expected);
     assert!(
@@ -959,6 +960,7 @@ fn setup_display_lines_project_render_setup_result_and_stay_empty_without_setup(
             observer_delivery_failure: None,
         }),
         contract::ObserverFailurePolicy::ContinueRun,
+        None,
     );
     assert!(without_setup.setup_display_lines.is_empty());
 
@@ -1688,8 +1690,11 @@ fn a_recovery_required_envelope_carries_the_prompt_core_rendered() {
         observer_delivery_failure: None,
     });
     let expected = recovery_prompt_to_dto(&render_local_ignore_recovery(None, None));
-    let envelope =
-        success_execution_result_dto(build(), contract::ObserverFailurePolicy::CancelRun);
+    let envelope = success_execution_result_dto(
+        build(),
+        contract::ObserverFailurePolicy::CancelRun,
+        None,
+    );
 
     assert!(envelope.has_recovery_prompt);
     assert_display_lines_match(
@@ -1698,6 +1703,37 @@ fn a_recovery_required_envelope_carries_the_prompt_core_rendered() {
     );
     assert_display_lines_match(&envelope.recovery_prompt.lines, &expected.lines);
     assert_decisions_match(&envelope.recovery_prompt.decisions, &expected.decisions);
+
+    // When a pending recovery was taken, the envelope reuses its prompt verbatim — preserving
+    // its retained-discovery count even when `discovery` is `None`.
+    let pending_prompt = render_local_ignore_recovery(None, Some(3));
+    let expected_from_pending = recovery_prompt_to_dto(&pending_prompt);
+    let envelope_from_pending = success_execution_result_dto(
+        build(),
+        contract::ObserverFailurePolicy::CancelRun,
+        Some(&pending_prompt),
+    );
+    assert!(envelope_from_pending.has_recovery_prompt);
+    assert_display_lines_match(
+        &envelope_from_pending.recovery_prompt.context_lines,
+        &expected_from_pending.context_lines,
+    );
+    assert_display_lines_match(
+        &envelope_from_pending.recovery_prompt.lines,
+        &expected_from_pending.lines,
+    );
+    assert_decisions_match(
+        &envelope_from_pending.recovery_prompt.decisions,
+        &expected_from_pending.decisions,
+    );
+    assert!(
+        envelope_from_pending
+            .recovery_prompt
+            .lines
+            .iter()
+            .any(|line| line.segments.iter().any(|seg| seg.count == 3)),
+        "envelope should preserve the pending prompt's retained-discovery count verbatim"
+    );
 }
 
 #[test]
@@ -1720,6 +1756,7 @@ fn a_terminal_envelope_carries_no_recovery_prompt() {
             observer_delivery_failure: None,
         }),
         contract::ObserverFailurePolicy::CancelRun,
+        None,
     );
 
     assert!(!result.has_recovery_prompt);
@@ -2216,6 +2253,7 @@ fn the_envelope_reports_a_delivery_failure_from_a_result_or_an_infrastructure_er
                 observer_delivery_failure: failure(),
             }),
             policy,
+            None,
         );
         assert!(completed.has_observer_delivery_failure);
         assert_eq!(
@@ -2452,7 +2490,7 @@ impl RecordingEventSink {
     }
 }
 
-impl ScanRunEventSink for RecordingEventSink {
+impl ScanRunEventSink for &RecordingEventSink {
     fn deliver_scan_run_event(
         &self,
         event: &ffi::ScanRunContractEvent,
