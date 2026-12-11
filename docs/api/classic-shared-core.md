@@ -7,9 +7,9 @@ Crate metadata:
 - Crate: `classic-shared-core`
 - Description: `Pure Rust foundation utilities for CLASSIC - runtime, errors, generic YAML, loose version/PE helpers, and business logic`
 
-This crate is the shared foundation layer under the active Rust business-logic crates, bindings, and some UI integration code. Its most important job is enforcing CLASSIC's shared Tokio runtime model, but it also exposes reusable error, path, performance, and string helpers.
+This crate is the shared foundation layer under the active Rust business-logic crates, the CXX bridge, and UI integration code. Its most important job is enforcing CLASSIC's shared Tokio runtime model, but it also exposes reusable error, path, performance, and string helpers.
 
-Unlike the business-logic `*-core` crates, this crate is intentionally cross-cutting. A change here can affect async orchestration, bindings, and utility wrappers across the repo.
+Unlike the business-logic `*-core` crates, this crate is intentionally cross-cutting. A change here can affect async orchestration, the CXX bridge, and utility wrappers across the repo.
 
 Reference: [`AGENTS.md`](../../AGENTS.md).
 
@@ -32,7 +32,7 @@ Do not use this crate for:
 
 - domain-specific YAML, config, scanlog, database, or file-I/O business logic
 - deciding whether a version is a *known* game or script-extender version; that is Version Registry policy ([`classic-version-registry-core`](classic-version-registry-core.md))
-- creating a second Tokio runtime for a crate, binding layer, or UI surface
+- creating a second Tokio runtime for a crate, the CXX bridge, or a UI surface
 - assuming every helper here is re-exported from the crate root
 
 Those higher-level concerns live in related crates such as [`classic-config-core`](../../business-logic/classic-config-core), [`classic-file-io-core`](../../business-logic/classic-file-io-core), [`classic-database-core`](../../business-logic/classic-database-core), and [`classic-scanlog-core`](../../business-logic/classic-scanlog-core).
@@ -48,7 +48,7 @@ This crate exposes both root-level items and public modules.
 - `get_runtime() -> &'static tokio::runtime::Runtime` - the shared runtime entry point used across CLASSIC
 - `RuntimeConfig` - runtime builder configuration helper used internally and available for advanced callers building their own `tokio::runtime::Builder`
 - `ClassicError`, `ClassicResult`, `IntoClassicError` - re-exported common error API from `errors`
-- `GameId` - shared supported-game enum used across setup, web, registry-state, and binding-facing flows
+- `GameId` - shared supported-game enum used across setup, web, registry-state, and CXX bridge flows
 
 ## Public modules
 
@@ -69,7 +69,7 @@ See [Generic path primitives](#generic-path-primitives-path_core).
 
 ### `performance_core`
 
-The sole rolling `Duration` timing implementation for every binding.
+The sole rolling `Duration` timing implementation across CLASSIC.
 
 - `PerformanceMetrics` - operation metrics store (the default store or an explicitly owned one)
 - `OperationStats` - aggregate stats for one named operation
@@ -152,7 +152,7 @@ Behavior worth knowing:
 
 Contributor note:
 
-- `GameId` moved into the foundation layer during Phase 3 so setup, path, web, XSE, bridge, and binding layers can share game identity without depending on a retired constants crate
+- `GameId` moved into the foundation layer during Phase 3 so setup, path, web, XSE, and CXX bridge layers can share game identity without depending on a retired constants crate
 
 ## `get_runtime()`
 
@@ -160,7 +160,7 @@ Contributor note:
 
 - returns a reference to a lazily initialized global multi-threaded Tokio runtime
 - is the supported path for `.block_on(...)`, `.spawn(...)`, or `.handle().clone()` in higher layers
-- is the runtime used throughout bindings and async business-logic integration in this repo
+- is the runtime used throughout the CXX bridge, frontends, and async business-logic integration in this repo
 
 Behavior visible in `src/lib.rs`:
 
@@ -317,7 +317,7 @@ Existence and kind:
 
 - `is_valid_path(path) -> bool` - `Path::exists()`
 - `validate_path_exists(path)`, `validate_is_directory(path)`, `validate_is_file(path) -> PathResult<()>` - a missing path is always `NotFound` before any kind check
-- `is_executable_file_path(path) -> bool` - an existing file whose extension is `.exe`, `.app`, or absent. This was `classic_path_core::is_valid_executable_path`; it is renamed because `version::pe_version::is_valid_executable_path` (an existing `.exe`/`.dll` whose PE version can be read) answers a different question, and the parity tooling keys Rust symbols by crate and bare name.
+- `is_executable_file_path(path) -> bool` - an existing file whose extension is `.exe`, `.app`, or absent. This was `classic_path_core::is_valid_executable_path`; it was renamed so it cannot be confused with `version::pe_version::is_valid_executable_path` (an existing `.exe`/`.dll` whose PE version can be read).
 
 Permission and drive:
 
@@ -368,11 +368,11 @@ There is **one default observable store per linked library image**: `get_global_
 - Sample counts, accumulated nanoseconds, and byte totals use checked arithmetic; a record that would wrap any of them is rejected.
 - Rejections happen before any mutation: no entry is created and no counter changes.
 
-`TimingError` variants carry a stable `code()` token: `timing_sample_not_finite`, `timing_sample_negative`, `timing_sample_out_of_range`, and `timing_counter_overflow`. `coded_message()` (`"<code>: <message>"`) is the error text any binding projection must use ([error contract](error-contract.md#timing-sample-errors)).
+`TimingError` variants carry a stable `code()` token: `timing_sample_not_finite`, `timing_sample_negative`, `timing_sample_out_of_range`, and `timing_counter_overflow`. `coded_message()` (`"<code>: <message>"`) is the error text any future CXX bridge projection must use ([error contract](error-contract.md#timing-sample-errors)).
 
-### Binding projections
+### CXX bridge status
 
-No binding projects the metrics store today. The CXX `classic::perf` module had no CLI or GUI production caller and was removed with the consumer-driven bridge trim (#307); the Rust API above is unchanged.
+The CXX bridge does not project the metrics store today. The `classic::perf` module had no CLI or GUI production caller and was removed with the consumer-driven bridge trim (#307); the Rust API above is unchanged.
 
 ### Seconds-view example
 
@@ -644,7 +644,7 @@ Behavior worth knowing:
 
 `save_yaml_file(path, yaml)` serializes with `dump_yaml()`, writes `path.with_extension("yaml.tmp")`, renames it onto the target, and removes the target path from the process-global cache.
 
-Observability and cache management (used by tests, surviving conformance, and cache-bypass sentinel probes):
+Observability and cache management (used by unit tests and cache-bypass sentinel probes):
 
 - `YamlCacheStats` - `hits`, `misses`, `hit_rate`, `size`, `capacity` (`Serialize`, exactly these five fields)
 - `yaml_cache_stats()` - counters plus current size and capacity (`128`)
@@ -713,7 +713,7 @@ Use a non-User-Settings document; first-party production code must use [`classic
 
 The former `classic-version-core` crate, a re-export facade over these items and the Version Registry known-version queries, was retired in issue #258. Its `classic_version_core` root and `classic_version_core::pe_version` import paths end with no forwarding shim. Values, `VersionError` / `PeVersionError` variants, and their messages are unchanged by the move. New callers import `classic_shared_core::version` directly. `classic-xse-core` no longer re-exports `parse_version()`, `try_parse_version()`, or `compare_versions()`.
 
-Ownership: do not restore `classic-version-core` as the owner of these helpers. The `version-operations`, `version-extraction`, `version-pe`, and `version-pe-path` conformance packs name `classic-shared-core` as their `domainOwner`.
+Ownership: do not restore `classic-version-core` as the owner of these helpers. `classic-shared-core` is the sole owner of `version` and `version::pe_version`.
 
 ### `VersionError` and `VersionResult<T>`
 
@@ -839,9 +839,9 @@ The source-visible flow is:
 2. The global `LazyLock<Runtime>` initializes on first use.
 3. The runtime uses `RuntimeConfig::default()` and a multi-threaded Tokio builder.
 4. Higher-level crates do one of three things with that runtime:
-   - `block_on(...)` from sync binding/front-end entry points
+   - `block_on(...)` from sync CXX bridge/frontend entry points
    - `spawn(...)` from already-running Rust/UI code
-   - `handle().clone()` for N-API or other task handoff patterns
+   - `handle().clone()` for task handoff patterns
 5. Async business-logic crates such as config, file I/O, database, and scanlog run on that shared runtime instead of creating their own.
 
 In-repo examples of this collaboration:
@@ -930,7 +930,7 @@ Related CLASSIC crates and consumers:
 
 - [`classic-config-core`](../../business-logic/classic-config-core) - re-exports `get_runtime` and depends on the shared-runtime rule
 - [`classic-file-io-core`](../../business-logic/classic-file-io-core), [`classic-database-core`](../../business-logic/classic-database-core), and [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - async business-logic crates expected to run on the shared runtime
-- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - binding layer that calls into async Rust using the shared runtime
+- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - CXX bridge layer that calls into async Rust using the shared runtime
 - [`classic-gui`](../../classic-gui) and Rust UI crates such as [`ui-applications/classic-tui`](../../ui-applications/classic-tui) - UI surfaces that depend on the same runtime policy; Slint-style bridging is feature-gated here
 
 Source-observed note:
@@ -943,7 +943,7 @@ Source-observed note:
 
 ### Run async work on the shared runtime
 
-This is the main contributor-facing pattern used across bindings and higher layers.
+This is the main contributor-facing pattern used across the CXX bridge and higher layers.
 
 ```rust
 use classic_shared_core::get_runtime;

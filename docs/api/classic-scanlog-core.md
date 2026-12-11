@@ -70,13 +70,13 @@ crate builds a `RunResult` with `RunResult::from(SettledRunResult { .. })`.
   so no recovery is applied, nothing on disk is touched, and the caller receives
   the ordinary post-discovery `Cancelled` result described under
   [Cancellation contract](#cancellation-contract). `LocalIgnoreRecoveryDecision`
-  deliberately has no abandonment variant — adding one reshapes a type crossing
-  five binding surfaces — so abandonment is not a third decision. `settle`
+  deliberately has no abandonment variant — abandonment is the absence of a
+  decision, not a third decision. `settle`
   borrows, so a sequential or concurrent replay, with or without a decision, is
   the typed `ResumeError::ContinuationConsumed`.
 - `SettledRunResult` has `RunResult`'s fields minus the continuation, so a
   settled run cannot ask for a second recovery. Compile-fail doctests pin that.
-  `From<SettledRunResult> for RunResult` lets an adapter reuse one projection.
+  `From<SettledRunResult> for RunResult` lets the CXX bridge reuse one projection.
 
 The recovery prompt is Display Content and is not part of `PendingRecovery`:
 `classic-scan-presentation` bundles it as `PendingRecoveryWithPrompt` (see
@@ -125,10 +125,10 @@ run-scoped setup facts.
 one CLASSIC installation root, a typed `GameId`, the selected game-version
 mode, analysis options, FormID database paths, an optional configured Unsolved
 Logs destination, and optional explicit concurrency. The scan module derives
-installed YAML Data locations from the root; adapters do not pass separate YAML
+installed YAML Data locations from the root; callers do not pass separate YAML
 directories or parse a game string. The scan module does not open or persist
-frontend User Settings. Adapters project one accepted settings snapshot into
-this configuration.
+frontend User Settings. Crash Log Scan Launch (`classic-scan-launch`) projects
+one accepted settings snapshot into this configuration.
 
 Omitting concurrency selects Rust's adaptive value. A present zero is invalid
 and returns `InfrastructureErrorStage::RequestValidation`. The selected value
@@ -206,7 +206,7 @@ Under either policy Rust delivers no further events to an observer once one
 delivery failed, and reports the first failure as
 `observer_delivery_failure: Option<ObserverDeliveryFailure>` on `RunResult`,
 `SettledRunResult`, and `InfrastructureError` (a failure that preceded a
-run-wide error is not lost). Adapters read "delivery failed" there instead of
+run-wide error is not lost). Frontends read "delivery failed" there instead of
 tracking it in their observers.
 
 A delivery failure **before** the run pauses for Local Ignore recovery makes
@@ -362,10 +362,10 @@ one, and today none of these six qualifies: every label reaches the frontends
 inside a `Label` segment of a rendered display line. The consumer-driven bridge
 trim removed five because no frontend called them, and
 `scan_run_local_ignore_yaml_data_state_label` followed when the GUI dropped the
-progress-row YAML Data suffix that was its last caller. (The Node and Python
-projections of all six retired with those bindings, ADR-0010.)
+progress-row YAML Data suffix that was its last caller. (The former Node and
+Python projections retired under [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md).)
 
-Should a frontend need one again, the label crosses the binding seam as its own
+Should a frontend need one again, the label crosses the CXX bridge as its own
 entry point rather than being folded into a DTO string, because two of the three
 frontends are C++ and a Qt view is not line-oriented — it wants the variant and
 its label separately, for independently styled table columns.
@@ -417,8 +417,7 @@ stable analyzer tokens are `crashgen_settings`, `crash_suspect`,
 `mod_guidance`, `plugin_evidence`, `formid_finding`, and
 `named_record_finding`. The first implemented codes are
 `invalid_configuration`, `unsupported_configuration_version`,
-`malformed_result`, and `operational_failure`; adapters must project these
-tokens rather than inventing language-specific spellings.
+`malformed_result`, and `operational_failure`.
 
 Direct focused-analyzer callers receive this typed error unchanged through the
 language-appropriate projection. During a complete run, failure to construct
@@ -439,15 +438,15 @@ moved here from `classic-file-io-core` (#254), so file I/O no longer depends on
 XSE Folder resolution. A Crash Log Scan Run's Standard discovery builds a
 `LogCollector` and its Targeted discovery calls into `log_collection` with
 explicit cancellation; the public `LogCollector` and `resolve_targeted_inputs`
-primitives stay available for direct Rust callers (no binding exposes them
-today). Calling them does not start, schedule, or finalize a run, and never
-moves Unsolved Logs.
+primitives stay available for direct Rust callers (the CXX bridge does not
+expose them today). Calling them does not start, schedule, or finalize a run,
+and never moves Unsolved Logs.
 
 Root re-exports: `LogCollector`, `CRASH_LOG_PATTERN` (`crash-*.log`),
 `CRASH_AUTOSCAN_PATTERN` (`crash-*-AUTOSCAN.md`), `resolve_targeted_inputs`,
 `TargetedResolution`, and `RejectedInput`. `log_collection::Result<T>` is
 `Result<T, classic_file_io_core::FileIOError>`: the moved APIs kept their typed
-filesystem error so binding error projections did not change. There is no
+filesystem error so CXX bridge error projections did not change. There is no
 re-export from `classic_file_io_core`; import these names from
 `classic_scanlog_core`.
 
@@ -546,7 +545,7 @@ core depends only on shared core), so the graph stays acyclic.
 Root re-exports: `is_restricted_path`, `validate_custom_scan_path`, and
 `validate_settings_paths`. The fallible functions return
 `classic_path_core::ValidationResult<()>`: they kept path core's typed
-`ValidationError`, so the variants, messages, and every binding error projection
+`ValidationError`, so the variants, messages, and CXX bridge error projections
 are unchanged.
 
 - `is_restricted_path(path) -> bool` - heuristic, case-insensitive substring
@@ -593,8 +592,8 @@ Reports, move failed logs, or select run concurrency.
   patterns. This operation classifies a known error, rather than returning the
   complete main-error text.
 
-No binding exposes that classifier today; the consumer-driven bridge trim
-removed the CXX `classify_crash_pattern` and `detect_crash_pattern` exports
+The CXX bridge does not expose that classifier today; the consumer-driven bridge
+trim removed the CXX `classify_crash_pattern` and `detect_crash_pattern` exports
 because no frontend called them. All token classification is implemented in the
 Rust core.
 
@@ -699,7 +698,7 @@ or batch-run interfaces.
 
 Autoscan Report rendering mechanics are private implementation details.
 `ReportFragment`, `ReportComposer`, `ReportGenerator`, `StringPool`, and the
-fragment-producing `SettingsValidator` facade are not public Rust or binding
+fragment-producing `SettingsValidator` facade are not public Rust or CXX bridge
 contracts. Callers use semantic analyzers for focused work or the complete
 Crash Log Scan Run contract for persisted reports.
 
@@ -733,9 +732,9 @@ detection remain independent utilities. They do not start or partially execute
 a Crash Log Scan Run.
 
 `detect_vr_log` recognizes `Fallout4VR.exe`, `Fallout4VR.esm`, `SkyrimVR.exe`
-and `SkyrimVR.esm` case-insensitively. No binding exposes it today; the
-consumer-driven bridge trim removed the CXX `detect_vr_log` export because no
-frontend called it.
+and `SkyrimVR.esm` case-insensitively. The CXX bridge does not expose it today;
+the consumer-driven bridge trim removed the CXX `detect_vr_log` export because
+no frontend called it.
 
 ---
 
@@ -747,12 +746,12 @@ and must run on the shared Tokio runtime provided by
 
 Scheduling, admission, observer serialization, and effective-concurrency
 selection are private implementation details of the final run operation.
-CPU-bound parsing may use Rayon internally, but adapters do not own either
-runtime or reconstruct the scheduling policy.
+CPU-bound parsing may use Rayon internally, but frontends and the CXX bridge do
+not own either runtime or reconstruct the scheduling policy.
 
 ---
 
-## Binding And Frontend Contract
+## CXX Bridge And Frontend Contract
 
 CXX exposes a language-appropriate projection of the request, cancellation,
 observer, result, and error contract. The CLI, GUI, and TUI construct requests
@@ -763,9 +762,8 @@ The pending recovery and settling reach every surface, as one object bundling
 the continuation, the rendered prompt, and whether cancellation was already
 requested. Settling is the only way to answer a paused run on every surface:
 the separate resume and abandon entry points (CXX
-`scan_run_continuation_resume` / `scan_run_continuation_abandon`, and the
-since-retired Node `scanRunResume` / `scanRunAbandon` and Python
-`scan_run_resume` / `scan_run_abandon`), the continuation accessors
+`scan_run_continuation_resume` / `scan_run_continuation_abandon`), the
+continuation accessors
 (`scan_run_contract_execution_has_continuation` /
 `scan_run_contract_execution_take_continuation`), the opaque continuation
 classes, and the optional `continuation` field on the run result were removed
@@ -802,8 +800,7 @@ pending recovery's prompt lines, then settle with the chosen decision, or with n
 decision when the user cancels. A non-interactive run reports the paused
 envelope unsettled. Its "second recovery request" and "recovery without a
 continuation" fatal branches are gone: the settled envelope cannot carry another
-recovery. Its `cli.recovery-interaction` consumer obligation records the
-decision passed to settling as `settledDecision`.
+recovery.
 
 The Qt GUI's `ScanWorker` settles the same way (#280), including when it has no
 configured prompt, which settles with no decision and ends the run cancelled; see
@@ -819,20 +816,18 @@ execute and settle, its observer only returns the failed delivery, and it warns
 about the failure from the envelope's `has_observer_delivery_failure` rather
 than from state of its own.
 
-The Focused Semantic Analyzer cutover was deliberately breaking across Rust, CXX, and the
-since-retired Node and Python bindings. Retired report primitives and fragment-producing methods have no
-deprecated aliases or forwarding facades; parity includes the six positive
-semantic analyzer surfaces and negative absence checks for those retired names.
+The Focused Semantic Analyzer cutover was deliberately breaking across Rust and
+the CXX bridge. Retired report primitives and fragment-producing methods have no
+deprecated aliases or forwarding facades; `forbiddenExports` checks enforce
+their continued absence from source.
 
-Cross-interface behavior is pinned by
-[`tests/fixtures/crash_log_scan_run/manifest.json`](../../tests/fixtures/crash_log_scan_run/manifest.json).
-`cargo xtask scan-run-contract` checks the inventory against the Rust enums and
-requires each variant to map, in its variant evidence policy
-(`xtask/src/scan_run_contract/variant_policy.rs`), to a scenario of the
-crash-log-scan-run conformance pack or to a named retained label. Blocking semantic and consumer receipts prove executable coverage;
-copied adapter acknowledgements and positive source markers are retired.
-Negative checks retain the absence of contracted execution exports from
-source.
+Contract integrity is pinned by
+[`tests/fixtures/crash_log_scan_run/manifest.json`](../../tests/fixtures/crash_log_scan_run/manifest.json)
+and enforced by `cargo xtask scan-run-contract` (blocking in `ci-rust.yml`),
+which verifies:
+- Rust enum variant inventory against `contractVariants`
+- shared fixture completeness (`tests/fixtures/crash_log_scan_run/`)
+- the never-exposed boundary (`forbiddenExports`) across Rust core and CXX bridge sources
 
 ---
 
@@ -885,6 +880,6 @@ for log in result.logs {
 ```
 
 When a public contract type or variant changes, update the applicable CXX
-projection, this page, and the Scan Run contract manifest in the same change. Update the variant evidence policy (`xtask/src/scan_run_contract/variant_policy.rs`) and affected
-executable pack expectations or retained analyzer dispositions as applicable;
-do not restore per-adapter acknowledgement or marker lists.
+projection, this page, the Scan Run contract manifest
+(`tests/fixtures/crash_log_scan_run/manifest.json`), and unit/integration tests
+in the same change.

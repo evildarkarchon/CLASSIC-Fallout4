@@ -8,15 +8,15 @@ monotonic per-log phase-weighted progress through `ScanProgressTracker`. Each fr
 
 `GLOSSARY.md` defines **Display Content** and **Display Layout**;
 [`../adr/0007-rust-owns-crash-log-scan-run-display-content.md`](../adr/0007-rust-owns-crash-log-scan-run-display-content.md)
-records the decision and supersedes the ADR-0002 clause that assigned presentation to adapters.
+records the decision and supersedes the ADR-0002 clause that assigned presentation to frontends.
 
-## Status: every frontend renders from it; both bindings carry it
+## Status: every frontend renders from it; the CXX bridge carries it
 
-`classic-tui` is the first consumer and depends on this crate directly, with no binding seam in the
+`classic-tui` is the first consumer and depends on this crate directly, with no FFI seam in the
 way — which is why it went first: it proved the six-segment model before any DTO existed, at
-which point changing the taxonomy would have cost a change on every binding surface.
+which point changing the taxonomy would have cost a change across the CXX bridge and every frontend.
 
-`classic-cli` is the second, and the first across a binding seam. It never holds a `RunResult`, so
+`classic-cli` is the second, and the first across the CXX bridge. It never holds a `RunResult`, so
 `classic-cpp-bridge` renders while the Rust value is live and carries the lines across as mirrored
 data on the execution envelope and on every observed event. `cxx` cannot express a payload-carrying
 Rust enum, so each segment crosses flattened as a kind tag plus a text, a path, and a count field.
@@ -36,8 +36,8 @@ onto a choice of output stream and nothing else, so shared wording reaches a pip
 single escape sequence; the TUI maps the same severities onto a terminal palette; the GUI maps them
 onto hex colours from its dark theme and turns the paths into links. All three print the same words.
 
-The Node and Python bindings, which carried the same flattened lines to their own demo CLIs, are
-retired (ADR-0010, in [`docs/adr/`](../adr/)).
+The former Node and Python surfaces, which carried the same flattened lines to their own demo CLIs,
+are retired ([ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)).
 
 See
 [`../implementation/scan_run_presentation_consolidation.md`](../implementation/scan_run_presentation_consolidation.md).
@@ -166,7 +166,7 @@ order. A User Settings diagnostic surfaced by the launch is a `Warning` line: th
 Display Label, then its free-text message as `Emphasis`; its machine code stays on the typed
 diagnostic. A saved value the game-differs rule withheld is a `Notice` line: the kind's Display Label
 (`saved FCX Mode not applied`, …), then the scanned game and the managed game as `Name` segments; the
-game-version line also says the version is detected automatically. Every binding carries these lines
+game-version line also says the version is detected automatically. The CXX bridge carries these lines
 beside the typed diagnostics on its launch surface.
 
 ### The Local Ignore recovery prompt
@@ -180,8 +180,8 @@ prompt. That is what closes a confirmed gap by construction: a frontend cannot o
 decision without ignoring data placed directly in its hands. Before this, `local_ignore_reset_available`
 was a fact each frontend had to remember to consult, and two of them did not — they offered Reset To
 Default unconditionally, and choosing it spent the one-shot continuation on a guaranteed failure,
-leaving the user with no scan, no repair, and no second attempt. A binding consumer building its own
-frontend gets the same protection.
+leaving the user with no scan, no repair, and no second attempt. Any frontend consuming this prompt
+gets the same protection.
 
 `decisions` is built by walking `LocalIgnoreRecoveryDecision::VARIANTS`, so the list can neither
 offer a decision the contract will refuse nor omit one it accepts, and the two exhaustive `match`es
@@ -252,7 +252,7 @@ correct.
 ## Core never interpolates
 
 Counts, paths, and names stay typed segment payloads and are never spliced into a sentence. A
-`Count` arrives with its singular or plural noun already resolved, so no adapter re-decides
+`Count` arrives with its singular or plural noun already resolved, so no frontend re-decides
 pluralization and no user reads "1 logs".
 
 Agreement is structural rather than remembered: a renderer names a noun *pair* and cannot pick
@@ -267,7 +267,7 @@ crate builds no message catalogue, no locale plumbing, and no runtime language s
 
 A `RunResult` is not clonable — a paused run privately retains a one-shot Crash Log Scan Run
 Continuation, reachable only as its pending recovery. Every entry point therefore borrows, and every
-adapter must take the pending recovery out of the result **before** rendering:
+caller must take the pending recovery out of the result **before** rendering:
 
 ```rust
 let pending = take_pending_recovery(&mut result);
@@ -319,18 +319,18 @@ its prompt once with `render_local_ignore_recovery`, so the prompt always agrees
 can honour, including whether Reset To Default is available.
 
 When `cancellation_requested()` is `true`, do not prompt: settle with no decision. `settle(None, ..)`
-is abandonment, not a third decision. Every binding projects this bundle as its pending-recovery
+is abandonment, not a third decision. The CXX bridge projects this bundle as its pending-recovery
 object, which is the only way it answers a paused run: the separate resume and abandon surfaces and
 the run result's continuation field were removed (#282). `tests/pending_recovery.rs` pins the
 prompt against
 `render_local_ignore_recovery`, with and without retained defaults.
 
-## Rules an adapter must follow
+## Rules a frontend must follow
 
 1. Concatenate a line's segments in order, applying per-kind styling. Never reorder within a line.
 2. Reorder, group, or omit whole lines freely.
 3. Never call `Vocabulary::label()` for anything already carried in a `DisplaySegment::Label`. Direct
-   label calls stay correct only where the adapter renders a domain enum outside a display line.
+   label calls stay correct only where the frontend renders a domain enum outside a display line.
 4. Never re-decide a `Count`'s noun. Print `value`, then `noun`.
 5. Keep Vocabulary Tokens in structured, machine-readable output. Display Content is for humans and
    never appears in a payload a consumer matches on.
@@ -357,7 +357,7 @@ Two consequences worth naming, because they look like omissions:
 - **Paths travel whole.** The per-log outcome line carries the full Crash Log path, not its
   filename. Truncating to a filename is Display Layout, and a frontend that wants to link to the
   Autoscan Report needs the path that reaches it.
-- **Capitalization of a line-initial Display Label stays with the adapter.** A progress line led by a
+- **Capitalization of a line-initial Display Label stays with the frontend.** A progress line led by a
   `Label` reads as a lowercase participle (`parsing`, `cancelled before start`), because the label is
   the vocabulary's and re-casing it in core would be a second copy of the wording. Fixed prose that
   leads a line is written sentence-capitalized. A frontend applies one capitalization rule to all of
@@ -383,7 +383,7 @@ something a reviewer has to notice.
 The `classic-config-core` edge exists because the scan-run contract exposes Installed YAML Data types
 it does not re-export. `classic-tui` carries the same dependency for the same reason.
 
-## What an adapter looks like
+## What a frontend looks like
 
 `classic-tui` is the worked example. `ui-applications/classic-tui/src/scan_run.rs` concatenates each
 line's segments into one string, keeps the whole path in the scrollable overlay and shortens it to a
@@ -404,18 +404,19 @@ that the migration worked: no non-test code in that crate calls `label()` any mo
 label it shows now arrives inside a `DisplaySegment::Label`. The tests still call it, to prove the
 label rather than the token is what a user reads.
 
-Its conformance test is deliberately thin: that presented lines carry core's lines in core's order
+Its rendering test is deliberately thin: that presented lines carry core's lines in core's order
 with neither words nor severities changed, that a count prints core's noun, and that the two path
 treatments are the split they claim to be. It does not restate a single sentence pinned here.
 
-## Binding surface
+## CXX bridge surface
 
-The C++ bridge. (The Node and Python bindings carried the same flattening until they retired with
-ADR-0010.) Display Content is rendered **before** it crosses a seam and travels as mirrored data,
+The C++ bridge carries this surface to `classic-cli` and `classic-gui` (the former Node and Python
+surfaces retired under [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)).
+Display Content is rendered **before** it crosses the FFI seam and travels as mirrored data,
 because a `RunResult` cannot be held across one. A segment flattens to a kind tag plus a text field,
 a path field, and a count field, with unused fields empty; for a count, the text field carries the
-core-resolved noun. Any seam consumes that one flattening, which is what lets a wording fix reach
-every consumer without separate readings of the same segment.
+core-resolved noun. Both C++ frontends consume that one flattening, which is what lets a wording fix
+reach every consumer without separate readings of the same segment.
 
 The bridge has one execution envelope with presence flags, so a single `display_lines` on it covers
 the run result, the infrastructure error, and the resume error. Beside `display_lines`, the

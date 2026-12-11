@@ -244,7 +244,7 @@ Under legacy `schema_version: "1.x"` the value was decorated (`CLASSIC v9.1.0`);
 
 Recognized predicate keys are `plugin_any`, `config_layout_is`, `crashgen_version_lt`, `all`, `any`, and `not`; omitted or malformed predicates default to always-applicable at the rule level. Supported action kinds are `notice_and_skip_remaining`, `notice`, and `issue`. Supported severities are `info`, `warning`, and `error`. Supported target types are `bool`, `int`, and `string`.
 
-`settings_rules.checks[].target.type` is the canonical YAML Data key for target value type. `settings_rules.checks[].target.value_type` is accepted as a binding compatibility alias by the shared parser, but first-party YAML Data should prefer `type`. Current precedence is:
+`settings_rules.checks[].target.type` is the canonical YAML Data key for target value type. `settings_rules.checks[].target.value_type` is accepted as a compatibility alias by the shared parser, but first-party YAML Data should prefer `type`. Current precedence is:
 
 1. valid `type`
 2. valid `value_type`
@@ -352,4 +352,4 @@ Deduplication: at parse time each pair is canonicalized to `(min(mod_a, mod_b), 
 ## Contributor Notes
 
 - If you add or remove consumed keys in explicit role validation, `YamlDataCore`, or Game Local persistence, update this page in the same change.
-- If a binding or frontend depends on a new default, note that here even if the Rust API itself does not change.
+- If the CXX bridge or a frontend depends on a new default, note that here even if the Rust API itself does not change.

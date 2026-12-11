@@ -9,18 +9,18 @@ Crate metadata:
 
 This crate is the Rust-side game-installation and mod-file scanning layer for CLASSIC. It covers setup-time validation, Address Library and crashgen config checks, loose-file and BA2 archive scanning, game log scanning, Wrye Bash report parsing, ENB detection, and mod INI/config inspection.
 
-It is a pure Rust business-logic crate. It does not own a UI surface, binding layer, or long-lived Tokio runtime.
+It is a pure Rust business-logic crate. It does not own a UI surface, CXX bridge layer, or long-lived Tokio runtime.
 
 Reference: [`AGENTS.md`](../../AGENTS.md).
 
 Root-based INI issue detection loads INI values through
 `IniValidator::validate_inis` before detecting structured issues. It follows the
 core loader's policy of skipping unreadable or malformed candidates and leaves
-the supplied game files unchanged. The fixture-backed `scan-game` conformance
-pack checks this behavior in Rust alongside INI report game selection and ENB
-validation. The CXX checker wrappers (INI, ENB, BA2, TOML/crashgen, Wrye,
-integrity) were removed in the consumer-driven bridge trim (#308); only Game
-Setup Intake crosses the bridge.
+the supplied game files unchanged. Unit tests in `classic-scangame-core` cover
+this behavior alongside INI report game selection and ENB validation. The CXX
+checker wrappers (INI, ENB, BA2, TOML/crashgen, Wrye, integrity) were removed in
+the consumer-driven bridge trim (#308); only Game Setup Intake crosses the
+bridge.
 
 ---
 
@@ -40,7 +40,7 @@ Do not use this crate for:
 - loading CLASSIC YAML datasets directly
 - crash-log parsing or autoscan report generation from crash logs
 - owning or creating an application runtime
-- binding-specific wrapper APIs
+- CXX-bridge-specific wrapper APIs
 
 Those concerns live in related crates such as [`classic-config-core`](../../business-logic/classic-config-core), [`classic-scanlog-core`](../../business-logic/classic-scanlog-core), [`classic-file-io-core`](../../business-logic/classic-file-io-core), and [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge).
 
@@ -298,7 +298,7 @@ Six enums in this crate implement [`classic_vocabulary::Vocabulary`](classic-voc
 
 Behavior worth knowing:
 
-- Game Setup Intake is read-only; detected paths are returned as proposed updates instead of being persisted. It writes no files, does not open, preview, or commit User Settings, and names only the already-opened `GameSetupSettings` group from `classic-user-settings-core`. `tests/game_setup_intake_read_only.rs` guards that source boundary, and the `game-setup-intake` conformance scenarios `explicit` (no proposals) and `proposal` (a `game_root` proposal discovered from the configured executable) prove that every participant sees the same proposals with the setup tree left byte-identical. Persisting a proposal is a separate caller step (see [`game-setup-workflow.md`](game-setup-workflow.md#2a-review-proposed-path-updates)).
+- Game Setup Intake is read-only; detected paths are returned as proposed updates instead of being persisted. It writes no files, does not open, preview, or commit User Settings, and names only the already-opened `GameSetupSettings` group from `classic-user-settings-core`. `tests/game_setup_intake_read_only.rs` guards that source boundary, and unit tests in `classic-scangame-core` and `classic-cpp-bridge` verify both explicit-facts and settings-backed runs leave the setup tree byte-identical. Persisting a proposal is a separate caller step (see [`game-setup-workflow.md`](game-setup-workflow.md#2a-review-proposed-path-updates)).
 - `from_user_settings(game_setup_settings)` copies every typed Game Setup fact from an already-opened snapshot—including mods/staging, custom-scan, and Papyrus paths—performs no settings I/O, and consumes the effective documents root after User Settings has applied canonical-before-INI alias precedence.
 - `auto` mode reads executable PE version metadata and attempts a Version Registry match.
 - a caller-provided executable path is used for root fallback, auto-version detection, executable version checks, hash checks, and installation-location checks.
@@ -323,7 +323,7 @@ The function reads the Game Local document through `classic_config_core::read_ga
 Callers:
 
 - Crash Log collection: `classic_scanlog_core::LogCollector::new_for_scan(...)` and the Crash Log Scan Run's Standard discovery
-- the `xse-folder` Binding Compliance Suite family's `xse-folder.resolve` capability (Rust participant; CXX left with the bridge's folder-resolution export in #309), which credits this Local.yaml composition to this crate; the family's `domainOwner` is `classic-xse-core`, which owns the derivation (`xse-folder.derive`)
+- `classic-tui` and `classic-scangame-core` unit tests (the CXX bridge dropped its folder-resolution export in #309 because no C++ frontend called it directly)
 
 ### XSE log from the Game Local document
 
@@ -337,7 +337,6 @@ Callers:
 
 - the GUI's setup-detection hint, FCX crash-log scan and game-files scan, through the C++ bridge's `classic::xse::resolve_xse_log_for_scan` (empty string = no log; operational failure raises `rust::Error`, which the GUI logs and treats as no hint). No frontend names XSE log files any more.
 - Crash Log Scan Launch (`classic-scan-launch`, #286), which calls `resolve_xse_log_for_scan` for the FCX setup context and reports an operational failure as the typed `XseLogInspect` launch error ([`classic-scan-launch.md`](classic-scan-launch.md))
-- the `xse-folder` family's `xse-folder.log` capability, which runs on the Rust and CXX adapters
 
 ## Loose-file and archive scanning APIs
 

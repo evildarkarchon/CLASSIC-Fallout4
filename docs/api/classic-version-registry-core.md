@@ -32,7 +32,7 @@ Do not use this crate for:
 - loading arbitrary user config or scanlog YAML datasets
 - performing crash-log analysis
 - owning or creating a Tokio runtime
-- exposing binding-specific wrapper types
+- exposing CXX-bridge-specific wrapper types
 
 Those concerns live in related crates such as [`classic-config-core`](../../business-logic/classic-config-core), [`classic-scanlog-core`](../../business-logic/classic-scanlog-core), and [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge).
 

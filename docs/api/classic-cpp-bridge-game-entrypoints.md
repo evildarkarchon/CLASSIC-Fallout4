@@ -3,12 +3,15 @@
 Contributor-facing documentation for the active C++ bridge entry points in:
 
 - [`cpp-bindings/classic-cpp-bridge/src/path.rs`](../../cpp-bindings/classic-cpp-bridge/src/path.rs)
-- [`cpp-bindings/classic-cpp-bridge/src/xse.rs`](../../cpp-bindings/classic-cpp-bridge/src/xse.rs) (XSE Folder, XSE log and string-form XSE helpers)
+- [`cpp-bindings/classic-cpp-bridge/src/xse.rs`](../../cpp-bindings/classic-cpp-bridge/src/xse.rs)
 - [`cpp-bindings/classic-cpp-bridge/src/scangame.rs`](../../cpp-bindings/classic-cpp-bridge/src/scangame.rs)
 
-This page documents the current CXX FFI surface that active C++ callers use for path detection, XSE probing, and setup-time checks.
+This page documents the current consumer-driven CXX FFI surface that active C++
+callers use for game-path dialogs, XSE loader/log lookup, and setup-time checks.
 
-It is intentionally about the bridge surface that exists in source today. It does **not** describe a future unified bridge or imply that the bridge exposes every capability of the underlying Rust crates.
+It is intentionally about the bridge surface that exists in source today
+([`cxx-bridge-policy.md`](cxx-bridge-policy.md)). It does **not** imply that
+the bridge exposes every capability of the underlying Rust crates.
 
 Reference: [`AGENTS.md`](../../AGENTS.md).
 
@@ -21,10 +24,9 @@ Use this page when you need to understand:
 - which bridge file owns which `classic::*` C++ namespace
 - which Rust business-logic crate each exported function actually calls
 - where the bridge returns structured DTOs versus simple fail-soft primitives
-- where the C++ bridge narrows, hardcodes, or drops part of the lower-level Rust API
-- how to debug contributor issues that appear in the C++ frontend but originate in Rust path, registry, XSE, or setup code
-
-This page is for contributors working on the active Rust/C++ path.
+- where the C++ bridge narrows or leaves lower-level Rust APIs Rust-only
+- how to debug contributor issues that appear in `classic-gui` or `classic-cli`
+  but originate in Rust path, registry, XSE, or setup code
 
 For crate-level behavior, see:
 
@@ -41,29 +43,38 @@ For crate-level behavior, see:
 
 ## `src/path.rs` -> `classic::path`
 
-This file exposes Fallout 4-specific convenience detection only:
+This file exposes the two path helpers the GUI's game-path dialogs call:
 
-- `detect_fallout4_game_path(cached_path, selected_game_version) -> String`
 - `resolve_fallout4_exe_name(selected_game_version) -> String`
-- `detect_fallout4_docs_path(cached_path, selected_game_version) -> String`
+- `check_restricted_path(path) -> bool`
 
-It wraps `classic-path-core` directly and resolves Fallout 4 names from version-registry metadata.
-
-The same file also carries the version-labelled backup helpers `backup_create_timestamped(source_path, game_name)` and `backup_list_existing(source_path, game_name)`. They wrap `classic_resource_core::VersionBackupManager` with a `CLASSIC Backups/<game_name>` root beside the source file and a Unix-seconds label; that backup left `classic-path-core` for resource core in #251, so the bridge names and their `classic::path` namespace are unchanged.
+The rest of `classic-path-core` (game/documents auto-detection, validation, INI
+checks) and `classic-resource-core`'s version-labelled backup helpers stay
+Rust-only under the consumer-driven bridge rule because no C++ production code
+calls them.
 
 ## `src/xse.rs` -> `classic::xse`
 
-This page covers only the XSE entry points that sit next to path detection: the XSE Folder and XSE log resolvers and the string-form XSE helpers.
+This file exposes the typed `XseType` enum and the two XSE helpers the GUI calls:
 
-The former `src/game.rs` (`classic::game`) module duplicated Version Registry lookups, game-version parsing, PE version extraction, XSE probing and path checks. No CLI or GUI production code called it, so it was removed with the consumer-driven bridge trim (#307); the Rust core APIs it wrapped are unchanged.
+- `xse_get_loader_name(t: XseType) -> String`
+- `resolve_xse_log_for_scan(yaml_dir_data, game, selected_game_version, configured_docs_root) -> Result<String>`
+
+The rest of `classic-xse-core` (loader presence checks, PE version detection,
+and XSE Folder derivation) stays Rust-only until a C++ frontend calls it. The
+former `src/game.rs` (`classic::game`) module was removed in the consumer-driven
+bridge trim (#307).
 
 ## `src/scangame.rs` -> `classic::scangame`
 
-This file exposes Game Setup Intake, the only scangame capability the GUI calls.
+This file exposes Game Setup Intake, the only scangame capability the GUI calls:
 
 - `run_game_setup_intake_from_user_settings(classic_root, xse_log_path) -> GameSetupIntakeDto`
 
-Game Setup Intake is setup-only. The per-checker ENB, crashgen, BA2, Wrye, INI, and integrity entry points were removed in the consumer-driven trim (#308) because no frontend called them; those checks stay Rust-only in `classic-scangame-core`.
+Game Setup Intake is setup-only. The per-checker ENB, crashgen, BA2, Wrye, INI,
+and integrity entry points were removed in the consumer-driven trim (#308)
+because no frontend called them; those checks stay Rust-only in
+`classic-scangame-core`.
 
 ---
 
@@ -71,142 +82,17 @@ Game Setup Intake is setup-only. The per-checker ENB, crashgen, BA2, Wrye, INI, 
 
 ## `classic::path` entry points
 
-### `detect_fallout4_game_path(cached_path, selected_game_version) -> String`
-
-Forwards to:
-
-- `classic_path_core::GamePathFinder::new(...)`
-- `classic_path_core::GamePathFinder::find_game_path(...)`
-
-Current bridge choices:
-
-- resolves the executable name from version-registry metadata (`docs_name + ".exe"`)
-- passes `None` for `xse_loader`, so detection validates only the game executable, not `f4se_loader.exe` or `f4sevr_loader.exe`
-- passes `None` for the XSE log path, so the bridge uses only cached-path and platform path-discovery strategies
-- returns the detected path as a lossy UTF-8 `String`
-- returns `""` on any failure instead of surfacing `GamePathError`
-
-Practical contributor implication:
-
-- this helper is narrower than `GamePathFinder`; callers cannot request loader-aware validation or XSE-log fallback through this bridge entry point
-
 ### `resolve_fallout4_exe_name(selected_game_version) -> String`
 
-Returns the expected Fallout 4 executable filename for the selected version by resolving version-registry metadata.
-
-### `detect_fallout4_docs_path(cached_path, selected_game_version) -> String`
-
-Forwards to:
-
-- `classic_path_core::DocsPathFinder::new(...)`
-- `classic_path_core::DocsPathFinder::find_docs_path(...)`
-
-Current bridge choices:
-
-- resolves the documents subfolder from version-registry metadata (`docs_name`)
-- accepts a cached string path and otherwise uses the crate's platform-specific discovery flow
-- chains `DocsPathFinder::with_steam_app_id(Fallout4Version::Original.steam_app_id())` so Linux Proton documents-path detection for Fallout 4 still works. This is the canonical call site for the 377160 literal — the bridge now imports `classic_version_registry_core::Fallout4Version` rather than hard-coding the Steam ID.
-- does not expose `validate_ini_files()` or `DocumentsChecker`
-- returns `""` on failure instead of surfacing `DocsPathError`
-
----
-
-## `classic::xse` entry points
-
-## XSE helpers
-
-### `detect_xse_version_string(exe_path, xse_type_str) -> String`
-
-Forwards to:
-
-- bridge-local `xse_type_from_str_internal()`
-- `classic_xse_core::detect_xse_version()`
-
-Current behavior:
-
-- accepted type strings are `F4SE`, `F4SEVR`, `SKSE`, `SKSE64`, `SKSEVR`, and `SFSE`
-- parsing is case-insensitive because the bridge uppercases before matching
-- the path argument is a loader path, not a game root
-- the returned value is the semver string from `classic-xse-core`
-- any invalid type or `XseError` becomes `""`
-
-Bridge narrowing:
-
-- the bridge duplicates `XseType` parsing instead of using `str::parse::<XseType>()`
-- the C++ side gets no reason for failure
-
-### `is_xse_installed_check(game_root, xse_type_str) -> bool`
-
-Forwards to `classic_xse_core::is_xse_installed()`.
-
-Current behavior:
-
-- the path argument is the game root
-- invalid type strings become `false`
-- the check means only that the expected loader file exists
-- this entry point does not inspect DLLs, version strings, registry compatibility, or Address Library state
-
-### `resolve_xse_folder_for_scan(yaml_dir_data, game, selected_game_version, configured_docs_root) -> String`
-
-Forwards to `classic_scangame_core::resolve_xse_folder_for_scan()` (moved from `classic-xse-core` in #252; the C++ name and signature are unchanged).
-
-Current behavior:
-
-- reads `<yaml_dir_data>/CLASSIC <game> Local.yaml` through `classic_config_core::read_game_local_facts()` and hands the facts to `classic_xse_core::resolve_xse_folder_from_game_local_facts()`
-- uses `Game_Info.Docs_Folder_XSE` first when present and non-blank
-- otherwise derives from `Game_Info.Root_Folder_Docs`, `configured_docs_root`, or Version Registry-backed documents discovery
-- appends the Rust XSE resolver's documents folder name for derived paths; Fallout 4 VR uses the shared `F4SE` subfolder even though its XSE acronym is `F4SEVR`
-- returns `""` when the Rust module returns `None`
-
-### `resolve_xse_log_for_scan(yaml_dir_data, game, selected_game_version, configured_docs_root) -> Result<String>`
-
-Forwards to `classic_scangame_core::resolve_xse_log_for_scan()` (#283). It replaced the GUI's own `f4se.log`/`f4sevr.log` probe, so no frontend names XSE log files.
-
-Current behavior:
-
-- looks for the log only in the XSE Folder that `resolve_xse_folder_for_scan` would return, under the selected version's Version Registry XSE log name; Fallout 4 VR has its own `f4sevr.log` in the shared `F4SE` folder
-- returns the existing log path, or `""` when no XSE Folder resolves or the folder or log is missing
-- an empty `configured_docs_root` means none
-- throws `rust::Error` (message `cannot inspect XSE log ...`) when the log cannot be inspected for a reason other than absence; the GUI logs it and continues without the hint
-
-Bridge narrowing:
-
-- `configured_docs_root = ""` is treated as `None`
-- the C++ side gets no reason for missing or unreadable Local.yaml, unknown game/version, or documents discovery failure
-
-## `classic::path` generic path helpers
-
-### `find_game_path(game_exe, xse_loader, game_name, is_vr, cached_path, xse_log_path) -> String`
-
-Forwards to `classic_path_core::GamePathFinder::new(...)` plus `find_game_path(...)`.
-
-This is the generic counterpart to the narrower Fallout 4 helper `detect_fallout4_game_path()`.
-
-Current bridge behavior:
-
-- empty `xse_loader` becomes `None`
-- empty `cached_path` becomes `None`
-- empty `xse_log_path` becomes `None`
-- successful results are stringified with `to_string_lossy()`
-- any `GamePathError` becomes `""`
-
-Bridge simplification versus `classic-path-core`:
-
-- error details are dropped
-- the C++ side cannot tell whether failure came from cached-path validation, registry lookup, XSE-log parsing, or full `NotFound`
-
-### `validate_path(path) -> bool`
-
-Forwards to `classic_shared_core::path_core::is_valid_path()` (moved from `classic-path-core` in #245).
-
-Important boundary:
-
-- this is only an existence check
-- it does not require a directory, game executable, loader, permissions, or any specific file shape
+Forwards to `classic_config_core::resolve_registry_version_info("Fallout4", selected_game_version)`
+and formats `<info.docs_name>.exe`, falling back to `"Fallout4.exe"` when no
+Version Registry entry matches.
 
 ### `check_restricted_path(path) -> bool`
 
-Forwards to `classic_scanlog_core::is_restricted_path()` (the custom-scan folder policy moved from `classic-path-core` to scanlog core in the #254 follow-up; the bridge name and namespace are unchanged).
+Forwards to `classic_scanlog_core::is_restricted_path()` (the custom-scan
+folder policy moved from `classic-path-core` to scanlog core in the #254
+follow-up; the bridge name and `classic::path` namespace are unchanged).
 
 Important boundary:
 
@@ -215,111 +101,135 @@ Important boundary:
 
 ---
 
+## `classic::xse` entry points
+
+### `XseType` and `xse_get_loader_name(t: XseType) -> String`
+
+Maps the shared `XseType` enum (`F4SE`, `F4SEVR`, `SKSE`, `SKSE64`, `SKSEVR`,
+`SFSE`) to `classic_xse_core::XseType::loader_name()`. Unknown sentinel
+discriminants default to `F4SE`.
+
+### `resolve_xse_log_for_scan(yaml_dir_data, game, selected_game_version, configured_docs_root) -> Result<String>`
+
+Forwards to `classic_scangame_core::resolve_xse_log_for_scan()` (#283). It
+replaced the GUI's own `f4se.log`/`f4sevr.log` probe, so no frontend names XSE
+log files.
+
+Current behavior:
+
+- looks for the log only in the XSE Folder that `resolve_xse_folder_for_scan`
+  would return, under the selected version's Version Registry XSE log name;
+  Fallout 4 VR has its own `f4sevr.log` in the shared `F4SE` folder
+- returns the existing log path, or `""` when no XSE Folder resolves or the
+  folder or log is missing
+- an empty `configured_docs_root` means none (`None`)
+- throws `rust::Error` (message `cannot inspect XSE log ...`) when the log
+  cannot be inspected for a reason other than absence; the GUI logs it and
+  continues without the hint
+
+Bridge narrowing:
+
+- `configured_docs_root = ""` is treated as `None`
+- the C++ side gets no reason for missing or unreadable Local.yaml, unknown
+  game/version, or documents discovery failure
+
+---
+
 ## `classic::scangame` entry points
 
 ### `run_game_setup_intake_from_user_settings(classic_root, xse_log_path) -> GameSetupIntakeDto`
 
-This is the sole CXX Game Setup Intake adapter. Rust opens `UserSettings` read-only, builds `GameSetupIntake` with `from_user_settings(...)`, optionally adds the XSE-log detection hint, and returns rendered report text, summary counts, resolved paths, and ordered typed path proposals. Opening and running intake never creates, migrates, or updates User Settings; returned path proposals still require caller consent and one later explicit update commit.
+This is the sole CXX Game Setup Intake entry point. Rust opens `UserSettings`
+read-only, builds `GameSetupIntake` with `from_user_settings(...)`, optionally
+adds the XSE-log detection hint, and returns rendered report text, summary
+counts, resolved paths, and ordered typed path proposals. Opening and running
+intake never creates, migrates, or updates User Settings; returned path
+proposals still require caller consent and one later explicit update commit.
 
 ---
 
 ## Current DTO And Error Pattern
 
-The active bridge mostly uses three patterns.
+The active game bridge modules use three patterns:
 
-## 1. Sentinel string / bool returns
+## 1. Primitive and sentinel string / bool returns
 
-Several entry points erase Rust errors and return a default primitive instead:
+- `resolve_fallout4_exe_name` falls back to `"Fallout4.exe"` when no Version
+  Registry entry resolves
+- `check_restricted_path` returns a plain `bool`
+- `resolve_xse_log_for_scan` returns `""` when no log is found, and throws
+  `rust::Error` only on operational inspection failures
 
-- empty string on failure: path detection, XSE version detection
-- `false` on failure: XSE installed check for invalid type strings, path validation miss, restricted-path false branch
+## 2. Rendered text plus typed setup DTOs
 
-This is the dominant fail-soft style in the bridge.
-
-## 2. Small DTOs with explicit `found` or `valid`
-
-The Version Registry and game-version DTOs that used this pattern (`VersionInfoDto.found`, `XseConfigDto.found`, `GameVersionDto.valid`) left with the `classic::game` module (#307). Remaining bridge DTOs on this page use the rendered-text pattern below.
-
-## 3. Rendered text plus typed setup DTOs
-
-`classic::scangame::run_game_setup_intake_from_user_settings()` returns Rust-rendered report text, summary counts, the resolved executable, and ordered typed path proposals for caller review. UTF-8-representable paths cross exactly; other native paths use the CXX bridge's established lossy string transport. Returning a proposal does not preview or persist User Settings.
+`classic::scangame::run_game_setup_intake_from_user_settings()` returns
+Rust-rendered report text, summary counts, the resolved executable, and ordered
+typed path proposals for caller review. UTF-8-representable paths cross
+exactly; other native paths use the CXX bridge's established lossy string
+transport. Returning a proposal does not preview or persist User Settings.
 
 ---
 
 ## Where The Bridge Narrows The Rust APIs
 
-These are the main current narrowing points contributors should keep in mind.
-
 ## `src/path.rs`
 
-- hardcodes Fallout 4 / Fallout 4 VR only
-- does not let callers require XSE loader presence during game-root detection
-- does not let callers supply an XSE log path
-- does not expose document INI validation or document diagnostics
+- exposes only the two helpers GUI dialogs call (`resolve_fallout4_exe_name`
+  and `check_restricted_path`)
+- leaves `GamePathFinder`, `DocsPathFinder`, `DocumentsChecker`, and INI
+  validation Rust-only (reached indirectly through `GameSetupIntake` and
+  `classic-scan-launch`)
 
 ## `src/xse.rs`
 
-- collapses typed XSE errors into empty strings or `false` in the string-form helpers
-- exposes XSE loader presence and DLL-filename version detection, but not Address Library validation
+- exposes typed loader naming and XSE log lookup, leaving loader presence
+  probes, PE version extraction, and Address Library validation Rust-only
 
 ## `src/scangame.rs`
 
 - exposes Game Setup Intake as the setup-time bridge surface
 - exposes no ENB, crashgen, BA2, Wrye, INI, or integrity checker entry points
-- does not expose `GameScanOrchestrator` or full mod-scan orchestration through CXX
+- does not expose `GameScanOrchestrator` or full mod-scan orchestration through
+  CXX
 
 ---
 
 ## Contributor Debugging Notes
 
-## Path flow
+## Path and XSE flow
 
-When C++ path detection looks wrong, check these in order:
+When game-path dialog behavior or XSE log hints look wrong:
 
-1. confirm whether the frontend is calling the Fallout 4 helpers or the generic `classic::path::find_game_path()`
-2. check whether the bridge passed an empty cached path, empty XSE log path, or empty loader name
-3. remember that `classic::path::detect_fallout4_game_path()` never validates `f4se_loader.exe`
-4. if using `classic::path::find_game_path()`, inspect whether `GamePathFinder` was constructed with an `xse_loader`; that changes validation requirements
-5. if XSE-log fallback should have worked, inspect the log for a `plugin directory = ...` line and the expected `Data/.../Plugins` depth
-
-## XSE flow
-
-When XSE output looks inconsistent:
-
-1. confirm whether the input path is a loader path or a game root; the bridge uses both shapes in different functions
-2. check whether the frontend passed a valid XSE type string
-3. remember that `is_xse_installed_check()` only checks loader existence
-4. remember that `detect_xse_version_string()` reads the loader's PE version resource, not sibling DLL filenames or registry expectations
-5. if install is true but version is empty, that is source-backed behavior in lower layers; loader detection and version detection are separate
+1. verify `resolve_fallout4_exe_name` receives the expected version selection
+   token
+2. remember `check_restricted_path()` reflects the heuristic
+   `classic-scanlog-core` custom-scan restriction rules, including shallow-path
+   rejection
+3. remember `resolve_xse_log_for_scan()` returns `""` for absence and throws
+   `rust::Error` only when inspecting the candidate path fails operationally
 
 ## Game Setup Intake flow
 
 When `run_game_setup_intake_from_user_settings()` output looks wrong:
 
-1. check the `status`, `has_errors`, check counts, action count, and proposed path updates before reading the rendered report text
+1. check the `status`, `has_errors`, check counts, action count, and proposed
+   path updates before reading the rendered report text
 2. inspect the typed User Settings Game Setup group and its origins
 3. confirm the supplied CLASSIC root selects the intended document
-4. debug `classic-scangame-core::game_setup_intake` before adding bridge-side setup logic; individual typed checks are intentionally not exported through CXX
-
----
-
-## Source-Backed Limits And Caveats
-
-- `src/path.rs` exposes both the Fallout 4 game-path helper and the generic `find_game_path()`, but only the generic one accepts an XSE loader and XSE log
-- `src/path.rs::detect_fallout4_game_path()` constructs `GamePathFinder` without an XSE loader, so it can accept a Fallout 4 root that lacks `f4se_loader.exe`
-- `src/path.rs` exposes no document validation beyond discovery
-- `src/path.rs::validate_path()` is only `Path::exists()` through `classic_shared_core::path_core::is_valid_path()`
-- `src/path.rs::check_restricted_path()` reflects the current heuristic `classic-scanlog-core` custom-scan restriction rules, including shallow-path rejection
-- `src/xse.rs::detect_xse_version_string()` expects a loader path even though the parameter name is `exe_path`
-- Game Setup Intake is setup-only; ENB, crashgen, Wrye, BA2, loose-file, and mod INI checks are not bridged
-
-These are current behavior notes, not recommendations for future design.
+4. debug `classic-scangame-core::game_setup_intake` before adding bridge-side
+   setup logic; individual typed checks are intentionally not exported through
+   CXX
 
 ---
 
 ## Contributor Rule Of Thumb
 
-- If you need Fallout 4-only auto-detection convenience, start in `src/path.rs`.
-- If you need generic path lookup, start in `src/path.rs`; for XSE Folder, XSE log, or XSE loader/version probing, start in `src/xse.rs`. Registry metadata and PE version reads have no bridge entry point; add one only with its first production call site.
-- If you need setup-time intake diagnostics from typed User Settings, start with `run_game_setup_intake_from_user_settings()` in `src/scangame.rs`.
-- If you need richer Rust behavior than the bridge exposes, change the bridge intentionally and document the new boundary in this file and the crate-level docs in the same change.
+- Keep new exports consumer-driven ([`cxx-bridge-policy.md`](cxx-bridge-policy.md)):
+  add a bridge entry point in `src/path.rs`, `src/xse.rs`, or `src/scangame.rs`
+  only in the same change as its first production caller in `classic-cli/src`
+  or `classic-gui/src`.
+- For setup-time intake diagnostics from typed User Settings, start with
+  `run_game_setup_intake_from_user_settings()` in `src/scangame.rs`.
+- If you need richer Rust behavior than the bridge exposes, change the bridge
+  intentionally and document the new boundary in this file and the crate-level
+  docs in the same change.

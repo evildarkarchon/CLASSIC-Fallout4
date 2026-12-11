@@ -9,7 +9,7 @@ Crate metadata:
 
 This crate is the shared Rust file-system utility layer for CLASSIC business-logic crates. It combines async text and byte I/O, directory walking, DDS header parsing, and hash utilities in one crate.
 
-YAML Data install, rollback, and self-heal (`install_atomic`, `rollback`, `self_heal`, `InstallOutcome`, `RollbackOutcome`, `SelfHealOutcome`) and Ignore/Local YAML generation (`FileGenerator`, `FileGeneratorConfig`, `generate_ignore_file`, `generate_local_yaml`) moved to [`classic-config-core`](classic-config-core.md#yaml-data-install-rollback-self-heal-and-generation) (#248). The old `classic_file_io_core::atomic_install` and `classic_file_io_core::generation` modules and their root re-exports are gone, with no forwarding re-export: config depends on file I/O, so a re-export would close a dependency cycle. Rust callers import the same names from `classic_config_core` (root, `atomic_install`, or `generation` module). The moved APIs still return this crate's `FileIOError`, so error codes and binding projections are unchanged. With that path gone, this crate no longer depends on `classic-durable-publication`.
+YAML Data install, rollback, and self-heal (`install_atomic`, `rollback`, `self_heal`, `InstallOutcome`, `RollbackOutcome`, `SelfHealOutcome`) and Ignore/Local YAML generation (`FileGenerator`, `FileGeneratorConfig`, `generate_ignore_file`, `generate_local_yaml`) moved to [`classic-config-core`](classic-config-core.md#yaml-data-install-rollback-self-heal-and-generation) (#248). The old `classic_file_io_core::atomic_install` and `classic_file_io_core::generation` modules and their root re-exports are gone, with no forwarding re-export: config depends on file I/O, so a re-export would close a dependency cycle. Rust callers import the same names from `classic_config_core` (root, `atomic_install`, or `generation` module). The moved APIs still return this crate's `FileIOError`, so error codes and CXX bridge projections are unchanged. With that path gone, this crate no longer depends on `classic-durable-publication`.
 
 The game-target backup (`BackupManager`, `BackupType`, `BackupInfo`) and game-file operations (`GameFilesManager`, `FileOperation`, `FileOperationResult`) moved to [`classic-resource-core`](classic-resource-core.md#game-target-backup-and-game-file-operations) (#250). The old `classic_file_io_core::backup` and `classic_file_io_core::game_files` modules and their root re-exports are gone, with no forwarding re-export: resource depends on file I/O, so a re-export would close a dependency cycle. Rust callers import the same names from `classic_resource_core`. The moved APIs still report failures as this crate's `FileIOError`.
 
@@ -17,7 +17,7 @@ Crash Log collection (`LogCollector`, `CRASH_LOG_PATTERN`, `CRASH_AUTOSCAN_PATTE
 
 Game-target DDS rules (`DDSAnalyzer`, `DDSIssue`, `GameTarget`) moved to [`classic-resource-core`](classic-resource-core.md#game-target-dds-rules-dds) (#249). This crate keeps only neutral DDS header parsing (`DDSHeader` and `FileIOCore`'s cached header readers). The old `classic_file_io_core::dds::{DDSAnalyzer, DDSIssue, GameTarget}` paths and their root re-exports are gone, with no forwarding re-export: resource core depends on file I/O, so a re-export would close a dependency cycle. Rust callers import the same names from `classic_resource_core` (root or `dds` module); values, issue messages, and the `Fallout4` default are unchanged.
 
-It is a pure Rust business-logic crate. It does not own a UI surface, binding layer, or Tokio runtime.
+It is a pure Rust business-logic crate. It does not own a UI surface, CXX bridge layer, or Tokio runtime.
 
 Reference: [`AGENTS.md`](../../AGENTS.md).
 
@@ -42,7 +42,7 @@ Do not use this crate for:
 - YAML Data install/rollback/self-heal or Ignore/Local YAML generation (owned by `classic-config-core`)
 - game-target backup or game-file backup/restore/remove operations (owned by `classic-resource-core`)
 - database lookup logic
-- binding-specific wrapper APIs
+- CXX-bridge-specific wrapper APIs
 
 Those concerns live in related crates such as [`classic-config-core`](../../business-logic/classic-config-core), [`classic-scanlog-core`](../../business-logic/classic-scanlog-core), and [`classic-database-core`](../../business-logic/classic-database-core).
 
@@ -169,7 +169,7 @@ Contributor notes:
 - `IoError` is the common path for plain `tokio::fs` and `std::fs` failures converted through `#[from]`.
 - `EncodingError` is returned by text reads when decoding reports errors and the `FileIOCore` instance was configured with `default_errors != "ignore"`.
 - `InvalidPath` is used both for malformed paths and for invalid regex patterns passed to `walk_directory()`.
-- `Io(String)` is used by scanlog core's `LogCollector` for formatted glob or directory-setup failures rather than as a wrapped `std::io::Error`; Crash Log collection kept this error type when it moved so binding error projections stay unchanged.
+- `Io(String)` is used by scanlog core's `LogCollector` for formatted glob or directory-setup failures rather than as a wrapped `std::io::Error`; Crash Log collection kept this error type when it moved so CXX bridge error projections stay unchanged.
 
 ## `EncodingDetector`
 
@@ -292,7 +292,7 @@ Most operational APIs use `FileIOError`, including:
 - `FileIOCore`
 - `FileHasher`
 
-`FileIOError` is also the error type of APIs that moved out of this crate and kept it so binding error projections stay unchanged: scanlog core's Crash Log collection, resource core's `BackupManager` and `GameFilesManager`, and config core's YAML Data install/rollback/self-heal and Ignore/Local YAML generation.
+`FileIOError` is also the error type of APIs that moved out of this crate and kept it so CXX bridge error projections stay unchanged: scanlog core's Crash Log collection, resource core's `BackupManager` and `GameFilesManager`, and config core's YAML Data install/rollback/self-heal and Ignore/Local YAML generation.
 
 ## Fail-soft APIs
 
@@ -353,7 +353,7 @@ Related CLASSIC crates:
 - [`classic-scangame-core`](../../business-logic/classic-scangame-core) - downstream consumer of file I/O helpers for game-file checks
 - [`classic-config-core`](classic-config-core.md) - downstream owner of YAML Data install/rollback/self-heal and Ignore/Local YAML generation, which return this crate's `FileIOError`
 - [`classic-resource-core`](classic-resource-core.md) - downstream owner of the game-target backup and game-file operations, which return this crate's `FileIOError`
-- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - binding layer that depends on stable higher-level behavior built on top of these helpers
+- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - CXX bridge layer (`classic::files`) that exposes file writing and report discovery/reading on top of these helpers
 
 Source-observed notes:
 

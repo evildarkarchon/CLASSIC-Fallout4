@@ -95,22 +95,21 @@ If you are translating older instructions that still mention `ClassicLib-rs/...`
 
 ## 6) Repository gates
 
-The Python and Node bindings are retired (ADR-0010, in [`docs/adr/`](../adr/)). The checks CI runs as direct steps are listed in [Repository gates](../development/repository-gates.md); repository tooling is `cargo xtask` (`cargo xtask --help`).
+The former Python and Node wrappers and the executable conformance engine are retired ([ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)). The checks CI runs as direct steps are listed in [Repository gates](../development/repository-gates.md); repository tooling is `cargo xtask` (`cargo xtask --help`).
 
 ---
 
 ## 7) CI mapping
 
-- [`ci-cpp.yml`](../../.github/workflows/ci-cpp.yml): C++ CLI/GUI build + test for MSVC and clang-cl. GUI CI uses prebuilt Qt with the `ci-system-qt` presets; local/default GUI presets remain vcpkg-first.
-- [`ci-rust.yml`](../../.github/workflows/ci-rust.yml): Rust format/lint/build/test
-- [`ci-binding-compliance.yml`](../../.github/workflows/ci-binding-compliance.yml): umbrella over `ci-rust.yml` and `ci-cpp.yml` plus the conformance-only `full` verdict
-- [`benchmarks.yml`](../../.github/workflows/benchmarks.yml): benchmark regression checks
+- [`ci.yml`](../../.github/workflows/ci.yml): umbrella workflow running `ci-rust.yml` and `ci-cpp.yml` with a lightweight `ubuntu-latest` summary job (`CI`)
+- [`ci-cpp.yml`](../../.github/workflows/ci-cpp.yml): `cxx-bridge-gate` plus C++ CLI/GUI build + test for MSVC and clang-cl. GUI CI uses prebuilt Qt with the `ci-system-qt` presets; local/default GUI presets remain vcpkg-first.
+- [`ci-rust.yml`](../../.github/workflows/ci-rust.yml): Rust lint (`user-settings-ownership`, `scan-run-contract`, Clippy), build, test, and `xtask-linux` publish validation
 
 ---
 
 ## 8) Scope boundary: retired Python
 
-- Retired Python and Node bindings: removed from the repo (ADR-0010, in [`docs/adr/`](../adr/)); the Python repository tooling was ported to `cargo xtask` and removed
+- Retired Python and Node wrappers: removed from the repo ([ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)); the Python repository tooling was ported to `cargo xtask` and removed
 - Retired pure-Python runtime: removed from the repo; docs preserved under [`docs/archive/python-era/`](../archive/python-era)
 
 Do not treat legacy Python runtime paths as the default contributor flow unless the task is explicitly migration/legacy support.

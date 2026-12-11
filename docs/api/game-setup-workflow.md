@@ -112,7 +112,7 @@ let settings = UserSettings::open(classic_root);
 let intake = GameSetupIntake::from_user_settings(settings.game_setup_settings());
 ```
 
-This copies the typed managed game, selected version, game root, executable, effective documents path, mods/staging root, custom-scan input, and Papyrus log path. `GameSetupSettings` has already resolved canonical labels ahead of compatibility aliases, including explicit null/empty clears, so intake does not reapply fallback logic. The last three facts remain read-only context for setup adapters even when a particular check does not consume them yet.
+This copies the typed managed game, selected version, game root, executable, effective documents path, mods/staging root, custom-scan input, and Papyrus log path. `GameSetupSettings` has already resolved canonical labels ahead of compatibility aliases, including explicit null/empty clears, so intake does not reapply fallback logic. The last three facts remain read-only context for frontends even when a particular check does not consume them yet.
 
 ## 2a. Review Proposed Path Updates
 
@@ -125,7 +125,7 @@ Intake never writes: it creates, modifies, or removes no files, and it does not 
 Evidence for this contract:
 
 - `classic-scangame-core/tests/game_setup_intake_read_only.rs` is a structural guard. It fails if the intake source gains a filesystem write call or names a User Settings open, update, preview, or commit API.
-- The `game-setup-intake` conformance pack runs two installation scenarios through every participant. In `explicit`, every path is supplied and no proposal is returned. In `proposal`, the saved settings omit the game root, and intake proposes `game_root` from the configured executable. Both scenarios snapshot the whole setup tree before and after the run and require it to be byte-identical. The Rust participant also requires the explicit-facts and settings-backed entry points to return the same observation. CXX exposes only the settings-backed entry point.
+- `classic-scangame-core` and `classic-cpp-bridge` unit tests pin both explicit-facts and settings-backed intake runs, verifying proposed `game_root` derivation without mutating the setup tree. CXX exposes only the settings-backed entry point.
 
 ## 3. Resolve Paths
 
@@ -180,7 +180,7 @@ The intake returns typed checks for:
 - Address Library
 - XSE script hashes
 
-These checks use `Passed`, `Failed`, `Warning`, `Skipped`, `Unsupported`, or `ActionRequired` states. Adapters should prefer the typed states for UI logic and use `rendered_report` for plain-text display.
+These checks use `Passed`, `Failed`, `Warning`, `Skipped`, `Unsupported`, or `ActionRequired` states. Frontends should prefer the typed states for UI logic and use `rendered_report` for plain-text display.
 
 ---
 
@@ -219,13 +219,13 @@ saved settings / frontend inputs
 
 ---
 
-## Adapter Surfaces
+## CXX Bridge Surface
 
-The binding surface should stay thin:
+The CXX bridge surface should stay thin:
 
 - C++ bridge: `classic::scangame::run_game_setup_intake_from_user_settings(classic_root, xse_log_path)` is the typed GUI path. The bridge does not expose positional Game Setup compatibility entry points. The GUI gets `xse_log_path` from `classic::xse::resolve_xse_log_for_scan` (Rust owns the XSE log location, #283); an empty result means no hint.
 
-Adapters should not rebuild executable-hash, XSE, Address Library, or documents logic locally. If a setup diagnostic needs to change, change `classic-scangame-core::game_setup_intake`.
+Frontends should not rebuild executable-hash, XSE, Address Library, or documents logic locally. If a setup diagnostic needs to change, change `classic-scangame-core::game_setup_intake`.
 
 ---
 
@@ -238,7 +238,7 @@ When setup validation behaves unexpectedly, debug in this order:
 3. check whether the issue is missing user input (`actions`) or a failed diagnostic (`checks`)
 4. inspect `version` facts to see whether registry matching selected the expected entry
 5. verify whether a check is `Unsupported` because curated registry metadata is not available for that game
-6. inspect adapter code only after the Rust result looks correct
+6. inspect CXX bridge or frontend code only after the Rust result looks correct
 
 Source files most often involved:
 

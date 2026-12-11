@@ -7,16 +7,16 @@ Crate metadata:
 - Crate: `classic-message-core`
 - Description: `Core message routing and formatting for CLASSIC`
 
-This crate is CLASSIC's small shared message model and logging helper layer. It defines the message payload used across bindings, the routing enums that tell callers whether a message is for GUI, CLI, or logs, the formatting helpers used to produce log text, and the opt-in logger initialization entry point for Rust `log` output.
+This crate is CLASSIC's small shared message model and logging helper layer. It defines the message payload used across frontends and the CXX bridge, the routing enums that tell callers whether a message is for GUI, CLI, or logs, the formatting helpers used to produce log text, and the opt-in logger initialization entry point for Rust `log` output.
 
-It also owns the structured startup-contract logging helpers now used from bridge and binding layers. That makes this crate part message DTO, part log-level adapter, and part structured-event formatter.
+It also owns the structured startup-contract logging helpers used from CXX bridge and frontend layers. That makes this crate part message DTO, part log-level helper, and part structured-event formatter.
 
 Reference: [`AGENTS.md`](../../AGENTS.md).
 
 Logger installation is explicit: Rust `logging::init()` and C++
 `classic::message::init_logging()` use the same Rust initializer. Set `RUST_LOG` before the
 first call to choose the filter. Repeated calls preserve an already-installed
-logger; importing a binding or constructing a `Logger` does not install one.
+logger; linking the CXX bridge or constructing a `Logger` does not install one.
 The initializer enables Rust log records on stderr and does not replace the
 host's existing logging backend.
 
@@ -40,7 +40,7 @@ Do not use this crate for:
 - user-facing rich formatting beyond the simple log-text helpers in `formatter.rs`
 - domain-specific error propagation; this crate does not expose a crate-specific error type
 
-This crate is intentionally lightweight. It provides common message and logging primitives, while concrete frontends and bindings decide when to display, forward, or persist the resulting text.
+This crate is intentionally lightweight. It provides common message and logging primitives, while concrete frontends and the CXX bridge decide when to display, forward, or persist the resulting text.
 
 ---
 
@@ -246,7 +246,7 @@ Important visible behavior:
 
 ## `Logger`
 
-`Logger` is the crate's thin adapter over Rust's `log` macros.
+`Logger` is the crate's thin wrapper over Rust's `log` macros.
 
 Important API:
 
@@ -286,7 +286,7 @@ Behavior visible in source:
 
 Contributor note:
 
-- this crate owns the shared Rust logger initialization entry point, but initialization remains opt-in. If no backend is initialized by the application or binding layer, log macros may be no-ops.
+- this crate owns the shared Rust logger initialization entry point, but initialization remains opt-in. If no backend is initialized by the application or CXX bridge, log macros may be no-ops.
 
 ## Redaction helpers
 
@@ -404,13 +404,13 @@ logger.log_contract_event(&event);
 
 ## Contributor Notes And Known Limits
 
-- `format_log_message(...)` preserves UTF-8; removed emoji/symbol stripping was a breaking API change across Rust, Python, and Node
+- `format_log_message(...)` preserves UTF-8; removed emoji/symbol stripping was a breaking API change across Rust and frontend callers
 - `Logger::new()` and `Message` construction do not install a log backend; call `init()` or `init_with_filter(...)` when a Rust process wants CLASSIC-owned `env_logger` output
-- `MessageTarget` still exposes legacy `GuiOnly` and `CliOnly` variants because bindings and older call paths may still depend on them
+- `MessageTarget` still exposes legacy `GuiOnly` and `CliOnly` variants because older call paths may still depend on them
 - the crate has no public error type, validation API, or delivery abstraction beyond the `log` facade
 - structured contract-event formatting is string-based; there is no separate JSON/event object output API today
 - the public redaction logic is heuristic and token-based, not schema-driven
-- the startup helper methods encode current canonical event ids and field names; changing them has cross-binding compatibility impact
+- the startup helper methods encode current canonical event ids and field names; changing them affects the CXX bridge and frontend startup logs
 - `logging` is a public module, but most other modules stay private behind root re-exports
 
 If you extend this crate, update this document when you change:
@@ -420,4 +420,4 @@ If you extend this crate, update this document when you change:
 - `Message` fields or builder/setter semantics
 - contract-event formatting, quoting, or redaction rules
 - canonical startup event ids or helper method signatures
-- binding-facing serialization assumptions for message payloads
+- CXX bridge or serialization assumptions for message payloads

@@ -35,7 +35,7 @@ are:
 
 - open typed Update Preferences, Crash Log Scan, and Game Setup groups, or every
   GUI-consumed group from one revision-cohesive snapshot
-- plan, apply, and restore User Settings migrations
+- apply silent startup User Settings migration (`user_settings_migrate_if_required`)
 - preview ordinary updates or explicit bootstrap updates without writing
 - commit an accepted revision-anchored update or report a structured conflict
 
@@ -317,7 +317,7 @@ observer, and the envelope reports the failure in
 `has_observer_delivery_failure` / `observer_delivery_failure_message` along
 with policy-matched `observer_delivery_failure_display_lines` (rendered from
 `render_observer_delivery_failure(policy)`, empty when no failure occurred), so
-an adapter no longer tracks or rephrases it locally. A failure before the run pauses
+a frontend no longer tracks or rephrases it locally. A failure before the run pauses
 for Local Ignore recovery makes Rust abandon the recovery: the envelope is
 cancelled after discovery, `scan_run_contract_execution_has_pending_recovery`
 is false, and nothing on disk changed.
@@ -443,11 +443,9 @@ The taxonomy is fixed at six kinds for its first version, because each addition
 touches this DTO and every frontend renderer.
 
 A consuming frontend concatenates a line's segments in order and never reorders
-within a line. It may reorder, group, or omit whole lines. It must not call a
-`scan_run_*_label` entry point for anything already carried in a `Label` segment,
-and must not re-decide a `Count`'s noun — print `count`, then `text`. The seven
-label entry points remain correct for labelling a domain enum *outside* a display
-line.
+within a line. It may reorder, group, or omit whole lines. It must not re-label
+anything already carried in a `Label` segment, and must not re-decide a `Count`'s
+noun — print `count`, then `text`.
 
 `classic-cli` consumes these today. See
 [`classic-scan-presentation.md`](classic-scan-presentation.md) for the Rust
@@ -551,9 +549,9 @@ call; that would recreate lifecycle policy outside Rust.
 
 - Add complete scan behavior to the Rust final contract, then map it exhaustively
   through CXX.
-- Keep request construction invariant-preserving and adapters presentation-only.
+- Keep request construction invariant-preserving and frontends presentation-only.
 - Keep independent file, parser, database, and Papyrus utilities independent;
   do not turn them into alternate scan execution paths.
-- When the scan contract changes, update exhaustive CXX tests, the CXX parity
-  baseline, shared contract manifest, frontend consumers, and these docs in the
-  same change.
+- When the scan contract changes, update exhaustive CXX tests, the shared
+  contract manifest (`tests/fixtures/crash_log_scan_run/manifest.json`),
+  frontend consumers, and these docs in the same change.

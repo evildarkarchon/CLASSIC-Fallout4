@@ -23,7 +23,7 @@ Use this crate when you need to:
 - enumerate repository releases and optionally filter out prereleases or drafts
 - compare a local version string against a GitHub tag using strict semver precedence
 - surface release metadata such as notes, asset names, asset sizes, and browser download URLs
-- build update-check wrappers in bindings, TUIs, or other frontends without embedding GitHub JSON parsing logic there
+- build update-check workflows in the CXX bridge, TUI, CLI, or GUI without embedding GitHub JSON parsing logic there
 
 Do not use this crate for:
 
@@ -33,7 +33,7 @@ Do not use this crate for:
 - general-purpose GitHub API coverage beyond the small releases-focused surface in `github.rs`
 - non-GitHub update providers
 
-Those concerns live in callers, binding layers, or other crates such as [`classic-shared-core`](classic-shared-core.md) (including its lenient `version` helpers).
+Those concerns live in callers, the CXX bridge, or other crates such as [`classic-shared-core`](classic-shared-core.md) (including its lenient `version` helpers).
 
 ---
 
@@ -78,9 +78,9 @@ Payload-free app-update notification channel: fetches a published JSON manifest 
 - `classify(installed, &manifest)` - pure classifier
 - `fetch_app_notification_manifest(client, pages_url, cache_dir)` - low-level Pages fetch
 - `fetch_via_releases_fallback(client)` - low-level Releases-API fallback
-- `build_app_notification_pages_url(client)` - canonical Pages URL builder (shared with binding layers)
+- `build_app_notification_pages_url(client)` - canonical Pages URL builder (shared with the CXX bridge)
 
-Error variants for notification failures live on `UpdateError` as `NotificationFetchFailed`, `NotificationDecode`, `NotificationInstalledVersionParse`, and `NotificationCacheIo` (design D-05 — nested on `UpdateError` rather than a sibling enum so the per-binding error mapping does not double). Shared manifest-validation variants (`ManifestInvalid`, `ManifestUnsupportedVersion`) can also surface directly from the notification path when a fetched notification manifest violates cross-field invariants or advertises a newer `manifest_version` major. A genuinely absent notification (Pages `404` plus no matching `app-notification-v*` release) is not a failure; it returns `Classification::NotPublished`. A matching notification release that omits `manifest.json` is a broken publish and remains a fetch failure. See [`error-contract.md`](error-contract.md) for per-binding shapes.
+Error variants for notification failures live on `UpdateError` as `NotificationFetchFailed`, `NotificationDecode`, `NotificationInstalledVersionParse`, and `NotificationCacheIo` (design D-05 — nested on `UpdateError` rather than a sibling enum so the CXX bridge error mapping stays unified). Shared manifest-validation variants (`ManifestInvalid`, `ManifestUnsupportedVersion`) can also surface directly from the notification path when a fetched notification manifest violates cross-field invariants or advertises a newer `manifest_version` major. A genuinely absent notification (Pages `404` plus no matching `app-notification-v*` release) is not a failure; it returns `Classification::NotPublished`. A matching notification release that omits `manifest.json` is a broken publish and remains a fetch failure. See [`error-contract.md`](error-contract.md) for the CXX bridge error shape.
 
 Contributor note:
 

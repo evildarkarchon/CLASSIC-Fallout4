@@ -15,7 +15,7 @@ The custom-scan folder policy - `is_restricted_path()`, `validate_custom_scan_pa
 
 The version-labelled backup (`BackupManager`/`XseVersion`) moved to [`classic-resource-core`](classic-resource-core.md#version-labelled-backup) as `VersionBackupManager`/`XseVersion` (#251). It is resource policy rather than path discovery, so this crate neither depends on nor re-exports it; see [Moved version-labelled backup](#moved-version-labelled-backup).
 
-It is a synchronous business-logic crate. It does not own a Tokio runtime, UI surface, or binding layer.
+It is a synchronous business-logic crate. It does not own a Tokio runtime, UI surface, or CXX bridge layer.
 
 Reference: [`AGENTS.md`](../../AGENTS.md).
 
@@ -39,7 +39,7 @@ Do not use this crate for:
 - loading YAML settings or version-registry metadata
 - async file I/O or runtime ownership
 - higher-level game scan orchestration
-- binding-specific wrapper APIs
+- CXX-bridge-specific wrapper APIs
 
 Those concerns live in related crates such as [`classic-config-core`](../../business-logic/classic-config-core), [`classic-scangame-core`](../../business-logic/classic-scangame-core), and the C++ bridge crate.
 
@@ -388,7 +388,7 @@ Related CLASSIC crates and consumers:
 - [`classic-config-core`](../../business-logic/classic-config-core) - neighboring config loader that supplies path settings but does not replace this crate's validation logic
 - [`classic-xse-core`](../../business-logic/classic-xse-core) - uses `DocsPathFinder` for XSE folder derivation
 - [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - owns the custom-scan folder policy and composes `validate_game_and_documents_paths()` into its combined `validate_settings_paths()`
-- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - uses `GamePathFinder` and the documents checker for C++ interop
+- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - no direct `classic-path-core` exports today (consumer-driven bridge); path discovery runs inside Rust `GameSetupIntake` and `classic-scan-launch`
 - [`classic-update-core`](../../business-logic/classic-update-core) - consumes the app-notification cache directory (the YAML Data cache directory is config-owned since issue #246)
 - [`classic-tui`](../../ui-applications/classic-tui) - uses `DocsPathFinder` for local path discovery
 
@@ -436,12 +436,12 @@ If the caller only needs the raw XSE-derived path, use `parse_xse_log()` directl
 ## Contributor Notes And Known Limits
 
 - `src/lib.rs` re-exports the public surface; internal modules are private
-- `DocsPathFinder`'s Linux Proton lookup is opt-in via `with_steam_app_id(app_id)`; the default is `home/.local/share/...` only. Game-specific callers like the CXX bridge's `detect_fallout4_docs_path` and the TUI's `resolve_xse_folder_for_scan` opt in with `Fallout4Version::Original.steam_app_id()` (377160).
+- `DocsPathFinder`'s Linux Proton lookup is opt-in via `with_steam_app_id(app_id)`; the default is `home/.local/share/...` only. Game-specific callers such as the TUI's `resolve_xse_folder_for_scan` and `GameSetupIntake` opt in with `Fallout4Version::Original.steam_app_id()` (377160).
 - `parse_xse_log()` assumes a fixed `.../Data/XSE/Plugins`-style suffix and pops exactly three path components
 - `DocumentsChecker::run_all_check_results()` ignores per-file `Err` results internally and only appends messages from successful `validate_ini_file()` calls; `run_all_checks()` preserves the historical string-only wrapper
 - `GamePathError` includes `ExecutableNotFound` and `XseFileNotFound`, but the current `GamePathFinder` implementation does not construct those variants during its normal validation path
 - some public error variants such as `UserCancelled` are part of the API surface even though the current Rust crate does not include an interactive prompt path that returns them
-- user-facing warning strings in `DocumentsChecker` currently include emoji; contributors changing message text should treat that as public behavior for bindings and setup reports, while structured callers should use `DocumentsCheckState` instead of parsing those strings
+- user-facing warning strings in `DocumentsChecker` currently include emoji; contributors changing message text should treat that as public behavior for frontends and setup reports, while structured callers should use `DocumentsCheckState` instead of parsing those strings
 
 If you extend this crate, update this document when you change:
 
