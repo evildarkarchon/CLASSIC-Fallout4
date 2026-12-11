@@ -701,6 +701,9 @@ TEST_CASE("CLI outcome presentation leads with an observer delivery failure the 
     outcome.execution = execution_with_result(scanner::ScanRunContractStatus::Cancelled);
     outcome.execution.has_observer_delivery_failure = true;
     outcome.execution.observer_delivery_failure_message = "the progress view broke";
+    push_lines(outcome.execution.observer_delivery_failure_display_lines,
+               {display_line(scanner::ScanRunDisplaySeverity::Warning,
+                             {segment(scanner::ScanRunDisplaySegmentKind::Text, "unreal delivery warning")})});
     push_lines(outcome.execution.display_lines, {text_line("the run was cancelled")});
 
     const auto direct = present_cli_scan_run_execution(outcome.execution, 0.5);
@@ -712,7 +715,7 @@ TEST_CASE("CLI outcome presentation leads with an observer delivery failure the 
     REQUIRE(presentation.exit_code == direct.exit_code);
     REQUIRE(presentation.messages.size() == direct.messages.size() + 1);
     REQUIRE(presentation.messages[0].error);
-    REQUIRE(lines[0].find("scan progress presentation failed") != std::string::npos);
+    REQUIRE(lines[0] == "unreal delivery warning");
     REQUIRE(lines.back() == "the run was cancelled");
 }
 

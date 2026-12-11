@@ -5,7 +5,8 @@ use classic_config_core::{
 };
 use classic_scan_presentation::{
     DisplayLine, DisplaySegment, DisplaySeverity, PendingRecoveryWithPrompt, RecoveryPrompt,
-    render_event, render_infrastructure_error, render_local_ignore_recovery, render_resume_error,
+    render_discovery_rejections, render_event, render_infrastructure_error,
+    render_local_ignore_recovery, render_observer_delivery_failure, render_resume_error,
     render_run_result, take_pending_recovery,
 };
 use classic_scanlog_core::scan_run::contract;
@@ -108,7 +109,7 @@ pub(crate) unsafe fn scan_run_contract_execute(
         )),
     };
 
-    Ok(Box::new(execution_from_initial_result(result)))
+    Ok(Box::new(execution_from_initial_result(result, policy)))
 }
 
 /// Moves the DTO envelope out while leaving an ignored default behind.
@@ -197,11 +198,13 @@ pub(crate) unsafe fn scan_run_pending_recovery_settle(
     // Widened back into a run result only to share the one projection; it has no continuation.
     Ok(execution_result_from_settled(
         result.map(contract::RunResult::from),
+        policy,
     ))
 }
 
 fn execution_from_initial_result(
     result: Result<contract::RunResult, contract::InfrastructureError>,
+    policy: contract::ObserverFailurePolicy,
 ) -> ScanRunContractExecution {
     match result {
         // The pending recovery is taken out of the result before the result is projected, and
@@ -214,11 +217,11 @@ fn execution_from_initial_result(
             let pending = take_pending_recovery(&mut result);
             ScanRunContractExecution {
                 pending_recovery: pending.map(|inner| ScanRunPendingRecovery { inner }),
-                result: success_execution_result_dto(result),
+                result: success_execution_result_dto(result, policy),
             }
         }
         Err(error) => ScanRunContractExecution {
-            result: infrastructure_execution_result_dto(error),
+            result: infrastructure_execution_result_dto(error, policy),
             pending_recovery: None,
         },
     }
@@ -230,11 +233,12 @@ fn execution_from_initial_result(
 /// including the consumed-continuation replay, uses the typed resume-error payload.
 fn execution_result_from_settled(
     result: Result<contract::RunResult, contract::ResumeError>,
+    policy: contract::ObserverFailurePolicy,
 ) -> ffi::ScanRunContractExecutionResult {
     match result {
-        Ok(result) => success_execution_result_dto(result),
+        Ok(result) => success_execution_result_dto(result, policy),
         Err(contract::ResumeError::Infrastructure(error)) => {
-            infrastructure_execution_result_dto(error)
+            infrastructure_execution_result_dto(error, policy)
         }
         Err(error) => ffi::ScanRunContractExecutionResult {
             has_result: false,
@@ -255,15 +259,20 @@ fn execution_result_from_settled(
             // so no delivery can have failed yet.
             has_observer_delivery_failure: false,
             observer_delivery_failure_message: String::new(),
+            observer_delivery_failure_display_lines: Vec::new(),
         },
     }
 }
 
 fn success_execution_result_dto(
     mut result: contract::RunResult,
+    policy: contract::ObserverFailurePolicy,
 ) -> ffi::ScanRunContractExecutionResult {
-    let (has_observer_delivery_failure, observer_delivery_failure_message) =
-        observer_delivery_failure_to_dto(result.observer_delivery_failure.take());
+    let (
+        has_observer_delivery_failure,
+        observer_delivery_failure_message,
+        observer_delivery_failure_display_lines,
+    ) = observer_delivery_failure_to_dto(result.observer_delivery_failure.take(), policy);
     // Rendered from the borrowed result before `run_result_to_dto` consumes it. The
     // caller has already taken the pending recovery out, which is what makes the borrow legal.
     let display_lines = display_lines_to_dto(&render_run_result(&result));
@@ -290,15 +299,20 @@ fn success_execution_result_dto(
         recovery_prompt,
         has_observer_delivery_failure,
         observer_delivery_failure_message,
+        observer_delivery_failure_display_lines,
     }
 }
 
 fn infrastructure_execution_result_dto(
     mut error: contract::InfrastructureError,
+    policy: contract::ObserverFailurePolicy,
 ) -> ffi::ScanRunContractExecutionResult {
     let display_lines = display_lines_to_dto(&render_infrastructure_error(&error));
-    let (has_observer_delivery_failure, observer_delivery_failure_message) =
-        observer_delivery_failure_to_dto(error.observer_delivery_failure.take());
+    let (
+        has_observer_delivery_failure,
+        observer_delivery_failure_message,
+        observer_delivery_failure_display_lines,
+    ) = observer_delivery_failure_to_dto(error.observer_delivery_failure.take(), policy);
     ffi::ScanRunContractExecutionResult {
         has_result: false,
         result: empty_run_result_dto(),
@@ -312,14 +326,25 @@ fn infrastructure_execution_result_dto(
         recovery_prompt: empty_recovery_prompt_dto(),
         has_observer_delivery_failure,
         observer_delivery_failure_message,
+        observer_delivery_failure_display_lines,
     }
 }
 
-/// Flattens the Rust-reported delivery failure into the envelope's `has_` pair.
+/// Flattens the Rust-reported delivery failure into the envelope's `has_` pair and rendered line.
 fn observer_delivery_failure_to_dto(
     failure: Option<contract::ObserverDeliveryFailure>,
-) -> (bool, String) {
-    failure.map_or_else(|| (false, String::new()), |failure| (true, failure.message))
+    policy: contract::ObserverFailurePolicy,
+) -> (bool, String, Vec<ffi::ScanRunDisplayLine>) {
+    failure.map_or_else(
+        || (false, String::new(), Vec::new()),
+        |failure| {
+            (
+                true,
+                failure.message,
+                display_lines_to_dto(&[render_observer_delivery_failure(policy)]),
+            )
+        },
+    )
 }
 
 /// Flattens rendered Display Content into the CXX mirror types.
@@ -828,6 +853,7 @@ fn empty_execution_result_dto() -> ffi::ScanRunContractExecutionResult {
         recovery_prompt: empty_recovery_prompt_dto(),
         has_observer_delivery_failure: false,
         observer_delivery_failure_message: String::new(),
+        observer_delivery_failure_display_lines: Vec::new(),
     }
 }
 
@@ -852,8 +878,15 @@ fn path_to_string(path: PathBuf) -> String {
 /// holds the Rust event.
 fn event_to_dto(value: contract::Event) -> ffi::ScanRunContractEvent {
     let display_lines = display_lines_to_dto(&render_event(&value));
+    let rejection_display_lines = match &value {
+        contract::Event::DiscoveryCompleted(discovery) => {
+            display_lines_to_dto(&render_discovery_rejections(discovery))
+        }
+        _ => Vec::new(),
+    };
     let mut event = tagged_event_to_dto(value);
     event.display_lines = display_lines;
+    event.rejection_display_lines = rejection_display_lines;
     event
 }
 
@@ -904,8 +937,9 @@ fn empty_event_dto(kind: ffi::ScanRunContractEventKind) -> ffi::ScanRunContractE
         phase: ffi::ScanRunContractProgressPhase::Setup,
         disposition: ffi::ScanRunContractLogDisposition::Succeeded,
         // Filled by `event_to_dto` once the event has been rendered; the tag-filling
-        // helpers below never populate it.
+        // helpers below never populate them.
         display_lines: Vec::new(),
+        rejection_display_lines: Vec::new(),
     }
 }
 

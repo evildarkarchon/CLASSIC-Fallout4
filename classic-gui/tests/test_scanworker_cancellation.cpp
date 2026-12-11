@@ -424,7 +424,10 @@ void ScanWorkerCancellationTests::a_failed_progress_view_ends_the_run_without_pr
 
     QVERIFY2(!promptCalled, "an abandoned recovery must not ask a recovery question");
     QCOMPARE(errorSpy.count(), 1);
-    QVERIFY(errorSpy.at(0).at(0).toString().contains(QStringLiteral("progress delivery failed")));
+    const QString deliveredError = errorSpy.at(0).at(0).toString();
+    QVERIFY2(deliveredError.startsWith(QStringLiteral("<span style=\"color:")), qPrintable(deliveredError));
+    QVERIFY2(deliveredError.contains(QStringLiteral("Scan progress delivery failed; safe cancellation was requested.")),
+             qPrintable(deliveredError));
     QCOMPARE(finishedSpy.count(), 0);
 
     QFile ignoreFile(ignorePath);

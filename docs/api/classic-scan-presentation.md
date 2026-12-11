@@ -73,6 +73,8 @@ pub struct RecoveryDecisionDescription {
 
 pub fn render_run_result(result: &RunResult) -> Vec<DisplayLine>;
 pub fn render_event(event: &Event) -> Vec<DisplayLine>;
+pub fn render_discovery_rejections(discovery: &CrashLogScanDiscoveryResult) -> Vec<DisplayLine>;
+pub fn render_observer_delivery_failure(policy: ObserverFailurePolicy) -> DisplayLine;
 pub fn render_infrastructure_error(error: &InfrastructureError) -> Vec<DisplayLine>;
 pub fn render_resume_error(error: &ResumeError) -> Vec<DisplayLine>;
 pub fn render_local_ignore_recovery(data: Option<&InstalledYamlDataRunData>) -> RecoveryPrompt;
@@ -82,6 +84,20 @@ pub fn render_launch_diagnostic(diagnostic: &CrashLogScanLaunchDiagnostic) -> Di
 
 All of these entry points are pure over a borrowed value, so wording can be pinned without running
 a scan.
+
+### Targeted discovery rejections and observer delivery failures
+
+`render_discovery_rejections` renders detailed Targeted discovery refusals for warning dialogs:
+it returns an empty vector when nothing was rejected, and otherwise emits the same `"Rejected N
+targeted inputs"` notice line produced by `render_event` followed by one `Rejected: <Path> -
+<Emphasis(reason)>` line per refused input (the exact line shape `render_run_result` uses). Keeping
+this separate from `render_event` lets single-row live progress and status bars stay compact while
+warning dialogs receive clickable `Path` segments.
+
+`render_observer_delivery_failure` renders the policy-matched `Warning` line shown when scan
+progress observer delivery fails: `ObserverFailurePolicy::CancelRun` states that safe cancellation
+was requested, and `ObserverFailurePolicy::ContinueRun` states that the run continued without
+further progress updates.
 
 ### Launch diagnostics
 
@@ -231,8 +247,8 @@ prompt against
 
 **Locked** — byte-identical everywhere, pinned by the tests in `src/lib_tests.rs`: terminal status
 prose, infrastructure error prose, resume error prose, the per-log outcome line, the Installed YAML
-Data block, the per-event progress line, the Local Ignore recovery decision descriptions, and the
-launch diagnostic lines.
+Data block, the per-event progress line, Targeted discovery rejection lines, observer delivery
+failure warnings, the Local Ignore recovery decision descriptions, and the launch diagnostic lines.
 
 **Free, and expected to differ** — line ordering and grouping, section headers, colour and emphasis
 mapping, truncation and wrapping, widget choice, collapsibility, and whether a section is shown at
@@ -316,10 +332,15 @@ core-resolved noun. Any seam consumes that one flattening, which is what lets a 
 every consumer without separate readings of the same segment.
 
 The bridge has one execution envelope with presence flags, so a single `display_lines` on it covers
-the run result, the infrastructure error, and the resume error.
+the run result, the infrastructure error, and the resume error. When `has_observer_delivery_failure`
+is true, the envelope also carries `observer_delivery_failure_display_lines` rendered for the
+caller's `ScanRunObserverFailurePolicy` (empty otherwise).
 
-Events carry it too, and so does a launch: the bridge's `ScanRunLaunchRequestDto.display_lines`
-holds one line per launch diagnostic, in the same order as the typed `diagnostics` beside it.
+Events carry `display_lines` too, and `DiscoveryCompleted` additionally populates
+`rejection_display_lines` from `render_discovery_rejections` when targeted inputs were rejected
+(keeping `display_lines` compact for single-row progress/status bars). Launches carry
+`ScanRunLaunchRequestDto.display_lines` with one line per launch diagnostic, in the same order as
+the typed `diagnostics` beside it.
 
 The recovery prompt rides the same seam and is rendered under the same rule — while the Rust value
 is live — but only for a run whose status is Local Ignore Recovery Required, which is exactly when

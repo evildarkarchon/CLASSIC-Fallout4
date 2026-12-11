@@ -91,6 +91,7 @@ class ScanRunPresentationTests : public QObject {
 
 private slots:
     void targeted_rejections_preserve_paired_paths_and_reasons();
+    void observer_delivery_failure_renders_bridge_display_lines();
     void discovery_report_directories_are_deduplicated_case_insensitively();
     void terminal_logs_preserve_discovery_order_and_structured_dispositions();
     void expected_lifecycle_statuses_remain_distinct_from_infrastructure_errors();
@@ -142,23 +143,61 @@ private slots:
 
 void ScanRunPresentationTests::targeted_rejections_preserve_paired_paths_and_reasons()
 {
-    classic::scanner::ScanRunContractDiscoveryResult discovery{};
-    discovery.source = classic::scanner::ScanRunContractDiscoverySource::Targeted;
+    using Kind = classic::scanner::ScanRunDisplaySegmentKind;
+    using Severity = classic::scanner::ScanRunDisplaySeverity;
 
-    classic::scanner::ScanRunContractRejectedInput missing{};
-    missing.path = "C:/picked/missing.log";
-    missing.reason = "path does not exist";
-    discovery.rejected_inputs.push_back(std::move(missing));
+    classic::scanner::ScanRunContractEvent event{};
+    event.kind = classic::scanner::ScanRunContractEventKind::DiscoveryCompleted;
+    QVERIFY(classic::gui::formatScanRunRejections(event).isEmpty());
 
-    classic::scanner::ScanRunContractRejectedInput unsupported{};
-    unsupported.path = "C:/picked/readme.txt";
-    unsupported.reason = "unsupported Crash Log filename";
-    discovery.rejected_inputs.push_back(std::move(unsupported));
+    auto pushRejectionLine = [&event](Severity severity,
+                                      std::initializer_list<classic::scanner::ScanRunDisplaySegment> segments) {
+        classic::scanner::ScanRunDisplayLine line{};
+        line.severity = severity;
+        for (const auto& created : segments) {
+            line.segments.push_back(created);
+        }
+        event.rejection_display_lines.push_back(std::move(line));
+    };
 
-    QCOMPARE(classic::gui::formatScanRunRejections(discovery),
-             QStringLiteral("Ignored 2 targeted inputs:\n"
-                            "- C:/picked/missing.log (path does not exist)\n"
-                            "- C:/picked/readme.txt (unsupported Crash Log filename)"));
+    pushRejectionLine(Severity::Notice,
+                      {segment(Kind::Text, "Rejected"), segment(Kind::Count, "targeted inputs", "", 2)});
+    pushRejectionLine(Severity::Notice, {segment(Kind::Text, "Rejected:"),
+                                         segment(Kind::Path, "", "C:/picked/missing.log"), segment(Kind::Text, "-"),
+                                         segment(Kind::Emphasis, "path does not exist")});
+    pushRejectionLine(Severity::Notice, {segment(Kind::Text, "Rejected:"),
+                                         segment(Kind::Path, "", "C:/picked/readme.txt"), segment(Kind::Text, "-"),
+                                         segment(Kind::Emphasis, "unsupported Crash Log filename")});
+
+    const QString formatted = classic::gui::formatScanRunRejections(event);
+    QVERIFY(formatted.contains(QStringLiteral("Rejected <b>2</b> targeted inputs")));
+    QVERIFY(formatted.contains(QStringLiteral("href=\"file:///C:/picked/missing.log\"")));
+    QVERIFY(formatted.contains(QStringLiteral(">C:/picked/missing.log</a>")));
+    QVERIFY(formatted.contains(QStringLiteral("<i>path does not exist</i>")));
+    QVERIFY(formatted.contains(QStringLiteral("href=\"file:///C:/picked/readme.txt\"")));
+    QVERIFY(formatted.contains(QStringLiteral(">C:/picked/readme.txt</a>")));
+    QVERIFY(formatted.contains(QStringLiteral("<i>unsupported Crash Log filename</i>")));
+    QVERIFY(!formatted.contains(QStringLiteral("Ignored")));
+}
+
+void ScanRunPresentationTests::observer_delivery_failure_renders_bridge_display_lines()
+{
+    using Kind = classic::scanner::ScanRunDisplaySegmentKind;
+    using Severity = classic::scanner::ScanRunDisplaySeverity;
+
+    classic::scanner::ScanRunContractExecutionResult execution =
+        executionWithStatus(classic::scanner::ScanRunContractStatus::Cancelled);
+    QVERIFY(classic::gui::formatScanRunObserverDeliveryFailure(execution).isEmpty());
+
+    execution.has_observer_delivery_failure = true;
+    classic::scanner::ScanRunDisplayLine line{};
+    line.severity = Severity::Warning;
+    line.segments.push_back(segment(Kind::Text, "unreal delivery failure warning"));
+    execution.observer_delivery_failure_display_lines.push_back(std::move(line));
+
+    const QString formatted = classic::gui::formatScanRunObserverDeliveryFailure(execution);
+    QVERIFY(formatted.contains(classic::gui::scanRunSeverityColor(Severity::Warning)));
+    QVERIFY(formatted.contains(QStringLiteral("unreal delivery failure warning")));
 }
 
 void ScanRunPresentationTests::installed_yaml_data_presence_preserves_generated_ignore_metadata_and_diagnostics()

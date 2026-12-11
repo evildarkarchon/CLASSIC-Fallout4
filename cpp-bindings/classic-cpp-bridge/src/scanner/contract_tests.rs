@@ -678,6 +678,10 @@ fn event_mapping_covers_discovery_concurrency_and_every_log_variant() {
         ffi::ScanRunContractEventKind::DiscoveryCompleted
     );
     assert_eq!(discovery_event.discovery.accepted_logs, vec!["one.log"]);
+    assert!(
+        discovery_event.rejection_display_lines.is_empty(),
+        "discovery with no rejections should emit no rejection_display_lines"
+    );
 
     let concurrency = event_to_dto(contract::Event::EffectiveConcurrencySelected {
         effective_concurrency: 3,
@@ -687,6 +691,7 @@ fn event_mapping_covers_discovery_concurrency_and_every_log_variant() {
         ffi::ScanRunContractEventKind::EffectiveConcurrencySelected
     );
     assert_eq!(concurrency.effective_concurrency, 3);
+    assert!(concurrency.rejection_display_lines.is_empty());
 
     let log = contract::LogEvent {
         discovery_index: 7,
@@ -698,9 +703,11 @@ fn event_mapping_covers_discovery_concurrency_and_every_log_variant() {
     assert_eq!(queued.kind, ffi::ScanRunContractEventKind::LogQueued);
     assert_eq!(queued.discovery_index, 7);
     assert_eq!(queued.crash_log, "one.log");
+    assert!(queued.rejection_display_lines.is_empty());
 
     let started = event_to_dto(contract::Event::LogStarted(log.clone()));
     assert_eq!(started.kind, ffi::ScanRunContractEventKind::LogStarted);
+    assert!(started.rejection_display_lines.is_empty());
 
     let phase = event_to_dto(contract::Event::LogPhase {
         log: log.clone(),
@@ -708,6 +715,7 @@ fn event_mapping_covers_discovery_concurrency_and_every_log_variant() {
     });
     assert_eq!(phase.kind, ffi::ScanRunContractEventKind::LogPhase);
     assert_eq!(phase.phase, ffi::ScanRunContractProgressPhase::Analyze);
+    assert!(phase.rejection_display_lines.is_empty());
 
     for (disposition, expected) in [
         (
@@ -729,7 +737,42 @@ fn event_mapping_covers_discovery_concurrency_and_every_log_variant() {
         });
         assert_eq!(finished.kind, ffi::ScanRunContractEventKind::LogFinished);
         assert_eq!(finished.disposition, expected);
+        assert!(finished.rejection_display_lines.is_empty());
     }
+}
+
+#[test]
+fn discovery_event_populates_rejection_display_lines_while_keeping_display_lines_compact() {
+    let discovery = CrashLogScanDiscoveryResult {
+        source: CrashLogScanDiscoverySource::Targeted,
+        accepted_logs: vec![PathBuf::from("C:/logs/crash-1.log")],
+        rejected_inputs: vec![
+            classic_scanlog_core::CrashLogScanRejectedInput {
+                path: PathBuf::from("C:/picked/missing.log"),
+                reason: "path does not exist".to_string(),
+            },
+            classic_scanlog_core::CrashLogScanRejectedInput {
+                path: PathBuf::from("C:/picked/readme.txt"),
+                reason: "unsupported Crash Log filename".to_string(),
+            },
+        ],
+        searched_locations: Vec::new(),
+    };
+    let expected_compact = display_lines_to_dto(&render_event(&contract::Event::DiscoveryCompleted(
+        discovery.clone(),
+    )));
+    let expected_rejections = display_lines_to_dto(&render_discovery_rejections(&discovery));
+
+    let event = event_to_dto(contract::Event::DiscoveryCompleted(discovery));
+
+    assert_eq!(event.kind, ffi::ScanRunContractEventKind::DiscoveryCompleted);
+    assert_eq!(
+        event.display_lines.len(),
+        2,
+        "live status bar display_lines must stay compact (accepted count + rejected count)"
+    );
+    assert_display_lines_match(&event.display_lines, &expected_compact);
+    assert_display_lines_match(&event.rejection_display_lines, &expected_rejections);
 }
 
 #[test]
@@ -1420,7 +1463,8 @@ fn an_infrastructure_error_envelope_carries_the_lines_core_rendered() {
         observer_delivery_failure: None,
     };
     let expected = display_lines_to_dto(&render_infrastructure_error(&build()));
-    let envelope = infrastructure_execution_result_dto(build());
+    let envelope =
+        infrastructure_execution_result_dto(build(), contract::ObserverFailurePolicy::CancelRun);
 
     assert!(envelope.has_error);
     assert_display_lines_match(&envelope.display_lines, &expected);
@@ -1482,9 +1526,11 @@ fn every_resume_error_envelope_carries_the_lines_core_rendered_without_the_code(
     for error in every_resume_failure() {
         let code = error.kind().as_str();
         let expected = display_lines_to_dto(&render_resume_error(&error));
-        let envelope = execution_result_from_settled(Err(error));
+        let envelope =
+            execution_result_from_settled(Err(error), contract::ObserverFailurePolicy::CancelRun);
 
         assert!(envelope.has_resume_error, "{code} lost its payload");
+        assert!(envelope.observer_delivery_failure_display_lines.is_empty());
         assert_eq!(envelope.resume_error.code, code);
         assert!(
             !envelope.display_lines.is_empty(),
@@ -1577,7 +1623,8 @@ fn a_recovery_required_envelope_carries_the_prompt_core_rendered() {
         observer_delivery_failure: None,
     });
     let expected = recovery_prompt_to_dto(&render_local_ignore_recovery(None));
-    let envelope = success_execution_result_dto(build());
+    let envelope =
+        success_execution_result_dto(build(), contract::ObserverFailurePolicy::CancelRun);
 
     assert!(envelope.has_recovery_prompt);
     assert_display_lines_match(&envelope.recovery_prompt.lines, &expected.lines);
@@ -1587,32 +1634,38 @@ fn a_recovery_required_envelope_carries_the_prompt_core_rendered() {
 #[test]
 /// A run that is not waiting on a decision carries no prompt for a frontend to show.
 fn a_terminal_envelope_carries_no_recovery_prompt() {
-    let result = success_execution_result_dto(contract::RunResult::from(contract::SettledRunResult {
-        status: CrashLogScanRunStatus::Completed,
-        discovery: None,
-        setup: None,
-        installed_yaml_data: None,
-        effective_concurrency: None,
-        message: None,
-        total: 0,
-        succeeded: 0,
-        failed: 0,
-        unsolved: 0,
-        cancelled: 0,
-        logs: Vec::new(),
-        observer_delivery_failure: None,
-    }));
+    let result = success_execution_result_dto(
+        contract::RunResult::from(contract::SettledRunResult {
+            status: CrashLogScanRunStatus::Completed,
+            discovery: None,
+            setup: None,
+            installed_yaml_data: None,
+            effective_concurrency: None,
+            message: None,
+            total: 0,
+            succeeded: 0,
+            failed: 0,
+            unsolved: 0,
+            cancelled: 0,
+            logs: Vec::new(),
+            observer_delivery_failure: None,
+        }),
+        contract::ObserverFailurePolicy::CancelRun,
+    );
 
     assert!(!result.has_recovery_prompt);
     assert!(result.recovery_prompt.lines.is_empty());
     assert!(result.recovery_prompt.decisions.is_empty());
 
-    let failed = infrastructure_execution_result_dto(contract::InfrastructureError {
-        stage: contract::InfrastructureErrorStage::Discovery,
-        message: "discovery failed".to_string(),
-        path: None,
-        observer_delivery_failure: None,
-    });
+    let failed = infrastructure_execution_result_dto(
+        contract::InfrastructureError {
+            stage: contract::InfrastructureErrorStage::Discovery,
+            message: "discovery failed".to_string(),
+            path: None,
+            observer_delivery_failure: None,
+        },
+        contract::ObserverFailurePolicy::CancelRun,
+    );
     assert!(!failed.has_recovery_prompt);
     assert!(!empty_execution_result_dto().has_recovery_prompt);
 }
@@ -2048,42 +2101,63 @@ fn cxx_settling_rejects_an_out_of_range_decision_without_claiming() {
 // end-to-end delivery tests. These pin the envelope projection and the policy mapping.
 
 #[test]
-/// A delivery failure Rust reports crosses on the envelope, whatever its payload.
+/// A delivery failure Rust reports crosses on the envelope, whatever its payload, with Display Content matched to policy.
 fn the_envelope_reports_a_delivery_failure_from_a_result_or_an_infrastructure_error() {
     let failure = || Some(contract::ObserverDeliveryFailure::new("progress view lost"));
-    let completed = success_execution_result_dto(contract::RunResult::from(contract::SettledRunResult {
-        status: CrashLogScanRunStatus::Completed,
-        discovery: None,
-        setup: None,
-        installed_yaml_data: None,
-        effective_concurrency: None,
-        message: None,
-        total: 0,
-        succeeded: 0,
-        failed: 0,
-        unsolved: 0,
-        cancelled: 0,
-        logs: Vec::new(),
-        observer_delivery_failure: failure(),
-    }));
-    assert!(completed.has_observer_delivery_failure);
-    assert_eq!(
-        completed.observer_delivery_failure_message,
-        "progress view lost"
-    );
+    for policy in [
+        contract::ObserverFailurePolicy::CancelRun,
+        contract::ObserverFailurePolicy::ContinueRun,
+    ] {
+        let expected_lines = display_lines_to_dto(&[render_observer_delivery_failure(policy)]);
+        let completed = success_execution_result_dto(
+            contract::RunResult::from(contract::SettledRunResult {
+                status: CrashLogScanRunStatus::Completed,
+                discovery: None,
+                setup: None,
+                installed_yaml_data: None,
+                effective_concurrency: None,
+                message: None,
+                total: 0,
+                succeeded: 0,
+                failed: 0,
+                unsolved: 0,
+                cancelled: 0,
+                logs: Vec::new(),
+                observer_delivery_failure: failure(),
+            }),
+            policy,
+        );
+        assert!(completed.has_observer_delivery_failure);
+        assert_eq!(
+            completed.observer_delivery_failure_message,
+            "progress view lost"
+        );
+        assert_display_lines_match(
+            &completed.observer_delivery_failure_display_lines,
+            &expected_lines,
+        );
 
-    let failed = infrastructure_execution_result_dto(contract::InfrastructureError {
-        stage: contract::InfrastructureErrorStage::Intake,
-        message: "intake failed".to_string(),
-        path: None,
-        observer_delivery_failure: failure(),
-    });
-    assert!(failed.has_observer_delivery_failure);
-    assert_eq!(failed.observer_delivery_failure_message, "progress view lost");
+        let failed = infrastructure_execution_result_dto(
+            contract::InfrastructureError {
+                stage: contract::InfrastructureErrorStage::Intake,
+                message: "intake failed".to_string(),
+                path: None,
+                observer_delivery_failure: failure(),
+            },
+            policy,
+        );
+        assert!(failed.has_observer_delivery_failure);
+        assert_eq!(failed.observer_delivery_failure_message, "progress view lost");
+        assert_display_lines_match(
+            &failed.observer_delivery_failure_display_lines,
+            &expected_lines,
+        );
+    }
 
     let empty = empty_execution_result_dto();
     assert!(!empty.has_observer_delivery_failure);
     assert!(empty.observer_delivery_failure_message.is_empty());
+    assert!(empty.observer_delivery_failure_display_lines.is_empty());
 }
 
 #[test]
@@ -2106,6 +2180,7 @@ fn the_envelope_reports_no_delivery_failure_when_none_happened() {
     let envelope = scan_run_contract_execution_take_result(&mut operation);
     assert!(!envelope.has_observer_delivery_failure);
     assert!(envelope.observer_delivery_failure_message.is_empty());
+    assert!(envelope.observer_delivery_failure_display_lines.is_empty());
 }
 
 #[test]

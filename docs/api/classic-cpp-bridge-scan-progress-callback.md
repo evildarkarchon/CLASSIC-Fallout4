@@ -65,9 +65,11 @@ applies the `ScanRunObserverFailurePolicy` the caller passed to
   seam
 
 Either way Rust delivers no further events to that observer and reports the
-first failure on the envelope as `has_observer_delivery_failure` and
+first failure on the envelope as `has_observer_delivery_failure`,
 `observer_delivery_failure_message` (a failure with an empty message gets a
-generic one). A failure before the run pauses for Local Ignore recovery makes
+generic one), and `observer_delivery_failure_display_lines` (rendered from
+`render_observer_delivery_failure(policy)` so frontends share the exact
+policy-matched warning; empty when no failure occurred). A failure before the run pauses for Local Ignore recovery makes
 Rust abandon the recovery, so the envelope comes back cancelled with no pending
 recovery and nothing written. An out-of-range policy throws before the run
 starts.
@@ -80,7 +82,7 @@ starts.
 
 | Kind | Meaningful fields |
 |---|---|
-| `DiscoveryCompleted` | complete `discovery` result |
+| `DiscoveryCompleted` | complete `discovery` result; `rejection_display_lines` when targeted inputs were rejected |
 | `EffectiveConcurrencySelected` | `effective_concurrency` |
 | `LogQueued` | `discovery_index`, `crash_log`, `completed`, `total` |
 | `LogStarted` | `discovery_index`, `crash_log`, `completed`, `total` |
@@ -102,8 +104,13 @@ the bridge — there is no later opportunity, because the C++ observer receives 
 projected copy and never holds the Rust event.
 
 A single event can produce more than one line. A `DiscoveryCompleted` that
-refused some of its targeted inputs states the refusal separately, so a consumer
-can style or suppress it without losing the acceptance count.
+refused some of its targeted inputs states the refusal count separately in
+`display_lines` (so single-row live progress and status bars stay compact), and
+additionally populates `rejection_display_lines` from
+`render_discovery_rejections` with the `"Rejected N targeted inputs"` notice
+line followed by one `Rejected: <Path> - <Emphasis(reason)>` line per refusal
+for warning dialogs with clickable paths. `rejection_display_lines` is empty on
+all other event kinds and when no targeted inputs were rejected.
 
 An observer that shows only some event kinds omits whole lines, which the adapter
 contract allows; rewording the ones it keeps is what it may not do. `classic-cli`
@@ -206,9 +213,13 @@ from discovery and effective-concurrency events, correlate live state by
 
 The native CLI's observer reports a presentation failure only by returning a
 failed `ScanRunObserverDelivery`; it neither cancels nor records the failure.
-The CLI executes and settles under `CancelRun`
+The native CLI executes and settles under `CancelRun`
 (`CLI_SCAN_RUN_OBSERVER_FAILURE_POLICY`) and prints its warning from the
-envelope's `has_observer_delivery_failure`.
+envelope's `observer_delivery_failure_display_lines` when
+`has_observer_delivery_failure` is true. The Qt GUI renders the same
+`observer_delivery_failure_display_lines` as rich text and renders
+`DiscoveryCompleted`'s `rejection_display_lines` as rich text with clickable
+`file:` anchors while keeping its live status bar compact from `display_lines`.
 
 See:
 

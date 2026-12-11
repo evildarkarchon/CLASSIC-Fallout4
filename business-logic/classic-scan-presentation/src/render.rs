@@ -13,10 +13,12 @@ use classic_config_core::{
 use classic_scanlog_core::scan_run::contract::{
     Event, InfrastructureError, InstalledYamlDataRunData, InstalledYamlDataRunDiagnosticKind,
     LocalIgnoreResetConflictError, LocalIgnoreResetDurabilityUnknownError, LocalIgnoreResetFailure,
-    LocalIgnoreResetRunData, LocalIgnoreRunState, LogDisposition, LogEvent, LogResult, ResumeError,
-    RunResult, RunStatus,
+    LocalIgnoreResetRunData, LocalIgnoreRunState, LogDisposition, LogEvent, LogResult,
+    ObserverFailurePolicy, ResumeError, RunResult, RunStatus,
 };
-use classic_scanlog_core::{CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource};
+use classic_scanlog_core::{
+    CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRejectedInput,
+};
 use classic_vocabulary::Vocabulary;
 use std::fmt;
 use std::path::Path;
@@ -99,10 +101,7 @@ pub fn render_event(event: &Event) -> Vec<DisplayLine> {
             )];
             let rejected = discovery.rejected_inputs.len();
             if rejected > 0 {
-                lines.push(DisplayLine::new(
-                    Notice,
-                    vec![Text("Rejected"), count_usize(rejected, TARGETED_INPUT)],
-                ));
+                lines.push(render_rejected_summary(rejected));
             }
             lines
         }
@@ -124,6 +123,47 @@ pub fn render_event(event: &Event) -> Vec<DisplayLine> {
             severity_for_disposition(*disposition),
         )],
     }
+}
+
+/// Renders detailed Targeted discovery refusals for warning dialogs.
+///
+/// Returns an empty vector when discovery rejected no targeted inputs. Otherwise opens with the
+/// same `"Rejected N targeted inputs"` notice line emitted by [`render_event`] followed by one
+/// `Rejected: <Path> - <Emphasis(reason)>` line per refusal, reusing the exact line shape used in
+/// [`render_run_result`].
+///
+/// Kept separate from [`render_event`] so single-row live progress and status bars stay compact
+/// while warning surfaces receive every refused path as an actionable `Path` segment.
+#[must_use]
+pub fn render_discovery_rejections(discovery: &CrashLogScanDiscoveryResult) -> Vec<DisplayLine> {
+    if discovery.rejected_inputs.is_empty() {
+        return Vec::new();
+    }
+
+    let mut lines = Vec::with_capacity(1 + discovery.rejected_inputs.len());
+    lines.push(render_rejected_summary(discovery.rejected_inputs.len()));
+    for rejection in &discovery.rejected_inputs {
+        lines.push(render_rejected_input(rejection));
+    }
+    lines
+}
+
+/// Renders the warning shown when scan progress observer delivery fails under `policy`.
+///
+/// The two policies state what happened after delivery failed: safe cancellation under
+/// [`ObserverFailurePolicy::CancelRun`], or continuing without further progress updates under
+/// [`ObserverFailurePolicy::ContinueRun`].
+#[must_use]
+pub fn render_observer_delivery_failure(policy: ObserverFailurePolicy) -> DisplayLine {
+    let text = match policy {
+        ObserverFailurePolicy::CancelRun => {
+            "Scan progress delivery failed; safe cancellation was requested."
+        }
+        ObserverFailurePolicy::ContinueRun => {
+            "Scan progress delivery failed; the run continued without further progress updates."
+        }
+    };
+    DisplayLine::new(Warning, vec![Text(text)])
 }
 
 /// Renders a run-wide infrastructure failure.
@@ -301,19 +341,32 @@ fn append_discovery(discovery: &CrashLogScanDiscoveryResult, lines: &mut Vec<Dis
         ],
     ));
     for rejection in &discovery.rejected_inputs {
-        lines.push(DisplayLine::new(
-            Notice,
-            vec![
-                Text("Rejected:"),
-                PathSegment(rejection.path.clone()),
-                Text("-"),
-                Emphasis(rejection.reason.clone()),
-            ],
-        ));
+        lines.push(render_rejected_input(rejection));
     }
     for location in &discovery.searched_locations {
         lines.push(path_line(Info, "Searched:", location));
     }
+}
+
+/// Renders the concise rejection count line shared by discovery events and rejection blocks.
+fn render_rejected_summary(rejected: usize) -> DisplayLine {
+    DisplayLine::new(
+        Notice,
+        vec![Text("Rejected"), count_usize(rejected, TARGETED_INPUT)],
+    )
+}
+
+/// Renders one refused Targeted discovery input with its path and reason.
+fn render_rejected_input(rejection: &CrashLogScanRejectedInput) -> DisplayLine {
+    DisplayLine::new(
+        Notice,
+        vec![
+            Text("Rejected:"),
+            PathSegment(rejection.path.clone()),
+            Text("-"),
+            Emphasis(rejection.reason.clone()),
+        ],
+    )
 }
 
 /// Appends the complete run-level Installed YAML Data block.

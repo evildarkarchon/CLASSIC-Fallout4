@@ -78,7 +78,7 @@ public:
             switch (event.kind) {
             case EventKind::DiscoveryCompleted: {
                 const int total = m_progress.totalLogs();
-                Q_EMIT m_worker.discoveryCompleted(total, classic::gui::formatScanRunRejections(event.discovery),
+                Q_EMIT m_worker.discoveryCompleted(total, classic::gui::formatScanRunRejections(event),
                                                    classic::gui::scanRunReportDirectories(event.discovery));
                 Q_EMIT m_worker.progress(0.0F, eventStatus(event));
                 Q_EMIT m_worker.progressDetailed(0.0F, eventStatus(event), 0, total);
@@ -236,12 +236,13 @@ void ScanWorker::doScan(const QString& installationRoot, const QStringList& targ
             terminal = classic::gui::presentScanRunExecution(execution);
         }
 
-        // Rust reports a failed delivery in the envelope it applied the cancel-run policy to. A
-        // failure before the pause already abandoned the recovery inside Rust, so a run that
-        // reaches here with a failure never paused; one during settlement is reported by the
-        // settled envelope.
+        // Rust reports a failed delivery in the envelope it applied the cancel-run policy to,
+        // together with the policy-matched Display Content line. A failure before the pause
+        // already abandoned the recovery inside Rust, so a run that reaches here with a failure
+        // never paused; one during settlement is reported by the settled envelope.
         if (execution.has_observer_delivery_failure) {
-            emit error(QStringLiteral("Crash Log Scan progress delivery failed; the run was cancelled safely."));
+            const QString rendered = classic::gui::formatScanRunObserverDeliveryFailure(execution);
+            emit error(rendered.isEmpty() ? classic::toQString(execution.observer_delivery_failure_message) : rendered);
             return;
         }
 

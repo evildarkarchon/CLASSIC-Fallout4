@@ -9,9 +9,10 @@
 //! No test here runs a scan. Every render function is pure over a borrowed contract value.
 
 use super::{
-    DisplayLine, DisplaySegment, DisplaySeverity, render_event, render_infrastructure_error,
-    render_launch_diagnostic, render_launch_diagnostics, render_local_ignore_recovery,
-    render_resume_error, render_run_result,
+    DisplayLine, DisplaySegment, DisplaySeverity, render_discovery_rejections, render_event,
+    render_infrastructure_error, render_launch_diagnostic, render_launch_diagnostics,
+    render_local_ignore_recovery, render_observer_delivery_failure, render_resume_error,
+    render_run_result,
 };
 use crate::display::{
     BYTE, CONCURRENT_SCAN, CRASH_LOG, CountedNoun, LOG, SEARCHED_LOCATION, TARGETED_INPUT,
@@ -32,8 +33,8 @@ use classic_scanlog_core::scan_run::contract::{
     Event, InfrastructureError, InfrastructureErrorStage, InstalledYamlDataRunDiagnosticKind,
     LocalIgnoreResetConflictError, LocalIgnoreResetDurabilityUnknownError, LocalIgnoreResetFailure,
     LocalIgnoreResetFailureStage, LocalIgnoreResetRunData, LocalIgnoreRunState, LogDisposition,
-    LogEvent, LogFailure, LogFailureStage, LogResult, ResumeError, RunResult, RunStatus,
-    SettledRunResult,
+    LogEvent, LogFailure, LogFailureStage, LogResult, ObserverFailurePolicy, ResumeError,
+    RunResult, RunStatus, SettledRunResult,
 };
 use classic_scanlog_core::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRejectedInput,
@@ -1049,6 +1050,106 @@ fn per_event_progress_pins_selected_concurrency() {
     );
 }
 
+// -- targeted discovery rejections ------------------------------------------------------
+
+/// Verifies a discovery with no rejected targeted inputs produces no rejection detail lines.
+#[test]
+fn discovery_rejections_return_empty_when_nothing_was_rejected() {
+    assert!(render_discovery_rejections(&discovery(3, 0, 1)).is_empty());
+}
+
+/// Verifies a single rejected targeted input resolves the singular noun and preserves Path + Emphasis.
+#[test]
+fn discovery_rejections_pin_a_single_refusal() {
+    assert_eq!(
+        render_discovery_rejections(&discovery(1, 1, 0)),
+        vec![
+            DisplayLine {
+                severity: Notice,
+                segments: vec![
+                    Text("Rejected"),
+                    Count {
+                        value: 1,
+                        noun: "targeted input"
+                    },
+                ],
+            },
+            DisplayLine {
+                severity: Notice,
+                segments: vec![
+                    Text("Rejected:"),
+                    Path(PathBuf::from("C:/logs/rejected-0.txt")),
+                    Text("-"),
+                    Emphasis("not a Crash Log".to_string()),
+                ],
+            },
+        ]
+    );
+}
+
+/// Verifies multiple rejected targeted inputs resolve the plural noun and list every refusal in order.
+#[test]
+fn discovery_rejections_pin_multiple_refusals() {
+    assert_eq!(
+        render_discovery_rejections(&discovery(2, 2, 0)),
+        vec![
+            DisplayLine {
+                severity: Notice,
+                segments: vec![
+                    Text("Rejected"),
+                    Count {
+                        value: 2,
+                        noun: "targeted inputs"
+                    },
+                ],
+            },
+            DisplayLine {
+                severity: Notice,
+                segments: vec![
+                    Text("Rejected:"),
+                    Path(PathBuf::from("C:/logs/rejected-0.txt")),
+                    Text("-"),
+                    Emphasis("not a Crash Log".to_string()),
+                ],
+            },
+            DisplayLine {
+                severity: Notice,
+                segments: vec![
+                    Text("Rejected:"),
+                    Path(PathBuf::from("C:/logs/rejected-1.txt")),
+                    Text("-"),
+                    Emphasis("not a Crash Log".to_string()),
+                ],
+            },
+        ]
+    );
+}
+
+// -- observer delivery failure ----------------------------------------------------------
+
+/// Verifies both observer failure policies produce distinct Warning lines stating what happened.
+#[test]
+fn observer_delivery_failure_pins_both_policies() {
+    assert_eq!(
+        render_observer_delivery_failure(ObserverFailurePolicy::CancelRun),
+        DisplayLine {
+            severity: Warning,
+            segments: vec![Text(
+                "Scan progress delivery failed; safe cancellation was requested."
+            )],
+        }
+    );
+    assert_eq!(
+        render_observer_delivery_failure(ObserverFailurePolicy::ContinueRun),
+        DisplayLine {
+            severity: Warning,
+            segments: vec![Text(
+                "Scan progress delivery failed; the run continued without further progress updates."
+            )],
+        }
+    );
+}
+
 // -- launch diagnostics -----------------------------------------------------------------
 
 /// Builds the game-differs diagnostic for `value`, scanning Fallout 4 VR while Fallout 4 is
@@ -1395,6 +1496,16 @@ fn rendered_corpus() -> Vec<DisplayLine> {
     lines.extend(render_launch_diagnostics(
         &malformed_settings_launch_diagnostics(),
     ));
+
+    for rejected in [0, 1, 2] {
+        lines.extend(render_discovery_rejections(&discovery(1, rejected, 0)));
+    }
+    for policy in [
+        ObserverFailurePolicy::CancelRun,
+        ObserverFailurePolicy::ContinueRun,
+    ] {
+        lines.push(render_observer_delivery_failure(policy));
+    }
 
     lines
 }
