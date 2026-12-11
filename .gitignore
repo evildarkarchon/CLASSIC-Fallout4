@@ -363,8 +363,6 @@ opencode.json
 # Since worktrees and submodules don't work well together, it's easier to just use a normal directory.
 !sample_logs/**
 graphify-out/
-Architecture review*.html
-Architecture review*_files/
 .pytest-tmp/
 .pytest-215-*
 .codegraph/
