@@ -49,7 +49,7 @@ The semantic result of one report-relevant analysis offered to Autoscan Report A
 _Avoid_: report fragment, markdown snippet, rendered lines
 
 **Focused Semantic Analyzer**:
-A reusable analysis interface that accepts owned Crash Log or YAML Data facts and returns one typed Autoscan Report Contribution without report presentation mechanics. A completed analysis with no matches returns an explicit empty result; invalid configuration, malformed dependency data, and operational failure remain typed errors.
+A reusable analysis interface, built once from YAML Data configuration, that reads one Crash Log's facts per call and returns one typed Autoscan Report Contribution without report presentation mechanics. A completed analysis with no matches returns an explicit empty result; invalid configuration, malformed dependency data, and operational failure remain typed errors.
 _Avoid_: fragment producer, report scanner, formatting helper
 
 **Focused Semantic Analyzer Failure**:
@@ -176,6 +176,10 @@ _Avoid_: auto-save, path mutation, detected path side effect
 **Unsolved Logs**:
 Crash Logs and related Autoscan Reports that could not be successfully analyzed and may be moved aside so later runs do not scan them again. A Crash Log with no stack trace of any form is Unsolved and gets no Autoscan Report; a missing plugin list alone does not make a log Unsolved.
 _Avoid_: failed scans, bad logs
+
+**Simplified Logs**:
+The folder in the main CLASSIC directory, beside `Crash Logs/`, where Simplify Logs writes a `-simple` copy of each successfully scanned Crash Log with redundant lines removed. Simplify Logs never changes the Crash Log itself, and a Crash Log Scan Run never scans this folder's copies.
+_Avoid_: simplified crash log folder, sidecar logs
 
 **Unsolved Logs Destination**:
 The directory where a Standard Crash Log Scan Run may move Unsolved Logs when relocation is enabled. It can be the canonical CLASSIC backup location or a user-selected location; Targeted Crash Log Scan Runs do not use it.

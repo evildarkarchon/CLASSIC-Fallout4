@@ -124,6 +124,9 @@ themselves.
   one Standard-only `UnsolvedLogsIntent`.
 - `Targeted` resolves explicit candidate paths and reports accepted and rejected
   inputs in deterministic order. It has no Unsolved Logs movement capability.
+  An input inside the installation's `Simplified Logs` folder is rejected, and
+  a directory input's recursive search skips that folder's copies (see
+  [Simplified Logs](#simplified-logs)).
 
 Use the invariant-preserving factories:
 
@@ -398,9 +401,12 @@ For an admitted log, Rust owns one durable unit:
 
 1. analyze the accepted Crash Log, or find it Unsolved before any analyzer runs
 2. persist its sibling `{stem}-AUTOSCAN.md` report when analysis produced one
-3. for eligible Standard failures and Unsolved logs, finalize the configured
+3. when Simplify Logs is on and the log succeeded, write its
+   [Simplified Logs](#simplified-logs) copy; a failed copy is logged as a
+   warning and changes neither the disposition nor `failures`
+4. for eligible Standard failures and Unsolved logs, finalize the configured
    Unsolved Logs move
-4. emit `LogFinished`
+5. emit `LogFinished`
 
 Destination collision handling and partial filesystem failure reporting are
 implemented once in Rust. Targeted requests never resolve or apply an Unsolved
@@ -518,6 +524,39 @@ Behavior worth knowing:
 - non-existent paths, non-file/non-directory paths, unreadable paths, and directories without matches are rejected with specific reasons
 - no directories are created and no files are moved or copied
 - inside the `classic-operation-context` cancellation scope, resolution yields between recursive entries, discards partial accumulators on cancellation, and returns an empty resolution for the scope-owning scan service to discard
+- this public function does not know the installation root, so it does not exclude `Simplified Logs`; a Crash Log Scan Run's Targeted discovery uses a crate-internal variant that does (see [Simplified Logs](#simplified-logs))
+
+## Simplified Logs
+
+Simplify Logs never rewrites a Crash Log. For each Crash Log a run with Simplify
+Logs on analyzes successfully, the run writes the reformatted lines (`CLASSIC
+Main.yaml` `exclude_log_records` matches removed, plugin load-order brackets
+zero-padded) to `<installation root>/Simplified Logs/{stem}-simple{.ext}`, for
+example `crash-2024-06-05-08-20-22-simple.log`. The folder is created on first
+use, and a rescan of the same Crash Log replaces its copy. Runs from in-memory
+intake, which has no installation root, write no copies.
+
+The folder sits beside `Crash Logs/`, never inside it, because a copy's name
+still matches `crash-*.log` and Standard discovery searches `Crash Logs/`
+recursively. The run also keeps copies out of its other inputs:
+
+- a Targeted input inside the folder is rejected with a reason naming
+  `Simplified Logs`, and a Targeted directory search skips the folder's copies
+- a Standard Custom Scan Folder inside the folder is skipped with a warning and
+  is not listed in `searched_locations`
+
+Empty and whitespace-only `exclude_log_records` entries are dropped when the
+removal list is built (`str::contains("")` is always true, so one such entry
+would remove every line).
+
+Root re-exports, both from the `simplified_logs` module:
+
+- `simplified_logs_directory(installation_root) -> PathBuf` - derives the
+  folder path; touches no filesystem.
+- `is_inside_simplified_logs(installation_root, path) -> bool` - compares
+  canonical paths, so case, `..`, and junction differences do not hide the
+  folder; `false` when either path does not exist. The TUI uses it to reject
+  such a Custom Scan Folder in settings.
 
 ## Custom-Scan Folder Policy
 
@@ -588,8 +627,11 @@ the canonical parser methods documented in source.
 ### Focused analyzers
 
 The six supported Focused Semantic Analyzers share one ownership contract: an
-immutable reusable handle accepts one owned input and returns one aggregate
-typed semantic result. Results preserve findings, counts, states, and authored
+immutable reusable handle is built from owned YAML Data configuration, reads
+one borrowed input per call, and returns one owned aggregate typed semantic
+result ([ADR-0012](../adr/0012-focused-analyzers-borrow-per-call-facts.md)).
+Each `*AnalysisInput<'a>` borrows the caller's Crash Log facts, so the scan
+path hands every analyzer the same prepared evidence without copying it. Results preserve findings, counts, states, and authored
 YAML Data guidance, but never expose report lines or presentation policy. A
 completed no-match call returns an explicit empty result. There is no public
 Autoscan Report Contribution enum; the aggregate collector is private because
@@ -598,7 +640,8 @@ only a complete Crash Log Scan Run needs to coordinate all six results.
 - `CrashgenSettingsAnalyzer` is a complete semantic focused analyzer.
   Its fallible constructor validates typed Crashgen configuration and
   normalizes plugin predicate matcher state once. The immutable, cloneable
-  handle accepts one owned `CrashgenSettingsAnalysisInput` and is `Send + Sync`.
+  handle accepts one borrowed `CrashgenSettingsAnalysisInput` (settings snapshot
+  and installed modules by reference) and is `Send + Sync`.
 - `CrashgenSettingsAnalysisResult` always represents completed analysis,
   including the explicit success case where both `expectation_outcomes` and
   `disabled_setting_notices` are empty. Outcomes preserve the YAML-authored
@@ -606,8 +649,8 @@ only a complete Crash Log Scan Run needs to coordinate all six results.
   Report Placement without carrying markdown or report lines.
 - `CrashSuspectAnalyzer` validates and compiles owned main-error and stack rules
   during construction. Its immutable, cloneable `Send + Sync` handle accepts
-  one owned `CrashSuspectAnalysisInput` containing main-error and call-stack
-  evidence.
+  one borrowed `CrashSuspectAnalysisInput` containing main-error and call-stack
+  evidence as `&str`.
 - `CrashSuspectAnalysisResult` contains one `CrashSuspectFinding` for each
   matched main-error rule, matched stack rule, or DLL involvement notice. Rule
   findings retain authored ids, names, and severities; DLL involvement retains
@@ -617,8 +660,8 @@ only a complete Crash Log Scan Run needs to coordinate all six results.
 - `ModGuidanceAnalyzer` validates owned conflict, frequent-crash, solution,
   and important-mod configuration and compiles all literal matcher state during
   construction. Its immutable, cloneable `Send + Sync` handle accepts one
-  owned `ModGuidanceAnalysisInput` containing plugin load-order ids, optional
-  GPU facts, and XSE module names.
+  borrowed `ModGuidanceAnalysisInput` referencing the plugin load-order map,
+  optional GPU facts, and XSE module names.
 - `ModGuidanceAnalysisResult` preserves typed matched, missing, and GPU-mismatch
   state together with authored names, descriptions, optional fixes, links, warnings,
   and matched plugin ids. It carries no headings, group order, icons,
@@ -627,20 +670,21 @@ only a complete Crash Log Scan Run needs to coordinate all six results.
   Autoscan Report Assembly omits that remediation line.
 - `PluginEvidenceAnalyzer` validates and normalizes owned game-plugin ignore
   configuration during construction. Its immutable, cloneable `Send + Sync`
-  handle accepts one owned `PluginEvidenceAnalysisInput` containing call-stack
-  lines and plugin identities in caller-provided casing.
+  handle accepts one borrowed `PluginEvidenceAnalysisInput` containing a
+  call-stack line slice and borrowed plugin identities in caller-provided casing.
 - `PluginEvidenceAnalysisResult` contains normalized `PluginEvidence` identities
   with per-line occurrence counts in candidate order. It carries no report prose,
   markdown, headings, or sorting policy; completed no-match analysis is an
   explicit empty result.
 - `NamedRecordFindingAnalyzer` validates owned target/ignore patterns and compiles
   both Aho-Corasick matchers during construction. Its immutable, cloneable
-  `Send + Sync` handle accepts owned Crash Log lines and returns distinct exact
+  `Send + Sync` handle borrows a slice of Crash Log lines and returns distinct exact
   extracted records with checked occurrence counts in first-observed order.
 - `NamedRecordFindingAnalysisResult` carries no report text or sorting policy;
   completed no-match analysis is an explicit empty result. Autoscan Report
   Assembly alone sorts findings and renders the legacy named-record prose.
-- `FormIDFindingAnalyzer` accepts owned Crash Log lines and plugin/prefix facts,
+- `FormIDFindingAnalyzer` borrows Crash Log lines and plugin/prefix facts
+  (`FormIDPlugin<'a>`),
   aggregates distinct canonical FormIDs with checked occurrence counts, resolves
   plugins (when a load order wrapped past the plugin limit gives one prefix to
   several plugins, the first claimant owns it; only an empty name or malformed

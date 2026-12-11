@@ -639,9 +639,10 @@ fn scan_analysis_context_builds_from_arc_sections() {
         .collect();
     let segments = parser.parse_all_sections_arc(&arc_lines);
 
-    let context = ScanAnalysisContext::from_arc_sections(processed_lines.clone(), &segments);
+    let context = ScanAnalysisContext::from_sections(&segments);
 
-    assert_eq!(context.processed_lines, processed_lines);
+    // Segment derivation leaves the line copy to `from_processed_lines` (audit S8).
+    assert!(context.processed_lines.is_empty());
     assert_eq!(
         context.combined_crash_lines,
         vec![
@@ -767,8 +768,8 @@ fn semantic_settings_analyzer_routes_to_addictol_rules_and_avoids_scaffold() {
     .unwrap();
     let analysis = analyzer
         .analyze(crate::CrashgenSettingsAnalysisInput {
-            settings: classic_config_core::CrashgenSettingsSnapshot::new(),
-            installed_plugins: xse_modules,
+            settings: &classic_config_core::CrashgenSettingsSnapshot::new(),
+            installed_plugins: &xse_modules,
             crashgen_version: None,
             config_layout: classic_config_core::ConfigLayout::Unknown,
         })
@@ -1351,6 +1352,48 @@ fn process_log_ignores_legacy_mods_opc2_yaml_entries() {
         !report_text.contains(
             "### Checking For Mods That Are Outdated, Redundant, or Have Community Patches"
         )
+    );
+}
+
+/// Builds the fixture orchestrator with Simplify Logs set and `(void*)` as the only removal entry.
+fn make_simplifying_orchestrator(simplify_logs: bool) -> OrchestratorCore {
+    let mut config = AnalysisConfig::new("Fallout4".to_string(), "auto".to_string());
+    config.crashgen_name = "Buffout 4".to_string();
+    config.crashgen_latest = "1.26.2".to_string();
+    config.game_version = "1.10.163".to_string();
+    config.game_version_vr = "1.2.72".to_string();
+    config.xse_acronym = "F4SE".to_string();
+    config.simplify_logs = simplify_logs;
+    config.remove_list = vec!["(void*)".to_string()];
+    OrchestratorCore::new(config).expect("simplifying orchestrator should build")
+}
+
+#[test]
+fn process_log_carries_simplified_lines_only_when_simplify_logs_is_on() {
+    assert!(
+        FIXTURE_LOG_SMALL.contains("(void*)"),
+        "the fixture must contain a line Simplify Logs removes"
+    );
+    let fixture = write_fixture_log("crash-simplify.log", FIXTURE_LOG_SMALL);
+
+    let simplified = get_runtime()
+        .block_on(make_simplifying_orchestrator(true).process_log(fixture.path.clone()))
+        .expect("fixture should process with Simplify Logs on");
+    let plain = get_runtime()
+        .block_on(make_simplifying_orchestrator(false).process_log(fixture.path.clone()))
+        .expect("fixture should process with Simplify Logs off");
+
+    let lines = simplified
+        .simplified_log_lines
+        .as_ref()
+        .expect("Simplify Logs on should carry the reformatted lines");
+    assert!(!lines.is_empty());
+    assert!(lines.iter().all(|line| !line.contains("(void*)")));
+    assert!(plain.simplified_log_lines.is_none());
+    assert_eq!(
+        std::fs::read_to_string(&fixture.path).expect("fixture should stay readable"),
+        FIXTURE_LOG_SMALL,
+        "analysis must never rewrite the Crash Log"
     );
 }
 

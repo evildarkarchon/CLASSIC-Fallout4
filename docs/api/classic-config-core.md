@@ -419,7 +419,7 @@ A valid installation returns `InstalledYamlDataLoadOutcome::Ready(InstalledYamlD
 - the parsed `YamlDataCore` and requested typed game;
 - the registered shared game-data role;
 - Main and game provenance, schema versions, SHA-256 identities, and byte lengths through `main()` and `game_file()`;
-- simplify-log removal entries parsed from the retained selected Main bytes through `simplify_remove_list()`;
+- simplify-log removal entries parsed from the retained selected Main bytes through `simplify_remove_list()`, with empty and whitespace-only entries dropped;
 - `LocalIgnoreYamlDataState::{Existing, Generated}` plus the exact authoritative Local Ignore SHA-256 identity and byte length (reset results additionally use `ResetToDefault`);
 - structured cache, rejected-candidate, and Local Ignore generation/reset diagnostics.
 
@@ -831,6 +831,7 @@ Contributor notes:
 - `settings` is section-aware; `evaluate_rules()` looks up by `RuleTarget.section` and `RuleTarget.key`
 - `CrashgenSettingsSnapshot` normalizes section names by trimming whitespace, accepting either `Compatibility` or `[Compatibility]`, and comparing case-insensitively after removing one bracket pair
 - setting keys are trimmed but otherwise exact and case-sensitive
+- `final_settings()` iterates in Crash Log order: unscoped settings first, then each section and its keys in first-appearance order, with a replaced value keeping its key's original position. Disabled Setting Notices follow this order, so it is what makes an Autoscan Report reproducible across runs
 - unscoped settings do not satisfy sectioned Crashgen Expectations; missing targeted sections or settings produce no outcome
 
 ### `PreflightRule` and `PreflightAction`

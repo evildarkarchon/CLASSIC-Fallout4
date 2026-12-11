@@ -143,12 +143,12 @@ pub(crate) const UNSOLVED_NO_STACK_TRACE_MESSAGE: &str = "Unsolved Crash Log: it
 /// Either crashgen trace counts: the `PROBABLE CALL STACK:` frames or the raw
 /// `STACK:` dump. Registers alone are not a trace, and a header with nothing but
 /// blank lines under it is treated as missing.
-fn segments_have_stack_trace(segments: &HashMap<String, Vec<Arc<str>>>) -> bool {
+fn segments_have_stack_trace<L: AsRef<str>>(segments: &HashMap<String, Vec<L>>) -> bool {
     [segment_key::CALLSTACK, segment_key::STACK_DUMP]
         .into_iter()
         .filter_map(|key| segments.get(key))
         .flatten()
-        .any(|line| !line.trim().is_empty())
+        .any(|line| !line.as_ref().trim().is_empty())
 }
 
 /// Plugin facts parsed from one Crash Log's plugin list.
@@ -191,20 +191,27 @@ pub(crate) fn resolve_batch_concurrency(total_logs: usize, max_concurrent: Optio
 }
 
 impl ScanAnalysisContext {
+    /// Segments `processed_lines` and derives every per-log analysis fact from it.
+    ///
+    /// Segmentation borrows the lines, so the only text copied here is the
+    /// segments the context keeps (crash evidence, plugins, system) plus their
+    /// joined crash text. `processed_lines` itself moves in unchanged.
     fn from_processed_lines(parser: &LogParser, processed_lines: Vec<String>) -> Self {
-        let processed_line_arcs: Vec<Arc<str>> = processed_lines
-            .iter()
-            .map(|line| Arc::from(line.as_str()))
-            .collect();
-        let segments = parser.parse_all_sections_arc(&processed_line_arcs);
-
-        Self::from_arc_sections(processed_lines, &segments)
+        let mut context = {
+            let line_views: Vec<&str> = processed_lines.iter().map(String::as_str).collect();
+            let segments = parser.parse_all_sections_borrowed(&line_views);
+            Self::from_sections(&segments)
+        };
+        // The segment borrows have ended, so the lines can move into the context.
+        context.processed_lines = processed_lines;
+        context
     }
 
-    fn from_arc_sections(
-        processed_lines: Vec<String>,
-        segments: &HashMap<String, Vec<Arc<str>>>,
-    ) -> Self {
+    /// Derives analysis facts from named segments, leaving `processed_lines` empty.
+    ///
+    /// Generic over the segment line carrier so tests can pass `parse_all_sections_arc`
+    /// output while the scan path passes borrowed segments.
+    fn from_sections<L: AsRef<str>>(segments: &HashMap<String, Vec<L>>) -> Self {
         let combined_crash_lines: Vec<String> = [
             segment_key::CALLSTACK,
             segment_key::REGISTERS,
@@ -212,14 +219,19 @@ impl ScanAnalysisContext {
         ]
         .into_iter()
         .filter_map(|key| segments.get(key))
-        .flat_map(|segment_lines| segment_lines.iter().map(|line| line.to_string()))
+        .flat_map(|segment_lines| segment_lines.iter().map(|line| line.as_ref().to_string()))
         .collect();
         let combined_crash_text = combined_crash_lines.join("\n");
         let has_stack_trace = segments_have_stack_trace(segments);
 
         let plugin_lines = segments
             .get(segment_key::PLUGINS)
-            .map(|segment_lines| segment_lines.iter().map(|line| line.to_string()).collect())
+            .map(|segment_lines| {
+                segment_lines
+                    .iter()
+                    .map(|line| line.as_ref().to_string())
+                    .collect()
+            })
             .unwrap_or_default();
 
         let xse_modules_for_settings = {
@@ -243,11 +255,16 @@ impl ScanAnalysisContext {
 
         let system_segment_lines = segments
             .get(segment_key::SYSTEM)
-            .map(|segment_lines| segment_lines.iter().map(|line| line.to_string()).collect())
+            .map(|segment_lines| {
+                segment_lines
+                    .iter()
+                    .map(|line| line.as_ref().to_string())
+                    .collect()
+            })
             .unwrap_or_default();
 
         Self {
-            processed_lines,
+            processed_lines: Vec::new(),
             has_stack_trace,
             combined_crash_lines,
             combined_crash_text,
@@ -260,12 +277,12 @@ impl ScanAnalysisContext {
 }
 
 /// Parse crashgen setting lines into a section-aware snapshot for rule evaluation.
-fn parse_crashgen_settings_snapshot(lines: &[Arc<str>]) -> CrashgenSettingsSnapshot {
+fn parse_crashgen_settings_snapshot<L: AsRef<str>>(lines: &[L]) -> CrashgenSettingsSnapshot {
     let mut snapshot = CrashgenSettingsSnapshot::new();
     let mut current_section: Option<String> = None;
 
     for line in lines {
-        let line = line.trim();
+        let line = line.as_ref().trim();
         if line.starts_with('[') {
             current_section = Some(line.to_string());
             continue;
@@ -617,6 +634,13 @@ pub struct AnalysisResult {
     /// Whether the log is Unsolved: it has no stack trace of any form, so analysis
     /// stopped before any analyzer ran. An Unsolved result is never a success.
     pub unsolved: bool,
+
+    /// Reformatted Crash Log lines for the Simplified Logs copy.
+    ///
+    /// Set only when Simplify Logs is on and analysis succeeded. The scan run
+    /// writes them to `Simplified Logs/`; they are never written back to the
+    /// Crash Log.
+    pub simplified_log_lines: Option<Vec<String>>,
 }
 
 impl AnalysisResult {
@@ -673,6 +697,7 @@ impl AnalysisResult {
             plugin_count: 0,
             suspect_count: 0,
             unsolved: false,
+            simplified_log_lines: None,
         }
     }
 
@@ -719,6 +744,7 @@ impl AnalysisResult {
             plugin_count: 0,
             suspect_count: 0,
             unsolved: false,
+            simplified_log_lines: None,
         }
     }
 
@@ -1320,7 +1346,7 @@ impl OrchestratorCore {
         };
 
         enter_phase(ScanProgressPhase::Setup);
-        let context = self.prepare_scan_context(&log_path).await?;
+        let mut context = self.prepare_scan_context(&log_path).await?;
         if !context.has_stack_trace {
             // Unsolved is decided before any analyzer runs, so the log gets no Autoscan
             // Report. A Standard run then moves it to Unsolved Logs, so later runs do not
@@ -1387,6 +1413,11 @@ impl OrchestratorCore {
 
         let elapsed_us = start_time.elapsed().as_micros() as u64;
         let mut result = AnalysisResult::success(log_path, report_lines, elapsed_us);
+        // Analysis no longer reads the context, so its lines move into the result
+        // instead of being copied again (audit S8 counts the existing copies).
+        if self.config.simplify_logs {
+            result.simplified_log_lines = Some(std::mem::take(&mut context.processed_lines));
+        }
 
         // Update statistics
         result.formid_count = formid_count;
@@ -1448,14 +1479,18 @@ impl OrchestratorCore {
 
     /// Reformats crash data inline as part of the processing pipeline.
     ///
-    /// This method matches Python's `_reformat_crash_data_inline()` behavior exactly:
-    /// 1. Iterates from bottom to top to detect the PLUGINS section
+    /// This method matches Python's `_reformat_crash_data_inline()` output exactly:
+    /// 1. Locates the PLUGINS section (everything after the last `PLUGINS:` header)
     /// 2. Removes entire lines containing strings from `remove_list` if `simplify_logs` is enabled
     /// 3. Pads brackets (replaces spaces with zeros) within the PLUGINS section
     ///
-    /// The PLUGINS section is detected by finding the "PLUGINS:" marker while iterating
-    /// from the bottom of the file upward. Lines below (and including) "PLUGINS:" are
-    /// considered part of the plugins section.
+    /// Lines after the last line starting with "PLUGINS:" are the plugins section;
+    /// the header itself and everything above it are not. A log with no
+    /// "PLUGINS:" header is treated as all plugins section, as the Python original
+    /// did when its bottom-up scan never met the header.
+    ///
+    /// Generic over the line carrier so the scan path can pass lines borrowed
+    /// from the file buffer; the returned vector is the only owned copy (audit S8).
     ///
     /// # Arguments
     ///
@@ -1473,25 +1508,22 @@ impl OrchestratorCore {
     /// Before: "[ 1] MyMod.esp"
     /// After:  "[01] MyMod.esp"
     /// ```
-    pub fn reformat_crash_data_inline(&self, lines: &[String]) -> Vec<String> {
-        use std::collections::VecDeque;
-
-        // Use VecDeque for O(1) prepend operations (like Python's deque)
-        let mut processed_lines: VecDeque<String> = VecDeque::with_capacity(lines.len());
-
-        // State for tracking if currently in the PLUGINS section
-        // Start as true because we iterate from bottom, and PLUGINS is typically at the end
-        let mut in_plugins_section = true;
+    pub fn reformat_crash_data_inline<S: AsRef<str>>(&self, lines: &[S]) -> Vec<String> {
+        // The Python original walked the log bottom-up and prepended to a deque so
+        // it could flip out of the PLUGINS section at the first header it met.
+        // Finding that same header (the last one) up front gives the identical
+        // split in one forward pass that appends in order.
+        let plugins_start = lines
+            .iter()
+            .rposition(|line| line.as_ref().starts_with("PLUGINS:"))
+            .map_or(0, |header| header + 1);
 
         // Pre-compute remove set for efficiency
         let should_simplify = self.config.simplify_logs && !self.config.remove_list.is_empty();
 
-        // Iterate over lines from bottom to top (like Python's reversed())
-        for line in lines.iter().rev() {
-            // Check if we're exiting the PLUGINS section (going upward)
-            if in_plugins_section && line.starts_with("PLUGINS:") {
-                in_plugins_section = false;
-            }
+        let mut processed_lines = Vec::with_capacity(lines.len());
+        for (index, line) in lines.iter().enumerate() {
+            let line = line.as_ref();
 
             // Remove entire lines if Simplify Logs is enabled and line contains a remove string
             if should_simplify
@@ -1499,43 +1531,33 @@ impl OrchestratorCore {
                     .config
                     .remove_list
                     .iter()
-                    .any(|remove_str| line.contains(remove_str))
+                    .any(|remove_str| line.contains(remove_str.as_str()))
             {
-                // Skip this line entirely (don't add to processed_lines)
                 continue;
             }
 
-            // Reformat lines within the PLUGINS section (bracket padding)
-            if in_plugins_section && line.contains('[') {
-                // Replace all spaces inside the load order [brackets] with 0s.
-                // This maintains consistency between different versions of Buffout 4.
-                // Example: "[ 1]" -> "[01]", "[  A]" -> "[00A]"
-                if let Some((indent, rest)) = line.split_once('[')
-                    && let Some((fid, name)) = rest.split_once(']')
-                {
-                    // Only modify if spaces exist inside brackets
-                    if fid.contains(' ') {
-                        let modified_line =
-                            format!("{}[{}]{}", indent, fid.replace(' ', "0"), name);
-                        processed_lines.push_front(modified_line);
-                        continue;
-                    }
-                }
-                // If format is unexpected, keep original line
-                processed_lines.push_front(line.clone());
+            // Replace all spaces inside the load order [brackets] with 0s in the
+            // PLUGINS section. This maintains consistency between different
+            // versions of Buffout 4. Example: "[ 1]" -> "[01]", "[  A]" -> "[00A]".
+            // A line whose format is unexpected is kept as it is.
+            if index >= plugins_start
+                && let Some((indent, rest)) = line.split_once('[')
+                && let Some((fid, name)) = rest.split_once(']')
+                && fid.contains(' ')
+            {
+                processed_lines.push(format!("{}[{}]{}", indent, fid.replace(' ', "0"), name));
             } else {
-                // Line is not in PLUGINS section or doesn't need modification
-                processed_lines.push_front(line.clone());
+                processed_lines.push(line.to_string());
             }
         }
 
-        // Convert VecDeque to Vec (already in correct order due to push_front)
-        processed_lines.into_iter().collect()
+        processed_lines
     }
 
     async fn prepare_scan_context(&self, log_path: &str) -> Result<ScanAnalysisContext> {
         let log_content = self.file_io.read_file(Path::new(log_path)).await?;
-        let raw_lines: Vec<String> = log_content.lines().map(String::from).collect();
+        // Borrow the lines from the file buffer; reformatting makes the one owned copy.
+        let raw_lines: Vec<&str> = log_content.lines().collect();
         let processed_lines = self.reformat_crash_data_inline(&raw_lines);
         let mut context = ScanAnalysisContext::from_processed_lines(&self.parser, processed_lines);
         if self.config.simplify_logs && !self.config.remove_list.is_empty() {
@@ -1543,12 +1565,8 @@ impl OrchestratorCore {
             // Simplify Logs rule that strips stack lines must not get an intact log moved to
             // Unsolved Logs, so the check re-reads the unfiltered segments. Without Simplify
             // Logs the only rewrite is plugin-index padding, which never touches a trace.
-            let raw_line_arcs: Vec<Arc<str>> = raw_lines
-                .iter()
-                .map(|line| Arc::from(line.as_str()))
-                .collect();
             context.has_stack_trace =
-                segments_have_stack_trace(&self.parser.parse_all_sections_arc(&raw_line_arcs));
+                segments_have_stack_trace(&self.parser.parse_all_sections_borrowed(&raw_lines));
         }
         Ok(context)
     }
@@ -1864,6 +1882,23 @@ impl OrchestratorCore {
         report_lines: &[String],
     ) -> Result<PathBuf> {
         write_autoscan_report(&self.file_io, log_path, report_lines).await
+    }
+
+    /// Writes the Simplified Logs copy of `log_path` into `directory` through this
+    /// orchestrator's file I/O, and returns the copy's path.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::ScanLogError::ReportError`] when the folder or the copy cannot
+    /// be written.
+    pub(crate) async fn write_simplified_log(
+        &self,
+        directory: &Path,
+        log_path: &Path,
+        lines: &[String],
+    ) -> Result<PathBuf> {
+        crate::simplified_logs::write_simplified_log(&self.file_io, directory, log_path, lines)
+            .await
     }
 
     // ============================================================================

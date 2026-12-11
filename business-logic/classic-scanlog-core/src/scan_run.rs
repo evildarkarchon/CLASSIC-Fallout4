@@ -7,9 +7,12 @@
 pub mod contract;
 
 use crate::error::{Result, ScanLogError};
-use crate::log_collection::{LogCollector, RejectedInput, resolve_targeted_inputs};
+use crate::log_collection::{
+    LogCollector, RejectedInput, resolve_targeted_inputs_excluding_simplified_logs,
+};
 use crate::orchestrator::resolve_batch_concurrency;
 use crate::report::autoscan_report_path;
+use crate::simplified_logs::{is_inside_simplified_logs, simplified_logs_directory};
 use crate::{
     AnalysisResult, ConfigIssue, CrashLogScanFacts, CrashLogScanIntake, CrashLogScanOptions,
     OrchestratorCore, ScanProgressPhase, ScanReadyAnalysis,
@@ -31,15 +34,13 @@ use classic_shared_core::GameId;
 use classic_shared_core::yaml::YamlFileCacheScope;
 use classic_version_registry_core::VersionRegistryScope;
 use classic_vocabulary::Vocabulary;
-use futures::stream::{FuturesUnordered, StreamExt};
 use std::collections::VecDeque;
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 
 #[cfg(test)]
 use self::test_support::{InfrastructureFault, ScanRunTestHooks};
@@ -748,17 +749,25 @@ struct ScheduledLogPhase {
 }
 
 /// Internal engine for one admitted log's analysis and durable finalization.
-struct SingleLogAnalysisEngine<'a> {
-    orchestrator: &'a OrchestratorCore,
-    unsolved_logs_destination: Option<&'a Path>,
+///
+/// Holds shared ownership rather than borrows so each admitted log can run as its
+/// own `'static` blocking task (audit S5): parsing and every analyzer are synchronous
+/// between awaits, so polling all logs from one task confined that CPU work to the
+/// single thread driving the run.
+#[derive(Clone)]
+struct SingleLogAnalysisEngine {
+    orchestrator: Arc<OrchestratorCore>,
+    unsolved_logs_destination: Option<Arc<Path>>,
+    /// Where Simplify Logs copies go; `None` when Simplify Logs is off.
+    simplified_logs_directory: Option<Arc<Path>>,
     #[cfg(test)]
-    test_hooks: &'a ScanRunTestHooks,
+    test_hooks: Arc<ScanRunTestHooks>,
 }
 
-impl SingleLogAnalysisEngine<'_> {
+impl SingleLogAnalysisEngine {
     /// Analyzes and finalizes one admitted Crash Log without consulting cancellation again.
     async fn analyze_and_finalize(
-        &self,
+        self,
         input_index: usize,
         crash_log: PathBuf,
         phase_tx: mpsc::UnboundedSender<ScheduledLogPhase>,
@@ -797,10 +806,11 @@ impl SingleLogAnalysisEngine<'_> {
         finalize_log_outcome(
             input_index,
             result,
-            self.unsolved_logs_destination,
-            self.orchestrator,
+            self.unsolved_logs_destination.as_deref(),
+            self.simplified_logs_directory.as_deref(),
+            &self.orchestrator,
             #[cfg(test)]
-            self.test_hooks,
+            &self.test_hooks,
         )
         .await
     }
@@ -849,19 +859,38 @@ impl CrashLogScanRun {
         }
 
         let unsolved_logs_destination = resolve_unsolved_logs_destination(&self.ready, &intent)?;
-        let mut orchestrator = self.build_orchestrator().await?;
+        // Copies go under the installation root. In-memory intake has no root, so it
+        // has nowhere to put them and writes none.
+        let simplified_logs_directory = if self.ready.analysis_config().simplify_logs {
+            self.ready
+                .paths()
+                .map(|paths| simplified_logs_directory(&paths.yaml_dir_root))
+        } else {
+            None
+        };
+        let mut orchestrator = Arc::new(self.build_orchestrator().await?);
+        let engine = SingleLogAnalysisEngine {
+            orchestrator: Arc::clone(&orchestrator),
+            unsolved_logs_destination: unsolved_logs_destination.map(Arc::from),
+            simplified_logs_directory: simplified_logs_directory.map(Arc::from),
+            #[cfg(test)]
+            test_hooks: Arc::new(self.test_hooks.clone()),
+        };
         let mut outcomes = schedule_logs(
-            &orchestrator,
+            engine,
             logs,
-            unsolved_logs_destination.as_deref(),
             effective_concurrency,
             cancellation.as_ref(),
             &mut on_event,
-            #[cfg(test)]
-            &self.test_hooks,
         )
         .await;
-        orchestrator.async_exit().await?;
+        // schedule_logs consumes the engine and joins every per-log task before
+        // returning, so the engine clones they held are gone and this is the last
+        // reference again.
+        Arc::get_mut(&mut orchestrator)
+            .expect("every per-log task should have released the orchestrator")
+            .async_exit()
+            .await?;
 
         if preserve_order {
             outcomes.sort_by_key(|outcome| outcome.input_index);
@@ -904,25 +933,21 @@ impl CrashLogScanRun {
 }
 
 /// Schedules discovered logs and serializes every observer call from one execution pump.
+///
+/// Takes the per-log `engine` by value and drops it before returning, after every
+/// per-log task has been joined, so the caller again holds the only orchestrator
+/// reference.
 async fn schedule_logs<F>(
-    orchestrator: &OrchestratorCore,
+    engine: SingleLogAnalysisEngine,
     logs: Vec<PathBuf>,
-    unsolved_logs_destination: Option<&Path>,
     effective_concurrency: usize,
     cancellation: Option<&Arc<AtomicBool>>,
     on_event: &mut F,
-    #[cfg(test)] test_hooks: &ScanRunTestHooks,
 ) -> Vec<CrashLogScanRunLogOutcome>
 where
     F: FnMut(CrashLogScanRunEvent),
 {
     let total = logs.len();
-    let engine = SingleLogAnalysisEngine {
-        orchestrator,
-        unsolved_logs_destination,
-        #[cfg(test)]
-        test_hooks,
-    };
 
     for (input_index, crash_log) in logs.iter().enumerate() {
         on_event(CrashLogScanRunEvent {
@@ -936,11 +961,22 @@ where
         });
     }
 
-    type AdmittedLogFuture<'a> =
-        Pin<Box<dyn Future<Output = CrashLogScanRunLogOutcome> + Send + 'a>>;
     let (phase_tx, mut phase_rx) = mpsc::unbounded_channel::<ScheduledLogPhase>();
     let mut pending = logs.into_iter().enumerate().collect::<VecDeque<_>>();
-    let mut admitted = FuturesUnordered::<AdmittedLogFuture<'_>>::new();
+    // Each admitted log runs on its own blocking-pool thread, driven there by
+    // `Handle::block_on`, while this function stays the single ordered observer pump
+    // (ADR-0002). Polling every log from this one task confined all synchronous
+    // parse and analyzer work to one thread (audit S5: about x2 at 16 logs in
+    // flight, versus about x6 once logs are spread across threads, as measured by
+    // `benches/scan_run_throughput.rs`). The blocking pool rather than
+    // `tokio::spawn` keeps those multi-millisecond synchronous stretches off the
+    // shared runtime's async workers, which other CLASSIC work (sqlx FormID lookups,
+    // frontend tasks) still needs; the inner awaits are still serviced by the
+    // runtime's I/O and timer drivers. Blocking tasks cannot be aborted, so if this
+    // future is dropped an admitted log still runs to completion in the background,
+    // which matches ADR-0002's rule that an admitted log finishes atomically.
+    let runtime = tokio::runtime::Handle::current();
+    let mut admitted = JoinSet::<CrashLogScanRunLogOutcome>::new();
     let mut outcomes = Vec::with_capacity(total);
     let mut completed = 0usize;
 
@@ -965,11 +1001,12 @@ where
                 total,
                 disposition: None,
             });
-            admitted.push(Box::pin(engine.analyze_and_finalize(
-                input_index,
-                crash_log,
-                phase_tx.clone(),
-            )));
+            let runtime = runtime.clone();
+            let analysis =
+                engine
+                    .clone()
+                    .analyze_and_finalize(input_index, crash_log, phase_tx.clone());
+            admitted.spawn_blocking(move || runtime.block_on(analysis));
         }
 
         if admitted.is_empty() {
@@ -983,9 +1020,17 @@ where
                     emit_scheduled_phase(on_event, phase, completed, total);
                 }
             }
-            maybe_outcome = admitted.next() => {
-                let Some(outcome) = maybe_outcome else {
+            maybe_outcome = admitted.join_next() => {
+                let Some(joined) = maybe_outcome else {
                     break;
+                };
+                let outcome = match joined {
+                    Ok(outcome) => outcome,
+                    // Re-raise a per-log panic on the pump so callers observe the same
+                    // unwind they did when the future was polled inline.
+                    Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+                    // Nothing aborts these tasks, and blocking tasks cannot be aborted anyway.
+                    Err(error) => unreachable!("per-log tasks are never aborted: {error}"),
                 };
                 while let Ok(phase) = phase_rx.try_recv() {
                     emit_scheduled_phase(on_event, phase, completed, total);
@@ -1379,15 +1424,21 @@ pub(crate) enum CrashLogScanRunEventKind {
     Failed,
 }
 
-/// Completes report persistence and applicable Unsolved Logs movement for one admitted log.
+/// Completes report persistence, the Simplified Logs copy, and applicable Unsolved Logs
+/// movement for one admitted log.
 ///
 /// This function never consults cancellation. It returns only after durable finalization
 /// resolves. Unsolved Logs destinations are claimed atomically, so overlapping runs cannot
 /// overwrite one another before their terminal events are published.
+///
+/// `simplified_logs_directory` is `Some` only when Simplify Logs is on. A log that
+/// succeeded then gets its copy written there; a failed copy is logged as a warning and
+/// leaves the outcome unchanged.
 async fn finalize_log_outcome(
     input_index: usize,
     result: AnalysisResult,
     unsolved_logs_destination: Option<&Path>,
+    simplified_logs_directory: Option<&Path>,
     orchestrator: &OrchestratorCore,
     #[cfg(test)] test_hooks: &ScanRunTestHooks,
 ) -> CrashLogScanRunLogOutcome {
@@ -1415,6 +1466,23 @@ async fn finalize_log_outcome(
                 error = Some(message);
             }
         }
+    }
+
+    // The copy is a convenience, not part of the durable unit. Failing the log over it
+    // would send a Crash Log that scanned fine to Unsolved Logs, so a failed copy is
+    // only logged.
+    if outcome == CrashLogScanOutcome::Succeeded
+        && let Some(directory) = simplified_logs_directory
+        && let Some(lines) = result.simplified_log_lines.as_deref()
+        && let Err(copy_error) = orchestrator
+            .write_simplified_log(directory, &crash_log, lines)
+            .await
+    {
+        tracing::warn!(
+            "Simplify Logs could not write a copy of {}: {}",
+            crash_log.display(),
+            copy_error
+        );
     }
 
     let mut moved_to_unsolved_logs = false;
@@ -1545,10 +1613,23 @@ async fn discover_scan_source(
                 &request.version_registry,
                 &request.yaml_file_cache,
             );
+            // Simplified Logs holds `-simple` copies whose names still match `crash-*.log`.
+            // Scanning that folder would analyze each copy as a new Crash Log and
+            // simplify it again, so a Custom Scan Folder there is skipped (audit S7).
+            let custom_scan_directory = source.custom_scan_directory.clone().filter(|directory| {
+                let inside = is_inside_simplified_logs(&request.installation_root, directory);
+                if inside {
+                    tracing::warn!(
+                        "Skipping Custom Scan Folder {}: it is inside Simplified Logs",
+                        directory.display()
+                    );
+                }
+                !inside
+            });
             let collector = LogCollector::new(
                 source.base_directory.clone(),
                 xse_folder,
-                source.custom_scan_directory.clone(),
+                custom_scan_directory.clone(),
             );
             let logs = collector.collect_all().await?;
             if cancellation_requested(request.cancellation.as_ref()) {
@@ -1559,8 +1640,8 @@ async fn discover_scan_source(
                 source.base_directory.clone(),
                 source.base_directory.join("Crash Logs"),
             ];
-            if let Some(custom) = &source.custom_scan_directory {
-                searched_locations.push(custom.clone());
+            if let Some(custom) = custom_scan_directory {
+                searched_locations.push(custom);
             }
             if let Some(docs) = &source.configured_documents_root {
                 searched_locations.push(docs.clone());
@@ -1574,7 +1655,11 @@ async fn discover_scan_source(
             }))
         }
         CrashLogScanSource::Targeted(source) => {
-            let resolution = resolve_targeted_inputs(source.inputs.clone()).await;
+            let resolution = resolve_targeted_inputs_excluding_simplified_logs(
+                source.inputs.clone(),
+                &request.installation_root,
+            )
+            .await;
             if cancellation_requested(request.cancellation.as_ref()) {
                 return Ok(None);
             }

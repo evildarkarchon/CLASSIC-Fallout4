@@ -20,6 +20,8 @@ use classic_file_io_core::FileIOError;
 use classic_operation_context::cancellation_requested;
 use classic_scangame_core::resolve_xse_folder_for_scan;
 
+use crate::simplified_logs::canonical_simplified_logs_directory;
+
 /// Result type for Crash Log collection: failures keep the general file I/O
 /// owner's typed [`FileIOError`] so existing binding error mapping applies.
 pub type Result<T> = std::result::Result<T, FileIOError>;
@@ -28,6 +30,27 @@ pub type Result<T> = std::result::Result<T, FileIOError>;
 pub const CRASH_LOG_PATTERN: &str = "crash-*.log";
 /// File pattern for AUTOSCAN report files generated during crash analysis
 pub const CRASH_AUTOSCAN_PATTERN: &str = "crash-*-AUTOSCAN.md";
+
+/// Builds a `glob` pattern that matches `components` beneath `dir`, treating
+/// every character of `dir` literally.
+///
+/// Configured directories such as `D:\[Modding]\CLASSIC` are data, not
+/// patterns: left unescaped, a balanced `[...]` becomes a character class that
+/// matches nothing and a lone `[` makes the whole pattern invalid. Only the
+/// `components` (for example `**` or [`CRASH_LOG_PATTERN`]) keep their glob
+/// meaning. They are joined with the platform separator, skipping it where the
+/// pattern already ends in one (a drive root) or is still empty (a relative
+/// empty base folder), so the result matches what `Path::join` would build.
+fn literal_dir_glob(dir: &Path, components: &[&str]) -> String {
+    let mut pattern = glob::Pattern::escape(dir.to_string_lossy().as_ref());
+    for component in components {
+        if !pattern.is_empty() && !pattern.ends_with(std::path::is_separator) {
+            pattern.push(std::path::MAIN_SEPARATOR);
+        }
+        pattern.push_str(component);
+    }
+    pattern
+}
 
 /// Log collector for organizing crash logs from multiple sources
 ///
@@ -205,9 +228,9 @@ impl LogCollector {
             return Ok(Some(0));
         }
 
-        // Use glob pattern matching
-        let pattern_path = source_dir.join(pattern);
-        let pattern_str = pattern_path.to_string_lossy();
+        // Use glob pattern matching; only `pattern` is a glob, the directory
+        // is escaped so brackets in a configured path stay literal.
+        let pattern_str = literal_dir_glob(source_dir, &[pattern]);
 
         for entry in glob::glob(&pattern_str)
             .map_err(|e| FileIOError::Io(format!("Invalid glob pattern '{}': {}", pattern, e)))?
@@ -290,9 +313,9 @@ impl LogCollector {
             _ => return Ok(Some(0)),
         };
 
-        // Use glob pattern matching
-        let pattern_path = source_dir.join(pattern);
-        let pattern_str = pattern_path.to_string_lossy();
+        // Use glob pattern matching; only `pattern` is a glob, the directory
+        // is escaped so brackets in a configured path stay literal.
+        let pattern_str = literal_dir_glob(source_dir, &[pattern]);
 
         for entry in glob::glob(&pattern_str)
             .map_err(|e| FileIOError::Io(format!("Invalid glob pattern '{}': {}", pattern, e)))?
@@ -483,8 +506,7 @@ impl LogCollector {
 
         // Collect from Crash Logs directory (recursively)
         if self.crash_logs_dir.exists() {
-            let pattern = self.crash_logs_dir.join("**").join(CRASH_LOG_PATTERN);
-            let pattern_str = pattern.to_string_lossy();
+            let pattern_str = literal_dir_glob(&self.crash_logs_dir, &["**", CRASH_LOG_PATTERN]);
 
             for entry in glob::glob(&pattern_str)
                 .map_err(|e| FileIOError::Io(format!("Invalid glob pattern: {}", e)))?
@@ -504,8 +526,7 @@ impl LogCollector {
             && custom_folder.exists()
             && custom_folder.is_dir()
         {
-            let pattern = custom_folder.join(CRASH_LOG_PATTERN);
-            let pattern_str = pattern.to_string_lossy();
+            let pattern_str = literal_dir_glob(custom_folder, &[CRASH_LOG_PATTERN]);
 
             for entry in glob::glob(&pattern_str)
                 .map_err(|e| FileIOError::Io(format!("Invalid glob pattern: {}", e)))?
@@ -674,7 +695,32 @@ fn matches_crash_log_pattern(path: &Path) -> bool {
 /// returns an empty resolution whose scope owner must discard after observing
 /// the same monotonic control.
 pub async fn resolve_targeted_inputs(inputs: Vec<PathBuf>) -> TargetedResolution {
-    resolve_targeted_inputs_until_cancelled(inputs)
+    resolve_targeted_inputs_until_cancelled(inputs, None)
+        .await
+        .unwrap_or_else(|| TargetedResolution {
+            logs: Vec::new(),
+            rejected: Vec::new(),
+        })
+}
+
+/// Rejection reason for a Targeted input inside the Simplified Logs folder.
+const SIMPLIFIED_LOGS_REJECTION: &str =
+    "path is inside Simplified Logs, which holds Simplify Logs copies rather than Crash Logs";
+
+/// Resolves Targeted inputs like [`resolve_targeted_inputs`], but never accepts a
+/// copy from the Simplified Logs folder of the installation at `installation_root`.
+///
+/// A file or directory input inside that folder is rejected with a reason. A
+/// directory input that contains the folder, such as the installation root
+/// itself, still resolves, but its recursive search skips the copies. Their
+/// `-simple` names still match `crash-*.log`, so without this a Targeted scan
+/// would analyze a copy as a new Crash Log (audit S7).
+pub(crate) async fn resolve_targeted_inputs_excluding_simplified_logs(
+    inputs: Vec<PathBuf>,
+    installation_root: &Path,
+) -> TargetedResolution {
+    let excluded = canonical_simplified_logs_directory(installation_root);
+    resolve_targeted_inputs_until_cancelled(inputs, excluded.as_deref())
         .await
         .unwrap_or_else(|| TargetedResolution {
             logs: Vec::new(),
@@ -685,11 +731,18 @@ pub async fn resolve_targeted_inputs(inputs: Vec<PathBuf>) -> TargetedResolution
 /// Resolves Targeted inputs while cooperatively checking cancellation between
 /// metadata operations and recursive directory entries.
 ///
+/// `excluded_directory`, when given, must be canonical; inputs and discovered
+/// logs whose canonical path lies inside it are not accepted.
+///
 /// This workspace-internal seam returns `None` instead of a partial resolution
 /// when cancellation is observed. It performs no filesystem mutations.
 async fn resolve_targeted_inputs_until_cancelled(
     inputs: Vec<PathBuf>,
+    excluded_directory: Option<&Path>,
 ) -> Option<TargetedResolution> {
+    let is_excluded = |canonical: &Path| {
+        excluded_directory.is_some_and(|excluded| canonical.starts_with(excluded))
+    };
     let mut logs = Vec::new();
     let mut rejected = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -730,22 +783,27 @@ async fn resolve_targeted_inputs_until_cancelled(
             return None;
         }
 
+        let canonical_input = input.canonicalize().unwrap_or_else(|_| input.clone());
+        if is_excluded(&canonical_input) {
+            rejected.push(RejectedInput {
+                reason: SIMPLIFIED_LOGS_REJECTION.to_string(),
+                path: input,
+            });
+            if cancellation_requested() {
+                return None;
+            }
+            continue;
+        }
+
         if metadata.is_file() {
-            let canonical = input.canonicalize().unwrap_or_else(|_| input.clone());
-            if seen.insert(canonical) {
+            if seen.insert(canonical_input) {
                 logs.push(input);
             }
             if cancellation_requested() {
                 return None;
             }
         } else if metadata.is_dir() {
-            let escaped_input = glob::Pattern::escape(input.to_string_lossy().as_ref());
-            let pattern_str = format!(
-                "{escaped_input}{}**{}{}",
-                std::path::MAIN_SEPARATOR,
-                std::path::MAIN_SEPARATOR,
-                CRASH_LOG_PATTERN
-            );
+            let pattern_str = literal_dir_glob(&input, &["**", CRASH_LOG_PATTERN]);
 
             let Ok(entries) = glob::glob(&pattern_str) else {
                 rejected.push(RejectedInput {
@@ -765,6 +823,9 @@ async fn resolve_targeted_inputs_until_cancelled(
                 }
                 let Ok(path) = entry else { continue };
                 let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+                if is_excluded(&canonical) {
+                    continue;
+                }
                 found_any = true;
                 if seen.insert(canonical) {
                     logs.push(path);

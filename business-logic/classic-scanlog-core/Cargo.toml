@@ -72,7 +72,6 @@ linked-hash-map = { workspace = true }
 # Ordered collections (preserves YAML key order for Python parity)
 indexmap = { workspace = true }
 rustc-hash = { workspace = true }  # Optimization 1.2: Fast hasher for FormID counting
-xxhash-rust = { workspace = true } # Optimization 4.1: Fast hashing for cache keys
 
 # String optimization
 smartstring = { workspace = true }
@@ -112,6 +111,11 @@ temp-env = "0.3.6"
 
 [[bench]]
 name = "scanlog_benchmarks"
+harness = false
+
+# Whole-run wall-clock throughput across concurrency limits (audit S5).
+[[bench]]
+name = "scan_run_throughput"
 harness = false
 
 [lints.rust]
