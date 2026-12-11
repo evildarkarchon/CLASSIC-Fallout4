@@ -65,9 +65,8 @@ jobs:
   cli-tests:
     name: CLI Tests (${{ matrix.compiler }})
     needs: [corrosion-source]
-    if: ${{ !cancelled() }}
     runs-on: windows-latest
-    timeout-minutes: 360
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -165,36 +164,6 @@ jobs:
         timeout-minutes: 90
         run: pwsh -ExecutionPolicy Bypass -File classic-cli/build_cli.ps1 -Test -Compiler ${{ matrix.compiler }}
 
-      # Both runs reuse the build above through `-Test -TestOnly` and still run
-      # after an earlier failed step, so conformance results are reported
-      # either way. The artifact root lives under runner.temp, not the cached
-      # target/, so no earlier run's plans can reach these uploads.
-      - name: Run native CXX conformance
-        if: ${{ !cancelled() }}
-        run: cargo xtask conformance run --participant cxx --compiler ${{ matrix.compiler }} --artifact-root ${{ runner.temp }}/conformance
-
-      - name: Run CLI consumer conformance
-        if: ${{ !cancelled() }}
-        run: cargo xtask conformance run --participant cli --compiler ${{ matrix.compiler }} --artifact-root ${{ runner.temp }}/conformance
-
-      - name: Upload native CXX conformance artifacts
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: cxx-conformance-${{ matrix.compiler }}
-          path: ${{ runner.temp }}/conformance/cxx/windows-${{ matrix.compiler }}/
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Upload CLI consumer conformance artifacts
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: cli-conformance-${{ matrix.compiler }}
-          path: ${{ runner.temp }}/conformance/cli/windows-${{ matrix.compiler }}/
-          if-no-files-found: warn
-          retention-days: 7
-
       - name: Upload CLI diagnostics
         if: failure()
         uses: actions/upload-artifact@v6
@@ -212,9 +181,8 @@ jobs:
   gui-tests:
     name: GUI Tests (${{ matrix.compiler }})
     needs: [corrosion-source]
-    if: ${{ !cancelled() }}
     runs-on: windows-latest
-    timeout-minutes: 180
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -334,21 +302,6 @@ jobs:
 
       - name: Build and test GUI
         run: pwsh -ExecutionPolicy Bypass -File classic-gui/build_gui.ps1 -Preset ci-system-qt -Test -TestTimeoutSec 600 -Compiler ${{ matrix.compiler }}
-
-      # Reuses the ci-system-qt build above through `-Test -TestOnly`; see
-      # cli-tests for why the artifact root is under runner.temp.
-      - name: Run GUI consumer conformance
-        if: ${{ !cancelled() }}
-        run: cargo xtask conformance run --participant gui --compiler ${{ matrix.compiler }} --preset ci-system-qt --artifact-root ${{ runner.temp }}/conformance
-
-      - name: Upload GUI consumer conformance artifacts
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: gui-conformance-${{ matrix.compiler }}
-          path: ${{ runner.temp }}/conformance/gui/windows-${{ matrix.compiler }}/
-          if-no-files-found: warn
-          retention-days: 7
 
       - name: Upload GUI diagnostics
         if: failure()

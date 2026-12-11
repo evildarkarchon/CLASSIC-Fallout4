@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [classic-next]
+  pull_request:
+    branches: [classic-next]
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    uses: ./.github/workflows/ci-rust.yml
+  native:
+    uses: ./.github/workflows/ci-cpp.yml
+
+  ci-pass:
+    name: CI
+    needs: [rust, native]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify required CI workflows succeeded
+        shell: bash
+        env:
+          RUST_RESULT: ${{ needs.rust.result }}
+          NATIVE_RESULT: ${{ needs.native.result }}
+        run: |
+          echo "rust: ${RUST_RESULT}"
+          echo "native: ${NATIVE_RESULT}"
+          if [[ "${RUST_RESULT}" != "success" || "${NATIVE_RESULT}" != "success" ]]; then
+            echo "::error::Required CI workflows did not all succeed (rust=${RUST_RESULT}, native=${NATIVE_RESULT})."
+            exit 1
+          fi
