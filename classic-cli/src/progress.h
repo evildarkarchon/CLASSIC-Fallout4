@@ -33,11 +33,20 @@ public:
     /// Called when a logical scan-run entry errors out.
     void report_error(const std::string& key);
 
+    /// Updates the displayed bar percentage from bridge-computed monotonic progress (`0.0..=100.0`).
+    void report_progress(double percent);
+
     /// Render the progress bar + in-flight list to stdout (main thread).
     void render();
 
     /// Clears the current dynamic progress frame; callers own durable messages and summaries.
     void finish();
+
+    /// Returns the bar percentage (`0.0..=100.0`), preferring the last bridge-reported value.
+    double progress_percent() const;
+
+    /// Formats the single progress-bar line (`[...]  NN% (done/total) | Xs elapsed`) without ANSI escapes.
+    std::string format_bar_line(double elapsed_seconds) const;
 
     uint32_t completed() const { return completed_.load(std::memory_order_relaxed); }
     uint32_t errors() const { return errors_.load(std::memory_order_relaxed); }
@@ -52,6 +61,8 @@ private:
     std::string game_;
     std::atomic<uint32_t> completed_{0};
     std::atomic<uint32_t> errors_{0};
+    std::atomic<bool> has_reported_progress_{false};
+    std::atomic<double> reported_progress_percent_{0.0};
     std::chrono::steady_clock::time_point start_time_;
 
     std::mutex inflight_mutex_;

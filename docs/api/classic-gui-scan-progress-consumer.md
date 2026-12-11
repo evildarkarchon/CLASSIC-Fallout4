@@ -4,7 +4,6 @@ Contributor-facing documentation for how the active Qt frontend consumes the fin
 
 - [`classic-gui/src/workers/scanlaunch.cpp`](../../classic-gui/src/workers/scanlaunch.cpp)
 - [`classic-gui/src/workers/scanworker.cpp`](../../classic-gui/src/workers/scanworker.cpp)
-- [`classic-gui/src/workers/scanprogressmodel.cpp`](../../classic-gui/src/workers/scanprogressmodel.cpp)
 - [`classic-gui/src/workers/scanrunpresentation.cpp`](../../classic-gui/src/workers/scanrunpresentation.cpp)
 - [`classic-gui/src/controllers/scancontroller.cpp`](../../classic-gui/src/controllers/scancontroller.cpp)
 - [`classic-gui/src/app/localignorerecoveryprompt.cpp`](../../classic-gui/src/app/localignorerecoveryprompt.cpp)
@@ -22,7 +21,7 @@ Use this page to understand:
 
 - how Qt launches a Standard or Targeted scan through Rust's Crash Log Scan Launch
 - where Rust-owned discovery, concurrency, and lifecycle events enter Qt
-- how `BatchProgressModel` projects serialized final-contract events into visible progress
+- how `GuiScanRunObserver` forwards bridge-computed `progress_percent` and serialized final-contract events into Qt signals
 - how cancellation and terminal statuses become Qt signals
 - which policies remain in Rust and which transformations are presentation-only
 
@@ -75,13 +74,13 @@ The `gui.recovery-interaction` consumer obligation runs a real paused scan throu
 
 ## Where Events Enter Qt
 
-The local `GuiScanRunObserver` in [`scanworker.cpp`](../../classic-gui/src/workers/scanworker.cpp) implements `classic::scanner::ScanRunObserver`.
+The `GuiScanRunObserver` class in [`scanworker.h`](../../classic-gui/src/workers/scanworker.h) / [`scanworker.cpp`](../../classic-gui/src/workers/scanworker.cpp) implements `classic::scanner::ScanRunObserver`.
 
 The observer:
 
 - receives `ScanRunContractEvent` values serially in execution order
-- owns a mutable `BatchProgressModel`
-- emits worker Qt signals from the synchronous worker-thread call
+- is stateless — Rust computes monotonic per-log phase-weighted `progress_percent` inline in `classic-cpp-bridge` via `classic_scan_presentation::ScanProgressTracker`
+- forwards `event.progress_percent` (cast to `float` at Qt's signal boundary) alongside Rust-owned discovery totals, effective concurrency, and completed/total counts as worker Qt signals from the synchronous worker-thread call
 - is `noexcept`, catches every Qt-side presentation exception, and returns a failed `ScanRunObserverDelivery`; it records nothing and cancels nothing itself
 
 Observer delivery is non-controlling. A presentation failure does not become a Rust scan failure and no exception crosses CXX. `ScanWorker` executes and settles with `ScanRunObserverFailurePolicy::CancelRun`, so Rust itself cancels at the first failed delivery, stops delivering, reports it on the envelope (`has_observer_delivery_failure`), and abandons a pending recovery the failure preceded instead of handing it back. The worker reads that envelope fact, from the settled envelope when the run paused, and emits an adapter-local error instead of presenting a possibly incomplete event stream as a successful run. It keeps no delivery-failure state of its own.
@@ -94,19 +93,19 @@ The worker owns one monotonic `ScanRunCancellation`. `requestCancel()` calls `sc
 
 ### `DiscoveryCompleted`
 
-`BatchProgressModel` sets its total from `event.discovery.accepted_logs.size()`. The worker then emits:
+`GuiScanRunObserver` reads `total = static_cast<int>(event.discovery.accepted_logs.size())` and `percent = static_cast<float>(event.progress_percent)` directly from the event. The worker then emits:
 
 - `discoveryCompleted(total, rejectionWarning, reportDirectories)`
-- `progress(0, "Found ...")`
-- `progressDetailed(0, "Found ...", 0, total)`
+- `progress(percent, status)`
+- `progressDetailed(percent, status, 0, total)`
 
-`formatScanRunRejections(...)` preserves every Rust-provided Targeted `{path, reason}` pair. It formats a warning but does not reapply rejection policy. `scanRunReportDirectories(...)` derives case-insensitively de-duplicated directories from the Rust-accepted logs.
+`formatScanRunRejections(...)` renders Rust-supplied `event.rejection_display_lines` as rich text with clickable `file:` anchors without reapplying rejection policy. `scanRunReportDirectories(...)` derives case-insensitively de-duplicated directories from the Rust-accepted logs.
 
 `ScanController` receives discovery through a `Qt::BlockingQueuedConnection`, then emits `scanDiscovered`, optional `scanWarning`, and `scanReportDirectoriesResolved`. This lets the UI install report-directory watching and session baselines before the worker continues into report-producing scan work.
 
 ### `EffectiveConcurrencySelected`
 
-The model stores `event.effective_concurrency`. The worker emits:
+`GuiScanRunObserver` forwards `static_cast<int>(event.effective_concurrency)` and `static_cast<float>(event.progress_percent)`. The worker emits:
 
 - `effectiveConcurrencySelected(...)`
 - `progress(...)`
@@ -116,7 +115,7 @@ The value is informational: Qt reports the exact Rust-selected admission limit a
 
 ### Per-log events
 
-`LogQueued`, `LogStarted`, `LogPhase`, and `LogFinished` update the progress model and emit both progress signals.
+`LogQueued`, `LogStarted`, `LogPhase`, and `LogFinished` forward `static_cast<float>(event.progress_percent)`, `eventStatus(event)`, `static_cast<int>(event.completed)`, and `static_cast<int>(event.total)` through both progress signals.
 
 Status presentation is no longer event-aware, because it is no longer this frontend's to compose. `eventStatus(...)` renders `ScanRunContractEvent::display_lines`, which `classic-cpp-bridge` populates inline on the observer callback — before the event reaches C++, because this process receives a projected copy and never holds the Rust event. Every event kind renders, including the two the GUI used to phrase itself.
 
@@ -128,30 +127,17 @@ The observer does not turn `LogFinished.disposition` into success/error UI state
 
 ---
 
-## Visible Progress Model
+## Bridge-Computed Progress Pass-Through
 
-`BatchProgressModel` is initialized by `DiscoveryCompleted`, not by a GUI-collected input count. It stores per-log state in a `QHash<quint64, LogProgressState>` keyed by `discovery_index`.
+Qt keeps no C++ progress model or phase-weight table. `classic-scan-presentation`'s `ScanProgressTracker` owns the canonical monotonic per-log rank and weight ladder (see [`classic-scan-presentation.md`](classic-scan-presentation.md)), and `classic-cpp-bridge` stamps `ScanRunContractEvent::progress_percent` inline on every observed event across both initial execution and post-pause recovery settlement.
 
-Current rank and contribution ladder:
+`GuiScanRunObserver` casts `event.progress_percent` to `float` at Qt's signal boundary and forwards it unchanged:
 
-| Event | Rank | Contribution |
-|---|---:|---:|
-| `LogQueued` | 0 | 0.00 |
-| `LogStarted` | 1 | 0.08 |
-| `LogPhase(Setup)` | 2 | 0.15 |
-| `LogPhase(Parse)` | 3 | 0.40 |
-| `LogPhase(Analyze)` | 4 | 0.82 |
-| `LogPhase(Finalize)` | 5 | 0.95 |
-| `LogFinished` | 6 | 1.00 |
-
-`DiscoveryCompleted` and `EffectiveConcurrencySelected` initialize run state without adding per-log contribution.
-
-For each log, only an event at the same or a later rank may replace stored state. The model sums contributions, divides by the discovered total, and applies `std::max(m_percent, computedPercent)`. Therefore:
-
-- interleaved serialized events can advance different logs independently
-- a late lower-rank event cannot regress a finished log
-- failed and successful `LogFinished` events both represent completed work and contribute `1.00`
-- visible percent is a weighted presentation estimate, while completed/total are separate Rust lifecycle counts
+- interleaved serialized events advance per-log contributions in Rust keyed by `discovery_index`
+- late lower-rank events cannot regress `progress_percent`
+- failed, Unsolved, and succeeded `LogFinished` events all contribute full work (`1.00`)
+- post-pause settlement lazily seeds `total` from `log.total` inside the bridge's `ScanProgressTracker` so resumed scans advance smoothly from `0%` to `100%` without carrying tracker state across FFI
+- visible percent is a Rust-computed phase-weighted progress value, while `completed`/`total` remain separate Rust lifecycle counts
 
 ---
 
@@ -280,7 +266,7 @@ Autoscan Report content.
 
 What a launch builds is pinned in Rust and by the `crash-log-scan-launch` conformance family; the GUI's `gui.scan-launch` consumer obligation (run by `run_gui_consumer_conformance.ps1 -Family crash-log-scan-launch`) observes `launchScanRun` itself: the Installation Root as Standard base folder, dropped inputs becoming a Targeted intent in order, an FCX launch with missing saved folders still launching, and degraded settings producing warning lines. [`test_scanworker_launch.cpp`](../../classic-gui/tests/test_scanworker_launch.cpp) runs real scans through the worker: a Standard scan discovers Crash Logs under the Installation Root, an FCX scan with missing folders runs and reports its Crash Log Scan Setup Result instead of being refused, and launch diagnostics are published as a warning while the run continues.
 
-[`test_scan_progress_model.cpp`](../../classic-gui/tests/test_scan_progress_model.cpp) uses `ScanRunContractEvent` directly. It verifies discovery/concurrency initialization, monotonic serialized lifecycle progress, interleaved per-log advancement, late-phase suppression, and full work contribution for a failed `LogFinished` event.
+[`classic_gui_consumer_conformance.cpp`](../../classic-gui/tests/conformance/classic_gui_consumer_conformance.cpp) exercises `gui.model-updates` by driving `GuiScanRunObserver` on a real `ScanWorker` and asserting exact pass-through of bridge-supplied `progress_percent`, `total`, `completed`, and `effective_concurrency`. [`test_scanworker_launch.cpp`](../../classic-gui/tests/test_scanworker_launch.cpp) additionally verifies real end-to-end monotonic bridge-computed progress across intermediate phases. Phase-weight arithmetic and monotonic rank rules are pinned once in Rust (`classic-scan-presentation` and `classic-cpp-bridge` unit tests).
 
 [`test_scanrunpresentation.cpp`](../../classic-gui/tests/test_scanrunpresentation.cpp) verifies paired Targeted rejections, report-directory de-duplication, discovery-ordered typed dispositions and failure stages, every expected lifecycle status including Local Ignore Recovery Required, complete FCX setup presentation including configuration-issue current/recommended values, Installed YAML Data presence/identity/generated-Ignore diagnostics, consumed-resume and structured reset/infrastructure error preservation, and invalid-envelope handling. It additionally pins the canonical Display Label for **every** variant of the five enums the presentation layer renders one for — Local Ignore state, Installed YAML Data provenance and diagnostic kind, infrastructure error stage, and Local Ignore reset failure stage. Quoting those strings as literals is deliberate: it is how a wording the Rust core settled is held across the binding boundary, so a core-side reword surfaces as a decision rather than as silently changed GUI output.
 
@@ -311,6 +297,6 @@ What a launch builds is pinned in Rust and by the `crash-log-scan-launch` confor
 ## Contributor Rule Of Thumb
 
 - Change request policy in Rust's Crash Log Scan Launch, not by adding GUI flag combinations or GUI-side settings reads.
-- When final observer tags or fields change, update the bridge observer documentation, `BatchProgressModel`, presentation tests, and this page together.
+- When final observer tags or fields change, update the bridge observer documentation, `GuiScanRunObserver`, presentation/conformance tests, and this page together.
 - Debug totals and accepted paths from `DiscoveryCompleted`; debug concurrency from `EffectiveConcurrencySelected`; debug success/failure details from the terminal execution result.
 - Do not add a second progress DTO, caller-input correlation, completion-order result reconstruction, GUI discovery, or GUI-owned durable finalization to this flow.

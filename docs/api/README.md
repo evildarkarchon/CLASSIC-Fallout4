@@ -34,7 +34,7 @@ Use this directory in this order:
 23. [`classic-cpp-bridge-game-entrypoints.md`](classic-cpp-bridge-game-entrypoints.md) - active C++ bridge entry points for path, XSE, and scangame workflows
 24. [`classic-cpp-bridge-data-entrypoints.md`](classic-cpp-bridge-data-entrypoints.md) - active C++ bridge entry points for config, file I/O, database, and scanlog workflows
 25. [`classic-cpp-bridge-scan-progress-callback.md`](classic-cpp-bridge-scan-progress-callback.md) - final serialized Crash Log Scan Run observer contract for `classic::scanner`
-26. [`classic-gui-scan-progress-consumer.md`](classic-gui-scan-progress-consumer.md) - how `classic-gui` consumes final `ScanRunObserver` events through `ScanWorker`, `BatchProgressModel`, `ScanController`, and `MainWindow`
+26. [`classic-gui-scan-progress-consumer.md`](classic-gui-scan-progress-consumer.md) - how `classic-gui` consumes final `ScanRunObserver` events and bridge-computed `progress_percent` through `ScanWorker`, `GuiScanRunObserver`, `ScanController`, and `MainWindow`
 27. [`classic-gui-scan-result-ordering.md`](classic-gui-scan-result-ordering.md) - current Qt-side behavior for discovery-ordered terminal outcomes, `discovery_index` event correlation, and Results-tab ordering boundaries
 28. [`binding-parity-overview.md`](binding-parity-overview.md) - complete C++ bridge surface reference for all shared Rust crates
 29. [`../development/repository-gates.md`](../development/repository-gates.md) - the repository checks CI runs as direct steps, and the conformance-only `full` verdict (the Python and Node bindings and their compliance catalog retired with ADR-0010)
