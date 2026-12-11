@@ -105,21 +105,13 @@ let is_gui = is_gui_mode(); // Returns bool
 
 **Key Features**:
 - Path-based keys for direct file lookup
-- Bounded 1024-entry capacity per scope (`quick_cache`)
-- Parallel batch hashing with Rayon
-- Explicit cache management
-- Independent scopes: each `FileHashScope` owns its own entries and hit/miss counters
+- Bounded 1024-entry capacity (`quick_cache`) in a single private process-global store
+- Explicit cache clearing via `FileHasher::clear_cache()`
 
 **Data Structure**:
 ```rust
-// One store per scope; `FileHasher` uses the process default scope.
-struct FileHashStore {
-    entries: quick_cache::sync::Cache<PathBuf, String>,
-    hits: AtomicU64,
-    misses: AtomicU64,
-}
-pub struct FileHashScope { store: Arc<FileHashStore> }
-static DEFAULT_SCOPE: LazyLock<FileHashScope> = LazyLock::new(FileHashScope::new_isolated);
+static HASH_CACHE: LazyLock<quick_cache::sync::Cache<PathBuf, String>> =
+    LazyLock::new(|| quick_cache::sync::Cache::new(HASH_CACHE_CAPACITY));
 ```
 
 **When to Use**:
@@ -129,21 +121,11 @@ static DEFAULT_SCOPE: LazyLock<FileHashScope> = LazyLock::new(FileHashScope::new
 
 **Example Usage**:
 ```rust
-// Single file (uses cache)
+// Single file (uses process-global bounded cache)
 let hash = FileHasher::hash_file(Path::new("game.exe"))?;
 
-// Batch parallel (all use cache)
-let files = vec![Path::new("a.bin"), Path::new("b.bin")];
-let hashes = FileHasher::hash_files_parallel(&files)?;
-
-// Cache management
+// Cache cleanup
 FileHasher::clear_cache();
-let size = FileHasher::cache_size();
-
-// A caller-owned scope shares nothing with the default
-let scope = FileHashScope::new_isolated();
-let hash = scope.hash_file(Path::new("game.exe"))?;
-let stats = scope.cache_stats();
 ```
 
 ---

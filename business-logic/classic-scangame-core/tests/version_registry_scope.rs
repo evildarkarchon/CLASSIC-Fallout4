@@ -8,7 +8,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-use classic_file_io_core::FileHashScope;
 use classic_scangame_core::game_setup_intake::{
     GameSetupCheckKind, GameSetupIntake, GameSetupIntakeResult,
 };
@@ -135,8 +134,8 @@ fn game_setup_intake_reads_registry_facts_from_its_scope() {
     let scope = custom_scope(&cwd, root.path());
     let intake = GameSetupIntake::new(GameId::Fallout4, "Original");
 
-    let scoped = intake.run_in_scopes(&FileHashScope::new_isolated(), &scope);
-    let unscoped = intake.run_in_hash_scope(&FileHashScope::new_isolated());
+    let scoped = intake.run_in_scopes(&scope);
+    let unscoped = intake.run();
 
     assert_eq!(
         registry_metadata_message(&scoped),

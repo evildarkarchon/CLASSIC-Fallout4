@@ -40,7 +40,7 @@ pub use dds::DDSHeader;
 // file I/O, so a re-export would close a dependency cycle.
 pub use encoding::EncodingDetector;
 pub use error::FileIOError;
-pub use hash::{FileHashScope, FileHasher};
+pub use hash::FileHasher;
 // Crash Log collection and Targeted input resolution are owned by
 // classic-scanlog-core (#254). No re-export here: scanlog depends on file I/O,
 // so a re-export would close a dependency cycle.

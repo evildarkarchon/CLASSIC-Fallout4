@@ -198,7 +198,7 @@ saved settings / frontend inputs
                   +--> classic-shared-core::version
                   |         - executable PE version
                   |
-                  +--> classic-file-io-core::FileHashScope
+                  +--> classic-file-io-core::FileHasher
                   |         - executable and XSE script hashes
                   |
                   +--> classic-version-registry-core

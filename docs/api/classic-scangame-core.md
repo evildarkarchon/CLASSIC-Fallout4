@@ -271,8 +271,7 @@ Important items:
 - `GameSetupIntake::with_papyrus_log_path(path)`
 - `GameSetupIntake::with_xse_log_path(path)`
 - `GameSetupIntake::run() -> GameSetupIntakeResult`
-- `GameSetupIntake::run_in_hash_scope(&FileHashScope) -> GameSetupIntakeResult`
-- `GameSetupIntake::run_in_scopes(&FileHashScope, &VersionRegistryScope) -> GameSetupIntakeResult`
+- `GameSetupIntake::run_in_scopes(&VersionRegistryScope) -> GameSetupIntakeResult`
 - `normalize_game_setup_version_selection(value)`
 - `game_setup_needs_path_detection(game_path, docs_path)`
 
@@ -307,8 +306,8 @@ Behavior worth knowing:
 - `auto` mode reads executable PE version metadata and attempts a Version Registry match.
 - a caller-provided executable path is used for root fallback, auto-version detection, executable version checks, hash checks, and installation-location checks.
 - the resolved `plugins_path` is `<game root>/Data/<folder>/Plugins`, with the folder named by [`classic_xse_core::xse_folder_name`](classic-xse-core.md#root-level-api) from the selected Version Registry XSE acronym, so Fallout 4 VR uses `Data/F4SE/Plugins`. Intake keeps no copy of that rule.
-- executable and XSE script hashes go through `classic-file-io-core`'s hash cache: `run()` uses the process default `FileHashScope`; `run_in_hash_scope(scope)` behaves identically but reads, caches, and counts those hashes only in `scope`.
-- every Version Registry fact (version detection and matching, expectations, and known Address Library files) comes from one snapshot: `run()` and `run_in_hash_scope()` read the process default scope; `run_in_scopes(hash_scope, version_registry)` reads only `version_registry`.
+- executable and XSE script hashes go directly through `classic_file_io_core::FileHasher::hash_file`.
+- every Version Registry fact (version detection and matching, expectations, and known Address Library files) comes from one snapshot: `run()` reads the process default scope; `run_in_scopes(version_registry)` reads only `version_registry`.
 - failed setup diagnostics are typed checks; the top-level status is `ActionRequired` only when user input is missing.
 - documents-folder state is mapped from `classic-path-core`'s structured `DocumentsCheckState`, not rendered message text.
 - the module covers setup-only diagnostics, not ENB, crashgen TOML, Wrye, BA2, loose-file, or mod INI scans.
@@ -631,7 +630,7 @@ Important direct dependencies:
 - `classic-config-core` - optional rule-evaluation path for crashgen TOML checks via the absorbed crashgen rule model (`classic_config_core::crashgen_rules::*`, formerly a separate crate)
 - `classic-path-core` - path resolution and documents-folder checks used by Game Setup Intake
 - `classic-user-settings-core` - the typed, already-opened `GameSetupSettings` group consumed by `GameSetupIntake::from_user_settings()`; intake never opens, previews, or commits User Settings
-- `classic-file-io-core` - the scoped file-hash cache (`FileHashScope`) behind Game Setup Intake's executable and XSE script hashes
+- `classic-file-io-core` - `FileHasher::hash_file` behind Game Setup Intake's executable and XSE script hashes
 - `classic-xse-core` - XSE loader probes for Game Setup Intake and XSE Folder derivation for `resolve_xse_folder_for_scan()`; `classic-config-core` supplies that resolver's Game Local facts
 - `classic-version-registry-core` - setup expectation metadata and Address Library metadata
 - `tokio` - async orchestration only

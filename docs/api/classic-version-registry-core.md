@@ -218,7 +218,7 @@ Scoped entry points in downstream owners take either a snapshot (`&VersionRegist
 - [`classic-config-core`](classic-config-core.md): `resolve_registry_version_info_in()`, `YamlDataCore::from_yaml_content_in_version_registry_scope()`, `load_installed_yaml_data_in_version_registry_scope()`, `load_explicit_yaml_data_in_version_registry_scope()`
 - [`classic-xse-core`](classic-xse-core.md): `resolve_xse_folder_from_game_local_facts_in_version_registry_scope()`
 - [`classic-scangame-core`](classic-scangame-core.md): `resolve_xse_folder_for_scan_in_version_registry_scope()`, `AddressLibInfo::*_in()`, `XseChecker::with_version_registry_scope()`, `GameSetupIntake::run_in_scopes()`, `GameScanOrchestrator::with_version_registry_scope()`
-- [`classic-scanlog-core`](classic-scanlog-core.md): `PluginAnalyzer::with_version_registry_scope()`, `scan_run::contract::execute_in_version_registry_scope()`, `scan_run::contract::execute_in_scopes()`
+- [`classic-scanlog-core`](classic-scanlog-core.md): `PluginAnalyzer::with_version_registry_scope()`, `scan_run::contract::execute_in_version_registry_scope()`
 
 Rust and CXX callers keep using the unscoped paths and therefore the default scope. A caller that holds its own isolated scope and passes it at entry or object construction keeps the snapshot of its own first use. (The retired Python facades were the callers this was built for after they merged into one native library in #259; see ADR-0010.)
 
