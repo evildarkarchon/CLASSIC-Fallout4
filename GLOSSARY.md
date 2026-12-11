@@ -17,7 +17,7 @@ A YAML Data rule describing valid Crashgen configuration or compatibility guidan
 _Avoid_: settings rule, hardcoded check
 
 **Crashgen Expectation Parser**:
-The interpretation step that turns a Crashgen Expectation payload from YAML Data or a binding caller into normalized Crashgen Expectations before evaluation. It owns compatibility aliases and malformed-input tolerance, not scan outcome evaluation.
+The interpretation step that turns a Crashgen Expectation payload from YAML Data or a caller into normalized Crashgen Expectations before evaluation. It owns compatibility aliases and malformed-input tolerance, not scan outcome evaluation.
 _Avoid_: settings rules parser, adapter rule parser, rule DTO conversion
 
 **Crashgen Expectation Outcome**:
@@ -226,7 +226,7 @@ The explicit game setup facts supplied to a Crash Log Scan Run when FCX Mode is 
 _Avoid_: scan config, hidden config load, FCX globals input
 
 **Crash Log Scan Setup Result**:
-The structured setup validation data attached to a Crash Log Scan Run Result when FCX Mode is evaluated. It carries setup checks, proposed path updates, configuration issues, and any concise message needed by adapters; it is not a thrown setup exception.
+The structured setup validation data attached to a Crash Log Scan Run Result when FCX Mode is evaluated. It carries setup checks, proposed path updates, configuration issues, and any concise message needed by frontends; it is not a thrown setup exception.
 _Avoid_: setup error string, FCX exception, UI-only setup message
 
 **Standard Crash Log Scan Run**:
@@ -242,7 +242,7 @@ The source of truth for supported game versions and their game-specific metadata
 _Avoid_: hardcoded version table, version YAML
 
 **Vocabulary Token**:
-The frozen adapter-facing identifier for one variant of a CLASSIC domain concept. Every binding surface projects the same token for the same variant, differing only by that binding's documented identifier casing.
+The frozen machine-readable identifier for one variant of a CLASSIC domain concept, shared across Rust, the CXX bridge, and frontends.
 _Avoid_: name, enum name, serialized name, stage name, wire value
 
 **Display Label**:
