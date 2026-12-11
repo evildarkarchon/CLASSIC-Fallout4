@@ -114,6 +114,189 @@ fn flat_settings_migrate_silently_and_invalid_values_use_existing_status_convent
 }
 
 #[test]
+fn flat_settings_silent_startup_migration_projects_paths_and_retains_exact_backup() {
+    let flat_yaml = r#"fcx_mode: true
+show_formid_values: true
+stat_logging: true
+move_unsolved_logs: false
+unsolved_logs_destination: C:/CLASSIC/Unsolved
+simplify_logs: true
+update_check: false
+game_version: Original
+update_source: github
+auto_switch_to_results: false
+auto_refresh_interval_ms: 2500
+paths:
+  ini_folder: C:/Users/Test/Documents/My Games/Fallout4
+  scan_custom: D:/Crash Logs
+  mods_folder: D:/Mod Staging
+  game_root: E:/Games/Fallout 4
+  docs_root: C:/Users/Test/Documents/My Games/Fallout4
+formid_databases:
+  Fallout4:
+    - databases/Fallout4 FormIDs.db
+"#;
+    let root = tempfile::tempdir().unwrap();
+    let settings_path = root.path().join("CLASSIC Settings.yaml");
+    std::fs::write(&settings_path, flat_yaml).unwrap();
+    let before = std::fs::read(&settings_path).unwrap();
+
+    let app = App::new_with_settings_root(root.path(), None);
+
+    assert_eq!(app.staging_mods_input.value, "D:/Mod Staging");
+    assert_eq!(app.custom_scan_input.value, "D:/Crash Logs");
+    assert!(!app.settings_overlay_text().contains("igration"));
+    assert_eq!(app.scan_status, "Ready");
+    assert_eq!(
+        app.settings.classification(),
+        classic_user_settings_core::DocumentClassification::Current
+    );
+    assert!(app.settings.crash_log_scan_settings().fcx_mode());
+    assert_ne!(
+        std::fs::read(&settings_path).unwrap(),
+        before,
+        "silent startup migration must rewrite the flat settings document"
+    );
+
+    let backups_dir = root.path().join("CLASSIC Backup/User Settings/Migrations");
+    let backup_matches_original = std::fs::read_dir(&backups_dir)
+        .expect("migration backup directory should exist")
+        .flatten()
+        .any(|entry| std::fs::read(entry.path()).is_ok_and(|bytes| bytes == before));
+    assert!(
+        backup_matches_original,
+        "silent startup migration must retain a byte-identical backup of the original flat document"
+    );
+}
+
+#[test]
+fn explicit_save_bootstraps_missing_settings_without_creating_file_on_read() {
+    let root = tempfile::tempdir().unwrap();
+    let settings_path = root.path().join("CLASSIC Settings.yaml");
+
+    let mut app = App::new_with_settings_root(root.path(), None);
+    assert!(
+        !settings_path.exists(),
+        "opening User Settings on a missing document must not create the file on read"
+    );
+
+    let mods = root.path().join("bootstrap-mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let mods_text = mods.to_string_lossy().into_owned();
+    app.staging_mods_input.set_value(mods_text.clone());
+
+    app.save_paths_from_inputs()
+        .expect("explicit save should bootstrap a missing settings document");
+
+    assert!(settings_path.exists());
+    assert_eq!(
+        app.settings.game_setup_settings().mods_root(),
+        Some(mods_text.as_str())
+    );
+    let reopened = classic_user_settings_core::UserSettings::open(root.path());
+    assert_eq!(
+        reopened.game_setup_settings().mods_root(),
+        Some(mods_text.as_str())
+    );
+}
+
+#[test]
+fn user_settings_scan_projection_maps_fallout4_and_vr_formid_databases_without_mutating_file() {
+    let canonical_yaml = r#"schema_version: "1.0"
+CLASSIC_Settings:
+  Managed Game: Fallout 4
+  Game Version: auto
+  FormID Databases:
+    Fallout4:
+      - databases/Fallout4 FormIDs.db
+"#;
+    let (fo4_root, fo4_app) = app_with_settings_yaml(canonical_yaml);
+    let fo4_settings_path = fo4_root.path().join("CLASSIC Settings.yaml");
+    let fo4_before = std::fs::read(&fo4_settings_path).unwrap();
+
+    let fo4_launch = fo4_app
+        .prepare_crash_scan_launch(None)
+        .expect("Fallout 4 launch projection should succeed");
+    let fo4_config = fo4_launch.request().configuration();
+    assert_eq!(fo4_config.game, classic_shared_core::GameId::Fallout4);
+    assert_eq!(fo4_config.game_version, "auto");
+    assert_eq!(
+        fo4_config.scan_facts.formid_database_paths,
+        vec![PathBuf::from("databases/Fallout4 FormIDs.db")]
+    );
+    assert!(fo4_launch.diagnostics().is_empty());
+    assert_eq!(std::fs::read(&fo4_settings_path).unwrap(), fo4_before);
+
+    let vr_yaml = r#"schema_version: "1.0"
+CLASSIC_Settings:
+  Managed Game: Fallout 4 VR
+  Game Version: VR
+  FormID Databases:
+    Fallout4:
+      - databases/Fallout4 FormIDs.db
+      - databases/Shared Extra FormIDs.db
+    Fallout4VR:
+      - databases/Fallout4 FormIDs.db
+      - databases/Legacy VR FormIDs.db
+    Skyrim:
+      - databases/Skyrim FormIDs.db
+"#;
+    let (vr_root, vr_app) = app_with_settings_yaml(vr_yaml);
+    let vr_settings_path = vr_root.path().join("CLASSIC Settings.yaml");
+    let vr_before = std::fs::read(&vr_settings_path).unwrap();
+
+    let vr_launch = vr_app
+        .prepare_crash_scan_launch(None)
+        .expect("Fallout 4 VR launch projection should succeed");
+    let vr_config = vr_launch.request().configuration();
+    assert_eq!(vr_config.game, classic_shared_core::GameId::Fallout4VR);
+    assert_eq!(
+        vr_config.scan_facts.formid_database_paths,
+        vec![
+            PathBuf::from("databases/Fallout4 FormIDs.db"),
+            PathBuf::from("databases/Shared Extra FormIDs.db"),
+            PathBuf::from("databases/Legacy VR FormIDs.db"),
+        ]
+    );
+    assert!(vr_launch.diagnostics().is_empty());
+    assert_eq!(std::fs::read(&vr_settings_path).unwrap(), vr_before);
+}
+
+#[test]
+fn targeted_scan_launch_preserves_exact_input_order_without_mutating_settings() {
+    let (root, app) = app_with_settings_yaml(
+        r#"schema_version: "1.0"
+CLASSIC_Settings:
+  Managed Game: Fallout 4
+  Game Version: NextGen
+  Max Concurrent Scans: 3
+  FormID Databases:
+    Fallout4:
+      - databases/Fallout4 FormIDs.db
+"#,
+    );
+    let settings_path = root.path().join("CLASSIC Settings.yaml");
+    let before = std::fs::read(&settings_path).unwrap();
+    let inputs = vec![root.path().join("b.log"), root.path().join("a folder")];
+
+    let launch = app
+        .prepare_crash_scan_launch(Some(inputs.clone()))
+        .expect("targeted scan launch should succeed");
+
+    let classic_scanlog_core::scan_run::contract::Request::Targeted(request) = launch.request()
+    else {
+        panic!("a TUI Targeted scan must produce a Targeted request");
+    };
+    assert_eq!(request.source().inputs, inputs);
+    assert_eq!(
+        request.configuration().game,
+        classic_shared_core::GameId::Fallout4
+    );
+    assert_eq!(request.configuration().game_version, "NextGen");
+    assert_eq!(std::fs::read(&settings_path).unwrap(), before);
+}
+
+#[test]
 fn legacy_state_is_imported_only_by_the_explicit_settings_action() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(
