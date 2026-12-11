@@ -958,6 +958,7 @@ dependencies = [
  "classic-shared-core",
  "classic-user-settings-core",
  "classic-version-registry-core",
+ "classic-vocabulary",
  "classic-xse-core",
  "configparser",
  "crossbeam",

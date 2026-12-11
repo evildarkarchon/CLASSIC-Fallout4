@@ -116,7 +116,7 @@ This copies the typed managed game, selected version, game root, executable, eff
 
 ## 2a. Review Proposed Path Updates
 
-`run()` leaves discovered values as `GameSetupPathUpdate { kind, path }`. It does not create a `UserSettingsUpdate` automatically. A caller must select a proposal, verify that its path is representable as UTF-8, map `game_root` to `with_game_root(...)` or `docs_root` to `with_documents_root(...)`, and then call `preview_update` on the snapshot. Preview still performs no write; conflict-safe persistence is a later explicit operation.
+`run()` leaves discovered values as `GameSetupPathUpdate { kind, path }` where `kind` is a typed [`GameSetupPathUpdateKind`](classic-scangame-core.md#vocabulary-tokens-and-display-labels) (`GameRoot` with Vocabulary Token `game_root`, or `DocsRoot` with `docs_root`). It does not create a `UserSettingsUpdate` automatically. A caller must select a proposal, verify that its path is representable as UTF-8, map `GameSetupPathUpdateKind::GameRoot` to `with_game_root(...)` or `GameSetupPathUpdateKind::DocsRoot` to `with_documents_root(...)`, and then call `preview_update` on the snapshot. Preview still performs no write; conflict-safe persistence is a later explicit operation.
 
 ### Read-only contract
 

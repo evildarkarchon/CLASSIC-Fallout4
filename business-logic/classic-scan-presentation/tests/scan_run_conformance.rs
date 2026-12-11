@@ -928,7 +928,7 @@ fn config_issue_values() -> Value {
             "800".into(),
             "1920".into(),
             "Use the configured width".into(),
-            "warning".into(),
+            classic_scanlog_core::IssueSeverity::Warning,
         ),
         classic_scanlog_core::ConfigIssue::new(
             "plugins.toml".into(),
@@ -937,13 +937,13 @@ fn config_issue_values() -> Value {
             "false".into(),
             "true".into(),
             "Enable the plugin".into(),
-            "info".into(),
+            classic_scanlog_core::IssueSeverity::Info,
         ),
     ];
     json!({"issues": issues.iter().map(|issue| json!({
         "file_path":issue.file_path, "section":issue.section, "setting":issue.setting,
         "current_value":issue.current_value, "recommended_value":issue.recommended_value,
-        "description":issue.description, "severity":issue.severity,
+        "description":issue.description, "severity":issue.severity.as_str(),
     })).collect::<Vec<_>>()})
 }
 

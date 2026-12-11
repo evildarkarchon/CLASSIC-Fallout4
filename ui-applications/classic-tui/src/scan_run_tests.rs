@@ -379,17 +379,17 @@ fn severity_reaches_the_frontend_without_changing_a_word() {
 
 /// Verifies the FCX Mode setup projection is grouped in unchanged.
 ///
-/// Explicitly out of scope for this migration: its check state, check kind, issue severity, and
-/// update kind have not adopted the shared vocabulary, so the presentation crate does not render
-/// them and this frontend keeps its existing `Display`-based projection.
+/// Explicitly out of scope for the initial presentation migration: FCX setup Display Content
+/// moves to `classic-scan-presentation` in the follow-up ticket, so this frontend keeps its
+/// existing token-based projection via `Vocabulary::as_str` until then.
 #[test]
 fn the_setup_projection_is_grouped_in_unchanged() {
     let mut result = mixed_outcome_result();
     result.setup = Some(CrashLogScanSetupResult {
-        status: "ready".to_string(),
+        status: classic_scanlog_core::GameSetupIntakeStatus::Ready,
         checks: vec![CrashLogScanSetupCheck {
-            kind: "game_root".to_string(),
-            state: "passed".to_string(),
+            kind: classic_scanlog_core::GameSetupCheckKind::GamePath,
+            state: classic_scanlog_core::GameSetupCheckState::Passed,
             message: "Game root is valid".to_string(),
             details: Vec::new(),
         }],
@@ -403,7 +403,7 @@ fn the_setup_projection_is_grouped_in_unchanged() {
 
     let details = details_of(&format_result(&result));
     assert!(details.contains("Setup: ready"));
-    assert!(details.contains("Setup check [passed] game_root: Game root is valid"));
+    assert!(details.contains("Setup check [passed] game_path: Game root is valid"));
 }
 
 // ---------------------------------------------------------------------------

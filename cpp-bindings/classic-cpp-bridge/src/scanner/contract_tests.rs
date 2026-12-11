@@ -834,15 +834,15 @@ fn execute_covers_standard_no_logs_and_cancellation_before_discovery() {
 #[test]
 fn setup_mapping_preserves_optional_message_checks_updates_and_configuration_issues() {
     let setup = CrashLogScanSetupResult {
-        status: "action_required".to_string(),
+        status: classic_scanlog_core::GameSetupIntakeStatus::ActionRequired,
         checks: vec![classic_scanlog_core::CrashLogScanSetupCheck {
-            kind: "game_executable".to_string(),
-            state: "failed".to_string(),
+            kind: classic_scanlog_core::GameSetupCheckKind::ExecutableVersion,
+            state: classic_scanlog_core::GameSetupCheckState::Failed,
             message: "Executable mismatch".to_string(),
             details: vec!["detail".to_string()],
         }],
         path_updates: vec![classic_scanlog_core::CrashLogScanSetupPathUpdate {
-            kind: "game_root".to_string(),
+            kind: classic_scanlog_core::GameSetupPathUpdateKind::GameRoot,
             path: PathBuf::from("detected-game"),
         }],
         configuration_issues: vec![
@@ -853,7 +853,7 @@ fn setup_mapping_preserves_optional_message_checks_updates_and_configuration_iss
                 "0".to_string(),
                 "1".to_string(),
                 "description".to_string(),
-                "warning".to_string(),
+                classic_scanlog_core::IssueSeverity::Warning,
             ),
             classic_scanlog_core::ConfigIssue::new(
                 "Fallout4Custom.ini".to_string(),
@@ -862,10 +862,10 @@ fn setup_mapping_preserves_optional_message_checks_updates_and_configuration_iss
                 "1".to_string(),
                 "0".to_string(),
                 "Disable VSync".to_string(),
-                "error".to_string(),
+                classic_scanlog_core::IssueSeverity::Error,
             ),
         ],
-        actions: vec!["Fix the executable".to_string()],
+        actions: vec![classic_scanlog_core::GameSetupRequiredAction::ChooseGameVersion],
         fatal_errors: Vec::new(),
         message: Some("Setup needs attention".to_string()),
         rendered_report: "# Setup".to_string(),
@@ -876,10 +876,13 @@ fn setup_mapping_preserves_optional_message_checks_updates_and_configuration_iss
     assert_eq!(dto.status, "action_required");
     assert!(dto.has_message);
     assert_eq!(dto.message, "Setup needs attention");
-    assert_eq!(dto.checks[0].kind, "game_executable");
+    assert_eq!(dto.checks[0].kind, "executable_version");
+    assert_eq!(dto.checks[0].state, "failed");
+    assert_eq!(dto.path_updates[0].kind, "game_root");
     assert_eq!(dto.path_updates[0].path, "detected-game");
     assert!(!dto.configuration_issues[0].has_section);
     assert_eq!(dto.configuration_issues[0].section_or_empty, "");
+    assert_eq!(dto.configuration_issues[0].severity, "warning");
     assert!(dto.configuration_issues[1].has_section);
     assert_eq!(dto.configuration_issues[1].section_or_empty, "Display");
     assert_eq!(dto.configuration_issues[1].file_path, "Fallout4Custom.ini");
@@ -888,7 +891,7 @@ fn setup_mapping_preserves_optional_message_checks_updates_and_configuration_iss
     assert_eq!(dto.configuration_issues[1].recommended_value, "0");
     assert_eq!(dto.configuration_issues[1].description, "Disable VSync");
     assert_eq!(dto.configuration_issues[1].severity, "error");
-    assert_eq!(dto.actions, vec!["Fix the executable"]);
+    assert_eq!(dto.actions, vec!["choose_game_version"]);
 }
 
 #[test]

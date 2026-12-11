@@ -14,6 +14,7 @@ use classic_scanlog_core::{
     CrashLogScanRunStatus, CrashLogScanSetupResult, ScanProgressPhase,
 };
 use classic_shared_core::GameId;
+use classic_vocabulary::Vocabulary;
 use std::path::PathBuf;
 
 use super::ffi;
@@ -670,7 +671,7 @@ fn empty_discovery_dto() -> ffi::ScanRunContractDiscoveryResult {
 fn setup_to_dto(value: CrashLogScanSetupResult) -> ffi::ScanRunContractSetupResult {
     let (has_message, message) = optional_string_to_dto(value.message);
     ffi::ScanRunContractSetupResult {
-        status: value.status,
+        status: value.status.as_str().to_string(),
         has_message,
         message,
         rendered_report: value.rendered_report,
@@ -678,8 +679,8 @@ fn setup_to_dto(value: CrashLogScanSetupResult) -> ffi::ScanRunContractSetupResu
             .checks
             .into_iter()
             .map(|check| ffi::ScanRunSetupCheckDto {
-                kind: check.kind,
-                state: check.state,
+                kind: check.kind.as_str().to_string(),
+                state: check.state.as_str().to_string(),
                 message: check.message,
                 details: check.details,
             })
@@ -688,7 +689,7 @@ fn setup_to_dto(value: CrashLogScanSetupResult) -> ffi::ScanRunContractSetupResu
             .path_updates
             .into_iter()
             .map(|update| ffi::ScanRunSetupPathUpdateDto {
-                kind: update.kind,
+                kind: update.kind.as_str().to_string(),
                 path: path_to_string(update.path),
             })
             .collect(),
@@ -697,7 +698,11 @@ fn setup_to_dto(value: CrashLogScanSetupResult) -> ffi::ScanRunContractSetupResu
             .iter()
             .map(fcx_issue_to_dto)
             .collect(),
-        actions: value.actions,
+        actions: value
+            .actions
+            .into_iter()
+            .map(|action| action.as_str().to_string())
+            .collect(),
         fatal_errors: value.fatal_errors,
     }
 }
@@ -919,7 +924,7 @@ fn fcx_issue_to_dto(issue: &CoreFcxConfigIssue) -> ffi::FcxIssueDto {
         current_value: issue.current_value.clone(),
         recommended_value: issue.recommended_value.clone(),
         description: issue.description.clone(),
-        severity: issue.severity.clone(),
+        severity: issue.severity.as_str().to_string(),
     }
 }
 

@@ -10,6 +10,7 @@ use classic_scangame_core::{
 };
 use classic_shared_core::GameId;
 use classic_user_settings_core::UserSettings;
+use classic_vocabulary::Vocabulary;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -57,7 +58,7 @@ fn project(root: &Path, result: &GameSetupIntakeResult) -> RunnerResult<Value> {
         return Err(invalid("rendered setup report differs").into());
     }
     Ok(
-        json!({"status":result.status.as_str(),"hasErrors":result.has_errors(),"totalChecks":result.total_checks(),"failedChecks":result.failed_checks(),"actionCount":result.actions.len(),"pathUpdateCount":result.path_updates.len(),"pathUpdates":result.path_updates.iter().map(|update|Ok(json!({"kind":update.kind,"path":relative(Some(&update.path))?}))).collect::<RunnerResult<Vec<_>>>()?,"gameRoot":relative(result.paths.game_root.as_deref())?,"docsRoot":relative(result.paths.docs_root.as_deref())?,"gameExecutable":relative(result.paths.game_exe_path.as_deref())?,"reportFlags":{"gameNamed":report.contains("Game Setup Intake: Starfield"),"metadataUnsupported":report.contains("[unsupported] registry_metadata:"),"versionWarning":report.contains("[warning] executable_version:"),"documentsPassed":report.contains("[passed] documents_folder:"),"loaderFailed":report.contains("[failed] xse_loader:")}}),
+        json!({"status":result.status.as_str(),"hasErrors":result.has_errors(),"totalChecks":result.total_checks(),"failedChecks":result.failed_checks(),"actionCount":result.actions.len(),"pathUpdateCount":result.path_updates.len(),"pathUpdates":result.path_updates.iter().map(|update|Ok(json!({"kind":update.kind.as_str(),"path":relative(Some(&update.path))?}))).collect::<RunnerResult<Vec<_>>>()?,"gameRoot":relative(result.paths.game_root.as_deref())?,"docsRoot":relative(result.paths.docs_root.as_deref())?,"gameExecutable":relative(result.paths.game_exe_path.as_deref())?,"reportFlags":{"gameNamed":report.contains("Game Setup Intake: Starfield"),"metadataUnsupported":report.contains("[unsupported] registry_metadata:"),"versionWarning":report.contains("[warning] executable_version:"),"documentsPassed":report.contains("[passed] documents_folder:"),"loaderFailed":report.contains("[failed] xse_loader:")}}),
     )
 }
 

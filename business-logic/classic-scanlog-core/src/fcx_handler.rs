@@ -3,6 +3,8 @@
 //! FCX setup is evaluated once per final Crash Log Scan Run. This module retains only
 //! the immutable issue payload included in that run-owned setup snapshot.
 
+pub use classic_scangame_core::IssueSeverity;
+
 /// Configuration issue detected by FCX mode
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfigIssue {
@@ -24,8 +26,8 @@ pub struct ConfigIssue {
     /// Human-readable description of the issue
     pub description: String,
 
-    /// Issue severity level ("error", "warning", "info")
-    pub severity: String,
+    /// Issue severity level
+    pub severity: IssueSeverity,
 }
 
 impl ConfigIssue {
@@ -37,7 +39,7 @@ impl ConfigIssue {
         current_value: String,
         recommended_value: String,
         description: String,
-        severity: String,
+        severity: IssueSeverity,
     ) -> Self {
         Self {
             file_path,

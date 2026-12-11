@@ -729,11 +729,10 @@ impl AutoscanReportAssembler {
 
     /// Renders one semantic FCX configuration issue inside private report assembly.
     fn render_configuration_issue(issue: &crate::ConfigIssue) -> String {
-        let icon = match issue.severity.as_str() {
-            "error" => "❌",
-            "warning" => "⚠️",
-            "info" => "ℹ️",
-            _ => "⚠️",
+        let icon = match issue.severity {
+            classic_scangame_core::IssueSeverity::Error => "❌",
+            classic_scangame_core::IssueSeverity::Warning => "⚠️",
+            classic_scangame_core::IssueSeverity::Info => "ℹ️",
         };
         let section = issue
             .section

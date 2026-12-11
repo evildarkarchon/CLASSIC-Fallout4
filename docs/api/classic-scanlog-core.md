@@ -256,7 +256,7 @@ cancellation short-circuits abandonment ahead of every event.
   `LocalIgnoreRecoveryRequired`,
   `CancelledBeforeDiscovery`, or `Cancelled`
 - the complete discovery result when discovery finished
-- the run-scoped FCX setup result when applicable
+- the run-scoped FCX setup result (`CrashLogScanSetupResult`) when applicable, whose `status: GameSetupIntakeStatus`, `checks[i].kind: GameSetupCheckKind`, `checks[i].state: GameSetupCheckState`, `path_updates[i].kind: GameSetupPathUpdateKind`, `configuration_issues[i].severity: IssueSeverity`, and `actions: Vec<GameSetupRequiredAction>` directly carry the typed [`classic-scangame-core` Vocabulary enums](classic-scangame-core.md#vocabulary-tokens-and-display-labels) (re-exported from `classic_scanlog_core` and `scan_run::contract`) rather than raw strings
 - the selected Installed YAML Data metadata when intake was reached
 - Rust-selected effective concurrency when selection occurred
 - aggregate total, succeeded, failed, unsolved, and cancelled counts

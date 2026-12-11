@@ -47,9 +47,9 @@ pub use error::ScanGameError;
 pub use game_report::{ScanReportBuilder, ScanValidators};
 pub use game_setup_intake::{
     GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupIntake,
-    GameSetupIntakeResult, GameSetupIntakeStatus, GameSetupPathUpdate, GameSetupRequiredAction,
-    GameSetupResolvedPaths, GameSetupVersionFacts, game_setup_needs_path_detection,
-    normalize_game_setup_version_selection,
+    GameSetupIntakeResult, GameSetupIntakeStatus, GameSetupPathUpdate, GameSetupPathUpdateKind,
+    GameSetupRequiredAction, GameSetupResolvedPaths, GameSetupVersionFacts,
+    game_setup_needs_path_detection, normalize_game_setup_version_selection,
 };
 pub use ini::{ConfigIssue, IniError, IniValidator, IssueSeverity};
 pub use integrity::{

@@ -125,6 +125,19 @@ Two of the three did move a baseline, for an unrelated reason: consolidating whi
 
 Adopting the first six deleted every remaining hand-written token table in `classic-scanlog-py` — including the run status and reset stage projections, which the parent issue had not counted — and replaced the remaining hardcoded expectation arrays in the Node and Python projection tests with `VARIANTS` loops.
 
+### From [`classic-scangame-core`](classic-scangame-core.md)
+
+Six enums covering Game Setup Intake and FCX configuration issues, adopted so setup diagnostics and `CrashLogScanSetupResult` carry typed vocabulary values rather than raw strings. Every existing `as_str()` Vocabulary Token stays strictly frozen and byte-identical; `GameSetupIntakeStatus`, `GameSetupCheckState`, `GameSetupCheckKind`, and `GameSetupRequiredAction` replaced their inherent `as_str` methods with `Vocabulary::as_str`.
+
+| Enum | Notes |
+| --- | --- |
+| `GameSetupIntakeStatus` | Three variants (`ready`, `action_required`, `fatal_error`). Display Labels: `ready`, `action required`, `fatal error`. |
+| `GameSetupCheckState` | Six variants (`passed`, `failed`, `warning`, `skipped`, `unsupported`, `action_required`). Display Labels match the single-word tokens and expand `action_required` to `action required`. |
+| `GameSetupCheckKind` | Twelve variants (`game_path` through `xse_script_hashes`). Glossary-capitalized Display Labels preserve domain terms that cannot be derived mechanically: `Version Registry metadata`, `XSE loader`, `XSE version`, `XSE loader version`, `Address Library`, and `XSE script hashes`. |
+| `GameSetupRequiredAction` | Three variants (`choose_game_path`, `choose_documents_path`, `choose_game_version`). Display Labels: `choose game path`, `choose documents path`, `choose game version`. |
+| `GameSetupPathUpdateKind` | Two variants (`GameRoot` -> `game_root` / `game folder`, `DocsRoot` -> `docs_root` / `documents folder`). Replaces raw string path update kinds on `GameSetupPathUpdate` and `CrashLogScanSetupPathUpdate`, while `classic::scangame` continues to project `.as_str()` byte-identically. |
+| `IssueSeverity` | Three variants (`error`, `warning`, `info`). Display Labels equal their tokens (`error`, `warning`, `info`), matching ordinary lowercase prose for configuration issues; scan-run `ConfigIssue::severity` now carries this enum directly. |
+
 ## Testing
 
 Expected values are derived from the core wherever the thing under test is a projection of the core. A test that restated the vocabulary would be another copy that can drift, and would pass just as happily against a binding that had already diverged. The one legitimate restatement is in the owning crate, where the literal token strings *are* the specification of the frozen identifiers.

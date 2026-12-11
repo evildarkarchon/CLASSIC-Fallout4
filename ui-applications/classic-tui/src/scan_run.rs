@@ -12,9 +12,10 @@
 //! 2. Whole lines may be reordered, grouped, or omitted — and [`format_result`] does group.
 //! 3. A Display Label already carried in a segment is never re-derived. No non-test code in this
 //!    crate calls `Vocabulary::label()` at all now, because every label the TUI shows arrives
-//!    inside a [`DisplaySegment::Label`] — which is why `classic-vocabulary` became a dev
-//!    dependency. The tests still call it, to prove the label rather than the token is what
-//!    reaches the user.
+//!    inside a [`DisplaySegment::Label`]. `classic-vocabulary` is imported here only for
+//!    `Vocabulary::as_str` in [`append_setup_details`] until setup Display Content moves to
+//!    [`classic_scan_presentation`]. The tests still call `label()`, to prove the label rather
+//!    than the token is what reaches the user.
 //! 4. A [`DisplaySegment::Count`] prints its value and then core's noun, which already agrees with
 //!    that value. This frontend's `plural` helper survives only for the Local Ignore recovery
 //!    prompt, whose renderer lands with the gated recovery phase.
@@ -35,6 +36,7 @@ use classic_scanlog_core::ScanProgressPhase;
 use classic_scanlog_core::scan_run::contract::{
     Event, InfrastructureError, LocalIgnoreRecoveryDecision, LogEvent, ResumeError, RunResult,
 };
+use classic_vocabulary::Vocabulary;
 
 // Coarse weights make in-flight lifecycle events visibly advance the gauge without pretending
 // that the phases are equal-cost; App keeps the resulting aggregate monotonic across concurrent logs.
@@ -563,14 +565,16 @@ fn append_setup_details(
     setup: &classic_scanlog_core::CrashLogScanSetupResult,
     lines: &mut Vec<String>,
 ) {
-    lines.push(format!("Setup: {}", setup.status));
+    lines.push(format!("Setup: {}", setup.status.as_str()));
     if let Some(message) = setup.message.as_deref() {
         lines.push(format!("Setup message: {message}"));
     }
     for check in &setup.checks {
         lines.push(format!(
             "Setup check [{}] {}: {}",
-            check.state, check.kind, check.message
+            check.state.as_str(),
+            check.kind.as_str(),
+            check.message
         ));
         for detail in &check.details {
             lines.push(format!("   {detail}"));
@@ -579,7 +583,7 @@ fn append_setup_details(
     for update in &setup.path_updates {
         lines.push(format!(
             "Proposed {} path: {}",
-            update.kind,
+            update.kind.as_str(),
             update.path.display()
         ));
     }
@@ -591,7 +595,7 @@ fn append_setup_details(
             .unwrap_or_default();
         lines.push(format!(
             "Setup issue [{}] {}{} {}: {} (current: {}, recommended: {})",
-            issue.severity,
+            issue.severity.as_str(),
             issue.file_path,
             section,
             issue.setting,
@@ -601,7 +605,7 @@ fn append_setup_details(
         ));
     }
     for action in &setup.actions {
-        lines.push(format!("Setup action: {action}"));
+        lines.push(format!("Setup action: {}", action.as_str()));
     }
     for error in &setup.fatal_errors {
         lines.push(format!("Setup error: {error}"));

@@ -70,7 +70,7 @@ pub use crashgen_settings_analyzer::{
 // follow-up); path core keeps no reverse re-export.
 pub use custom_scan::{is_restricted_path, validate_custom_scan_path, validate_settings_paths};
 pub use error::ScanLogError;
-pub use fcx_handler::ConfigIssue;
+pub use fcx_handler::{ConfigIssue, IssueSeverity};
 pub use formid::{FormIDAnalyzer, RustFormIDAnalyzer};
 pub use formid_analyzer::{extract_formids_batch, is_valid_formid, validate_formids_batch};
 pub use formid_finding_analyzer::{
@@ -109,7 +109,9 @@ pub use scan_run::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanFacts,
     CrashLogScanOptions, CrashLogScanRejectedInput, CrashLogScanRunStatus, CrashLogScanSetupCheck,
     CrashLogScanSetupContext, CrashLogScanSetupPathUpdate, CrashLogScanSetupResult,
-    StandardCrashLogScanSource, StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
+    GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus, GameSetupPathUpdateKind,
+    GameSetupRequiredAction, StandardCrashLogScanSource, StandardUnsolvedLogsIntent,
+    TargetedCrashLogScanSource,
 };
 pub use simplified_logs::{is_inside_simplified_logs, simplified_logs_directory};
 pub use version::{
