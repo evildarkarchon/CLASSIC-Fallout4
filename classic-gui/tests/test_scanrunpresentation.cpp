@@ -667,8 +667,9 @@ void ScanRunPresentationTests::setup_failure_appends_rich_setup_display_lines_wi
                                  QStringLiteral("<br>") +
                                  classic::gui::renderScanRunDisplayLinesAsRichText(presentation.setupDisplayLines);
     QCOMPARE(presentation.richText, expectedRich);
-    QVERIFY2(presentation.richText.contains(QStringLiteral(R"(href="file:///C:/Games/Fallout%204/Fallout4Custom.ini")")),
-             qPrintable(presentation.richText));
+    QVERIFY2(
+        presentation.richText.contains(QStringLiteral("href=\"file:///C:/Games/Fallout%204/Fallout4Custom.ini\"")),
+        qPrintable(presentation.richText));
     QVERIFY2(presentation.richText.contains(classic::gui::scanRunSeverityColor(Severity::Warning)),
              qPrintable(presentation.richText));
 }
