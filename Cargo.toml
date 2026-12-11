@@ -148,6 +148,15 @@ ureq = {version = "3.5.2", default-features = false, features = ["rustls"]}
 # Testing
 tempfile = "3.27.0"
 
+[patch.crates-io]
+# directxtex 1.3.0 (pulled in by ba2) passes "Ole32.lib" to cc as an archive object,
+# which breaks with cc >= 1.9.0 ("cannot open input file ...\Ole32.lib"; upstream
+# Ryan-rsm-McKenzie/directxtex-rs#6). This fork commit is upstream 1.3.0 plus a
+# one-line build.rs fix that links ole32 via `cargo:rustc-link-lib`. A patch applies
+# to the whole dependency graph, so ba2 gets the fixed crate too. Drop this once a
+# fixed directxtex is published to crates.io.
+directxtex = { git = "https://github.com/evildarkarchon/directxtex-rs", rev = "d949c4eb74096960a7c77df3e26dc69674314ac7" }
+
 [workspace.lints.rust]
 deprecated = "deny"
 unused = "deny"
