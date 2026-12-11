@@ -44,14 +44,13 @@ For old-to-new path and command translations, see `docs/workspace-migration-matr
 7. Never write to `NUL` or `nul` as if it were a file path on Windows.
 8. Consult `docs/api/README.md` before changing public Rust, CXX bridge, or frontend-facing APIs; if an API-breaking or contract-shaping change occurs, update the affected pages under `docs/api/` in the same change.
 9. Never run C++ tests by invoking test binaries or raw `ctest` directly; use `classic-cli/build_cli.ps1 -Test` or `classic-gui/build_gui.ps1 -Test` and pass `-CTestName <name[,name...]>` when you need a subset. The CLI wrapper additionally accepts `-IntegrationTestName <name[,name...]>` for its integration test subset; the GUI wrapper has no `-IntegrationTestName` parameter (passing it will fail with "parameter cannot be found").
-10. *(Retired with the Python and Node bindings, ADR-0013. The number is kept so references to rules 11 and 12 stay valid.)*
+10. *(Retired with the Python and Node bindings, ADR-0013. The number is kept so references to rule 11 stay valid.)*
 11. Put Rust unit tests in a sibling submodule file, never in an inline `#[cfg(test)] mod tests { ... }` block. For a source file `src/<name>.rs`, tests live in `src/<name>_tests.rs` and the parent declares them with a single line: `#[cfg(test)] #[path = "<name>_tests.rs"] mod tests;` (the `#[path]` attribute is required so the sibling resolves alongside `<name>.rs` instead of under a `<name>/` directory). This applies to every Rust crate under `foundation/`, `business-logic/`, `cpp-bindings/classic-cpp-bridge/`, `ui-applications/classic-tui/`, `xtask/`, and any future crate added under those layer roots. This entry is the full contract:
     - That declaration is the only test-related line left in the parent file. No test bodies, fixtures, or helpers stay inline.
     - Relocation is behavior-preserving. `cargo test -p <crate>` must report the same total count, the same test names, and the same pass/fail outcome before and after a move; `cargo test -p <crate> tests::<name>` filters keep working because the `tests` module path is unchanged; and `use super::*;` still resolves to the parent module, because the sibling is still declared as that module's `mod tests`.
     - Relocation never adds, removes, renames, or changes the visibility of any public item, and never touches the CXX bridge surface, so the bridge export set and the CLI and GUI production builds are unaffected.
     - New modules and crates scaffold this way from the start; never introduce a fresh inline block. A newly scaffolded crate gets `#[cfg(test)] #[path = "lib_tests.rs"] mod tests;` in `src/lib.rs` plus a sibling `src/lib_tests.rs`.
     - Out of scope, and left exactly where they are: Cargo integration tests in `tests/`, benches in `benches/` (including `benches/common/*.rs`), and shared `tests/common/` helper modules.
-12. Never create or switch to a Git branch autonomously. Create or switch branches only when the user explicitly requests that branch operation.
 
 ## Quick Notes
 
