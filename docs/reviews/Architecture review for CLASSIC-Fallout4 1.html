@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<!-- saved from url=(0082)file:///C:/Users/evild/AppData/Local/Temp/architecture-review-20261210-210406.html -->
+<html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Architecture review for CLASSIC-Fallout4</title>
+    <script src="./Architecture review for CLASSIC-Fallout4 1_files/saved_resource"></script>
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+    </script>
+    <style>
+      /* Schematic strokes and deep-module surface styling */
+      .seam { stroke-dasharray: 4 4; }
+      .leak { stroke: #dc2626; }
+      .deep { background: linear-gradient(135deg, #0f172a, #1e293b); }
+      .mermaid { display: flex; justify-content: center; align-items: center; width: 100%; }
+      .mermaid svg { max-width: 100%; height: auto; max-height: 276px; }
+    </style>
+  <style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.absolute{position:absolute}.relative{position:relative}.inset-0{inset:0px}.-top-2\.5{top:-0.625rem}.left-1{left:0.25rem}.left-1\/2{left:50%}.left-2{left:0.5rem}.right-1{right:0.25rem}.right-2{right:0.5rem}.top-1\.5{top:0.375rem}.top-2{top:0.5rem}.top-\[134px\]{top:134px}.top-\[146px\]{top:146px}.top-\[158px\]{top:158px}.top-\[224px\]{top:224px}.top-\[234px\]{top:234px}.top-\[52px\]{top:52px}.top-\[74px\]{top:74px}.mx-auto{margin-left:auto;margin-right:auto}.my-1\.5{margin-top:0.375rem;margin-bottom:0.375rem}.my-2{margin-top:0.5rem;margin-bottom:0.5rem}.mb-1{margin-bottom:0.25rem}.mb-3{margin-bottom:0.75rem}.mr-2{margin-right:0.5rem}.mt-1{margin-top:0.25rem}.mt-2{margin-top:0.5rem}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.h-10{height:2.5rem}.h-11{height:2.75rem}.h-3\.5{height:0.875rem}.h-\[106px\]{height:106px}.h-\[18\%\]{height:18%}.h-\[288px\]{height:288px}.h-\[48\%\]{height:48%}.h-\[52\%\]{height:52%}.h-\[82\%\]{height:82%}.h-full{height:100%}.w-5{width:1.25rem}.w-\[32\%\]{width:32%}.w-\[40\%\]{width:40%}.w-\[43\%\]{width:43%}.w-\[44\%\]{width:44%}.w-\[51\%\]{width:51%}.w-full{width:100%}.max-w-5xl{max-width:64rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.-translate-x-1\/2{--tw-translate-x:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.select-none{-webkit-user-select:none;user-select:none}.list-inside{list-style-position:inside}.list-disc{list-style-type:disc}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.grid-cols-5{grid-template-columns:repeat(5, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-end{align-items:flex-end}.items-center{align-items:center}.items-baseline{align-items:baseline}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.gap-5{gap:1.25rem}.gap-x-6{column-gap:1.5rem}.gap-y-1{row-gap:0.25rem}.gap-y-2\.5{row-gap:0.625rem}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-1\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.375rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.375rem * var(--tw-space-y-reverse))}.space-y-10 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(2.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(2.5rem * var(--tw-space-y-reverse))}.space-y-12 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(3rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(3rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.space-y-6 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.5rem * var(--tw-space-y-reverse))}.overflow-hidden{overflow:hidden}.rounded{border-radius:0.25rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-md{border-radius:0.375rem}.rounded-sm{border-radius:0.125rem}.rounded-xl{border-radius:0.75rem}.rounded-b{border-bottom-right-radius:0.25rem;border-bottom-left-radius:0.25rem}.rounded-r{border-top-right-radius:0.25rem;border-bottom-right-radius:0.25rem}.rounded-r-lg{border-top-right-radius:0.5rem;border-bottom-right-radius:0.5rem}.rounded-t{border-top-left-radius:0.25rem;border-top-right-radius:0.25rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-l{border-left-width:1px}.border-l-2{border-left-width:2px}.border-l-4{border-left-width:4px}.border-t{border-top-width:1px}.border-t-0{border-top-width:0px}.border-t-2{border-top-width:2px}.border-dashed{border-style:dashed}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.border-amber-300{--tw-border-opacity:1;border-color:rgb(252 211 77 / var(--tw-border-opacity, 1))}.border-amber-400{--tw-border-opacity:1;border-color:rgb(251 191 36 / var(--tw-border-opacity, 1))}.border-emerald-200{--tw-border-opacity:1;border-color:rgb(167 243 208 / var(--tw-border-opacity, 1))}.border-emerald-400{--tw-border-opacity:1;border-color:rgb(52 211 153 / var(--tw-border-opacity, 1))}.border-emerald-400\/30{border-color:rgb(52 211 153 / 0.3)}.border-emerald-400\/40{border-color:rgb(52 211 153 / 0.4)}.border-emerald-500{--tw-border-opacity:1;border-color:rgb(16 185 129 / var(--tw-border-opacity, 1))}.border-emerald-600{--tw-border-opacity:1;border-color:rgb(5 150 105 / var(--tw-border-opacity, 1))}.border-red-200{--tw-border-opacity:1;border-color:rgb(254 202 202 / var(--tw-border-opacity, 1))}.border-red-300{--tw-border-opacity:1;border-color:rgb(252 165 165 / var(--tw-border-opacity, 1))}.border-red-400{--tw-border-opacity:1;border-color:rgb(248 113 113 / var(--tw-border-opacity, 1))}.border-red-500{--tw-border-opacity:1;border-color:rgb(239 68 68 / var(--tw-border-opacity, 1))}.border-slate-300{--tw-border-opacity:1;border-color:rgb(203 213 225 / var(--tw-border-opacity, 1))}.border-slate-400{--tw-border-opacity:1;border-color:rgb(148 163 184 / var(--tw-border-opacity, 1))}.border-slate-500{--tw-border-opacity:1;border-color:rgb(100 116 139 / var(--tw-border-opacity, 1))}.border-slate-600{--tw-border-opacity:1;border-color:rgb(71 85 105 / var(--tw-border-opacity, 1))}.border-slate-600\/80{border-color:rgb(71 85 105 / 0.8)}.border-slate-700{--tw-border-opacity:1;border-color:rgb(51 65 85 / var(--tw-border-opacity, 1))}.border-slate-700\/70{border-color:rgb(51 65 85 / 0.7)}.border-slate-700\/80{border-color:rgb(51 65 85 / 0.8)}.border-slate-950{--tw-border-opacity:1;border-color:rgb(2 6 23 / var(--tw-border-opacity, 1))}.border-stone-200{--tw-border-opacity:1;border-color:rgb(231 229 228 / var(--tw-border-opacity, 1))}.border-stone-200\/70{border-color:rgb(231 229 228 / 0.7)}.border-stone-200\/80{border-color:rgb(231 229 228 / 0.8)}.border-stone-300{--tw-border-opacity:1;border-color:rgb(214 211 209 / var(--tw-border-opacity, 1))}.bg-amber-50{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.bg-emerald-50{--tw-bg-opacity:1;background-color:rgb(236 253 245 / var(--tw-bg-opacity, 1))}.bg-emerald-50\/70{background-color:rgb(236 253 245 / 0.7)}.bg-emerald-500\/20{background-color:rgb(16 185 129 / 0.2)}.bg-red-100{--tw-bg-opacity:1;background-color:rgb(254 226 226 / var(--tw-bg-opacity, 1))}.bg-red-50{--tw-bg-opacity:1;background-color:rgb(254 242 242 / var(--tw-bg-opacity, 1))}.bg-red-50\/40{background-color:rgb(254 242 242 / 0.4)}.bg-red-50\/50{background-color:rgb(254 242 242 / 0.5)}.bg-red-50\/70{background-color:rgb(254 242 242 / 0.7)}.bg-slate-800\/60{background-color:rgb(30 41 59 / 0.6)}.bg-slate-800\/70{background-color:rgb(30 41 59 / 0.7)}.bg-stone-100{--tw-bg-opacity:1;background-color:rgb(245 245 244 / var(--tw-bg-opacity, 1))}.bg-stone-100\/80{background-color:rgb(245 245 244 / 0.8)}.bg-stone-50{--tw-bg-opacity:1;background-color:rgb(250 250 249 / var(--tw-bg-opacity, 1))}.bg-stone-50\/60{background-color:rgb(250 250 249 / 0.6)}.bg-stone-50\/80{background-color:rgb(250 250 249 / 0.8)}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.p-1{padding:0.25rem}.p-1\.5{padding:0.375rem}.p-2{padding:0.5rem}.p-2\.5{padding:0.625rem}.p-3{padding:0.75rem}.p-3\.5{padding:0.875rem}.p-4{padding:1rem}.p-7{padding:1.75rem}.p-8{padding:2rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-12{padding-top:3rem;padding-bottom:3rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.pb-2{padding-bottom:0.5rem}.pb-2\.5{padding-bottom:0.625rem}.pb-6{padding-bottom:1.5rem}.pl-3{padding-left:0.75rem}.pt-1{padding-top:0.25rem}.text-center{text-align:center}.text-right{text-align:right}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.font-sans{font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"}.font-serif{font-family:ui-serif, Georgia, Cambria, "Times New Roman", Times, serif}.text-2xl{font-size:1.5rem;line-height:2rem}.text-3xl{font-size:1.875rem;line-height:2.25rem}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.leading-tight{line-height:1.25}.tracking-tight{letter-spacing:-0.025em}.tracking-wider{letter-spacing:0.05em}.text-amber-700{--tw-text-opacity:1;color:rgb(180 83 9 / var(--tw-text-opacity, 1))}.text-amber-800{--tw-text-opacity:1;color:rgb(146 64 14 / var(--tw-text-opacity, 1))}.text-amber-900{--tw-text-opacity:1;color:rgb(120 53 15 / var(--tw-text-opacity, 1))}.text-amber-950{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.text-emerald-200{--tw-text-opacity:1;color:rgb(167 243 208 / var(--tw-text-opacity, 1))}.text-emerald-300{--tw-text-opacity:1;color:rgb(110 231 183 / var(--tw-text-opacity, 1))}.text-emerald-300\/90{color:rgb(110 231 183 / 0.9)}.text-emerald-700{--tw-text-opacity:1;color:rgb(4 120 87 / var(--tw-text-opacity, 1))}.text-emerald-800{--tw-text-opacity:1;color:rgb(6 95 70 / var(--tw-text-opacity, 1))}.text-red-700{--tw-text-opacity:1;color:rgb(185 28 28 / var(--tw-text-opacity, 1))}.text-red-800{--tw-text-opacity:1;color:rgb(153 27 27 / var(--tw-text-opacity, 1))}.text-red-900{--tw-text-opacity:1;color:rgb(127 29 29 / var(--tw-text-opacity, 1))}.text-red-950{--tw-text-opacity:1;color:rgb(69 10 10 / var(--tw-text-opacity, 1))}.text-slate-300{--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-slate-600{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}.text-slate-700{--tw-text-opacity:1;color:rgb(51 65 85 / var(--tw-text-opacity, 1))}.text-slate-800{--tw-text-opacity:1;color:rgb(30 41 59 / var(--tw-text-opacity, 1))}.text-slate-900{--tw-text-opacity:1;color:rgb(15 23 42 / var(--tw-text-opacity, 1))}.text-stone-100{--tw-text-opacity:1;color:rgb(245 245 244 / var(--tw-text-opacity, 1))}.text-stone-300{--tw-text-opacity:1;color:rgb(214 211 209 / var(--tw-text-opacity, 1))}.text-stone-50{--tw-text-opacity:1;color:rgb(250 250 249 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.line-through{-webkit-text-decoration-line:line-through;text-decoration-line:line-through}.decoration-slate-400{-webkit-text-decoration-color:#94a3b8;text-decoration-color:#94a3b8}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.transition-colors{transition-property:color, background-color, border-color, fill, stroke, -webkit-text-decoration-color;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, -webkit-text-decoration-color;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.marker\:text-emerald-600 *::marker{color:rgb(5 150 105 )}.marker\:text-emerald-600::marker{color:rgb(5 150 105 )}.hover\:bg-emerald-500\/30:hover{background-color:rgb(16 185 129 / 0.3)}@media (min-width: 768px){.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.md\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}}</style></head>
+  <body class="bg-stone-50 text-slate-900 font-sans antialiased">
+    <main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+      <!-- Header: repo name, date, compact legend only -->
+      <header class="border-b border-stone-200 pb-6 space-y-5">
+        <div class="flex flex-wrap items-baseline justify-between gap-4">
+          <h1 class="font-serif text-3xl font-semibold tracking-tight text-slate-900">
+            CLASSIC-Fallout4
+          </h1>
+          <div class="flex items-center gap-3 text-xs uppercase tracking-wider text-slate-500 font-medium">
+            <span>Architecture Review</span>
+            <span class="text-stone-300">/</span>
+            <time datetime="2026-12-10" class="font-mono text-slate-700">2026-12-10</time>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-x-6 gap-y-2.5 text-xs uppercase tracking-wider text-slate-600">
+          <div class="flex items-center gap-2">
+            <span class="inline-block w-5 h-3.5 rounded-sm border border-slate-500 bg-white"></span>
+            <span>Module</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <svg width="24" height="10" viewBox="0 0 24 10" aria-hidden="true">
+              <line x1="0" y1="5" x2="24" y2="5" stroke="#64748b" stroke-width="1.5" class="seam"></line>
+            </svg>
+            <span>Seam</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <svg width="26" height="10" viewBox="0 0 26 10" aria-hidden="true">
+              <line x1="0" y1="5" x2="20" y2="5" stroke="#dc2626" stroke-width="1.75"></line>
+              <polyline points="17,2 22,5 17,8" fill="none" stroke="#dc2626" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></polyline>
+            </svg>
+            <span class="text-red-700">Leakage</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="inline-block w-5 h-3.5 rounded-sm deep border-2 border-slate-950"></span>
+            <span>Deep module</span>
+          </div>
+        </div>
+      </header>
+
+      <section id="candidates" class="space-y-10">
+        <!-- Candidate 1 -->
+        <article id="candidate-1" class="bg-white rounded-xl border border-stone-200 shadow-sm p-7 space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div class="space-y-1">
+              <span class="text-xs font-mono uppercase tracking-wider text-slate-400">Candidate 01</span>
+              <h2 class="font-serif text-xl font-semibold text-slate-900 leading-snug">
+                Collapse the cyclic Crash Log Scan Run execution, intake, and cancellation modules
+              </h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <span class="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800 border border-emerald-200">
+                Strong
+              </span>
+              <span class="inline-flex items-center rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-mono text-slate-700 border border-stone-200">
+                local-substitutable
+              </span>
+            </div>
+          </div>
+
+          <ul class="font-mono text-sm text-slate-600 bg-stone-50/80 rounded-lg border border-stone-200/80 px-4 py-3 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1">
+            <li>business-logic/classic-scanlog-core/src/scan_run.rs</li>
+            <li>business-logic/classic-scanlog-core/src/scan_run/contract.rs</li>
+            <li>business-logic/classic-scanlog-core/src/scan_intake.rs</li>
+            <li>business-logic/classic-scanlog-core/src/scan_sidecar_settings.rs</li>
+            <li>business-logic/classic-scanlog-core/src/log_collection.rs</li>
+            <li>foundation/classic-operation-context/src/lib.rs</li>
+          </ul>
+
+          <!-- Pattern 1: Hand-built boxes-and-arrows -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-3">Before</div>
+              <div class="relative h-[288px] w-full select-none">
+                <svg class="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 420 288" preserveAspectRatio="none">
+                  <defs>
+                    <marker id="c1-red-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"></path>
+                    </marker>
+                  </defs>
+                  <!-- Vertical dashed seam between cyclic modules -->
+                  <line x1="210" y1="8" x2="210" y2="122" stroke="#94a3b8" stroke-width="1.5" class="seam"></line>
+                  <!-- Mutual cycle red arrows -->
+                  <path d="M 176 42 L 242 42" fill="none" stroke="#dc2626" stroke-width="2" marker-end="url(#c1-red-arrow)"></path>
+                  <path d="M 244 82 L 178 82" fill="none" stroke="#dc2626" stroke-width="2" marker-end="url(#c1-red-arrow)"></path>
+                  <!-- Intake to dead disk path -->
+                  <path d="M 92 178 L 92 222" fill="none" stroke="#dc2626" stroke-width="1.75" class="seam" marker-end="url(#c1-red-arrow)"></path>
+                  <!-- Detour through task-local crate -->
+                  <path d="M 328 118 L 328 156" fill="none" stroke="#dc2626" stroke-width="1.75" marker-end="url(#c1-red-arrow)"></path>
+                  <path d="M 328 206 L 328 232" fill="none" stroke="#dc2626" stroke-width="1.75" marker-end="url(#c1-red-arrow)"></path>
+                </svg>
+
+                <!-- Top row: cyclic pair -->
+                <div class="absolute top-2 left-2 w-[40%] h-[106px] rounded border border-slate-400 bg-white p-2.5 flex flex-col justify-between">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">scan_run::contract</div>
+                  <div class="text-[11px] text-slate-500 leading-tight">2,482 LOC · twin config enums</div>
+                  <div class="text-[10px] uppercase tracking-wider text-red-700 font-medium">flattens to bools</div>
+                </div>
+
+                <div class="absolute top-2 right-2 w-[40%] h-[106px] rounded border border-red-400 bg-red-50/50 p-2.5 flex flex-col justify-between">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-red-950">scan_run shadow</div>
+                  <div class="text-[11px] text-red-800 leading-tight">2,028 LOC · 0 direct tests</div>
+                  <div class="text-[10px] uppercase tracking-wider text-red-700 font-medium">re-projects results</div>
+                </div>
+
+                <!-- Cycle label pill -->
+                <div class="absolute top-[52px] left-1/2 -translate-x-1/2 bg-red-100 border border-red-300 text-red-800 text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded font-semibold">
+                  cycle
+                </div>
+
+                <!-- Bottom left: dead disk intake -->
+                <div class="absolute top-[134px] left-2 w-[43%] rounded border border-slate-400 bg-white px-2.5 py-2">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">scan_intake</div>
+                  <div class="text-[11px] text-slate-500">+ sidecar settings</div>
+                </div>
+                <div class="absolute top-[224px] left-2 w-[43%] rounded border border-dashed border-red-400 bg-red-50/70 px-2.5 py-2">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-red-800">Disk Main.yaml</div>
+                  <div class="text-[11px] text-red-700">Dead reopen path</div>
+                </div>
+
+                <!-- Bottom right: task-local cancellation detour -->
+                <div class="absolute top-[158px] right-2 w-[44%] rounded border border-red-400 bg-red-50/70 px-2.5 py-1.5">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-red-900">operation-context</div>
+                  <div class="text-[11px] text-red-700">41 LOC task-local detour</div>
+                </div>
+                <div class="absolute top-[234px] right-2 w-[44%] rounded border border-slate-400 bg-white px-2.5 py-1.5">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">log_collection</div>
+                  <div class="text-[11px] text-slate-500">Reads ambient token</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-3">After</div>
+              <div class="h-[288px] w-full flex flex-col justify-between gap-2.5">
+                <div class="deep rounded-lg border-2 border-slate-950 p-3.5 text-stone-100 flex-1 flex flex-col justify-between">
+                  <div class="border-b border-dashed border-slate-600 pb-2.5 flex items-center justify-between gap-2">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-emerald-300">Crash Log Scan Run</span>
+                    <span class="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+                      1 acyclic interface
+                    </span>
+                  </div>
+                  <div class="grid grid-cols-1 gap-2 my-2">
+                    <div class="rounded bg-slate-800/70 border border-slate-700/80 px-3 py-1.5 flex items-center justify-between">
+                      <span class="text-xs uppercase tracking-wider text-slate-300">Direct typed execution</span>
+                      <span class="text-[11px] text-slate-400">invariants intact</span>
+                    </div>
+                    <div class="rounded bg-slate-800/70 border border-slate-700/80 px-3 py-1.5 flex items-center justify-between">
+                      <span class="text-xs uppercase tracking-wider text-slate-300">Snapshot-only intake</span>
+                      <span class="text-[11px] text-slate-400">no disk reopen</span>
+                    </div>
+                    <div class="rounded bg-slate-800/70 border border-slate-700/80 px-3 py-1.5 flex items-center justify-between">
+                      <span class="text-xs uppercase tracking-wider text-slate-300">Explicit cancellation</span>
+                      <span class="text-[11px] text-slate-400">passed to log_collection</span>
+                    </div>
+                    <div class="rounded bg-slate-800/70 border border-slate-700/80 px-3 py-1.5 flex items-center justify-between">
+                      <span class="text-xs uppercase tracking-wider text-slate-300">Config diagnostics</span>
+                      <span class="text-[11px] text-slate-400">direct re-exports</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-500 px-1">
+                  <span class="line-through decoration-slate-400">600+ shadow LOC</span>
+                  <span class="line-through decoration-slate-400">classic-operation-context</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-5 pt-1 text-sm leading-relaxed">
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Problem</div>
+              <p class="text-slate-700">
+                <code class="font-mono text-xs text-slate-800">scan_run</code> and <code class="font-mono text-xs text-slate-800">scan_run::contract</code> form a cyclic dual implementation whose zero-direct-test shadow types flatten Crash Log Scan Run invariants into booleans, duplicate config diagnostic enums, retain a dead disk-reading Crash Log Scan Intake path, and keep the 41-line <code class="font-mono text-xs text-slate-800">classic-operation-context</code> crate alive for same-crate task-local cancellation.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Solution</div>
+              <p class="text-slate-700">
+                Collapse execution onto one acyclic Crash Log Scan Run module over invariant-preserving types, re-export config diagnostics, restrict Crash Log Scan Intake to Installed YAML Data Snapshots, and delete <code class="font-mono text-xs text-slate-800">classic-operation-context</code> by passing explicit cancellation to <code class="font-mono text-xs text-slate-800">log_collection</code>.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-1">Wins</div>
+              <ul class="space-y-1 text-slate-800 list-disc list-inside marker:text-emerald-600">
+                <li>Locality: one acyclic scan execution module</li>
+                <li>Delete 600+ lines of shadow translation</li>
+                <li>Delete 41-line task-local cancellation crate</li>
+                <li>Tests cross one invariant-preserving interface</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Candidate 2 -->
+        <article id="candidate-2" class="bg-white rounded-xl border border-stone-200 shadow-sm p-7 space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div class="space-y-1">
+              <span class="text-xs font-mono uppercase tracking-wider text-slate-400">Candidate 02</span>
+              <h2 class="font-serif text-xl font-semibold text-slate-900 leading-snug">
+                Complete Crash Log Scan Run Display Content and progress behind the Rust seam
+              </h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <span class="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800 border border-emerald-200">
+                Strong
+              </span>
+              <span class="inline-flex items-center rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-mono text-slate-700 border border-stone-200">
+                in-process
+              </span>
+            </div>
+          </div>
+
+          <ul class="font-mono text-sm text-slate-600 bg-stone-50/80 rounded-lg border border-stone-200/80 px-4 py-3 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1">
+            <li>business-logic/classic-scan-presentation/src/lib.rs</li>
+            <li>cpp-bindings/classic-cpp-bridge/src/scanner/contract.rs</li>
+            <li>classic-cli/src/scan_run_cli.cpp</li>
+            <li>classic-gui/src/workers/scanrunpresentation.cpp</li>
+            <li>classic-gui/src/workers/scanprogressmodel.cpp</li>
+            <li>ui-applications/classic-tui/src/scan_run.rs</li>
+          </ul>
+
+          <!-- Pattern 2: Mermaid flowchart -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-3">Before</div>
+              <div class="rounded-md border border-stone-200 bg-white p-3 h-[288px] flex items-center justify-center overflow-hidden">
+                <pre class="mermaid" data-processed="true"><svg id="mermaid-1796965698273" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 646.53125px;" viewBox="0 0 646.53125 374" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#mermaid-1796965698273{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1796965698273 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1796965698273 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1796965698273 .error-icon{fill:#552222;}#mermaid-1796965698273 .error-text{fill:#552222;stroke:#552222;}#mermaid-1796965698273 .edge-thickness-normal{stroke-width:1px;}#mermaid-1796965698273 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1796965698273 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1796965698273 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1796965698273 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1796965698273 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1796965698273 .marker{fill:#666;stroke:#666;}#mermaid-1796965698273 .marker.cross{stroke:#666;}#mermaid-1796965698273 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1796965698273 p{margin:0;}#mermaid-1796965698273 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#mermaid-1796965698273 .cluster-label text{fill:#333;}#mermaid-1796965698273 .cluster-label span{color:#333;}#mermaid-1796965698273 .cluster-label span p{background-color:transparent;}#mermaid-1796965698273 .label text,#mermaid-1796965698273 span{fill:#000000;color:#000000;}#mermaid-1796965698273 .node rect,#mermaid-1796965698273 .node circle,#mermaid-1796965698273 .node ellipse,#mermaid-1796965698273 .node polygon,#mermaid-1796965698273 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#mermaid-1796965698273 .rough-node .label text,#mermaid-1796965698273 .node .label text,#mermaid-1796965698273 .image-shape .label,#mermaid-1796965698273 .icon-shape .label{text-anchor:middle;}#mermaid-1796965698273 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#mermaid-1796965698273 .rough-node .label,#mermaid-1796965698273 .node .label,#mermaid-1796965698273 .image-shape .label,#mermaid-1796965698273 .icon-shape .label{text-align:center;}#mermaid-1796965698273 .node.clickable{cursor:pointer;}#mermaid-1796965698273 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#mermaid-1796965698273 .arrowheadPath{fill:#333333;}#mermaid-1796965698273 .edgePaths .path{stroke:#666;stroke-width:1px;}#mermaid-1796965698273 .flowchart-link{stroke:#666;fill:none;}#mermaid-1796965698273 .edgeLabel{background-color:white;text-align:center;}#mermaid-1796965698273 .edgeLabel p{background-color:white;}#mermaid-1796965698273 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1796965698273 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#mermaid-1796965698273 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#mermaid-1796965698273 .cluster text{fill:#333;}#mermaid-1796965698273 .cluster span{color:#333;}#mermaid-1796965698273 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#mermaid-1796965698273 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#mermaid-1796965698273 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#mermaid-1796965698273 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#mermaid-1796965698273 rect.text{fill:none;stroke-width:0;}#mermaid-1796965698273 .icon-shape,#mermaid-1796965698273 .image-shape{background-color:white;text-align:center;}#mermaid-1796965698273 .icon-shape p,#mermaid-1796965698273 .image-shape p{background-color:white;padding:2px;}#mermaid-1796965698273 .icon-shape .label rect,#mermaid-1796965698273 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1796965698273 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#mermaid-1796965698273 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#mermaid-1796965698273 .node .neo-node{stroke:#999;}#mermaid-1796965698273 [data-look="neo"].node rect,#mermaid-1796965698273 [data-look="neo"].cluster rect,#mermaid-1796965698273 [data-look="neo"].node polygon{stroke:url(#mermaid-1796965698273-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698273 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1796965698273 [data-look="neo"].node path{stroke:url(#mermaid-1796965698273-gradient);stroke-width:1px;}#mermaid-1796965698273 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698273 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1796965698273 [data-look="neo"].node circle{stroke:url(#mermaid-1796965698273-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698273 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1796965698273 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1796965698273-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698273 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1796965698273-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698273 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}#mermaid-1796965698273 .mod&gt;*{fill:rgb(255, 255, 255)!important;stroke:rgb(51, 65, 85)!important;stroke-width:1.5px!important;color:rgb(15, 23, 42)!important;}#mermaid-1796965698273 .mod span{fill:rgb(255, 255, 255)!important;stroke:rgb(51, 65, 85)!important;stroke-width:1.5px!important;color:rgb(15, 23, 42)!important;}#mermaid-1796965698273 .mod tspan{fill:rgb(15, 23, 42)!important;}#mermaid-1796965698273 .leakMod&gt;*{fill:rgb(254, 242, 242)!important;stroke:rgb(220, 38, 38)!important;stroke-width:2px!important;color:rgb(153, 27, 27)!important;}#mermaid-1796965698273 .leakMod span{fill:rgb(254, 242, 242)!important;stroke:rgb(220, 38, 38)!important;stroke-width:2px!important;color:rgb(153, 27, 27)!important;}#mermaid-1796965698273 .leakMod tspan{fill:rgb(153, 27, 27)!important;}</style><g><marker id="mermaid-1796965698273_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796965698273_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796965698273_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796965698273_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="mermaid-1796965698273_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796965698273_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796965698273_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796965698273_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796965698273_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796965698273_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796965698273_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="mermaid-1796965698273_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M357.029,62L344.443,68.167C331.858,74.333,306.687,86.667,294.101,98.333C281.516,110,281.516,121,281.516,126.5L281.516,132" id="mermaid-1796965698273-L_Pres_Bridge_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_Pres_Bridge_0" data-points="W3sieCI6MzU3LjAyODY4NjUyMzQzNzUsInkiOjYyfSx7IngiOjI4MS41MTU2MjUsInkiOjk5fSx7IngiOjI4MS41MTU2MjUsInkiOjEzNn1d" data-look="classic" marker-end="url(#mermaid-1796965698273_flowchart-v2-pointEnd)"></path><path d="M205.689,214L193.699,220.167C181.709,226.333,157.73,238.667,145.74,250.333C133.75,262,133.75,273,133.75,278.5L133.75,284" id="mermaid-1796965698273-L_Bridge_CLI_0" class=" edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#dc2626;stroke-width:2px;color:#dc2626;fill:none;;;stroke:#dc2626;stroke-width:2px;color:#dc2626;fill:none" data-edge="true" data-et="edge" data-id="L_Bridge_CLI_0" data-points="W3sieCI6MjA1LjY4ODUyNzk2MDUyNjMsInkiOjIxNH0seyJ4IjoxMzMuNzUsInkiOjI1MX0seyJ4IjoxMzMuNzUsInkiOjI4OH1d" data-look="classic" marker-end="url(#mermaid-1796965698273_flowchart-v2-pointEnd__dc2626)"></path><path d="M357.343,214L369.332,220.167C381.322,226.333,405.302,238.667,417.291,250.333C429.281,262,429.281,273,429.281,278.5L429.281,284" id="mermaid-1796965698273-L_Bridge_GUI_0" class=" edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#dc2626;stroke-width:2px;color:#dc2626;fill:none;;;stroke:#dc2626;stroke-width:2px;color:#dc2626;fill:none" data-edge="true" data-et="edge" data-id="L_Bridge_GUI_0" data-points="W3sieCI6MzU3LjM0MjcyMjAzOTQ3MzcsInkiOjIxNH0seyJ4Ijo0MjkuMjgxMjUsInkiOjI1MX0seyJ4Ijo0MjkuMjgxMjUsInkiOjI4OH1d" data-look="classic" marker-end="url(#mermaid-1796965698273_flowchart-v2-pointEnd__dc2626)"></path><path d="M467.237,62L479.822,68.167C492.408,74.333,517.579,86.667,530.164,98.333C542.75,110,542.75,121,542.75,126.5L542.75,132" id="mermaid-1796965698273-L_Pres_TUI_0" class=" edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#dc2626;stroke-width:2px;color:#dc2626;fill:none;;;stroke:#dc2626;stroke-width:2px;color:#dc2626;fill:none" data-edge="true" data-et="edge" data-id="L_Pres_TUI_0" data-points="W3sieCI6NDY3LjIzNjkzODQ3NjU2MjUsInkiOjYyfSx7IngiOjU0Mi43NSwieSI6OTl9LHsieCI6NTQyLjc1LCJ5IjoxMzZ9XQ==" data-look="classic" marker-end="url(#mermaid-1796965698273_flowchart-v2-pointEnd__dc2626)"></path></g><g class="edgeLabels"><g class="edgeLabel"><g class="label" data-id="L_Pres_Bridge_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(133.75, 251)"><g class="label" data-id="L_Bridge_CLI_0" transform="translate(-58.84375, -12)"><foreignobject width="117.6875" height="24"><div style="color: rgb(220, 38, 38) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml" class="labelBkg"><span style="color:#dc2626 !important" class="edgeLabel "><p>setup prose leak</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(429.28125, 251)"><g class="label" data-id="L_Bridge_GUI_0" transform="translate(-88.9296875, -12)"><foreignobject width="177.859375" height="24"><div style="color: rgb(220, 38, 38) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml" class="labelBkg"><span style="color:#dc2626 !important" class="edgeLabel "><p>Emphasis + progress leak</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(542.75, 99)"><g class="label" data-id="L_Pres_TUI_0" transform="translate(-82.34375, -12)"><foreignobject width="164.6875" height="24"><div style="color: rgb(220, 38, 38) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml" class="labelBkg"><span style="color:#dc2626 !important" class="edgeLabel "><p>prompt + progress leak</p></span></div></foreignobject></g></g></g><g class="nodes"><g class="node default mod" id="mermaid-1796965698273-flowchart-Pres-0" data-look="classic" transform="translate(412.1328125, 35)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#334155 !important;stroke-width:1.5px !important" x="-120.2890625" y="-27" width="240.578125" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-90.2890625, -12)"><rect></rect><foreignobject width="180.578125" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>classic-scan-presentation</p></span></div></foreignobject></g></g><g class="node default leakMod " id="mermaid-1796965698273-flowchart-Bridge-1" data-look="classic" transform="translate(281.515625, 175)"><rect class="basic label-container" style="fill:#fef2f2 !important;stroke:#dc2626 !important;stroke-width:2px !important" x="-115.453125" y="-39" width="230.90625" height="78"></rect><g class="label" style="color:#991b1b !important" transform="translate(-85.453125, -24)"><rect></rect><foreignobject width="170.90625" height="48"><div style="color: rgb(153, 27, 27) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#991b1b !important" class="nodeLabel "><p>scanner/contract.rs<br>4 display-only FCX DTOs</p></span></div></foreignobject></g></g><g class="node default leakMod " id="mermaid-1796965698273-flowchart-CLI-2" data-look="classic" transform="translate(133.75, 327)"><rect class="basic label-container" style="fill:#fef2f2 !important;stroke:#dc2626 !important;stroke-width:2px !important" x="-125.75" y="-39" width="251.5" height="78"></rect><g class="label" style="color:#991b1b !important" transform="translate(-95.75, -24)"><rect></rect><foreignobject width="191.5" height="48"><div style="color: rgb(153, 27, 27) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#991b1b !important" class="nodeLabel "><p>CLI adapter<br>setup prose + pluralization</p></span></div></foreignobject></g></g><g class="node default leakMod " id="mermaid-1796965698273-flowchart-GUI-3" data-look="classic" transform="translate(429.28125, 327)"><rect class="basic label-container" style="fill:#fef2f2 !important;stroke:#dc2626 !important;stroke-width:2px !important" x="-119.78125" y="-39" width="239.5625" height="78"></rect><g class="label" style="color:#991b1b !important" transform="translate(-89.78125, -24)"><rect></rect><foreignobject width="179.5625" height="48"><div style="color: rgb(153, 27, 27) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#991b1b !important" class="nodeLabel "><p>GUI adapter<br>Emphasis filter + weights</p></span></div></foreignobject></g></g><g class="node default leakMod " id="mermaid-1796965698273-flowchart-TUI-4" data-look="classic" transform="translate(542.75, 175)"><rect class="basic label-container" style="fill:#fef2f2 !important;stroke:#dc2626 !important;stroke-width:2px !important" x="-95.78125" y="-39" width="191.5625" height="78"></rect><g class="label" style="color:#991b1b !important" transform="translate(-65.78125, -24)"><rect></rect><foreignobject width="131.5625" height="48"><div style="color: rgb(153, 27, 27) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#991b1b !important" class="nodeLabel "><p>TUI adapter<br>prompts + weights</p></span></div></foreignobject></g></g></g></g><marker id="mermaid-1796965698273_flowchart-v2-pointEnd__dc2626" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;" stroke="#dc2626" fill="#dc2626"></path></marker></g><defs><filter id="mermaid-1796965698273-drop-shadow" height="130%" width="130%"><fedropshadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><defs><filter id="mermaid-1796965698273-drop-shadow-small" height="150%" width="150%"><fedropshadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><lineargradient id="mermaid-1796965698273-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></lineargradient></svg></pre>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-3">After</div>
+              <div class="rounded-md border border-stone-200 bg-white p-3 h-[288px] flex items-center justify-center overflow-hidden">
+                <pre class="mermaid" data-processed="true"><svg id="mermaid-1796965698478" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 693.375px;" viewBox="0 0 693.375 246" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#mermaid-1796965698478{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1796965698478 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1796965698478 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1796965698478 .error-icon{fill:#552222;}#mermaid-1796965698478 .error-text{fill:#552222;stroke:#552222;}#mermaid-1796965698478 .edge-thickness-normal{stroke-width:1px;}#mermaid-1796965698478 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1796965698478 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1796965698478 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1796965698478 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1796965698478 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1796965698478 .marker{fill:#666;stroke:#666;}#mermaid-1796965698478 .marker.cross{stroke:#666;}#mermaid-1796965698478 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1796965698478 p{margin:0;}#mermaid-1796965698478 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#mermaid-1796965698478 .cluster-label text{fill:#333;}#mermaid-1796965698478 .cluster-label span{color:#333;}#mermaid-1796965698478 .cluster-label span p{background-color:transparent;}#mermaid-1796965698478 .label text,#mermaid-1796965698478 span{fill:#000000;color:#000000;}#mermaid-1796965698478 .node rect,#mermaid-1796965698478 .node circle,#mermaid-1796965698478 .node ellipse,#mermaid-1796965698478 .node polygon,#mermaid-1796965698478 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#mermaid-1796965698478 .rough-node .label text,#mermaid-1796965698478 .node .label text,#mermaid-1796965698478 .image-shape .label,#mermaid-1796965698478 .icon-shape .label{text-anchor:middle;}#mermaid-1796965698478 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#mermaid-1796965698478 .rough-node .label,#mermaid-1796965698478 .node .label,#mermaid-1796965698478 .image-shape .label,#mermaid-1796965698478 .icon-shape .label{text-align:center;}#mermaid-1796965698478 .node.clickable{cursor:pointer;}#mermaid-1796965698478 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#mermaid-1796965698478 .arrowheadPath{fill:#333333;}#mermaid-1796965698478 .edgePaths .path{stroke:#666;stroke-width:1px;}#mermaid-1796965698478 .flowchart-link{stroke:#666;fill:none;}#mermaid-1796965698478 .edgeLabel{background-color:white;text-align:center;}#mermaid-1796965698478 .edgeLabel p{background-color:white;}#mermaid-1796965698478 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1796965698478 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#mermaid-1796965698478 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#mermaid-1796965698478 .cluster text{fill:#333;}#mermaid-1796965698478 .cluster span{color:#333;}#mermaid-1796965698478 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#mermaid-1796965698478 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#mermaid-1796965698478 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#mermaid-1796965698478 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#mermaid-1796965698478 rect.text{fill:none;stroke-width:0;}#mermaid-1796965698478 .icon-shape,#mermaid-1796965698478 .image-shape{background-color:white;text-align:center;}#mermaid-1796965698478 .icon-shape p,#mermaid-1796965698478 .image-shape p{background-color:white;padding:2px;}#mermaid-1796965698478 .icon-shape .label rect,#mermaid-1796965698478 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1796965698478 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#mermaid-1796965698478 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#mermaid-1796965698478 .node .neo-node{stroke:#999;}#mermaid-1796965698478 [data-look="neo"].node rect,#mermaid-1796965698478 [data-look="neo"].cluster rect,#mermaid-1796965698478 [data-look="neo"].node polygon{stroke:url(#mermaid-1796965698478-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698478 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1796965698478 [data-look="neo"].node path{stroke:url(#mermaid-1796965698478-gradient);stroke-width:1px;}#mermaid-1796965698478 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698478 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1796965698478 [data-look="neo"].node circle{stroke:url(#mermaid-1796965698478-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698478 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1796965698478 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1796965698478-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698478 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1796965698478-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698478 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}#mermaid-1796965698478 .deepMod&gt;*{fill:rgb(15, 23, 42)!important;stroke:rgb(15, 23, 42)!important;stroke-width:3px!important;color:rgb(248, 250, 252)!important;}#mermaid-1796965698478 .deepMod span{fill:rgb(15, 23, 42)!important;stroke:rgb(15, 23, 42)!important;stroke-width:3px!important;color:rgb(248, 250, 252)!important;}#mermaid-1796965698478 .deepMod tspan{fill:rgb(248, 250, 252)!important;}#mermaid-1796965698478 .thin&gt;*{fill:rgb(255, 255, 255)!important;stroke:rgb(71, 85, 105)!important;stroke-width:1.5px!important;color:rgb(15, 23, 42)!important;}#mermaid-1796965698478 .thin span{fill:rgb(255, 255, 255)!important;stroke:rgb(71, 85, 105)!important;stroke-width:1.5px!important;color:rgb(15, 23, 42)!important;}#mermaid-1796965698478 .thin tspan{fill:rgb(15, 23, 42)!important;}</style><g><marker id="mermaid-1796965698478_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796965698478_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796965698478_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796965698478_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="mermaid-1796965698478_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796965698478_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796965698478_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796965698478_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1796965698478_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796965698478_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1796965698478_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="mermaid-1796965698478_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M219.188,98.667L199.875,104.722C180.563,110.778,141.938,122.889,122.625,132.444C103.313,142,103.313,149,103.313,152.5L103.313,156" id="mermaid-1796965698478-L_Deep_CLI2_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#059669;stroke-width:2px;fill:none;;;stroke:#059669;stroke-width:2px;fill:none" data-edge="true" data-et="edge" data-id="L_Deep_CLI2_0" data-points="W3sieCI6MjE5LjE4NzUsInkiOjk4LjY2Njk3ODI0MzM1MjEzfSx7IngiOjEwMy4zMTI1LCJ5IjoxMzV9LHsieCI6MTAzLjMxMjUsInkiOjE2MH1d" data-look="classic" marker-end="url(#mermaid-1796965698478_flowchart-v2-pointEnd__059669)"></path><path d="M345.695,110L345.695,114.167C345.695,118.333,345.695,126.667,345.695,134.333C345.695,142,345.695,149,345.695,152.5L345.695,156" id="mermaid-1796965698478-L_Deep_GUI2_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#059669;stroke-width:2px;fill:none;;;stroke:#059669;stroke-width:2px;fill:none" data-edge="true" data-et="edge" data-id="L_Deep_GUI2_0" data-points="W3sieCI6MzQ1LjY5NTMxMjUsInkiOjExMH0seyJ4IjozNDUuNjk1MzEyNSwieSI6MTM1fSx7IngiOjM0NS42OTUzMTI1LCJ5IjoxNjB9XQ==" data-look="classic" marker-end="url(#mermaid-1796965698478_flowchart-v2-pointEnd__059669)"></path><path d="M472.203,98.505L491.681,104.588C511.159,110.67,550.115,122.835,569.592,132.418C589.07,142,589.07,149,589.07,152.5L589.07,156" id="mermaid-1796965698478-L_Deep_TUI2_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#059669;stroke-width:2px;fill:none;;;stroke:#059669;stroke-width:2px;fill:none" data-edge="true" data-et="edge" data-id="L_Deep_TUI2_0" data-points="W3sieCI6NDcyLjIwMzEyNSwieSI6OTguNTA1MjY0NTA5NTAxOH0seyJ4Ijo1ODkuMDcwMzEyNSwieSI6MTM1fSx7IngiOjU4OS4wNzAzMTI1LCJ5IjoxNjB9XQ==" data-look="classic" marker-end="url(#mermaid-1796965698478_flowchart-v2-pointEnd__059669)"></path></g><g class="edgeLabels"><g class="edgeLabel"><g class="label" data-id="L_Deep_CLI2_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g><g class="edgeLabel"><g class="label" data-id="L_Deep_GUI2_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g><g class="edgeLabel"><g class="label" data-id="L_Deep_TUI2_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g></g><g class="nodes"><g class="node default deepMod " id="mermaid-1796965698478-flowchart-Deep-0" data-look="classic" transform="translate(345.6953125, 59)"><rect class="basic label-container" style="fill:#0f172a !important;stroke:#0f172a !important;stroke-width:3px !important" x="-126.5078125" y="-51" width="253.015625" height="102"></rect><g class="label" style="color:#f8fafc !important" transform="translate(-96.5078125, -36)"><rect></rect><foreignobject width="193.015625" height="72"><div style="color: rgb(248, 250, 252) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#f8fafc !important" class="nodeLabel "><p>Deep Display Content +<br>Monotonic Progress Module<br>(Rust core seam)</p></span></div></foreignobject></g></g><g class="node default thin " id="mermaid-1796965698478-flowchart-CLI2-1" data-look="classic" transform="translate(103.3125, 199)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#475569 !important;stroke-width:1.5px !important" x="-95.3125" y="-39" width="190.625" height="78"></rect><g class="label" style="color:#0f172a !important" transform="translate(-65.3125, -24)"><rect></rect><foreignobject width="130.625" height="48"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>CLI Display Layout<br>thin adapter</p></span></div></foreignobject></g></g><g class="node default thin" id="mermaid-1796965698478-flowchart-GUI2-2" data-look="classic" transform="translate(345.6953125, 199)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#475569 !important;stroke-width:1.5px !important" x="-97.0703125" y="-39" width="194.140625" height="78"></rect><g class="label" style="color:#0f172a !important" transform="translate(-67.0703125, -24)"><rect></rect><foreignobject width="134.140625" height="48"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>GUI Display Layout<br>thin adapter</p></span></div></foreignobject></g></g><g class="node default thin " id="mermaid-1796965698478-flowchart-TUI2-3" data-look="classic" transform="translate(589.0703125, 199)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#475569 !important;stroke-width:1.5px !important" x="-96.3046875" y="-39" width="192.609375" height="78"></rect><g class="label" style="color:#0f172a !important" transform="translate(-66.3046875, -24)"><rect></rect><foreignobject width="132.609375" height="48"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>TUI Display Layout<br>thin adapter</p></span></div></foreignobject></g></g></g></g><marker id="mermaid-1796965698478_flowchart-v2-pointEnd__059669" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;" stroke="#059669" fill="#059669"></path></marker></g><defs><filter id="mermaid-1796965698478-drop-shadow" height="130%" width="130%"><fedropshadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><defs><filter id="mermaid-1796965698478-drop-shadow-small" height="150%" width="150%"><fedropshadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><lineargradient id="mermaid-1796965698478-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></lineargradient></svg></pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-5 pt-1 text-sm leading-relaxed">
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Problem</div>
+              <p class="text-slate-700">
+                Crash Log Scan Setup Result wording, targeted-rejection pluralization, retained-discovery prompts, and phase-weighted progress still leak across CLI, GUI, and TUI adapters, forcing <code class="font-mono text-xs text-slate-800">classic-cpp-bridge</code> to project four display-only FCX Mode DTOs and GUI to filter Installed YAML Data warnings by <code class="font-mono text-xs text-slate-800">Emphasis</code> payload strings.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Solution</div>
+              <p class="text-slate-700">
+                Move Crash Log Scan Setup Result Display Content, addressable Installed YAML Data warning blocks, remaining prompt lines, and monotonic phase-weighted progress into the Rust Display Content module while retiring the display-only CXX setup DTOs.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-1">Wins</div>
+              <ul class="space-y-1 text-slate-800 list-disc list-inside marker:text-emerald-600">
+                <li>Leverage: one interface, three frontend adapters</li>
+                <li>Locality: setup prose stops drifting</li>
+                <li>Delete four display-only CXX setup DTOs</li>
+                <li>Tests assert Display Content once in-process</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Candidate 3 -->
+        <article id="candidate-3" class="bg-white rounded-xl border border-stone-200 shadow-sm p-7 space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div class="space-y-1">
+              <span class="text-xs font-mono uppercase tracking-wider text-slate-400">Candidate 03</span>
+              <h2 class="font-serif text-xl font-semibold text-slate-900 leading-snug">
+                Collapse the five retired <code class="font-mono text-lg">*Scope</code> isolation seams across foundation and core
+              </h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <span class="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800 border border-emerald-200">
+                Strong
+              </span>
+              <span class="inline-flex items-center rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-mono text-slate-700 border border-stone-200">
+                in-process
+              </span>
+            </div>
+          </div>
+
+          <div class="bg-stone-50/80 rounded-lg border border-stone-200/80 px-4 py-3 space-y-2">
+            <ul class="font-mono text-sm text-slate-600 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1">
+              <li>foundation/classic-shared-core/src/yaml/file_cache.rs</li>
+              <li>foundation/classic-shared-core/src/yaml/logical_key_cache.rs</li>
+              <li>foundation/classic-shared-core/src/yaml/operations.rs</li>
+              <li>business-logic/classic-file-io-core/src/hash.rs</li>
+              <li>business-logic/classic-registry-core/src/registry.rs</li>
+              <li>business-logic/classic-version-registry-core/src/registry.rs</li>
+            </ul>
+            <div class="text-xs font-mono text-slate-500 pt-1 border-t border-stone-200/70">
+              + 25 call-site files across 9 crates and 12 retired scope test files
+            </div>
+          </div>
+
+          <!-- Pattern 3: Mass diagram -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-slate-500">Before · Shallow Mass</span>
+                <span class="text-[11px] uppercase tracking-wider text-red-700 font-medium">Doubled interface</span>
+              </div>
+              <div class="h-[288px] flex flex-col justify-between">
+                <div class="grid grid-cols-5 gap-2 flex-1 items-end pb-2">
+                  <!-- 5 shallow mass columns -->
+                  <div class="h-full flex flex-col">
+                    <div class="h-[52%] rounded-t border border-red-400 bg-red-50 p-1.5 flex flex-col justify-between text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-red-800">Interface</span>
+                      <span class="text-[10px] text-red-700 leading-tight">unscoped + *_in_scope + Scope</span>
+                    </div>
+                    <div class="border-t-2 border-dashed border-red-400"></div>
+                    <div class="h-[48%] rounded-b border border-t-0 border-slate-400 bg-white p-1.5 flex flex-col justify-center items-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-700">YAML File</span>
+                      <span class="text-[10px] text-slate-500">cache impl</span>
+                    </div>
+                  </div>
+                  <div class="h-full flex flex-col">
+                    <div class="h-[52%] rounded-t border border-red-400 bg-red-50 p-1.5 flex flex-col justify-between text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-red-800">Interface</span>
+                      <span class="text-[10px] text-red-700 leading-tight">unscoped + *_in_scope + Scope</span>
+                    </div>
+                    <div class="border-t-2 border-dashed border-red-400"></div>
+                    <div class="h-[48%] rounded-b border border-t-0 border-slate-400 bg-white p-1.5 flex flex-col justify-center items-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-700">Key Cache</span>
+                      <span class="text-[10px] text-slate-500">cache impl</span>
+                    </div>
+                  </div>
+                  <div class="h-full flex flex-col">
+                    <div class="h-[52%] rounded-t border border-red-400 bg-red-50 p-1.5 flex flex-col justify-between text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-red-800">Interface</span>
+                      <span class="text-[10px] text-red-700 leading-tight">unscoped + *_in_scope + Scope</span>
+                    </div>
+                    <div class="border-t-2 border-dashed border-red-400"></div>
+                    <div class="h-[48%] rounded-b border border-t-0 border-slate-400 bg-white p-1.5 flex flex-col justify-center items-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-700">File Hash</span>
+                      <span class="text-[10px] text-slate-500">hash impl</span>
+                    </div>
+                  </div>
+                  <div class="h-full flex flex-col">
+                    <div class="h-[52%] rounded-t border border-red-400 bg-red-50 p-1.5 flex flex-col justify-between text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-red-800">Interface</span>
+                      <span class="text-[10px] text-red-700 leading-tight">unscoped + *_in_scope + Scope</span>
+                    </div>
+                    <div class="border-t-2 border-dashed border-red-400"></div>
+                    <div class="h-[48%] rounded-b border border-t-0 border-slate-400 bg-white p-1.5 flex flex-col justify-center items-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-700">Registry</span>
+                      <span class="text-[10px] text-slate-500">map impl</span>
+                    </div>
+                  </div>
+                  <div class="h-full flex flex-col">
+                    <div class="h-[52%] rounded-t border border-red-400 bg-red-50 p-1.5 flex flex-col justify-between text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-red-800">Interface</span>
+                      <span class="text-[10px] text-red-700 leading-tight">unscoped + *_in_scope + Scope</span>
+                    </div>
+                    <div class="border-t-2 border-dashed border-red-400"></div>
+                    <div class="h-[48%] rounded-b border border-t-0 border-slate-400 bg-white p-1.5 flex flex-col justify-center items-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-700">Ver Reg</span>
+                      <span class="text-[10px] text-slate-500">snapshot impl</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="rounded border border-red-200 bg-red-50/70 px-3 py-1.5 text-[11px] uppercase tracking-wider text-red-800 text-center">
+                  25 files across 9 crates thread default_scope() · 0 isolated callers
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <span class="text-xs uppercase tracking-wider font-semibold text-emerald-700">After · Deep Mass</span>
+                <span class="text-[11px] uppercase tracking-wider text-emerald-700 font-medium">1 direct interface</span>
+              </div>
+              <div class="h-[288px] flex flex-col justify-between">
+                <div class="grid grid-cols-5 gap-2 flex-1 items-end pb-2">
+                  <!-- 5 deep mass columns -->
+                  <div class="h-full flex flex-col">
+                    <div class="h-[18%] rounded-t border border-emerald-500 bg-emerald-50 p-1 flex items-center justify-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-emerald-800">Direct</span>
+                    </div>
+                    <div class="border-t-2 border-dashed border-slate-400"></div>
+                    <div class="h-[82%] deep rounded-b border-2 border-t-0 border-slate-950 p-1.5 flex flex-col justify-center items-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-stone-100">YAML File</span>
+                      <span class="text-[10px] text-slate-400 mt-1">deep impl</span>
+                    </div>
+                  </div>
+                  <div class="h-full flex flex-col">
+                    <div class="h-[18%] rounded-t border border-emerald-500 bg-emerald-50 p-1 flex items-center justify-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-emerald-800">Direct</span>
+                    </div>
+                    <div class="border-t-2 border-dashed border-slate-400"></div>
+                    <div class="h-[82%] deep rounded-b border-2 border-t-0 border-slate-950 p-1.5 flex flex-col justify-center items-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-stone-100">Key Cache</span>
+                      <span class="text-[10px] text-slate-400 mt-1">deep impl</span>
+                    </div>
+                  </div>
+                  <div class="h-full flex flex-col">
+                    <div class="h-[18%] rounded-t border border-emerald-500 bg-emerald-50 p-1 flex items-center justify-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-emerald-800">Direct</span>
+                    </div>
+                    <div class="border-t-2 border-dashed border-slate-400"></div>
+                    <div class="h-[82%] deep rounded-b border-2 border-t-0 border-slate-950 p-1.5 flex flex-col justify-center items-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-stone-100">File Hash</span>
+                      <span class="text-[10px] text-slate-400 mt-1">deep impl</span>
+                    </div>
+                  </div>
+                  <div class="h-full flex flex-col">
+                    <div class="h-[18%] rounded-t border border-emerald-500 bg-emerald-50 p-1 flex items-center justify-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-emerald-800">Direct</span>
+                    </div>
+                    <div class="border-t-2 border-dashed border-slate-400"></div>
+                    <div class="h-[82%] deep rounded-b border-2 border-t-0 border-slate-950 p-1.5 flex flex-col justify-center items-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-stone-100">Registry</span>
+                      <span class="text-[10px] text-slate-400 mt-1">deep impl</span>
+                    </div>
+                  </div>
+                  <div class="h-full flex flex-col">
+                    <div class="h-[18%] rounded-t border border-emerald-500 bg-emerald-50 p-1 flex items-center justify-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-emerald-800">Direct</span>
+                    </div>
+                    <div class="border-t-2 border-dashed border-slate-400"></div>
+                    <div class="h-[82%] deep rounded-b border-2 border-t-0 border-slate-950 p-1.5 flex flex-col justify-center items-center text-center">
+                      <span class="text-[10px] uppercase tracking-wider font-semibold text-stone-100">Ver Reg</span>
+                      <span class="text-[10px] text-slate-400 mt-1">deep impl</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="rounded border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-[11px] uppercase tracking-wider text-emerald-800 text-center">
+                  5 hypothetical seams &amp; 12 scope suites deleted · zero handle plumbing
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-5 pt-1 text-sm leading-relaxed">
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Problem</div>
+              <p class="text-slate-700">
+                Five retired Python-extension <code class="font-mono text-xs text-slate-800">*Scope</code> isolation seams have zero production callers of <code class="font-mono text-xs text-slate-800">new_isolated()</code>, yet double public interfaces into unscoped and <code class="font-mono text-xs text-slate-800">*_in_scope</code> twins and thread opaque handles through 25 production files across nine crates.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Solution</div>
+              <p class="text-slate-700">
+                Delete all five <code class="font-mono text-xs text-slate-800">*Scope</code> handles, their shadow <code class="font-mono text-xs text-slate-800">*_in_scope</code> entry points, and the 12 retired scope test files so caches and Version Registry snapshots sit behind one direct interface per module.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-1">Wins</div>
+              <ul class="space-y-1 text-slate-800 list-disc list-inside marker:text-emerald-600">
+                <li>Interface halves across five core modules</li>
+                <li>Delete hypothetical seams with one adapter</li>
+                <li>Locality: remove 25-file cross-crate handle plumbing</li>
+                <li>Delete 12 retired binding scope suites</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Candidate 4 -->
+        <article id="candidate-4" class="bg-white rounded-xl border border-stone-200 shadow-sm p-7 space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div class="space-y-1">
+              <span class="text-xs font-mono uppercase tracking-wider text-slate-400">Candidate 04</span>
+              <h2 class="font-serif text-xl font-semibold text-slate-900 leading-snug">
+                Collapse split GUI User Settings adapters and the CXX preview-then-commit dance
+              </h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <span class="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800 border border-emerald-200">
+                Strong
+              </span>
+              <span class="inline-flex items-center rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-mono text-slate-700 border border-stone-200">
+                local-substitutable
+              </span>
+            </div>
+          </div>
+
+          <ul class="font-mono text-sm text-slate-600 bg-stone-50/80 rounded-lg border border-stone-200/80 px-4 py-3 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1">
+            <li>classic-gui/src/core/guiusersettings.h</li>
+            <li>classic-gui/src/core/guiusersettings.cpp</li>
+            <li>classic-gui/src/core/gamesetupusersettings.h</li>
+            <li>classic-gui/src/core/gamesetupusersettings.cpp</li>
+            <li>classic-cli/src/user_settings_action.cpp</li>
+            <li>cpp-bindings/classic-cpp-bridge/src/settings.rs</li>
+          </ul>
+
+          <!-- Pattern 4: Mermaid sequence -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-3">Before</div>
+              <div class="rounded-md border border-stone-200 bg-white p-3 h-[288px] flex items-center justify-center overflow-hidden">
+                <pre class="mermaid" data-processed="true"><svg id="mermaid-1796965698517" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="max-width: 1025px;" viewBox="-50 -10 1025 688" role="graphics-document document" aria-roledescription="sequence"><g><rect x="775" y="602" fill="#eaeaea" stroke="#666" width="150" height="65" name="Disk" rx="3" ry="3" class="actor actor-bottom"></rect><text x="850" y="634.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="850" dy="0">Disk</tspan></text></g><g><rect x="516" y="602" fill="#eaeaea" stroke="#666" width="150" height="65" name="CXX" rx="3" ry="3" class="actor actor-bottom"></rect><text x="591" y="634.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="591" dy="0">CXX settings.rs</tspan></text></g><g><rect x="293" y="602" fill="#eaeaea" stroke="#666" width="150" height="65" name="Qt" rx="3" ry="3" class="actor actor-bottom"></rect><text x="368" y="634.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="368" dy="0">Two Qt Adapters</tspan></text></g><g><rect x="0" y="602" fill="#eaeaea" stroke="#666" width="150" height="65" name="UI" rx="3" ry="3" class="actor actor-bottom"></rect><text x="75" y="634.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="75" dy="0">Qt UI</tspan></text></g><g><line id="actor3" x1="850" y1="65" x2="850" y2="602" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="Disk" data-et="life-line" data-id="Disk"></line><g id="root-3" data-et="participant" data-type="participant" data-id="Disk"><rect x="775" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="Disk" rx="3" ry="3" class="actor actor-top"></rect><text x="850" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="850" dy="0">Disk</tspan></text></g></g><g><line id="actor2" x1="591" y1="65" x2="591" y2="602" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="CXX" data-et="life-line" data-id="CXX"></line><g id="root-2" data-et="participant" data-type="participant" data-id="CXX"><rect x="516" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="CXX" rx="3" ry="3" class="actor actor-top"></rect><text x="591" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="591" dy="0">CXX settings.rs</tspan></text></g></g><g><line id="actor1" x1="368" y1="65" x2="368" y2="602" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="Qt" data-et="life-line" data-id="Qt"></line><g id="root-1" data-et="participant" data-type="participant" data-id="Qt"><rect x="293" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="Qt" rx="3" ry="3" class="actor actor-top"></rect><text x="368" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="368" dy="0">Two Qt Adapters</tspan></text></g></g><g><line id="actor0" x1="75" y1="65" x2="75" y2="602" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="UI" data-et="life-line" data-id="UI"></line><g id="root-0" data-et="participant" data-type="participant" data-id="UI"><rect x="0" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="UI" rx="3" ry="3" class="actor actor-top"></rect><text x="75" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="75" dy="0">Qt UI</tspan></text></g></g><style>#mermaid-1796965698517{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1796965698517 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1796965698517 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1796965698517 .error-icon{fill:#552222;}#mermaid-1796965698517 .error-text{fill:#552222;stroke:#552222;}#mermaid-1796965698517 .edge-thickness-normal{stroke-width:1px;}#mermaid-1796965698517 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1796965698517 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1796965698517 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1796965698517 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1796965698517 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1796965698517 .marker{fill:#666;stroke:#666;}#mermaid-1796965698517 .marker.cross{stroke:#666;}#mermaid-1796965698517 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1796965698517 p{margin:0;}#mermaid-1796965698517 .actor{stroke:hsl(0, 0%, 83%);fill:#eee;stroke-width:1;}#mermaid-1796965698517 rect.actor.outer-path[data-look="neo"]{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698517 rect.note[data-look="neo"]{stroke:#999;fill:#666;filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698517 text.actor&gt;tspan{fill:#333;stroke:none;}#mermaid-1796965698517 .actor-line{stroke:hsl(0, 0%, 83%);}#mermaid-1796965698517 .innerArc{stroke-width:1.5;stroke-dasharray:none;}#mermaid-1796965698517 .messageLine0{stroke-width:1.5;stroke-dasharray:none;stroke:#333;}#mermaid-1796965698517 .messageLine1{stroke-width:1.5;stroke-dasharray:2,2;stroke:#333;}#mermaid-1796965698517 [id$="-arrowhead"] path{fill:#333;stroke:#333;}#mermaid-1796965698517 .sequenceNumber{fill:white;}#mermaid-1796965698517 [id$="-sequencenumber"]{fill:#333;}#mermaid-1796965698517 [id$="-crosshead"] path{fill:#333;stroke:#333;}#mermaid-1796965698517 .messageText{fill:#333;stroke:none;}#mermaid-1796965698517 .labelBox{stroke:hsl(0, 0%, 83%);fill:#eee;filter:none;}#mermaid-1796965698517 .labelText,#mermaid-1796965698517 .labelText&gt;tspan{fill:#333;stroke:none;}#mermaid-1796965698517 .loopText,#mermaid-1796965698517 .loopText&gt;tspan{fill:#333;stroke:none;}#mermaid-1796965698517 .sectionTitle,#mermaid-1796965698517 .sectionTitle&gt;tspan{fill:#333;stroke:none;}#mermaid-1796965698517 .loopLine{stroke-width:2px;stroke-dasharray:2,2;stroke:hsl(0, 0%, 83%);fill:hsl(0, 0%, 83%);}#mermaid-1796965698517 .note{stroke:#999;fill:#666;}#mermaid-1796965698517 .noteText,#mermaid-1796965698517 .noteText&gt;tspan{fill:#fff;stroke:none;font-weight:normal;}#mermaid-1796965698517 .activation0{fill:#f4f4f4;stroke:#666;}#mermaid-1796965698517 .activation1{fill:#f4f4f4;stroke:#666;}#mermaid-1796965698517 .activation2{fill:#f4f4f4;stroke:#666;}#mermaid-1796965698517 .actorPopupMenu{position:absolute;}#mermaid-1796965698517 .actorPopupMenuPanel{position:absolute;fill:#eee;box-shadow:0px 8px 16px 0px rgba(0,0,0,0.2);filter:drop-shadow(3px 5px 2px rgb(0 0 0 / 0.4));}#mermaid-1796965698517 .actor-man circle,#mermaid-1796965698517 line{fill:#eee;stroke-width:2px;}#mermaid-1796965698517 g rect.rect{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));stroke:#999;}#mermaid-1796965698517 .node .neo-node{stroke:#999;}#mermaid-1796965698517 [data-look="neo"].node rect,#mermaid-1796965698517 [data-look="neo"].cluster rect,#mermaid-1796965698517 [data-look="neo"].node polygon{stroke:url(#mermaid-1796965698517-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698517 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1796965698517 [data-look="neo"].node path{stroke:url(#mermaid-1796965698517-gradient);stroke-width:1px;}#mermaid-1796965698517 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698517 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1796965698517 [data-look="neo"].node circle{stroke:url(#mermaid-1796965698517-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698517 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1796965698517 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1796965698517-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698517 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1796965698517-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698517 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}</style><g></g><defs><symbol id="mermaid-1796965698517-computer" width="24" height="24"><path transform="scale(.5)" d="M2 2v13h20v-13h-20zm18 11h-16v-9h16v9zm-10.228 6l.466-1h3.524l.467 1h-4.457zm14.228 3h-24l2-6h2.104l-1.33 4h18.45l-1.297-4h2.073l2 6zm-5-10h-14v-7h14v7z"></path></symbol></defs><defs><symbol id="mermaid-1796965698517-database" fill-rule="evenodd" clip-rule="evenodd"><path transform="scale(.5)" d="M12.258.001l.256.004.255.005.253.008.251.01.249.012.247.015.246.016.242.019.241.02.239.023.236.024.233.027.231.028.229.031.225.032.223.034.22.036.217.038.214.04.211.041.208.043.205.045.201.046.198.048.194.05.191.051.187.053.183.054.18.056.175.057.172.059.168.06.163.061.16.063.155.064.15.066.074.033.073.033.071.034.07.034.069.035.068.035.067.035.066.035.064.036.064.036.062.036.06.036.06.037.058.037.058.037.055.038.055.038.053.038.052.038.051.039.05.039.048.039.047.039.045.04.044.04.043.04.041.04.04.041.039.041.037.041.036.041.034.041.033.042.032.042.03.042.029.042.027.042.026.043.024.043.023.043.021.043.02.043.018.044.017.043.015.044.013.044.012.044.011.045.009.044.007.045.006.045.004.045.002.045.001.045v17l-.001.045-.002.045-.004.045-.006.045-.007.045-.009.044-.011.045-.012.044-.013.044-.015.044-.017.043-.018.044-.02.043-.021.043-.023.043-.024.043-.026.043-.027.042-.029.042-.03.042-.032.042-.033.042-.034.041-.036.041-.037.041-.039.041-.04.041-.041.04-.043.04-.044.04-.045.04-.047.039-.048.039-.05.039-.051.039-.052.038-.053.038-.055.038-.055.038-.058.037-.058.037-.06.037-.06.036-.062.036-.064.036-.064.036-.066.035-.067.035-.068.035-.069.035-.07.034-.071.034-.073.033-.074.033-.15.066-.155.064-.16.063-.163.061-.168.06-.172.059-.175.057-.18.056-.183.054-.187.053-.191.051-.194.05-.198.048-.201.046-.205.045-.208.043-.211.041-.214.04-.217.038-.22.036-.223.034-.225.032-.229.031-.231.028-.233.027-.236.024-.239.023-.241.02-.242.019-.246.016-.247.015-.249.012-.251.01-.253.008-.255.005-.256.004-.258.001-.258-.001-.256-.004-.255-.005-.253-.008-.251-.01-.249-.012-.247-.015-.245-.016-.243-.019-.241-.02-.238-.023-.236-.024-.234-.027-.231-.028-.228-.031-.226-.032-.223-.034-.22-.036-.217-.038-.214-.04-.211-.041-.208-.043-.204-.045-.201-.046-.198-.048-.195-.05-.19-.051-.187-.053-.184-.054-.179-.056-.176-.057-.172-.059-.167-.06-.164-.061-.159-.063-.155-.064-.151-.066-.074-.033-.072-.033-.072-.034-.07-.034-.069-.035-.068-.035-.067-.035-.066-.035-.064-.036-.063-.036-.062-.036-.061-.036-.06-.037-.058-.037-.057-.037-.056-.038-.055-.038-.053-.038-.052-.038-.051-.039-.049-.039-.049-.039-.046-.039-.046-.04-.044-.04-.043-.04-.041-.04-.04-.041-.039-.041-.037-.041-.036-.041-.034-.041-.033-.042-.032-.042-.03-.042-.029-.042-.027-.042-.026-.043-.024-.043-.023-.043-.021-.043-.02-.043-.018-.044-.017-.043-.015-.044-.013-.044-.012-.044-.011-.045-.009-.044-.007-.045-.006-.045-.004-.045-.002-.045-.001-.045v-17l.001-.045.002-.045.004-.045.006-.045.007-.045.009-.044.011-.045.012-.044.013-.044.015-.044.017-.043.018-.044.02-.043.021-.043.023-.043.024-.043.026-.043.027-.042.029-.042.03-.042.032-.042.033-.042.034-.041.036-.041.037-.041.039-.041.04-.041.041-.04.043-.04.044-.04.046-.04.046-.039.049-.039.049-.039.051-.039.052-.038.053-.038.055-.038.056-.038.057-.037.058-.037.06-.037.061-.036.062-.036.063-.036.064-.036.066-.035.067-.035.068-.035.069-.035.07-.034.072-.034.072-.033.074-.033.151-.066.155-.064.159-.063.164-.061.167-.06.172-.059.176-.057.179-.056.184-.054.187-.053.19-.051.195-.05.198-.048.201-.046.204-.045.208-.043.211-.041.214-.04.217-.038.22-.036.223-.034.226-.032.228-.031.231-.028.234-.027.236-.024.238-.023.241-.02.243-.019.245-.016.247-.015.249-.012.251-.01.253-.008.255-.005.256-.004.258-.001.258.001zm-9.258 20.499v.01l.001.021.003.021.004.022.005.021.006.022.007.022.009.023.01.022.011.023.012.023.013.023.015.023.016.024.017.023.018.024.019.024.021.024.022.025.023.024.024.025.052.049.056.05.061.051.066.051.07.051.075.051.079.052.084.052.088.052.092.052.097.052.102.051.105.052.11.052.114.051.119.051.123.051.127.05.131.05.135.05.139.048.144.049.147.047.152.047.155.047.16.045.163.045.167.043.171.043.176.041.178.041.183.039.187.039.19.037.194.035.197.035.202.033.204.031.209.03.212.029.216.027.219.025.222.024.226.021.23.02.233.018.236.016.24.015.243.012.246.01.249.008.253.005.256.004.259.001.26-.001.257-.004.254-.005.25-.008.247-.011.244-.012.241-.014.237-.016.233-.018.231-.021.226-.021.224-.024.22-.026.216-.027.212-.028.21-.031.205-.031.202-.034.198-.034.194-.036.191-.037.187-.039.183-.04.179-.04.175-.042.172-.043.168-.044.163-.045.16-.046.155-.046.152-.047.148-.048.143-.049.139-.049.136-.05.131-.05.126-.05.123-.051.118-.052.114-.051.11-.052.106-.052.101-.052.096-.052.092-.052.088-.053.083-.051.079-.052.074-.052.07-.051.065-.051.06-.051.056-.05.051-.05.023-.024.023-.025.021-.024.02-.024.019-.024.018-.024.017-.024.015-.023.014-.024.013-.023.012-.023.01-.023.01-.022.008-.022.006-.022.006-.022.004-.022.004-.021.001-.021.001-.021v-4.127l-.077.055-.08.053-.083.054-.085.053-.087.052-.09.052-.093.051-.095.05-.097.05-.1.049-.102.049-.105.048-.106.047-.109.047-.111.046-.114.045-.115.045-.118.044-.12.043-.122.042-.124.042-.126.041-.128.04-.13.04-.132.038-.134.038-.135.037-.138.037-.139.035-.142.035-.143.034-.144.033-.147.032-.148.031-.15.03-.151.03-.153.029-.154.027-.156.027-.158.026-.159.025-.161.024-.162.023-.163.022-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.011-.178.01-.179.008-.179.008-.181.006-.182.005-.182.004-.184.003-.184.002h-.37l-.184-.002-.184-.003-.182-.004-.182-.005-.181-.006-.179-.008-.179-.008-.178-.01-.176-.011-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.022-.162-.023-.161-.024-.159-.025-.157-.026-.156-.027-.155-.027-.153-.029-.151-.03-.15-.03-.148-.031-.146-.032-.145-.033-.143-.034-.141-.035-.14-.035-.137-.037-.136-.037-.134-.038-.132-.038-.13-.04-.128-.04-.126-.041-.124-.042-.122-.042-.12-.044-.117-.043-.116-.045-.113-.045-.112-.046-.109-.047-.106-.047-.105-.048-.102-.049-.1-.049-.097-.05-.095-.05-.093-.052-.09-.051-.087-.052-.085-.053-.083-.054-.08-.054-.077-.054v4.127zm0-5.654v.011l.001.021.003.021.004.021.005.022.006.022.007.022.009.022.01.022.011.023.012.023.013.023.015.024.016.023.017.024.018.024.019.024.021.024.022.024.023.025.024.024.052.05.056.05.061.05.066.051.07.051.075.052.079.051.084.052.088.052.092.052.097.052.102.052.105.052.11.051.114.051.119.052.123.05.127.051.131.05.135.049.139.049.144.048.147.048.152.047.155.046.16.045.163.045.167.044.171.042.176.042.178.04.183.04.187.038.19.037.194.036.197.034.202.033.204.032.209.03.212.028.216.027.219.025.222.024.226.022.23.02.233.018.236.016.24.014.243.012.246.01.249.008.253.006.256.003.259.001.26-.001.257-.003.254-.006.25-.008.247-.01.244-.012.241-.015.237-.016.233-.018.231-.02.226-.022.224-.024.22-.025.216-.027.212-.029.21-.03.205-.032.202-.033.198-.035.194-.036.191-.037.187-.039.183-.039.179-.041.175-.042.172-.043.168-.044.163-.045.16-.045.155-.047.152-.047.148-.048.143-.048.139-.05.136-.049.131-.05.126-.051.123-.051.118-.051.114-.052.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.051.07-.052.065-.051.06-.05.056-.051.051-.049.023-.025.023-.024.021-.025.02-.024.019-.024.018-.024.017-.024.015-.023.014-.023.013-.024.012-.022.01-.023.01-.023.008-.022.006-.022.006-.022.004-.021.004-.022.001-.021.001-.021v-4.139l-.077.054-.08.054-.083.054-.085.052-.087.053-.09.051-.093.051-.095.051-.097.05-.1.049-.102.049-.105.048-.106.047-.109.047-.111.046-.114.045-.115.044-.118.044-.12.044-.122.042-.124.042-.126.041-.128.04-.13.039-.132.039-.134.038-.135.037-.138.036-.139.036-.142.035-.143.033-.144.033-.147.033-.148.031-.15.03-.151.03-.153.028-.154.028-.156.027-.158.026-.159.025-.161.024-.162.023-.163.022-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.011-.178.009-.179.009-.179.007-.181.007-.182.005-.182.004-.184.003-.184.002h-.37l-.184-.002-.184-.003-.182-.004-.182-.005-.181-.007-.179-.007-.179-.009-.178-.009-.176-.011-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.022-.162-.023-.161-.024-.159-.025-.157-.026-.156-.027-.155-.028-.153-.028-.151-.03-.15-.03-.148-.031-.146-.033-.145-.033-.143-.033-.141-.035-.14-.036-.137-.036-.136-.037-.134-.038-.132-.039-.13-.039-.128-.04-.126-.041-.124-.042-.122-.043-.12-.043-.117-.044-.116-.044-.113-.046-.112-.046-.109-.046-.106-.047-.105-.048-.102-.049-.1-.049-.097-.05-.095-.051-.093-.051-.09-.051-.087-.053-.085-.052-.083-.054-.08-.054-.077-.054v4.139zm0-5.666v.011l.001.02.003.022.004.021.005.022.006.021.007.022.009.023.01.022.011.023.012.023.013.023.015.023.016.024.017.024.018.023.019.024.021.025.022.024.023.024.024.025.052.05.056.05.061.05.066.051.07.051.075.052.079.051.084.052.088.052.092.052.097.052.102.052.105.051.11.052.114.051.119.051.123.051.127.05.131.05.135.05.139.049.144.048.147.048.152.047.155.046.16.045.163.045.167.043.171.043.176.042.178.04.183.04.187.038.19.037.194.036.197.034.202.033.204.032.209.03.212.028.216.027.219.025.222.024.226.021.23.02.233.018.236.017.24.014.243.012.246.01.249.008.253.006.256.003.259.001.26-.001.257-.003.254-.006.25-.008.247-.01.244-.013.241-.014.237-.016.233-.018.231-.02.226-.022.224-.024.22-.025.216-.027.212-.029.21-.03.205-.032.202-.033.198-.035.194-.036.191-.037.187-.039.183-.039.179-.041.175-.042.172-.043.168-.044.163-.045.16-.045.155-.047.152-.047.148-.048.143-.049.139-.049.136-.049.131-.051.126-.05.123-.051.118-.052.114-.051.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.052.07-.051.065-.051.06-.051.056-.05.051-.049.023-.025.023-.025.021-.024.02-.024.019-.024.018-.024.017-.024.015-.023.014-.024.013-.023.012-.023.01-.022.01-.023.008-.022.006-.022.006-.022.004-.022.004-.021.001-.021.001-.021v-4.153l-.077.054-.08.054-.083.053-.085.053-.087.053-.09.051-.093.051-.095.051-.097.05-.1.049-.102.048-.105.048-.106.048-.109.046-.111.046-.114.046-.115.044-.118.044-.12.043-.122.043-.124.042-.126.041-.128.04-.13.039-.132.039-.134.038-.135.037-.138.036-.139.036-.142.034-.143.034-.144.033-.147.032-.148.032-.15.03-.151.03-.153.028-.154.028-.156.027-.158.026-.159.024-.161.024-.162.023-.163.023-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.01-.178.01-.179.009-.179.007-.181.006-.182.006-.182.004-.184.003-.184.001-.185.001-.185-.001-.184-.001-.184-.003-.182-.004-.182-.006-.181-.006-.179-.007-.179-.009-.178-.01-.176-.01-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.023-.162-.023-.161-.024-.159-.024-.157-.026-.156-.027-.155-.028-.153-.028-.151-.03-.15-.03-.148-.032-.146-.032-.145-.033-.143-.034-.141-.034-.14-.036-.137-.036-.136-.037-.134-.038-.132-.039-.13-.039-.128-.041-.126-.041-.124-.041-.122-.043-.12-.043-.117-.044-.116-.044-.113-.046-.112-.046-.109-.046-.106-.048-.105-.048-.102-.048-.1-.05-.097-.049-.095-.051-.093-.051-.09-.052-.087-.052-.085-.053-.083-.053-.08-.054-.077-.054v4.153zm8.74-8.179l-.257.004-.254.005-.25.008-.247.011-.244.012-.241.014-.237.016-.233.018-.231.021-.226.022-.224.023-.22.026-.216.027-.212.028-.21.031-.205.032-.202.033-.198.034-.194.036-.191.038-.187.038-.183.04-.179.041-.175.042-.172.043-.168.043-.163.045-.16.046-.155.046-.152.048-.148.048-.143.048-.139.049-.136.05-.131.05-.126.051-.123.051-.118.051-.114.052-.11.052-.106.052-.101.052-.096.052-.092.052-.088.052-.083.052-.079.052-.074.051-.07.052-.065.051-.06.05-.056.05-.051.05-.023.025-.023.024-.021.024-.02.025-.019.024-.018.024-.017.023-.015.024-.014.023-.013.023-.012.023-.01.023-.01.022-.008.022-.006.023-.006.021-.004.022-.004.021-.001.021-.001.021.001.021.001.021.004.021.004.022.006.021.006.023.008.022.01.022.01.023.012.023.013.023.014.023.015.024.017.023.018.024.019.024.02.025.021.024.023.024.023.025.051.05.056.05.06.05.065.051.07.052.074.051.079.052.083.052.088.052.092.052.096.052.101.052.106.052.11.052.114.052.118.051.123.051.126.051.131.05.136.05.139.049.143.048.148.048.152.048.155.046.16.046.163.045.168.043.172.043.175.042.179.041.183.04.187.038.191.038.194.036.198.034.202.033.205.032.21.031.212.028.216.027.22.026.224.023.226.022.231.021.233.018.237.016.241.014.244.012.247.011.25.008.254.005.257.004.26.001.26-.001.257-.004.254-.005.25-.008.247-.011.244-.012.241-.014.237-.016.233-.018.231-.021.226-.022.224-.023.22-.026.216-.027.212-.028.21-.031.205-.032.202-.033.198-.034.194-.036.191-.038.187-.038.183-.04.179-.041.175-.042.172-.043.168-.043.163-.045.16-.046.155-.046.152-.048.148-.048.143-.048.139-.049.136-.05.131-.05.126-.051.123-.051.118-.051.114-.052.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.051.07-.052.065-.051.06-.05.056-.05.051-.05.023-.025.023-.024.021-.024.02-.025.019-.024.018-.024.017-.023.015-.024.014-.023.013-.023.012-.023.01-.023.01-.022.008-.022.006-.023.006-.021.004-.022.004-.021.001-.021.001-.021-.001-.021-.001-.021-.004-.021-.004-.022-.006-.021-.006-.023-.008-.022-.01-.022-.01-.023-.012-.023-.013-.023-.014-.023-.015-.024-.017-.023-.018-.024-.019-.024-.02-.025-.021-.024-.023-.024-.023-.025-.051-.05-.056-.05-.06-.05-.065-.051-.07-.052-.074-.051-.079-.052-.083-.052-.088-.052-.092-.052-.096-.052-.101-.052-.106-.052-.11-.052-.114-.052-.118-.051-.123-.051-.126-.051-.131-.05-.136-.05-.139-.049-.143-.048-.148-.048-.152-.048-.155-.046-.16-.046-.163-.045-.168-.043-.172-.043-.175-.042-.179-.041-.183-.04-.187-.038-.191-.038-.194-.036-.198-.034-.202-.033-.205-.032-.21-.031-.212-.028-.216-.027-.22-.026-.224-.023-.226-.022-.231-.021-.233-.018-.237-.016-.241-.014-.244-.012-.247-.011-.25-.008-.254-.005-.257-.004-.26-.001-.26.001z"></path></symbol></defs><defs><symbol id="mermaid-1796965698517-clock" width="24" height="24"><path transform="scale(.5)" d="M12 2c5.514 0 10 4.486 10 10s-4.486 10-10 10-10-4.486-10-10 4.486-10 10-10zm0-2c-6.627 0-12 5.373-12 12s5.373 12 12 12 12-5.373 12-12-5.373-12-12-12zm5.848 12.459c.202.038.202.333.001.372-1.907.361-6.045 1.111-6.547 1.111-.719 0-1.301-.582-1.301-1.301 0-.512.77-5.447 1.125-7.445.034-.192.312-.181.343.014l.985 6.238 5.394 1.011z"></path></symbol></defs><defs><marker id="mermaid-1796965698517-arrowhead" refX="7.9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M -1 0 L 10 5 L 0 10 z"></path></marker></defs><defs><marker id="mermaid-1796965698517-crosshead" markerWidth="15" markerHeight="8" orient="auto" refX="4" refY="4.5"><path fill="none" stroke="#000000" stroke-width="1pt" d="M 1,2 L 6,7 M 6,2 L 1,7" style="stroke-dasharray: 0, 0;"></path></marker></defs><defs><marker id="mermaid-1796965698517-filled-head" refX="15.5" refY="7" markerWidth="20" markerHeight="28" orient="auto"><path d="M 18,7 L9,13 L14,7 L9,1 Z"></path></marker></defs><defs><marker id="mermaid-1796965698517-sequencenumber" refX="15" refY="15" markerWidth="60" markerHeight="40" orient="auto"><circle cx="15" cy="15" r="6"></circle></marker></defs><defs><marker id="mermaid-1796965698517-solidTopArrowHead" refX="7.9" refY="7.25" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 8 L 0 8 z"></path></marker></defs><defs><marker id="mermaid-1796965698517-solidBottomArrowHead" refX="7.9" refY="0.75" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 0 L 0 8 z"></path></marker></defs><defs><marker id="mermaid-1796965698517-stickTopArrowHead" refX="7.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 7 7" stroke="black" stroke-width="1.5" fill="none"></path></marker></defs><defs><marker id="mermaid-1796965698517-stickBottomArrowHead" refX="7.5" refY="0" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 7 L 7 0" stroke="black" stroke-width="1.5" fill="none"></path></marker></defs><g data-et="note" data-id="i6"><rect x="280" y="387" fill="#EDF2AE" stroke="#666" width="176" height="39" class="note"></rect><text x="368" y="392" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="noteText" dy="1em" style="font-size: 16px; font-weight: 400;"><tspan x="368">C++ conflict synthesis</tspan></text></g><text x="220" y="80" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">open GameSetup + GuiSettings</text><line x1="76" y1="117" x2="364" y2="117" class="messageLine0" data-et="message" data-id="i0" data-from="UI" data-to="Qt" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698517-arrowhead)" style="fill: none;"></line><text x="608" y="132" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">double open on startup</text><line x1="369" y1="169" x2="846" y2="169" class="messageLine0" data-et="message" data-id="i1" data-from="Qt" data-to="Disk" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698517-arrowhead)" style="fill: none;"></line><text x="220" y="184" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">save User Settings</text><line x1="76" y1="221" x2="364" y2="221" class="messageLine0" data-et="message" data-id="i2" data-from="UI" data-to="Qt" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698517-arrowhead)" style="fill: none;"></line><text x="478" y="236" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">preview update</text><line x1="369" y1="273" x2="587" y2="273" class="messageLine0" data-et="message" data-id="i3" data-from="Qt" data-to="CXX" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698517-arrowhead)" style="fill: none;"></line><text x="719" y="288" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">open and validate pass 1</text><line x1="592" y1="325" x2="846" y2="325" class="messageLine0" data-et="message" data-id="i4" data-from="CXX" data-to="Disk" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698517-arrowhead)" style="fill: none;"></line><text x="481" y="340" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">preview fields unused</text><line x1="590" y1="377" x2="372" y2="377" class="messageLine1" data-et="message" data-id="i5" data-from="CXX" data-to="Qt" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698517-arrowhead)" style="stroke-dasharray: 3, 3; fill: none;"></line><text x="478" y="441" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">commit update</text><line x1="369" y1="478" x2="587" y2="478" class="messageLine0" data-et="message" data-id="i7" data-from="Qt" data-to="CXX" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698517-arrowhead)" style="fill: none;"></line><text x="719" y="493" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">reopen and validate pass 2</text><line x1="592" y1="530" x2="846" y2="530" class="messageLine0" data-et="message" data-id="i8" data-from="CXX" data-to="Disk" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698517-arrowhead)" style="fill: none;"></line><text x="335" y="545" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">commit result</text><line x1="590" y1="582" x2="79" y2="582" class="messageLine1" data-et="message" data-id="i9" data-from="CXX" data-to="UI" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698517-arrowhead)" style="stroke-dasharray: 3, 3; fill: none;"></line></svg></pre>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-3">After</div>
+              <div class="rounded-md border border-stone-200 bg-white p-3 h-[288px] flex items-center justify-center overflow-hidden">
+                <pre class="mermaid" data-processed="true"><svg id="mermaid-1796965698639" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="max-width: 972px;" viewBox="-50 -10 972 483" role="graphics-document document" aria-roledescription="sequence"><g><rect x="722" y="397" fill="#eaeaea" stroke="#666" width="150" height="65" name="Disk" rx="3" ry="3" class="actor actor-bottom"></rect><text x="797" y="429.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="797" dy="0">Disk</tspan></text></g><g><rect x="484.5" y="397" fill="#eaeaea" stroke="#666" width="155" height="65" name="Rust" rx="3" ry="3" class="actor actor-bottom"></rect><text x="562" y="429.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="562" dy="0">Rust Commit Seam</tspan></text></g><g><rect x="231" y="397" fill="#eaeaea" stroke="#666" width="150" height="65" name="Qt" rx="3" ry="3" class="actor actor-bottom"></rect><text x="306" y="429.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="306" dy="0">One Qt Adapter</tspan></text></g><g><rect x="0" y="397" fill="#eaeaea" stroke="#666" width="150" height="65" name="UI" rx="3" ry="3" class="actor actor-bottom"></rect><text x="75" y="429.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="75" dy="0">Qt UI</tspan></text></g><g><line id="actor7" x1="797" y1="65" x2="797" y2="397" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="Disk" data-et="life-line" data-id="Disk"></line><g id="root-7" data-et="participant" data-type="participant" data-id="Disk"><rect x="722" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="Disk" rx="3" ry="3" class="actor actor-top"></rect><text x="797" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="797" dy="0">Disk</tspan></text></g></g><g><line id="actor6" x1="562" y1="65" x2="562" y2="397" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="Rust" data-et="life-line" data-id="Rust"></line><g id="root-6" data-et="participant" data-type="participant" data-id="Rust"><rect x="484.5" y="0" fill="#eaeaea" stroke="#666" width="155" height="65" name="Rust" rx="3" ry="3" class="actor actor-top"></rect><text x="562" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="562" dy="0">Rust Commit Seam</tspan></text></g></g><g><line id="actor5" x1="306" y1="65" x2="306" y2="397" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="Qt" data-et="life-line" data-id="Qt"></line><g id="root-5" data-et="participant" data-type="participant" data-id="Qt"><rect x="231" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="Qt" rx="3" ry="3" class="actor actor-top"></rect><text x="306" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="306" dy="0">One Qt Adapter</tspan></text></g></g><g><line id="actor4" x1="75" y1="65" x2="75" y2="397" class="actor-line 200" stroke-width="0.5px" stroke="#999" name="UI" data-et="life-line" data-id="UI"></line><g id="root-4" data-et="participant" data-type="participant" data-id="UI"><rect x="0" y="0" fill="#eaeaea" stroke="#666" width="150" height="65" name="UI" rx="3" ry="3" class="actor actor-top"></rect><text x="75" y="32.5" dominant-baseline="central" alignment-baseline="central" class="actor actor-box" style="text-anchor: middle; font-size: 16px; font-weight: 400;"><tspan x="75" dy="0">Qt UI</tspan></text></g></g><style>#mermaid-1796965698639{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1796965698639 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1796965698639 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1796965698639 .error-icon{fill:#552222;}#mermaid-1796965698639 .error-text{fill:#552222;stroke:#552222;}#mermaid-1796965698639 .edge-thickness-normal{stroke-width:1px;}#mermaid-1796965698639 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1796965698639 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1796965698639 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1796965698639 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1796965698639 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1796965698639 .marker{fill:#666;stroke:#666;}#mermaid-1796965698639 .marker.cross{stroke:#666;}#mermaid-1796965698639 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1796965698639 p{margin:0;}#mermaid-1796965698639 .actor{stroke:hsl(0, 0%, 83%);fill:#eee;stroke-width:1;}#mermaid-1796965698639 rect.actor.outer-path[data-look="neo"]{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698639 rect.note[data-look="neo"]{stroke:#999;fill:#666;filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698639 text.actor&gt;tspan{fill:#333;stroke:none;}#mermaid-1796965698639 .actor-line{stroke:hsl(0, 0%, 83%);}#mermaid-1796965698639 .innerArc{stroke-width:1.5;stroke-dasharray:none;}#mermaid-1796965698639 .messageLine0{stroke-width:1.5;stroke-dasharray:none;stroke:#333;}#mermaid-1796965698639 .messageLine1{stroke-width:1.5;stroke-dasharray:2,2;stroke:#333;}#mermaid-1796965698639 [id$="-arrowhead"] path{fill:#333;stroke:#333;}#mermaid-1796965698639 .sequenceNumber{fill:white;}#mermaid-1796965698639 [id$="-sequencenumber"]{fill:#333;}#mermaid-1796965698639 [id$="-crosshead"] path{fill:#333;stroke:#333;}#mermaid-1796965698639 .messageText{fill:#333;stroke:none;}#mermaid-1796965698639 .labelBox{stroke:hsl(0, 0%, 83%);fill:#eee;filter:none;}#mermaid-1796965698639 .labelText,#mermaid-1796965698639 .labelText&gt;tspan{fill:#333;stroke:none;}#mermaid-1796965698639 .loopText,#mermaid-1796965698639 .loopText&gt;tspan{fill:#333;stroke:none;}#mermaid-1796965698639 .sectionTitle,#mermaid-1796965698639 .sectionTitle&gt;tspan{fill:#333;stroke:none;}#mermaid-1796965698639 .loopLine{stroke-width:2px;stroke-dasharray:2,2;stroke:hsl(0, 0%, 83%);fill:hsl(0, 0%, 83%);}#mermaid-1796965698639 .note{stroke:#999;fill:#666;}#mermaid-1796965698639 .noteText,#mermaid-1796965698639 .noteText&gt;tspan{fill:#fff;stroke:none;font-weight:normal;}#mermaid-1796965698639 .activation0{fill:#f4f4f4;stroke:#666;}#mermaid-1796965698639 .activation1{fill:#f4f4f4;stroke:#666;}#mermaid-1796965698639 .activation2{fill:#f4f4f4;stroke:#666;}#mermaid-1796965698639 .actorPopupMenu{position:absolute;}#mermaid-1796965698639 .actorPopupMenuPanel{position:absolute;fill:#eee;box-shadow:0px 8px 16px 0px rgba(0,0,0,0.2);filter:drop-shadow(3px 5px 2px rgb(0 0 0 / 0.4));}#mermaid-1796965698639 .actor-man circle,#mermaid-1796965698639 line{fill:#eee;stroke-width:2px;}#mermaid-1796965698639 g rect.rect{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));stroke:#999;}#mermaid-1796965698639 .node .neo-node{stroke:#999;}#mermaid-1796965698639 [data-look="neo"].node rect,#mermaid-1796965698639 [data-look="neo"].cluster rect,#mermaid-1796965698639 [data-look="neo"].node polygon{stroke:url(#mermaid-1796965698639-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698639 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1796965698639 [data-look="neo"].node path{stroke:url(#mermaid-1796965698639-gradient);stroke-width:1px;}#mermaid-1796965698639 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698639 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1796965698639 [data-look="neo"].node circle{stroke:url(#mermaid-1796965698639-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698639 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1796965698639 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1796965698639-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698639 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1796965698639-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1796965698639 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}</style><g></g><defs><symbol id="mermaid-1796965698639-computer" width="24" height="24"><path transform="scale(.5)" d="M2 2v13h20v-13h-20zm18 11h-16v-9h16v9zm-10.228 6l.466-1h3.524l.467 1h-4.457zm14.228 3h-24l2-6h2.104l-1.33 4h18.45l-1.297-4h2.073l2 6zm-5-10h-14v-7h14v7z"></path></symbol></defs><defs><symbol id="mermaid-1796965698639-database" fill-rule="evenodd" clip-rule="evenodd"><path transform="scale(.5)" d="M12.258.001l.256.004.255.005.253.008.251.01.249.012.247.015.246.016.242.019.241.02.239.023.236.024.233.027.231.028.229.031.225.032.223.034.22.036.217.038.214.04.211.041.208.043.205.045.201.046.198.048.194.05.191.051.187.053.183.054.18.056.175.057.172.059.168.06.163.061.16.063.155.064.15.066.074.033.073.033.071.034.07.034.069.035.068.035.067.035.066.035.064.036.064.036.062.036.06.036.06.037.058.037.058.037.055.038.055.038.053.038.052.038.051.039.05.039.048.039.047.039.045.04.044.04.043.04.041.04.04.041.039.041.037.041.036.041.034.041.033.042.032.042.03.042.029.042.027.042.026.043.024.043.023.043.021.043.02.043.018.044.017.043.015.044.013.044.012.044.011.045.009.044.007.045.006.045.004.045.002.045.001.045v17l-.001.045-.002.045-.004.045-.006.045-.007.045-.009.044-.011.045-.012.044-.013.044-.015.044-.017.043-.018.044-.02.043-.021.043-.023.043-.024.043-.026.043-.027.042-.029.042-.03.042-.032.042-.033.042-.034.041-.036.041-.037.041-.039.041-.04.041-.041.04-.043.04-.044.04-.045.04-.047.039-.048.039-.05.039-.051.039-.052.038-.053.038-.055.038-.055.038-.058.037-.058.037-.06.037-.06.036-.062.036-.064.036-.064.036-.066.035-.067.035-.068.035-.069.035-.07.034-.071.034-.073.033-.074.033-.15.066-.155.064-.16.063-.163.061-.168.06-.172.059-.175.057-.18.056-.183.054-.187.053-.191.051-.194.05-.198.048-.201.046-.205.045-.208.043-.211.041-.214.04-.217.038-.22.036-.223.034-.225.032-.229.031-.231.028-.233.027-.236.024-.239.023-.241.02-.242.019-.246.016-.247.015-.249.012-.251.01-.253.008-.255.005-.256.004-.258.001-.258-.001-.256-.004-.255-.005-.253-.008-.251-.01-.249-.012-.247-.015-.245-.016-.243-.019-.241-.02-.238-.023-.236-.024-.234-.027-.231-.028-.228-.031-.226-.032-.223-.034-.22-.036-.217-.038-.214-.04-.211-.041-.208-.043-.204-.045-.201-.046-.198-.048-.195-.05-.19-.051-.187-.053-.184-.054-.179-.056-.176-.057-.172-.059-.167-.06-.164-.061-.159-.063-.155-.064-.151-.066-.074-.033-.072-.033-.072-.034-.07-.034-.069-.035-.068-.035-.067-.035-.066-.035-.064-.036-.063-.036-.062-.036-.061-.036-.06-.037-.058-.037-.057-.037-.056-.038-.055-.038-.053-.038-.052-.038-.051-.039-.049-.039-.049-.039-.046-.039-.046-.04-.044-.04-.043-.04-.041-.04-.04-.041-.039-.041-.037-.041-.036-.041-.034-.041-.033-.042-.032-.042-.03-.042-.029-.042-.027-.042-.026-.043-.024-.043-.023-.043-.021-.043-.02-.043-.018-.044-.017-.043-.015-.044-.013-.044-.012-.044-.011-.045-.009-.044-.007-.045-.006-.045-.004-.045-.002-.045-.001-.045v-17l.001-.045.002-.045.004-.045.006-.045.007-.045.009-.044.011-.045.012-.044.013-.044.015-.044.017-.043.018-.044.02-.043.021-.043.023-.043.024-.043.026-.043.027-.042.029-.042.03-.042.032-.042.033-.042.034-.041.036-.041.037-.041.039-.041.04-.041.041-.04.043-.04.044-.04.046-.04.046-.039.049-.039.049-.039.051-.039.052-.038.053-.038.055-.038.056-.038.057-.037.058-.037.06-.037.061-.036.062-.036.063-.036.064-.036.066-.035.067-.035.068-.035.069-.035.07-.034.072-.034.072-.033.074-.033.151-.066.155-.064.159-.063.164-.061.167-.06.172-.059.176-.057.179-.056.184-.054.187-.053.19-.051.195-.05.198-.048.201-.046.204-.045.208-.043.211-.041.214-.04.217-.038.22-.036.223-.034.226-.032.228-.031.231-.028.234-.027.236-.024.238-.023.241-.02.243-.019.245-.016.247-.015.249-.012.251-.01.253-.008.255-.005.256-.004.258-.001.258.001zm-9.258 20.499v.01l.001.021.003.021.004.022.005.021.006.022.007.022.009.023.01.022.011.023.012.023.013.023.015.023.016.024.017.023.018.024.019.024.021.024.022.025.023.024.024.025.052.049.056.05.061.051.066.051.07.051.075.051.079.052.084.052.088.052.092.052.097.052.102.051.105.052.11.052.114.051.119.051.123.051.127.05.131.05.135.05.139.048.144.049.147.047.152.047.155.047.16.045.163.045.167.043.171.043.176.041.178.041.183.039.187.039.19.037.194.035.197.035.202.033.204.031.209.03.212.029.216.027.219.025.222.024.226.021.23.02.233.018.236.016.24.015.243.012.246.01.249.008.253.005.256.004.259.001.26-.001.257-.004.254-.005.25-.008.247-.011.244-.012.241-.014.237-.016.233-.018.231-.021.226-.021.224-.024.22-.026.216-.027.212-.028.21-.031.205-.031.202-.034.198-.034.194-.036.191-.037.187-.039.183-.04.179-.04.175-.042.172-.043.168-.044.163-.045.16-.046.155-.046.152-.047.148-.048.143-.049.139-.049.136-.05.131-.05.126-.05.123-.051.118-.052.114-.051.11-.052.106-.052.101-.052.096-.052.092-.052.088-.053.083-.051.079-.052.074-.052.07-.051.065-.051.06-.051.056-.05.051-.05.023-.024.023-.025.021-.024.02-.024.019-.024.018-.024.017-.024.015-.023.014-.024.013-.023.012-.023.01-.023.01-.022.008-.022.006-.022.006-.022.004-.022.004-.021.001-.021.001-.021v-4.127l-.077.055-.08.053-.083.054-.085.053-.087.052-.09.052-.093.051-.095.05-.097.05-.1.049-.102.049-.105.048-.106.047-.109.047-.111.046-.114.045-.115.045-.118.044-.12.043-.122.042-.124.042-.126.041-.128.04-.13.04-.132.038-.134.038-.135.037-.138.037-.139.035-.142.035-.143.034-.144.033-.147.032-.148.031-.15.03-.151.03-.153.029-.154.027-.156.027-.158.026-.159.025-.161.024-.162.023-.163.022-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.011-.178.01-.179.008-.179.008-.181.006-.182.005-.182.004-.184.003-.184.002h-.37l-.184-.002-.184-.003-.182-.004-.182-.005-.181-.006-.179-.008-.179-.008-.178-.01-.176-.011-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.022-.162-.023-.161-.024-.159-.025-.157-.026-.156-.027-.155-.027-.153-.029-.151-.03-.15-.03-.148-.031-.146-.032-.145-.033-.143-.034-.141-.035-.14-.035-.137-.037-.136-.037-.134-.038-.132-.038-.13-.04-.128-.04-.126-.041-.124-.042-.122-.042-.12-.044-.117-.043-.116-.045-.113-.045-.112-.046-.109-.047-.106-.047-.105-.048-.102-.049-.1-.049-.097-.05-.095-.05-.093-.052-.09-.051-.087-.052-.085-.053-.083-.054-.08-.054-.077-.054v4.127zm0-5.654v.011l.001.021.003.021.004.021.005.022.006.022.007.022.009.022.01.022.011.023.012.023.013.023.015.024.016.023.017.024.018.024.019.024.021.024.022.024.023.025.024.024.052.05.056.05.061.05.066.051.07.051.075.052.079.051.084.052.088.052.092.052.097.052.102.052.105.052.11.051.114.051.119.052.123.05.127.051.131.05.135.049.139.049.144.048.147.048.152.047.155.046.16.045.163.045.167.044.171.042.176.042.178.04.183.04.187.038.19.037.194.036.197.034.202.033.204.032.209.03.212.028.216.027.219.025.222.024.226.022.23.02.233.018.236.016.24.014.243.012.246.01.249.008.253.006.256.003.259.001.26-.001.257-.003.254-.006.25-.008.247-.01.244-.012.241-.015.237-.016.233-.018.231-.02.226-.022.224-.024.22-.025.216-.027.212-.029.21-.03.205-.032.202-.033.198-.035.194-.036.191-.037.187-.039.183-.039.179-.041.175-.042.172-.043.168-.044.163-.045.16-.045.155-.047.152-.047.148-.048.143-.048.139-.05.136-.049.131-.05.126-.051.123-.051.118-.051.114-.052.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.051.07-.052.065-.051.06-.05.056-.051.051-.049.023-.025.023-.024.021-.025.02-.024.019-.024.018-.024.017-.024.015-.023.014-.023.013-.024.012-.022.01-.023.01-.023.008-.022.006-.022.006-.022.004-.021.004-.022.001-.021.001-.021v-4.139l-.077.054-.08.054-.083.054-.085.052-.087.053-.09.051-.093.051-.095.051-.097.05-.1.049-.102.049-.105.048-.106.047-.109.047-.111.046-.114.045-.115.044-.118.044-.12.044-.122.042-.124.042-.126.041-.128.04-.13.039-.132.039-.134.038-.135.037-.138.036-.139.036-.142.035-.143.033-.144.033-.147.033-.148.031-.15.03-.151.03-.153.028-.154.028-.156.027-.158.026-.159.025-.161.024-.162.023-.163.022-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.011-.178.009-.179.009-.179.007-.181.007-.182.005-.182.004-.184.003-.184.002h-.37l-.184-.002-.184-.003-.182-.004-.182-.005-.181-.007-.179-.007-.179-.009-.178-.009-.176-.011-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.022-.162-.023-.161-.024-.159-.025-.157-.026-.156-.027-.155-.028-.153-.028-.151-.03-.15-.03-.148-.031-.146-.033-.145-.033-.143-.033-.141-.035-.14-.036-.137-.036-.136-.037-.134-.038-.132-.039-.13-.039-.128-.04-.126-.041-.124-.042-.122-.043-.12-.043-.117-.044-.116-.044-.113-.046-.112-.046-.109-.046-.106-.047-.105-.048-.102-.049-.1-.049-.097-.05-.095-.051-.093-.051-.09-.051-.087-.053-.085-.052-.083-.054-.08-.054-.077-.054v4.139zm0-5.666v.011l.001.02.003.022.004.021.005.022.006.021.007.022.009.023.01.022.011.023.012.023.013.023.015.023.016.024.017.024.018.023.019.024.021.025.022.024.023.024.024.025.052.05.056.05.061.05.066.051.07.051.075.052.079.051.084.052.088.052.092.052.097.052.102.052.105.051.11.052.114.051.119.051.123.051.127.05.131.05.135.05.139.049.144.048.147.048.152.047.155.046.16.045.163.045.167.043.171.043.176.042.178.04.183.04.187.038.19.037.194.036.197.034.202.033.204.032.209.03.212.028.216.027.219.025.222.024.226.021.23.02.233.018.236.017.24.014.243.012.246.01.249.008.253.006.256.003.259.001.26-.001.257-.003.254-.006.25-.008.247-.01.244-.013.241-.014.237-.016.233-.018.231-.02.226-.022.224-.024.22-.025.216-.027.212-.029.21-.03.205-.032.202-.033.198-.035.194-.036.191-.037.187-.039.183-.039.179-.041.175-.042.172-.043.168-.044.163-.045.16-.045.155-.047.152-.047.148-.048.143-.049.139-.049.136-.049.131-.051.126-.05.123-.051.118-.052.114-.051.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.052.07-.051.065-.051.06-.051.056-.05.051-.049.023-.025.023-.025.021-.024.02-.024.019-.024.018-.024.017-.024.015-.023.014-.024.013-.023.012-.023.01-.022.01-.023.008-.022.006-.022.006-.022.004-.022.004-.021.001-.021.001-.021v-4.153l-.077.054-.08.054-.083.053-.085.053-.087.053-.09.051-.093.051-.095.051-.097.05-.1.049-.102.048-.105.048-.106.048-.109.046-.111.046-.114.046-.115.044-.118.044-.12.043-.122.043-.124.042-.126.041-.128.04-.13.039-.132.039-.134.038-.135.037-.138.036-.139.036-.142.034-.143.034-.144.033-.147.032-.148.032-.15.03-.151.03-.153.028-.154.028-.156.027-.158.026-.159.024-.161.024-.162.023-.163.023-.165.021-.166.02-.167.019-.169.018-.169.017-.171.016-.173.015-.173.014-.175.013-.175.012-.177.01-.178.01-.179.009-.179.007-.181.006-.182.006-.182.004-.184.003-.184.001-.185.001-.185-.001-.184-.001-.184-.003-.182-.004-.182-.006-.181-.006-.179-.007-.179-.009-.178-.01-.176-.01-.176-.012-.175-.013-.173-.014-.172-.015-.171-.016-.17-.017-.169-.018-.167-.019-.166-.02-.165-.021-.163-.023-.162-.023-.161-.024-.159-.024-.157-.026-.156-.027-.155-.028-.153-.028-.151-.03-.15-.03-.148-.032-.146-.032-.145-.033-.143-.034-.141-.034-.14-.036-.137-.036-.136-.037-.134-.038-.132-.039-.13-.039-.128-.041-.126-.041-.124-.041-.122-.043-.12-.043-.117-.044-.116-.044-.113-.046-.112-.046-.109-.046-.106-.048-.105-.048-.102-.048-.1-.05-.097-.049-.095-.051-.093-.051-.09-.052-.087-.052-.085-.053-.083-.053-.08-.054-.077-.054v4.153zm8.74-8.179l-.257.004-.254.005-.25.008-.247.011-.244.012-.241.014-.237.016-.233.018-.231.021-.226.022-.224.023-.22.026-.216.027-.212.028-.21.031-.205.032-.202.033-.198.034-.194.036-.191.038-.187.038-.183.04-.179.041-.175.042-.172.043-.168.043-.163.045-.16.046-.155.046-.152.048-.148.048-.143.048-.139.049-.136.05-.131.05-.126.051-.123.051-.118.051-.114.052-.11.052-.106.052-.101.052-.096.052-.092.052-.088.052-.083.052-.079.052-.074.051-.07.052-.065.051-.06.05-.056.05-.051.05-.023.025-.023.024-.021.024-.02.025-.019.024-.018.024-.017.023-.015.024-.014.023-.013.023-.012.023-.01.023-.01.022-.008.022-.006.023-.006.021-.004.022-.004.021-.001.021-.001.021.001.021.001.021.004.021.004.022.006.021.006.023.008.022.01.022.01.023.012.023.013.023.014.023.015.024.017.023.018.024.019.024.02.025.021.024.023.024.023.025.051.05.056.05.06.05.065.051.07.052.074.051.079.052.083.052.088.052.092.052.096.052.101.052.106.052.11.052.114.052.118.051.123.051.126.051.131.05.136.05.139.049.143.048.148.048.152.048.155.046.16.046.163.045.168.043.172.043.175.042.179.041.183.04.187.038.191.038.194.036.198.034.202.033.205.032.21.031.212.028.216.027.22.026.224.023.226.022.231.021.233.018.237.016.241.014.244.012.247.011.25.008.254.005.257.004.26.001.26-.001.257-.004.254-.005.25-.008.247-.011.244-.012.241-.014.237-.016.233-.018.231-.021.226-.022.224-.023.22-.026.216-.027.212-.028.21-.031.205-.032.202-.033.198-.034.194-.036.191-.038.187-.038.183-.04.179-.041.175-.042.172-.043.168-.043.163-.045.16-.046.155-.046.152-.048.148-.048.143-.048.139-.049.136-.05.131-.05.126-.051.123-.051.118-.051.114-.052.11-.052.106-.052.101-.052.096-.052.092-.052.088-.052.083-.052.079-.052.074-.051.07-.052.065-.051.06-.05.056-.05.051-.05.023-.025.023-.024.021-.024.02-.025.019-.024.018-.024.017-.023.015-.024.014-.023.013-.023.012-.023.01-.023.01-.022.008-.022.006-.023.006-.021.004-.022.004-.021.001-.021.001-.021-.001-.021-.001-.021-.004-.021-.004-.022-.006-.021-.006-.023-.008-.022-.01-.022-.01-.023-.012-.023-.013-.023-.014-.023-.015-.024-.017-.023-.018-.024-.019-.024-.02-.025-.021-.024-.023-.024-.023-.025-.051-.05-.056-.05-.06-.05-.065-.051-.07-.052-.074-.051-.079-.052-.083-.052-.088-.052-.092-.052-.096-.052-.101-.052-.106-.052-.11-.052-.114-.052-.118-.051-.123-.051-.126-.051-.131-.05-.136-.05-.139-.049-.143-.048-.148-.048-.152-.048-.155-.046-.16-.046-.163-.045-.168-.043-.172-.043-.175-.042-.179-.041-.183-.04-.187-.038-.191-.038-.194-.036-.198-.034-.202-.033-.205-.032-.21-.031-.212-.028-.216-.027-.22-.026-.224-.023-.226-.022-.231-.021-.233-.018-.237-.016-.241-.014-.244-.012-.247-.011-.25-.008-.254-.005-.257-.004-.26-.001-.26.001z"></path></symbol></defs><defs><symbol id="mermaid-1796965698639-clock" width="24" height="24"><path transform="scale(.5)" d="M12 2c5.514 0 10 4.486 10 10s-4.486 10-10 10-10-4.486-10-10 4.486-10 10-10zm0-2c-6.627 0-12 5.373-12 12s5.373 12 12 12 12-5.373 12-12-5.373-12-12-12zm5.848 12.459c.202.038.202.333.001.372-1.907.361-6.045 1.111-6.547 1.111-.719 0-1.301-.582-1.301-1.301 0-.512.77-5.447 1.125-7.445.034-.192.312-.181.343.014l.985 6.238 5.394 1.011z"></path></symbol></defs><defs><marker id="mermaid-1796965698639-arrowhead" refX="7.9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M -1 0 L 10 5 L 0 10 z"></path></marker></defs><defs><marker id="mermaid-1796965698639-crosshead" markerWidth="15" markerHeight="8" orient="auto" refX="4" refY="4.5"><path fill="none" stroke="#000000" stroke-width="1pt" d="M 1,2 L 6,7 M 6,2 L 1,7" style="stroke-dasharray: 0, 0;"></path></marker></defs><defs><marker id="mermaid-1796965698639-filled-head" refX="15.5" refY="7" markerWidth="20" markerHeight="28" orient="auto"><path d="M 18,7 L9,13 L14,7 L9,1 Z"></path></marker></defs><defs><marker id="mermaid-1796965698639-sequencenumber" refX="15" refY="15" markerWidth="60" markerHeight="40" orient="auto"><circle cx="15" cy="15" r="6"></circle></marker></defs><defs><marker id="mermaid-1796965698639-solidTopArrowHead" refX="7.9" refY="7.25" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 8 L 0 8 z"></path></marker></defs><defs><marker id="mermaid-1796965698639-solidBottomArrowHead" refX="7.9" refY="0.75" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 0 L 0 8 z"></path></marker></defs><defs><marker id="mermaid-1796965698639-stickTopArrowHead" refX="7.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 7 7" stroke="black" stroke-width="1.5" fill="none"></path></marker></defs><defs><marker id="mermaid-1796965698639-stickBottomArrowHead" refX="7.5" refY="0" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 7 L 7 0" stroke="black" stroke-width="1.5" fill="none"></path></marker></defs><text x="189" y="80" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">open once on startup</text><line x1="76" y1="117" x2="302" y2="117" class="messageLine0" data-et="message" data-id="i0" data-from="UI" data-to="Qt" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698639-arrowhead)" style="fill: none;"></line><text x="550" y="132" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">single read</text><line x1="307" y1="169" x2="793" y2="169" class="messageLine0" data-et="message" data-id="i1" data-from="Qt" data-to="Disk" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698639-arrowhead)" style="fill: none;"></line><text x="189" y="184" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">save with base revision</text><line x1="76" y1="221" x2="302" y2="221" class="messageLine0" data-et="message" data-id="i2" data-from="UI" data-to="Qt" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698639-arrowhead)" style="fill: none;"></line><text x="433" y="236" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">revision-anchored commit</text><line x1="307" y1="273" x2="558" y2="273" class="messageLine0" data-et="message" data-id="i3" data-from="Qt" data-to="Rust" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698639-arrowhead)" style="fill: none;"></line><text x="678" y="288" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">validate and write once</text><line x1="563" y1="325" x2="793" y2="325" class="messageLine0" data-et="message" data-id="i4" data-from="Rust" data-to="Disk" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698639-arrowhead)" style="fill: none;"></line><text x="320" y="340" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" class="messageText" dy="1em" style="font-size: 16px; font-weight: 400;">typed commit or conflict</text><line x1="561" y1="377" x2="79" y2="377" class="messageLine1" data-et="message" data-id="i5" data-from="Rust" data-to="UI" stroke-width="2" stroke="none" marker-end="url(#mermaid-1796965698639-arrowhead)" style="stroke-dasharray: 3, 3; fill: none;"></line></svg></pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-5 pt-1 text-sm leading-relaxed">
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Problem</div>
+              <p class="text-slate-700">
+                <code class="font-mono text-xs text-slate-800">classic-gui</code> maintains two shallow Qt User Settings adapters that double-open disk on startup and drift on revision-conflict detection, while every C++ save runs a multi-hop <code class="font-mono text-xs text-slate-800">preview</code> then <code class="font-mono text-xs text-slate-800">commit</code> sequence across CXX that reopens disk and re-runs validation twice with zero callers reading preview fields.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Solution</div>
+              <p class="text-slate-700">
+                Delete <code class="font-mono text-xs text-slate-800">GameSetupUserSettings</code> to route GUI reads and Game Setup Intake path saves through one Qt User Settings adapter, collapse CXX writes into one Rust revision-anchored commit or bootstrap interface, and drop the orphaned preview exports.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-1">Wins</div>
+              <ul class="space-y-1 text-slate-800 list-disc list-inside marker:text-emerald-600">
+                <li>Delete duplicate 344-line Qt settings adapter</li>
+                <li>Locality: conflict checks stay in Rust</li>
+                <li>Halve disk opens per settings save</li>
+                <li>Retire orphaned CXX preview exports</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Candidate 5 -->
+        <article id="candidate-5" class="bg-white rounded-xl border border-stone-200 shadow-sm p-7 space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div class="space-y-1">
+              <span class="text-xs font-mono uppercase tracking-wider text-slate-400">Candidate 05</span>
+              <h2 class="font-serif text-xl font-semibold text-slate-900 leading-snug">
+                Extract a deep Rust Autoscan Report catalog and normalization module out of the CXX bridge
+              </h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <span class="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800 border border-emerald-200">
+                Strong
+              </span>
+              <span class="inline-flex items-center rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-mono text-slate-700 border border-stone-200">
+                local-substitutable
+              </span>
+            </div>
+          </div>
+
+          <ul class="font-mono text-sm text-slate-600 bg-stone-50/80 rounded-lg border border-stone-200/80 px-4 py-3 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1">
+            <li>cpp-bindings/classic-cpp-bridge/src/files.rs</li>
+            <li>cpp-bindings/classic-cpp-bridge/src/markdown.rs</li>
+            <li>classic-gui/src/controllers/resultscontroller.cpp</li>
+            <li>classic-gui/src/widgets/reportlistwidget.cpp</li>
+            <li>classic-gui/src/widgets/reportmetadatawidget.cpp</li>
+            <li>classic-gui/src/widgets/markdownviewer.cpp</li>
+            <li>ui-applications/classic-tui/src/app/results_workflow.rs</li>
+            <li>ui-applications/classic-tui/src/results_markdown.rs</li>
+          </ul>
+
+          <!-- Pattern 5: Call-graph collapse -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-3">Before · Fragmented Call Trees</div>
+              <div class="h-[288px] flex flex-col justify-between gap-2">
+                <!-- Tree 1: Bridge -->
+                <div class="rounded border border-red-400 bg-red-50/50 p-2 space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-red-900">CXX Bridge (files.rs + markdown.rs)</span>
+                    <span class="text-[10px] uppercase tracking-wider text-red-700 font-semibold">logic trapped</span>
+                  </div>
+                  <div class="pl-3 border-l-2 border-red-300 grid grid-cols-3 gap-1.5">
+                    <div class="rounded bg-white border border-slate-300 px-1.5 py-1 text-[10px] uppercase tracking-wider text-slate-700 text-center">discover_files</div>
+                    <div class="rounded bg-white border border-slate-300 px-1.5 py-1 text-[10px] uppercase tracking-wider text-slate-700 text-center">normalize_md</div>
+                    <div class="rounded bg-red-100 border border-red-300 px-1.5 py-1 text-[10px] uppercase tracking-wider text-red-800 text-center">Qt CSS copy</div>
+                  </div>
+                </div>
+                <!-- Tree 2: GUI -->
+                <div class="rounded border border-slate-300 bg-white p-2 space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-slate-800">classic-gui (controller + 3 widgets)</span>
+                    <span class="text-[10px] uppercase tracking-wider text-amber-700 font-semibold">redundant work</span>
+                  </div>
+                  <div class="pl-3 border-l-2 border-slate-300 grid grid-cols-3 gap-1.5">
+                    <div class="rounded bg-stone-50 border border-slate-300 px-1.5 py-1 text-[10px] uppercase tracking-wider text-slate-700 text-center">sort x3</div>
+                    <div class="rounded bg-stone-50 border border-slate-300 px-1.5 py-1 text-[10px] uppercase tracking-wider text-slate-700 text-center">timestamp x2</div>
+                    <div class="rounded bg-red-50 border border-red-300 px-1.5 py-1 text-[10px] uppercase tracking-wider text-red-800 text-center">drifted CSS</div>
+                  </div>
+                </div>
+                <!-- Tree 3: TUI -->
+                <div class="rounded border border-red-400 bg-red-50/40 p-2 space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-red-900">classic-tui (results_workflow)</span>
+                    <span class="text-[10px] uppercase tracking-wider text-red-700 font-semibold">diverged</span>
+                  </div>
+                  <div class="pl-3 border-l-2 border-red-300 grid grid-cols-3 gap-1.5">
+                    <div class="rounded bg-white border border-red-300 px-1.5 py-1 text-[10px] uppercase tracking-wider text-red-800 text-center">stray .md</div>
+                    <div class="rounded bg-white border border-red-300 px-1.5 py-1 text-[10px] uppercase tracking-wider text-red-800 text-center">blanks non-UTF8</div>
+                    <div class="rounded bg-white border border-red-300 px-1.5 py-1 text-[10px] uppercase tracking-wider text-red-800 text-center">no normalize</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-3">After · Collapsed Into One Module</div>
+              <div class="h-[288px] flex flex-col justify-between gap-2.5">
+                <!-- Thin callers -->
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div class="rounded border border-slate-400 bg-white px-3 py-2 text-center">
+                    <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">GUI Display Layout</div>
+                    <div class="text-[10px] text-slate-500">thin CXX adapter + Qt CSS</div>
+                  </div>
+                  <div class="rounded border border-slate-400 bg-white px-3 py-2 text-center">
+                    <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">TUI Display Layout</div>
+                    <div class="text-[10px] text-slate-500">direct Rust call</div>
+                  </div>
+                </div>
+
+                <!-- Dashed seam -->
+                <div class="border-t-2 border-dashed border-slate-400 relative">
+                  <span class="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-stone-50 px-2 text-[10px] uppercase tracking-wider text-slate-500">
+                    one catalog interface
+                  </span>
+                </div>
+
+                <!-- Deep collapsed module with faded internal calls -->
+                <div class="deep rounded-lg border-2 border-slate-950 p-3.5 text-stone-100 flex-1 flex flex-col justify-between">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-emerald-300">
+                    Autoscan Report Catalog (Deep Rust Module)
+                  </div>
+                  <div class="pl-3 border-l border-slate-600/80 space-y-1.5 mt-2">
+                    <div class="rounded bg-slate-800/60 border border-slate-700/70 px-2.5 py-1 text-[11px] uppercase tracking-wider text-slate-400">
+                      Strict Autoscan Report discovery
+                    </div>
+                    <div class="rounded bg-slate-800/60 border border-slate-700/70 px-2.5 py-1 text-[11px] uppercase tracking-wider text-slate-400">
+                      Encoding-safe file reading
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                      <div class="rounded bg-slate-800/60 border border-slate-700/70 px-2 py-1 text-[11px] uppercase tracking-wider text-slate-400">
+                        Timestamp + size
+                      </div>
+                      <div class="rounded bg-slate-800/60 border border-slate-700/70 px-2 py-1 text-[11px] uppercase tracking-wider text-slate-400">
+                        Canonical sort
+                      </div>
+                    </div>
+                    <div class="rounded bg-slate-800/60 border border-slate-700/70 px-2.5 py-1 text-[11px] uppercase tracking-wider text-slate-400">
+                      CLASSIC markdown normalization
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-5 pt-1 text-sm leading-relaxed">
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Problem</div>
+              <p class="text-slate-700">
+                Autoscan Report discovery and CLASSIC markdown normalization sit inside <code class="font-mono text-xs text-slate-800">classic-cpp-bridge</code> alongside duplicated Qt CSS, leaving TUI to match stray <code class="font-mono text-xs text-slate-800">.md</code> files, blank non-UTF-8 Autoscan Reports, and skip normalization while GUI re-sorts reports three times and parses timestamps twice.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Solution</div>
+              <p class="text-slate-700">
+                Move Autoscan Report discovery, encoding-safe reading, timestamp and size extraction, canonical sorting, and markdown normalization into one deep Rust core module shared by TUI and thin CXX adapters, keeping Qt CSS strictly inside <code class="font-mono text-xs text-slate-800">classic-gui</code> Display Layout.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-1">Wins</div>
+              <ul class="space-y-1 text-slate-800 list-disc list-inside marker:text-emerald-600">
+                <li>Leverage: GUI and TUI share discovery</li>
+                <li>Locality: fix TUI non-UTF-8 blanking once</li>
+                <li>Delete triple sorting and timestamp parsing</li>
+                <li>Tests hit one Rust catalog interface</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Candidate 6 -->
+        <article id="candidate-6" class="bg-white rounded-xl border border-stone-200 shadow-sm p-7 space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div class="space-y-1">
+              <span class="text-xs font-mono uppercase tracking-wider text-slate-400">Candidate 06</span>
+              <h2 class="font-serif text-xl font-semibold text-slate-900 leading-snug">
+                Deepen the Conformance Run Plan and execution lifecycle module in <code class="font-mono text-lg">xtask</code>
+              </h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <span class="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800 border border-emerald-200">
+                Strong
+              </span>
+              <span class="inline-flex items-center rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-mono text-slate-700 border border-stone-200">
+                local-substitutable
+              </span>
+            </div>
+          </div>
+
+          <ul class="font-mono text-sm text-slate-600 bg-stone-50/80 rounded-lg border border-stone-200/80 px-4 py-3 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1">
+            <li>xtask/src/conformance.rs</li>
+            <li>xtask/src/conformance/plan.rs</li>
+            <li>xtask/src/conformance/schema.rs</li>
+            <li>xtask/src/conformance/receipt.rs</li>
+            <li>xtask/src/conformance/report.rs</li>
+            <li>xtask/src/conformance/update_service.rs</li>
+          </ul>
+
+          <!-- Pattern 6: Cross-section -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-3">Before · 6 Thin Strip-and-Reparse Hops</div>
+              <div class="h-[288px] flex flex-col justify-between gap-1.5">
+                <div class="h-10 border-l-4 border-red-500 bg-white rounded-r border border-stone-200 px-3 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-semibold text-slate-800">plan.rs</span>
+                  <span class="text-[11px] text-red-700">hand-builds raw JSON Value</span>
+                </div>
+                <div class="h-10 border-l-4 border-red-500 bg-red-50/40 rounded-r border border-red-200 px-3 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-semibold text-red-900">plan::reload</span>
+                  <span class="text-[11px] text-red-700">parses RunPlan, then discards it</span>
+                </div>
+                <div class="h-10 border-l-4 border-red-500 bg-white rounded-r border border-stone-200 px-3 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-semibold text-slate-800">conformance.rs</span>
+                  <span class="text-[11px] text-red-700">reads &amp; strict-parses plan x2</span>
+                </div>
+                <div class="h-10 border-l-4 border-red-500 bg-red-50/40 rounded-r border border-red-200 px-3 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-semibold text-red-900">judge_plan</span>
+                  <span class="text-[11px] text-red-700">calls payload_for x2</span>
+                </div>
+                <div class="h-10 border-l-4 border-red-500 bg-white rounded-r border border-stone-200 px-3 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-semibold text-slate-800">receipt.rs</span>
+                  <span class="text-[11px] text-red-700">re-matches Role + raw invocation</span>
+                </div>
+                <div class="h-10 border-l-4 border-red-500 bg-red-50/40 rounded-r border border-red-200 px-3 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-semibold text-red-900">report &amp; update runner</span>
+                  <span class="text-[11px] text-red-700">re-parses sourceIdentity &amp; JSON</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-3">After · 1 Thick Typed Run-Plan Band</div>
+              <div class="h-[288px] flex flex-col justify-between gap-3">
+                <div class="h-11 border-l-4 border-slate-500 bg-white rounded-r border border-stone-200 px-3.5 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-semibold text-slate-800">conformance.rs</span>
+                  <span class="text-[11px] text-slate-600">single build / reload call</span>
+                </div>
+
+                <div class="border-t border-dashed border-slate-400"></div>
+
+                <div class="deep flex-1 border-l-4 border-emerald-400 rounded-r-lg border-2 border-slate-950 p-4 text-stone-100 flex flex-col justify-between">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-emerald-300">plan.rs · Deep Run-Plan Module</span>
+                    <span class="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200">1 pass</span>
+                  </div>
+                  <div class="space-y-1.5">
+                    <div class="text-xs uppercase tracking-wider text-slate-300 bg-slate-800/70 border border-slate-700 rounded px-2.5 py-1">
+                      Typed serializable RunPlan
+                    </div>
+                    <div class="text-xs uppercase tracking-wider text-slate-300 bg-slate-800/70 border border-slate-700 rounded px-2.5 py-1">
+                      Typed Role + PlanInvocation
+                    </div>
+                    <div class="text-xs uppercase tracking-wider text-slate-300 bg-slate-800/70 border border-slate-700 rounded px-2.5 py-1">
+                      Applicability + expectations resolved once
+                    </div>
+                  </div>
+                </div>
+
+                <div class="border-t border-dashed border-slate-400"></div>
+
+                <div class="h-11 border-l-4 border-emerald-600 bg-white rounded-r border border-stone-200 px-3.5 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-semibold text-slate-800">receipt · report · runners</span>
+                  <span class="text-[11px] text-emerald-700 font-medium">typed inputs, zero re-parse</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-5 pt-1 text-sm leading-relaxed">
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Problem</div>
+              <p class="text-slate-700">
+                <code class="font-mono text-xs text-slate-800">plan.rs</code> hand-builds raw JSON values and discards <code class="font-mono text-xs text-slate-800">RunPlan</code> on reload, forcing <code class="font-mono text-xs text-slate-800">conformance.rs</code> to read and strict-parse <code class="font-mono text-xs text-slate-800">run_plan.json</code> twice, call <code class="font-mono text-xs text-slate-800">payload_for</code> twice, and re-parse degraded <code class="font-mono text-xs text-slate-800">Role</code> and <code class="font-mono text-xs text-slate-800">sourceIdentity</code> strings across five downstream modules.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Solution</div>
+              <p class="text-slate-700">
+                Deepen <code class="font-mono text-xs text-slate-800">plan.rs</code> with one typed serializable run-plan representation carrying typed <code class="font-mono text-xs text-slate-800">Role</code> and <code class="font-mono text-xs text-slate-800">PlanInvocation</code> that resolves applicability and consumer expectations in one pass for all downstream conformance modules.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-1">Wins</div>
+              <ul class="space-y-1 text-slate-800 list-disc list-inside marker:text-emerald-600">
+                <li>Locality: one typed run-plan schema</li>
+                <li>Eliminate double plan reads and deserialization</li>
+                <li>Leverage: downstream modules drop string re-parsing</li>
+                <li>Tests verify build-reload-validate round-trips directly</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Candidate 7 -->
+        <article id="candidate-7" class="bg-white rounded-xl border border-stone-200 shadow-sm p-7 space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div class="space-y-1">
+              <span class="text-xs font-mono uppercase tracking-wider text-slate-400">Candidate 07</span>
+              <h2 class="font-serif text-xl font-semibold text-slate-900 leading-snug">
+                Retire post-ADR-0010 zero-caller foundation, core, and bridge modules
+              </h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <span class="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800 border border-amber-200">
+                Worth exploring
+              </span>
+              <span class="inline-flex items-center rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-mono text-slate-700 border border-stone-200">
+                in-process
+              </span>
+            </div>
+          </div>
+
+          <ul class="font-mono text-sm text-slate-600 bg-stone-50/80 rounded-lg border border-stone-200/80 px-4 py-3 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1">
+            <li>business-logic/classic-registry-core/src/lib.rs</li>
+            <li>business-logic/classic-registry-core/src/registry.rs</li>
+            <li>business-logic/classic-registry-core/src/keys.rs</li>
+            <li>business-logic/classic-web-core/src/lib.rs</li>
+            <li>cpp-bindings/classic-cpp-bridge/src/web.rs</li>
+            <li>classic-gui/src/workers/updateworker.cpp</li>
+            <li>classic-cli/src/scanner.cpp</li>
+            <li>classic-gui/src/main.cpp</li>
+            <li>business-logic/classic-config-core/src/yaml_source.rs</li>
+            <li>foundation/classic-shared-core/src/performance_core.rs</li>
+            <li>foundation/classic-shared-core/src/strings_core.rs</li>
+            <li>foundation/classic-shared-core/src/path_core.rs</li>
+            <li>foundation/classic-shared-core/src/yaml/logical_key_cache.rs</li>
+            <li>foundation/classic-shared-core/src/yaml/validators/types.rs</li>
+            <li>foundation/classic-shared-core/src/yaml/validators/coerce.rs</li>
+          </ul>
+
+          <!-- Pattern 7: Hand-built boxes-and-arrows (tether cut) -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-3">Before · Dead Weight Tethered by Packs</div>
+              <div class="relative h-[288px] w-full select-none">
+                <svg class="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 420 288" preserveAspectRatio="none">
+                  <defs>
+                    <marker id="c7-red-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"></path>
+                    </marker>
+                  </defs>
+                  <!-- Tether arrows from Rust-only packs to dead targets -->
+                  <path d="M 136 122 C 170 122, 168 38, 200 38" fill="none" stroke="#dc2626" stroke-width="1.75" marker-end="url(#c7-red-arrow)"></path>
+                  <path d="M 136 136 C 168 136, 170 106, 200 106" fill="none" stroke="#dc2626" stroke-width="1.75" marker-end="url(#c7-red-arrow)"></path>
+                  <path d="M 136 150 C 168 150, 170 182, 200 182" fill="none" stroke="#dc2626" stroke-width="1.75" marker-end="url(#c7-red-arrow)"></path>
+                  <path d="M 136 164 C 170 164, 168 252, 200 252" fill="none" stroke="#dc2626" stroke-width="1.75" class="seam" marker-end="url(#c7-red-arrow)"></path>
+                </svg>
+
+                <!-- Left anchor box -->
+                <div class="absolute top-[74px] left-1 w-[32%] rounded-lg border-2 border-amber-400 bg-amber-50 p-2.5 space-y-1.5">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-amber-950">Rust-Only Packs</div>
+                  <div class="text-[11px] text-amber-900 leading-snug">ADR-0010 sole anchor</div>
+                  <div class="text-[10px] font-mono text-amber-800 leading-tight">registry_*<br>web_operations<br>5 shared packs</div>
+                </div>
+
+                <!-- Right tethered dead modules -->
+                <div class="absolute top-1.5 right-1 w-[51%] rounded border border-red-400 bg-red-50/70 px-2.5 py-1.5">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-red-900">classic-registry-core</div>
+                  <div class="text-[11px] text-red-700">914 LOC + dead C++ writes</div>
+                </div>
+                <div class="absolute top-[74px] right-1 w-[51%] rounded border border-red-400 bg-red-50/70 px-2.5 py-1.5">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-red-900">classic-web-core + web.rs</div>
+                  <div class="text-[11px] text-red-700">stale "CLASSIC/8.0.0" agent</div>
+                </div>
+                <div class="absolute top-[146px] right-1 w-[51%] rounded border border-red-400 bg-white px-2.5 py-1.5">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">classic-shared-core (19 crates)</div>
+                  <div class="text-[11px] text-red-700">5 dead modules (~2,090 LOC)</div>
+                </div>
+                <div class="absolute top-[224px] right-1 w-[51%] rounded border border-dashed border-red-400 bg-red-50/50 px-2.5 py-1.5">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-slate-800">yaml_source.rs</div>
+                  <div class="text-[11px] text-red-700">reads unwritten registry key</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-stone-200 bg-stone-50/60 p-4 flex flex-col">
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-3">After · Tethers Cut, Lean Foundation</div>
+              <div class="h-[288px] flex flex-col justify-between gap-2.5">
+                <!-- Retired strip -->
+                <div class="rounded border border-dashed border-stone-300 bg-stone-100/80 px-3 py-2 flex flex-wrap items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-slate-500">
+                  <span class="line-through">zero-caller packs</span>
+                  <span class="line-through">registry-core</span>
+                  <span class="line-through">web-core + web.rs</span>
+                </div>
+
+                <!-- Direct yaml_source resolution -->
+                <div class="rounded border border-slate-300 bg-white px-3 py-2 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-semibold text-slate-800">yaml_source.rs</span>
+                  <span class="text-[11px] text-emerald-700 font-medium">direct executable dir lookup</span>
+                </div>
+
+                <!-- Lean deep foundation module -->
+                <div class="deep rounded-lg border-2 border-slate-950 p-3.5 text-stone-100 flex-1 flex flex-col justify-between">
+                  <div class="flex items-center justify-between border-b border-dashed border-slate-600 pb-2">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-emerald-300">classic-shared-core</span>
+                    <span class="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200">
+                      19 dependent crates
+                    </span>
+                  </div>
+                  <div class="grid grid-cols-1 gap-1.5 my-1.5">
+                    <div class="rounded bg-slate-800/70 border border-slate-700 px-2.5 py-1 text-[11px] uppercase tracking-wider text-slate-300">
+                      Shared Tokio runtime + GameId
+                    </div>
+                    <div class="rounded bg-slate-800/70 border border-slate-700 px-2.5 py-1 text-[11px] uppercase tracking-wider text-slate-300">
+                      ClassicError + active YAML &amp; path primitives
+                    </div>
+                  </div>
+                  <div class="text-[10px] uppercase tracking-wider text-emerald-300/90 text-right">
+                    ~3,388 dead production lines removed
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-5 pt-1 text-sm leading-relaxed">
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Problem</div>
+              <p class="text-slate-700">
+                Rust-only conformance packs left over from retired bindings are the sole anchor keeping <code class="font-mono text-xs text-slate-800">classic-registry-core</code>, <code class="font-mono text-xs text-slate-800">classic-web-core</code>, <code class="font-mono text-xs text-slate-800">classic-cpp-bridge/src/web.rs</code>, five unused <code class="font-mono text-xs text-slate-800">classic-shared-core</code> modules (~3,388 production lines), dead C++ registry writes, and a stale <code class="font-mono text-xs text-slate-800">"CLASSIC/8.0.0"</code> user-agent alive.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Solution</div>
+              <p class="text-slate-700">
+                Retire conformance packs whose target modules have zero production callers, delete the dead <code class="font-mono text-xs text-slate-800">web_get_user_agent()</code> call, <code class="font-mono text-xs text-slate-800">web.rs</code>, <code class="font-mono text-xs text-slate-800">classic-web-core</code>, <code class="font-mono text-xs text-slate-800">classic-registry-core</code>, and the five unused <code class="font-mono text-xs text-slate-800">classic-shared-core</code> modules, and resolve <code class="font-mono text-xs text-slate-800">yaml_source.rs</code>'s executable directory directly.
+              </p>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-1">Wins</div>
+              <ul class="space-y-1 text-slate-800 list-disc list-inside marker:text-emerald-600">
+                <li>Delete ~3,388 dead production lines</li>
+                <li>Shrink foundation module across 19 crates</li>
+                <li>Delete stale CLASSIC/8.0.0 bridge export</li>
+                <li>Stop maintaining zero-caller conformance packs</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- ADR conflict callout -->
+          <div class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            <span class="text-xs uppercase tracking-wider font-semibold text-amber-800 mr-2">ADR Conflict</span>
+            Contradicts ADR-0010 (<em>"Every scenario pack stays under the engine, including families that become Rust-only"</em>), but worth reopening because that clause alone keeps ~3,388 dead production lines, two empty-of-callers crates, dead C++ registry writes, and a stale <code class="font-mono text-xs text-amber-950">"CLASSIC/8.0.0"</code> bridge export alive.
+          </div>
+        </article>
+      </section>
+
+      <!-- Top recommendation -->
+      <section id="top-recommendation">
+        <div class="deep rounded-xl border-2 border-slate-950 p-8 text-stone-50 shadow-md space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <span class="text-xs uppercase tracking-wider font-semibold text-emerald-300">
+              Top Recommendation
+            </span>
+            <a href="file:///C:/Users/evild/AppData/Local/Temp/architecture-review-20261210-210406.html#candidate-1" class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 px-3 py-1 text-xs uppercase tracking-wider font-medium text-emerald-200 transition-colors">
+              Jump to Candidate 01 ↑
+            </a>
+          </div>
+          <h2 class="font-serif text-2xl font-semibold text-white leading-snug">
+            #1 — Collapse the cyclic Crash Log Scan Run execution, intake, and cancellation modules
+          </h2>
+          <p class="text-slate-300 text-base leading-relaxed">
+            It targets the repository's highest-churn core seam, breaks a documented mutual dependency cycle, eliminates ~600+ lines of invariant-destroying translation and a dead foundation crate in one <code class="font-mono text-sm text-emerald-200">local-substitutable</code> refactor, and directly simplifies follow-on work on Display Content (#2) and <code class="font-mono text-sm text-emerald-200">*Scope</code> removal (#3).
+          </p>
+        </div>
+      </section>
+    </main>
+  
+
+<div class="mermaidTooltip" style="opacity: 0; position: absolute; text-align: center; max-width: 200px; padding: 2px; font-size: 12px; background: rgb(255, 255, 222); border: 1px solid rgb(51, 51, 51); border-radius: 2px; pointer-events: none; z-index: 100;"></div></body></html>
