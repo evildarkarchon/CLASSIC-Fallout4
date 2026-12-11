@@ -1,9 +1,9 @@
 //! Fixture-tree tests for `cargo xtask scan-run-contract`, driven through
 //! `scan_run_contract::run` (the subcommand seam).
 //!
-//! Each test starts from a consistent tree generated from the compiled variant
-//! policy (manifest, Rust enums, conformance pack, fixture files, export
-//! surfaces), seeds one or more violations, and asserts the findings.
+//! Each test starts from a consistent tree (manifest, Rust enums, fixture
+//! files, export surfaces — with no conformance pack present), seeds one or
+//! more violations, and asserts the findings.
 
 mod common;
 
@@ -12,12 +12,9 @@ use std::process::Command;
 
 use common::FixtureRepo;
 use serde_json::{Value, json};
-use xtask::scan_run_contract::variant_policy::{Evidence, TARGETS};
 use xtask::{Outcome, RepoRoot, scan_run_contract};
 
 const MANIFEST: &str = "tests/fixtures/crash_log_scan_run/manifest.json";
-const PACK: &str = "tests/conformance/packs/crash_log_scan_run/v1.json";
-const POLICY: &str = "xtask/src/scan_run_contract/variant_policy.rs";
 const CONTRACT_RS: &str = "src/contract.rs";
 const BRIDGE_RS: &str = "src/bridge.rs";
 
@@ -25,13 +22,30 @@ const BRIDGE_RS: &str = "src/bridge.rs";
 /// `orchestrator_new_minimal` name on line 2 must not match it.
 const CLEAN_BRIDGE: &str = "// bridge\nfn orchestrator_new_minimal() {}\n";
 
+/// Representative contract variants used to build the synthetic fixture tree.
+const FIXTURE_VARIANTS: &[&str] = &[
+    "event.discovery_completed",
+    "event.effective_concurrency_selected",
+    "event.log_queued",
+    "event.log_started",
+    "event.log_phase",
+    "event.log_finished",
+    "log_failure_stage.analysis",
+    "log_failure_stage.report_write",
+    "log_failure_stage.unsolved_logs_finalization",
+    "infrastructure_error_stage.request_validation",
+    "infrastructure_error_stage.discovery",
+    "infrastructure_error_stage.intake",
+    "infrastructure_error_stage.formid_database_access",
+    "infrastructure_error_stage.initialization",
+    "infrastructure_error_stage.internal_invariant",
+];
+
 /// The editable inputs of one fixture tree.
 struct Inputs {
     manifest: Value,
     /// Generated Rust source holding one enum per variant category.
     contract_rs: String,
-    /// Scenario IDs written to the crash-log-scan-run pack.
-    scenarios: Vec<String>,
     bridge_rs: String,
 }
 
@@ -49,13 +63,13 @@ fn pascal(snake: &str) -> String {
         .collect()
 }
 
-/// A tree that satisfies every check: the manifest's `contractVariants` are the
-/// policy's variants, each category has a matching Rust enum, the pack holds
-/// every scenario the policy names, and the failure fixtures cover every stage.
+/// A tree that satisfies every check: each category in [`FIXTURE_VARIANTS`]
+/// has a matching Rust enum, the failure and reset fixtures cover every
+/// required stage/outcome, and no conformance pack exists in the tree.
 fn clean() -> Inputs {
-    let variants: Vec<&str> = TARGETS.iter().map(|target| target.variant).collect();
+    let variants = FIXTURE_VARIANTS;
     let mut by_category: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for variant in &variants {
+    for variant in variants {
         let (category, name) = variant.split_once('.').expect("category.name");
         by_category.entry(category).or_default().push(name);
     }
@@ -90,16 +104,6 @@ fn clean() -> Inputs {
             json!({"stage": stage, "rawMessage": "raw", "message": "Error: raw", "path": null})
         })
         .collect();
-
-    let mut scenarios: Vec<String> = TARGETS
-        .iter()
-        .filter_map(|target| match target.evidence {
-            Evidence::Runtime { scenario_id } => Some(scenario_id.to_owned()),
-            Evidence::Retained { .. } => None,
-        })
-        .collect();
-    scenarios.sort();
-    scenarios.dedup();
 
     let manifest = json!({
         "schemaVersion": 1,
@@ -152,7 +156,6 @@ fn clean() -> Inputs {
     Inputs {
         manifest,
         contract_rs,
-        scenarios,
         bridge_rs: CLEAN_BRIDGE.to_owned(),
     }
 }
@@ -160,16 +163,11 @@ fn clean() -> Inputs {
 impl Inputs {
     /// Writes the inputs (plus the fixture log) into a fresh temp tree.
     fn write(&self) -> FixtureRepo {
-        let pack = json!({
-            "familyId": "crash-log-scan-run",
-            "scenarios": self.scenarios.iter().map(|id| json!({"id": id})).collect::<Vec<_>>()
-        });
         FixtureRepo::empty()
             .file(
                 MANIFEST,
                 &serde_json::to_string_pretty(&self.manifest).unwrap(),
             )
-            .file(PACK, &serde_json::to_string_pretty(&pack).unwrap())
             .file(CONTRACT_RS, &self.contract_rs)
             .file(BRIDGE_RS, &self.bridge_rs)
             .file("tests/fixtures/crash_log_scan_run/valid-crash.log", "log\n")
@@ -197,7 +195,7 @@ fn findings(inputs: &Inputs) -> Vec<String> {
 }
 
 /// Replaces the `:<line>:` of a rendered finding with `:_:`, for findings whose
-/// line is an artefact of how the fixture JSON or the policy table is laid out.
+/// line is an artefact of how the fixture JSON is laid out.
 fn any_line(finding: &str) -> String {
     let (path, rest) = finding.split_once(':').expect("path:line");
     let (_, rest) = rest.split_once(':').expect("line:rule");
@@ -470,62 +468,6 @@ fn forbidden_exports_must_cover_exactly_the_supported_adapters() {
 }
 
 #[test]
-fn variant_evidence_is_keyed_on_pack_scenario_ids() {
-    let mut inputs = clean();
-    // `fcx-setup-failed` is the only evidence for `run_status.setup_failed`.
-    inputs.scenarios.retain(|id| id != "fcx-setup-failed");
-
-    assert_eq!(
-        any_lines(&findings(&inputs)),
-        [format!(
-            "{POLICY}:_: variant-evidence: variant run_status.setup_failed references scenario \
-             'fcx-setup-failed', which is not a scenario in {PACK}"
-        )]
-    );
-}
-
-#[test]
-fn a_manifest_variant_without_policy_evidence_fails() {
-    let mut inputs = clean();
-    // Registered in the manifest and the Rust enum, but absent from the policy.
-    inputs.contract_rs = inputs.contract_rs.replace(
-        "pub enum Event {\n",
-        "pub enum Event {\n    AdapterForgottenVariant,\n",
-    );
-    inputs
-        .at("/contractVariants")
-        .as_array_mut()
-        .unwrap()
-        .push(json!("event.adapter_forgotten_variant"));
-
-    assert_eq!(
-        any_lines(&findings(&inputs)),
-        [format!(
-            "{MANIFEST}:_: variant-evidence: variant evidence policy differs: missing event.adapter_forgotten_variant \
-             (add it to {POLICY})"
-        )]
-    );
-}
-
-#[test]
-fn a_policy_variant_missing_from_the_manifest_fails() {
-    let mut inputs = clean();
-    inputs.contract_rs = inputs.contract_rs.replace("    LogPhase,\n", "");
-    inputs
-        .at("/contractVariants")
-        .as_array_mut()
-        .unwrap()
-        .retain(|v| v != "event.log_phase");
-
-    assert_eq!(
-        any_lines(&findings(&inputs)),
-        [format!(
-            "{POLICY}:_: variant-evidence: variant evidence policy differs: stale event.log_phase"
-        )]
-    );
-}
-
-#[test]
 fn every_finding_is_collected_in_one_run() {
     let mut inputs = clean();
     inputs.contract_rs = inputs.contract_rs.replace(
@@ -542,7 +484,6 @@ fn every_finding_is_collected_in_one_run() {
         .as_object_mut()
         .unwrap()
         .remove("consumedCode");
-    inputs.scenarios.retain(|id| id != "fcx-setup-failed");
     inputs.bridge_rs.push_str("fn orchestrator_new() {}\n");
 
     let rules: Vec<String> = findings(&inputs)
@@ -559,7 +500,6 @@ fn every_finding_is_collected_in_one_run() {
             "forbidden-export",
             "reset-fixture",
             "rust-enum-mismatch",
-            "variant-evidence"
         ]
     );
 }
@@ -594,7 +534,7 @@ fn an_unparseable_manifest_is_an_operational_error() {
 #[test]
 fn the_binary_reports_findings_on_stderr_and_exits_1() {
     let mut inputs = clean();
-    inputs.scenarios.retain(|id| id != "fcx-setup-failed");
+    inputs.bridge_rs.push_str("fn orchestrator_new() {}\n");
     let repo = inputs.write();
 
     let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
@@ -610,7 +550,10 @@ fn the_binary_reports_findings_on_stderr_and_exits_1() {
     let stderr = String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n");
     let lines: Vec<&str> = stderr.lines().collect();
     assert_eq!(lines.len(), 2, "{stderr}");
-    assert!(lines[0].starts_with(&format!("{POLICY}:")), "{stderr}");
+    assert_eq!(
+        lines[0],
+        "src/bridge.rs:3: forbidden-export: cxx src/bridge.rs still contains `orchestrator_new`"
+    );
     assert_eq!(
         lines[1],
         "scan-run-contract: 1 finding(s) in the Crash Log Scan Run contract"
