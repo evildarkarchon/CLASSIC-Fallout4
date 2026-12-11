@@ -27,7 +27,7 @@ A **notification manifest** is a small JSON document published by the maintainer
 
 The manifest is intentionally **payload-free**: no SHA-256 checksums, no download URLs for assets, no file install. The only "install" is the client remembering the manifest body and its ETag in a small cache directory.
 
-Unknown fields are tolerated so a future manifest can add optional metadata without breaking older clients. Missing required fields surface as `UpdateError::NotificationDecode { field }` — see [`error-contract.md`](error-contract.md) for per-binding error shapes.
+Unknown fields are tolerated so a future manifest can add optional metadata without breaking older clients. Missing required fields surface as `UpdateError::NotificationDecode { field }` — see [`error-contract.md`](error-contract.md) for the CXX bridge error shape.
 
 ---
 
@@ -112,11 +112,11 @@ When `fallback.marker` is present and its mtime is within TTL, a subsequent Page
 
 ---
 
-## 3. Error contract (per binding)
+## 3. Error contract (CXX bridge)
 
 The C++ bridge propagates the single unified `UpdateError` family (design decision D-05) with notification-specific variants `NotificationFetchFailed`, `NotificationDecode`, `NotificationInstalledVersionParse`, `NotificationCacheIo`. The notification path can also surface shared manifest-validation variants: `ManifestInvalid` when a fetched notification manifest violates cross-field invariants, and `ManifestUnsupportedVersion` when it advertises a newer `manifest_version` major. The shape it exposes follows the established bridge idiom:
 
-| Binding | Error shape |
+| Surface | Error shape |
 | --- | --- |
 | C++ (CXX) | `NotificationStatusDto { classification = "error", error_message = "<Display>", …empty-string sentinels… }` |
 
@@ -184,7 +184,7 @@ For the native CLI, notification delivery is downstream of typed User Settings p
 
 - [`classic-update-core.md`](classic-update-core.md) — full `notification` module surface.
 - [`yaml-update-delivery.md`](yaml-update-delivery.md) — the adjacent (payload-carrying) YAML data delivery channel.
-- [`error-contract.md`](error-contract.md) — per-binding error shape conventions.
+- [`error-contract.md`](error-contract.md) — CXX bridge error shape conventions.
 
 
 ## Supported endpoint configuration

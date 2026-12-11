@@ -29,8 +29,8 @@ decision itself never crosses the bridge as a callback.
 
 There is no CXX batch-scan callback, orchestration object, prepared-run entry
 point, resettable scan token, or direct report-writing operation. Native
-frontends construct a tagged request and consume the same Rust-owned lifecycle
-as every other adapter.
+frontends construct a tagged request through Crash Log Scan Launch and consume
+the same Rust-owned lifecycle as `classic-tui`.
 
 ---
 
@@ -123,8 +123,8 @@ line followed by one `Rejected: <Path> - <Emphasis(reason)>` line per refusal
 for warning dialogs with clickable paths. `rejection_display_lines` is empty on
 all other event kinds and when no targeted inputs were rejected.
 
-An observer that shows only some event kinds omits whole lines, which the adapter
-contract allows; rewording the ones it keeps is what it may not do. `classic-cli`
+An observer that shows only some event kinds omits whole lines, which the
+frontend contract allows; rewording the ones it keeps is what it may not do. `classic-cli`
 omits `LogQueued` and `LogPhase` for exactly this reason — its progress display
 already covers both.
 

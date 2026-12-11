@@ -9,7 +9,7 @@ Crate metadata:
 
 This crate is the Rust-side FormID database access layer for CLASSIC. It manages SQLite connection pools, cached lookup results, and multi-database query flow for consumers that need entry text for `(formid, plugin)` pairs.
 
-It is a pure Rust business-logic crate. It does not own a UI surface, binding layer, or Tokio runtime.
+It is a pure Rust business-logic crate. It does not own a UI surface, CXX bridge layer, or Tokio runtime.
 
 Reference: [`AGENTS.md`](../../AGENTS.md).
 
@@ -30,7 +30,7 @@ Do not use this crate for:
 - creating or owning a Tokio runtime
 - general-purpose SQL write workflows
 - schema migration tooling
-- binding-specific wrapper APIs
+- CXX-bridge-specific wrapper APIs
 - crash-log analysis itself
 
 Those concerns live in related crates such as [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) and [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge).
@@ -43,10 +43,10 @@ This crate does not expose modules directly. `lib.rs` re-exports the public surf
 
 ## Strict owned lookup API
 
-- `FormIdValueLookup` - opaque cloneable facade over disabled, deterministic in-memory, owned SQLite, and existing shared-pool adapters
+- `FormIdValueLookup` - opaque cloneable facade over disabled, deterministic in-memory, owned SQLite, and existing shared-pool backends
 - `FormIdValueLookupOutcome` - successful `Disabled`, `Missing`, or `Found(String)` semantic outcome
 - `FormIdValueLookupError` - typed `malformed_result` or `operational_failure` with optional lookup-key context
-- `FormIdValueLookupEntry` / `FormIdValueLookupInMemoryReply` - owned callback-free deterministic adapter input
+- `FormIdValueLookupEntry` / `FormIdValueLookupInMemoryReply` - owned callback-free deterministic lookup input
 
 ## Core pool API
 
@@ -69,16 +69,16 @@ This crate does not expose modules directly. `lib.rs` re-exports the public surf
 
 ## `FormIdValueLookup`
 
-`FormIdValueLookup` is the strict public interface for callers that must not conflate absence with failure. Adapter selection stays private behind one immutable, cloneable handle:
+`FormIdValueLookup` is the strict public interface for callers that must not conflate absence with failure. Backend selection stays private behind one immutable, cloneable handle:
 
 - `disabled()` records that lookup was intentionally not performed
 - `in_memory(entries)` owns deterministic hit, miss, malformed-value, and operational-failure replies without accepting callbacks
-- `sqlite(database_path, game_table)` asynchronously opens one owned SQLite adapter and rejects a missing path instead of constructing an empty pool
+- `sqlite(database_path, game_table)` asynchronously opens one owned SQLite backend and rejects a missing path instead of constructing an empty pool
 - `shared_pool(Arc<DatabasePool>)` reuses the existing shared pool, cache, and connection allocation
 
 `lookup(formid, plugin)` returns one `FormIdValueLookupOutcome`. `lookup_batch(pairs)` preserves input order and returns one outcome per pair. Both methods reject blank values as `malformed_result`; SQL execution and row-decoding problems are `operational_failure`. Batch failure is all-or-error, so partial rows are never presented as a completed lookup.
 
-All facade inputs and outputs are owned, so an adapter can expose opaque handles and typed data rather than foreign callbacks. No binding exposes this facade today; the C++ bridge has no database module.
+All facade inputs and outputs are owned, so callers receive opaque handles and typed data rather than callbacks. The CXX bridge does not expose this facade today; it has no database module.
 
 ## `DatabasePool`
 
@@ -222,11 +222,11 @@ Contributor-relevant detail: stable-shape padding is an internal optimization fo
 
 ### Table identifier validation
 
-SQLite does not support binding identifiers (table or column names) as query parameters, so the resolved game table name is interpolated directly into the SQL strings built by `get_entry()` and `get_entries_batch()`. All `(formid, plugin)` lookup values are still bound with `.bind(...)`, but the table name itself cannot be.
+SQLite does not support parameter placeholders for identifiers (table or column names), so the resolved game table name is interpolated directly into the SQL strings built by `get_entry()` and `get_entries_batch()`. All `(formid, plugin)` lookup values are still bound with `.bind(...)`, but the table name itself cannot be.
 
 To keep that interpolation safe, both lookup methods validate the resolved table name with `DatabasePool::validate_table_identifier` before any SQL is constructed. A name is accepted only if it matches the unquoted SQLite identifier grammar `[A-Za-z_][A-Za-z0-9_]*` (non-empty, ASCII letters/underscore/digits only, and not starting with a digit). Anything else — including empty strings, spaces, punctuation, quotes, semicolons, or substrings like `x; DROP TABLE y--` — is rejected with `DatabaseError::InvalidTableIdentifier` rather than forwarded to sqlx.
 
-This guard matters because `set_game_table` accepts an arbitrary caller string (the retired Python and Node bindings forwarded one from outside Rust). Internally set game names such as `Fallout4`, `Skyrim`, and `FalloutNewVegas` always pass validation.
+This guard matters because `set_game_table` accepts an arbitrary caller string. Internally set game names such as `Fallout4`, `Skyrim`, and `FalloutNewVegas` always pass validation.
 
 ### Expected SQLite shape
 
@@ -279,7 +279,7 @@ This crate exposes async APIs but does not create its own runtime.
 
 - async entry points include `FormIdValueLookup::sqlite()`, `lookup()`, `lookup_batch()`, `initialize()`, `get_entry()`, `get_entries_batch()`, `rebalance_connections()`, `close()`, and `optimize()`
 - production code uses `sqlx` async pools and queries directly; it does not call `spawn_blocking()` for database work
-- runtime ownership stays in higher layers, consistent with the shared-runtime rule in [`AGENTS.md`](../../AGENTS.md); no lookup adapter or binding creates another Tokio runtime
+- runtime ownership stays in higher layers, consistent with the shared-runtime rule in [`AGENTS.md`](../../AGENTS.md); no lookup backend or CXX bridge module creates another Tokio runtime
 
 Concurrency and performance notes visible in source:
 

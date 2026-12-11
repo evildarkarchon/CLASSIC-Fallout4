@@ -3,7 +3,7 @@
 `business-logic/classic-scan-launch` owns **Crash Log Scan Launch**: the read-only projection of
 saved User Settings, the selected game, and per-run overrides into a Crash Log Scan Run request.
 `GLOSSARY.md` defines the term; [`../adr/0009-rust-owns-crash-log-scan-launch-and-settled-recovery.md`](../adr/0009-rust-owns-crash-log-scan-launch-and-settled-recovery.md)
-records the decision, which supersedes the ADR-0002 clause that gave adapters typed request
+records the decision, which supersedes the ADR-0002 clause that gave frontends typed request
 projection.
 
 It never persists User Settings and never runs the scan. A frontend that wants to save a value does
@@ -20,8 +20,7 @@ overrides, and shows the launch's `display_lines` as a scan warning. The TUI lau
 too (#287): its Standard and Targeted scans call `prepare_launch` with the Installation Root, pass
 the typed custom scan folder as a per-run `with_scan_path` override, show the launch diagnostics
 from their Display Content lines at the top of the Last Scan overlay, and never save User Settings
-when a scan starts ("save paths" stays its own User Settings Update). The consumer obligation
-`tui.scan-launch` in `tests/conformance/consumer-obligations.json` records it. The TUI custom scan
+when a scan starts ("save paths" stays its own User Settings Update). The TUI custom scan
 input starts pre-filled from the saved custom scan folder, so it is the authority for the run: a
 blank input supplies the `with_no_scan_path` override, which withholds the saved folder and scans
 only the Installation Root's normal locations. Every launch rule from ADR-0009 is implemented:
@@ -75,8 +74,8 @@ pub fn prepare_launch(
 | `CrashLogScanLaunchError` / `…ErrorKind` | Typed refusal: `TargetedWithoutInputs` (token `targeted_without_inputs`) and `XseLogInspect { path, message }` (token `xse_log_inspect`) |
 | `GameVersionSelection` | Re-exported from User Settings for the game-version override |
 
-The diagnostic and error enums are deliberately **exhaustive**: a new kind fails to compile in every
-binding that projects it, which is how the CXX bridge stays in parity with it.
+The diagnostic and error enums are deliberately **exhaustive**: a new kind fails to compile in the
+CXX bridge projection, which keeps the bridge in lockstep with the Rust contract.
 
 ## Rules
 
@@ -87,9 +86,9 @@ binding that projects it, which is how the CXX bridge stays in parity with it.
   - *Scan path is tri-state:* not supplied (the saved custom scan folder applies), a folder
     (`with_scan_path`, replaces the saved folder), or "no custom scan folder" (`with_no_scan_path`,
     withholds the saved folder for this run). On the builder the last scan path override wins;
-    `no_scan_path()` tells "no custom scan folder" apart from "not supplied". A binding record
-    carries both fields at once, so every binding rejects a folder and "no custom scan folder"
-    together as unrepresentable input.
+    `no_scan_path()` tells "no custom scan folder" apart from "not supplied". The CXX bridge DTO
+    carries both fields at once, so it rejects a folder and "no custom scan folder" together as
+    unrepresentable input.
   - *Supplied as on:* FormID values, simplify logs and FCX Mode (`with_fcx_mode`). Supplying one
     turns the option on for the run; not supplying it keeps the saved value. There is no way to
     turn a saved option off for one run, matching the CLI flags these model.
@@ -147,7 +146,7 @@ binding that projects it, which is how the CXX bridge stays in parity with it.
   Result. A missing XSE log leaves the XSE log empty. With FCX Mode off nothing above is read.
 - **Display Content.** `classic-scan-presentation::render_launch_diagnostics` renders every launch
   diagnostic, User Settings ones included, as one display line each (ADR-0007); see
-  [`classic-scan-presentation.md`](classic-scan-presentation.md). Each binding carries those lines
+  [`classic-scan-presentation.md`](classic-scan-presentation.md). The CXX bridge carries those lines
   beside the typed diagnostics, so frontends keep only Display Layout.
 - **Errors** are reserved for invalid caller input and operational failures the launch cannot
   decide past. A Targeted intent with no inputs is `TargetedWithoutInputs`, and User Settings are
@@ -155,7 +154,7 @@ binding that projects it, which is how the CXX bridge stays in parity with it.
   than absence (access denied, an invalid file name) is `XseLogInspect`, carrying the candidate
   path and the I/O failure text.
 
-## Binding surfaces
+## CXX bridge surface
 
 Launch is exposed on the existing scan-run bridge surface, the same way scan presentation is; there
 is no new bridge module.
@@ -164,35 +163,21 @@ is no new bridge module.
 |---|---|---|
 | CXX `classic::scanner` (`cpp-bindings/classic-cpp-bridge/src/scanner/launch.rs`) | `scan_run_launch_standard(root, overrides)`, `scan_run_launch_targeted(root, inputs, overrides)` → opaque `ScanRunLaunch`; `scan_run_launch_error`, `scan_run_launch_view`, `scan_run_launch_request` | `ScanRunLaunchOverridesDto` uses presence flags; `max_concurrent` 0 with `has_max_concurrent` is adaptive; `fcx_mode` is supplied-as-on; `no_scan_path` supplies "no custom scan folder" (an exception together with `has_scan_path`). `ScanRunLaunchErrorDto.has_error` is authoritative; `ScanRunLaunchErrorKind` is `TargetedWithoutInputs` or `XseLogInspect`. The view reuses `ScanRunConfigurationDto`, `ScanRunStandardSourceDto`, `ScanRunTargetedSourceDto` and `ScanRunSetupContextDto`, plus `display_lines`. Exceptions are reserved for unrepresentable input (blank paths, an unknown game-version token, an out-of-range game discriminant). |
 
-Every binding parses the game-version override with `GameVersionSelection::parse` and maps a
-max-concurrency count with `MaxConcurrency::from_count`, so none of them restates a merge rule.
+The CXX bridge parses the game-version override with `GameVersionSelection::parse` and maps a
+max-concurrency count with `MaxConcurrency::from_count`, so it never restates a merge rule.
 
 ## Frontend consumers
 
-The native CLI, GUI and TUI launch their Crash Log Scans through this crate and prove it with their
-own consumer conformance receipts. The Node and Python demo CLIs that also consumed it retired with
-those bindings (ADR-0010, in [`docs/adr/`](../adr/)).
-
-## Conformance
-
-The `crash-log-scan-launch` executable conformance family
-(`tests/conformance/packs/crash_log_scan_launch/v1.json`, fixtures in
-`tests/fixtures/crash_log_scan_launch_conformance/`) pins override merging, the saved custom scan
-folder and the "no custom scan folder" override that withholds it, the adaptive-concurrency
-override, the Fallout 4 VR row rule, the game-differs rule, degraded settings, Targeted inputs, the
-typed Targeted error, and the FCX setup context: saved setup for the managed game, the Fallout 4 VR
-XSE log, missing folders still launching, the FCX Mode override on a Targeted intent, and the typed
-`xse_log_inspect` error. FCX fixtures name the Installation Root through an
-`{{installationRoot}}` placeholder each runner fills, and scenarios list empty `files` to create
-beneath it. It runs through the shared scan-run launcher with one runner per adapter, each traversing its
-own DTOs (ADR-0008); see [repository gates](../development/repository-gates.md) for the `full` verdict.
+The native CLI, GUI, and TUI launch their Crash Log Scans through this crate and verify their
+launch flows in their respective Catch2 (`classic-cli/tests/test_scan_run_launch.cpp`), QTest
+(`classic-gui/tests/test_scanworker_launch.cpp`), and Cargo (`ui-applications/classic-tui/`) test
+suites. The former Node and Python demo CLIs retired ([ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)).
 
 ## Tests
 
-- `tests/launch_behavior.rs` — temp-dir User Settings fixtures through the public interface.
+- `tests/launch_behavior.rs` — temp-dir User Settings fixtures through the public interface (override merging, custom scan folder / `no_scan_path`, adaptive concurrency, Fallout 4 VR row rule, degraded settings, Targeted inputs, and `TargetedWithoutInputs`).
 - `tests/game_differs.rs` — the game-differs rule: each withheld saved value and its diagnostic, nothing reported for the managed game, overrides still winning, and Targeted intents.
-- `tests/fcx_setup_context.rs` — the FCX setup context, the game executable rule, the XSE log and
-  its typed error, and the FCX override for a non-managed game (no saved folders).
+- `tests/fcx_setup_context.rs` — the FCX setup context, the game executable rule, the XSE log and its typed `XseLogInspect` error, missing folders still launching, and the FCX override for a non-managed game (no saved folders).
 - `tests/dependency_boundary.rs` — the manifest boundary above.
-- `tests/launch_conformance.rs` — the Rust conformance runner (skips without a run plan).
-- `src/lib_tests.rs` — `MaxConcurrency::from_count` and Vocabulary conformance.
+- `src/lib_tests.rs` — `MaxConcurrency::from_count` and Vocabulary contract assertions.
+- `cpp-bindings/classic-cpp-bridge/src/scanner/launch_tests.rs` — CXX bridge launch projection and DTO tests.

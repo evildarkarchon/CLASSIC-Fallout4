@@ -9,7 +9,7 @@ Crate metadata:
 
 This crate is the Rust-side XSE module for CLASSIC. It identifies which script extender a game uses, resolves the XSE Folder used for Crash Log collection, checks whether the expected loader exists in a game directory, and tries to derive an XSE version from sibling DLL filenames.
 
-It is a synchronous business-logic crate. It does not own a Tokio runtime, game-install discovery flow, or binding surface.
+It is a synchronous business-logic crate. It does not own a Tokio runtime, game-install discovery flow, or CXX bridge surface.
 
 Reference: [`AGENTS.md`](../../AGENTS.md).
 
@@ -32,7 +32,7 @@ Do not use this crate for:
 - registry or YAML-driven compatibility decisions outside XSE Folder resolution
 - Address Library validation
 - crashgen or broader setup scanning orchestration
-- binding-specific wrapper DTOs
+- CXX-bridge-specific wrapper DTOs
 
 Those concerns live in related crates such as [`classic-path-core`](../../business-logic/classic-path-core), [`classic-version-registry-core`](../../business-logic/classic-version-registry-core), [`classic-scangame-core`](../../business-logic/classic-scangame-core), and the C++ bridge.
 
@@ -200,7 +200,7 @@ Behavior worth knowing:
 
 Callers that start from an installation's `CLASSIC Data` directory use [`classic_scangame_core::resolve_xse_folder_for_scan`](classic-scangame-core.md#xse-folder-from-the-game-local-document), which reads the facts with `classic_config_core::read_game_local_facts` and calls this function. Crash Log collection goes through it (`classic_scanlog_core::LogCollector::new_for_scan(...)` and the Crash Log Scan Run's Standard discovery). Standard crash scans keep custom folders additive to XSE Folder collection.
 
-This crate is the `domainOwner` of the `xse-folder` Binding Compliance Suite family. Its `xse-folder.derive` capability exercises `resolve_xse_folder_from_game_local_facts` directly with supplied facts (Rust only; no binding exposes the facts resolver). The Local.yaml composition is credited separately to `classic-scangame-core` as `xse-folder.resolve`.
+This crate owns the XSE Folder derivation (`resolve_xse_folder_from_game_local_facts`, Rust-only), while the Local.yaml composition (`resolve_xse_folder_for_scan`) lives in `classic-scangame-core`.
 
 ## XSE log from Game Local facts
 
@@ -211,7 +211,7 @@ This crate is the `domainOwner` of the `xse-folder` Binding Compliance Suite fam
 - `Ok(Some(path))` is an existing log file. `Ok(None)` means no XSE Folder resolved, the version has no XSE metadata (for example an explicit folder for an unknown game), or the folder or log is missing; a directory named like the log is not a log.
 - `Err(XseLogError::Inspect { path, source })` means the candidate log could not be inspected for a reason other than absence (for example access denied, or a path that is not a valid file name). Its message starts with `cannot inspect XSE log `.
 
-Callers that start from `CLASSIC Data` use [`classic_scangame_core::resolve_xse_log_for_scan`](classic-scangame-core.md#xse-folder-from-the-game-local-document), which is what CXX exposes as `classic::xse::resolve_xse_log_for_scan` (the GUI's setup-detection hint calls it). The `xse-folder` family's `xse-folder.log` capability runs on the Rust and CXX participants.
+Callers that start from `CLASSIC Data` use [`classic_scangame_core::resolve_xse_log_for_scan`](classic-scangame-core.md#xse-folder-from-the-game-local-document), which is what CXX exposes as `classic::xse::resolve_xse_log_for_scan` (the GUI's setup-detection hint calls it). Unit tests in `classic-xse-core`, `classic-scangame-core`, and `classic-cpp-bridge` cover this behavior.
 
 ## Version helpers
 
@@ -294,7 +294,7 @@ Important direct dependencies:
 
 Related CLASSIC crates and consumers:
 
-- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - exposes XSE helpers, including XSE Folder resolution, to C++ callers in [`cpp-bindings/classic-cpp-bridge/src/xse.rs`](../../cpp-bindings/classic-cpp-bridge/src/xse.rs)
+- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - exposes `XseType`, `xse_get_loader_name`, and `resolve_xse_log_for_scan` to C++ callers in [`cpp-bindings/classic-cpp-bridge/src/xse.rs`](../../cpp-bindings/classic-cpp-bridge/src/xse.rs)
 - [`classic-scangame-core`](../../business-logic/classic-scangame-core) - adjacent higher-level scan/setup crate; current source does not directly call `classic-xse-core`, but both participate in setup-time XSE-related workflows
 - [`classic-version-registry-core`](../../business-logic/classic-version-registry-core) - upstream source of expected XSE metadata for other layers, even though this crate does not query it directly today
 

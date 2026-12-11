@@ -1,12 +1,15 @@
 # CXX Bridge Policy
 
-Reference: [`AGENTS.md`](../../AGENTS.md) rules 3 and 4, [ADR-0010](../adr/0010-retire-python-and-node-bindings.md), [`binding-parity-overview.md`](binding-parity-overview.md).
+Reference: [`AGENTS.md`](../../AGENTS.md) rules 3 and 4, [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md).
 
-The C++ bridge (`cpp-bindings/classic-cpp-bridge`, CXX) is the one binding
-surface. The Python and Node bindings retired with ADR-0010, and with them the
-one-tier parity policy that required every public `-core` symbol on every
-binding. This page states what the bridge exposes now, what it never exposes,
-and the gate that enforces it.
+The C++ bridge (`cpp-bindings/classic-cpp-bridge/`, CXX) is the sole native FFI
+surface serving `classic-cli` and `classic-gui` (`classic-tui` links the Rust
+core crates directly). The former Python and Node bindings retired
+([ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)),
+and with them both the one-tier parity policy and the executable conformance
+engine. This page states what the CXX bridge exposes now (147 exports across 13
+bridge modules), what it never exposes, how workspace Rust crates map onto
+bridge modules, and the gate that enforces the consumer-driven rule.
 
 ---
 
@@ -14,10 +17,10 @@ and the gate that enforces it.
 
 - **Production caller:** code under `classic-cli/src` or `classic-gui/src`
   that calls a bridge export. Callers in C++ unit tests, CLI integration tests,
-  benches, and conformance runners are not production callers.
-- **Consumer-driven bridge:** a bridge that exposes exactly what production
-  callers use. It grows and shrinks with the CLI and GUI, not with the Rust
-  core.
+  and benches are not production callers.
+- **Consumer-driven bridge:** a CXX bridge that exposes exactly what production
+  callers use. It grows and shrinks with `classic-cli` and `classic-gui`, not
+  with the Rust core.
 - **Orphan export:** a bridge function with no production caller, or a shared
   struct, enum, or opaque type that no surviving function's signature or fields
   reach. `cargo xtask cxx-bridge-gate` fails on any orphan export.
@@ -26,8 +29,8 @@ and the gate that enforces it.
 
 ## The consumer-driven rule
 
-The bridge exposes exactly what `classic-cli` and `classic-gui` production code
-calls.
+The CXX bridge exposes exactly what `classic-cli` and `classic-gui` production
+code calls.
 
 - **Add an export in the same change as its first production call site.**
   Nothing is exported ahead of need, not even for a frontend change that is
@@ -40,10 +43,6 @@ calls.
 - **There is no "coherent API" exception.** Lopsided pairs are fine: the bridge
   keeps `log_warning` without the other log levels. A sibling comes back the
   day a frontend calls it.
-- **Conformance never keeps an export alive.** A conformance runner is not a
-  production caller. When a conformance family needs an export that production
-  does not, CXX leaves that family in `tests/conformance/participants.json`
-  rather than keeping the export.
 - **Types follow functions.** A struct, enum, or opaque type is exported only
   while a surviving export's signature or fields reach it.
 - **A core change updates the bridge only where a frontend consumes the
@@ -55,7 +54,7 @@ A removed export takes all of its bridge code with it: the `#[cxx::bridge]`
 declaration, the Rust shim, DTO conversion code that only it uses, and its
 cases in the module's sibling `*_tests.rs`. Conversion helpers shared with
 surviving exports stay. A C++ test whose only subject is the removed export is
-deleted; a test that reached production behaviour through it is rewritten onto
+deleted; a test that reached production behavior through it is rewritten onto
 the production path.
 
 ---
@@ -74,10 +73,48 @@ forbidden names stay absent from the Rust core and bridge source.
 
 ## Display Labels
 
-A Display Label crosses the seam only when a frontend renders it. Adopting the
-`Vocabulary` trait (see [`classic-vocabulary`](classic-vocabulary.md)) on a
+A Display Label crosses the CXX bridge only when a frontend renders it. Adopting
+the `Vocabulary` trait (see [`classic-vocabulary`](classic-vocabulary.md)) on a
 core enum adds no bridge entry; a label projection is added in the same change
 as the frontend code that displays it, like any other export.
+
+---
+
+## Rust-Crate to `classic-cpp-bridge` Module Reference
+
+The CXX bridge compiles behind `#[cfg(windows)]` in
+[`cpp-bindings/classic-cpp-bridge/src/lib.rs`](../../cpp-bindings/classic-cpp-bridge/src/lib.rs)
+and produces a static library linked into `classic-cli` and `classic-gui`. It
+uses CXX shared structs for DTOs, opaque Rust types behind `Box` pointers, and
+`runtime_support::block_on()` on the shared Tokio runtime for async-to-sync
+calls.
+
+Current exposure across all 18 workspace foundation and business-logic crates
+plus the bridge-local Markdown renderer (13 bridge modules total):
+
+| Rust Crate / Source | CXX Bridge Module (`cpp-bindings/classic-cpp-bridge/src/`) | Namespace & Current Surface |
+| --- | --- | --- |
+| `classic-shared-core` | [`runtime.rs`](../../cpp-bindings/classic-cpp-bridge/src/runtime.rs), [`shared.rs`](../../cpp-bindings/classic-cpp-bridge/src/shared.rs), [`settings.rs`](../../cpp-bindings/classic-cpp-bridge/src/settings.rs) | `classic::runtime` (`init_runtime`, `shutdown_runtime`), `classic::shared` (`GameId`, `game_id_as_str`), `classic::settings` (`YamlOps` read-only YAML string accessor over `classic_shared_core::yaml`). `performance_core` and `version` stay Rust-only. |
+| `classic-vocabulary` | None (workspace-internal) | No dedicated module; used inside `scangame.rs`, `scanner/launch.rs`, and `settings.rs` to project core-owned Vocabulary Tokens and Display Labels. |
+| `classic-durable-publication` | None (workspace-internal) | No CXX surface; consumed internally by `classic-config-core` and `classic-user-settings-core`. |
+| `classic-message-core` | [`message.rs`](../../cpp-bindings/classic-cpp-bridge/src/message.rs) | `classic::message` (`init_logging`, `log_warning`, startup contract logging helpers). |
+| `classic-user-settings-core` | [`settings.rs`](../../cpp-bindings/classic-cpp-bridge/src/settings.rs) | `classic::settings` (typed User Settings snapshots, `user_settings_migrate_if_required`, update/bootstrap preview and commit, frontend geometry transition); also opened read-only by `scangame.rs`. |
+| `classic-config-core` | [`config.rs`](../../cpp-bindings/classic-cpp-bridge/src/config.rs) | `classic::config` (`locate_installation_root`, `save_local_yaml_paths`); version-registry lookup helper also backs `path.rs`. Explicit/Installed YAML Data loaders and the main-YAML version reader stay Rust-only (frontends observe Installed YAML Data through `classic::scanner`). |
+| `classic-version-registry-core` | None dedicated | Fallout 4 executable name resolution (`resolve_fallout4_exe_name`) via [`path.rs`](../../cpp-bindings/classic-cpp-bridge/src/path.rs); all other registry queries stay Rust-only. |
+| `classic-web-core` | [`web.rs`](../../cpp-bindings/classic-cpp-bridge/src/web.rs) | `classic::web` (`web_get_user_agent`). |
+| `classic-update-core` | [`update.rs`](../../cpp-bindings/classic-cpp-bridge/src/update.rs) | `classic::update` (`check_app_notification`, `yaml_data_check_update`, `yaml_data_apply_update`, `yaml_data_rollback_update`). Generic manifest helpers and compat-only `GithubClient` stay Rust-only. |
+| `classic-path-core` | None directly | Rust-only (`GamePathFinder`, `DocsPathFinder`, `DocumentsChecker`, INI parsing, notification cache dir). `classic::path` in [`path.rs`](../../cpp-bindings/classic-cpp-bridge/src/path.rs) currently exports only `resolve_fallout4_exe_name` (from config/version registry) and `check_restricted_path` (from scanlog core). |
+| `classic-xse-core` | [`xse.rs`](../../cpp-bindings/classic-cpp-bridge/src/xse.rs) | `classic::xse` (`XseType`, `xse_get_loader_name`, alongside `resolve_xse_log_for_scan` from `classic-scangame-core`). Loader/version detection and XSE Folder derivation stay Rust-only. |
+| `classic-file-io-core` | [`files.rs`](../../cpp-bindings/classic-cpp-bridge/src/files.rs) | `classic::files` (`write_file_string`, `read_report_file`, `discover_report_files`). Hashing, DDS header parsing, and similarity stay Rust-only. |
+| `classic-resource-core` | None dedicated | Game-target backup (`BackupManager`) exposed through [`files.rs`](../../cpp-bindings/classic-cpp-bridge/src/files.rs) (`backup_manager_*`, `CxxBackupManager`). `GameFilesManager`, `VersionBackupManager`, `DDSAnalyzer`, and resource classification stay Rust-only. |
+| `classic-database-core` | None | Rust-only (`DatabasePool`, strict owned `FormIdValueLookup`); Crash Log Scan Runs receive FormID database paths through [`scanner.rs`](../../cpp-bindings/classic-cpp-bridge/src/scanner.rs). |
+| `classic-scangame-core` | [`scangame.rs`](../../cpp-bindings/classic-cpp-bridge/src/scangame.rs) | `classic::scangame` (`run_game_setup_intake_from_user_settings`); XSE log lookup (`resolve_xse_log_for_scan`) exposed via [`xse.rs`](../../cpp-bindings/classic-cpp-bridge/src/xse.rs). Individual ENB, crashgen TOML, BA2, Wrye, INI, and integrity checkers stay Rust-only. |
+| `classic-scanlog-core` | [`scanner.rs`](../../cpp-bindings/classic-cpp-bridge/src/scanner.rs) | `classic::scanner` (complete Crash Log Scan Run contract, pending recovery settling, observer callback, cancellation, and Papyrus monitoring); custom-scan `check_restricted_path` exposed via [`path.rs`](../../cpp-bindings/classic-cpp-bridge/src/path.rs). Focused semantic analyzers (`ADR-0005`, `ADR-0012`), standalone parsers, and collectors stay Rust-only. |
+| `classic-scan-presentation` | None dedicated | Rendered inline inside [`scanner.rs`](../../cpp-bindings/classic-cpp-bridge/src/scanner.rs) (`scanner/contract.rs`, `scanner/launch.rs`) into mirrored `ScanRunDisplayLine` sequences, `ScanRunRecoveryPrompt`, and `progress_percent` while the Rust result/event is live. |
+| `classic-scan-launch` | None dedicated | Exposed through [`scanner.rs`](../../cpp-bindings/classic-cpp-bridge/src/scanner.rs) (`scanner/launch.rs` in `classic::scanner`: `scan_run_launch_standard`, `scan_run_launch_targeted`, `scan_run_launch_error`, `scan_run_launch_view`, `scan_run_launch_request`). |
+| Bridge-local Markdown renderer | [`markdown.rs`](../../cpp-bindings/classic-cpp-bridge/src/markdown.rs) | `classic::markdown` (`markdown_to_html` via `pulldown-cmark` for Qt dark-theme report rendering). |
+
+Detailed entry-point guides: [`classic-cpp-bridge-data-entrypoints.md`](classic-cpp-bridge-data-entrypoints.md), [`classic-cpp-bridge-game-entrypoints.md`](classic-cpp-bridge-game-entrypoints.md), [`classic-cpp-bridge-scan-progress-callback.md`](classic-cpp-bridge-scan-progress-callback.md), and [`error-contract.md`](error-contract.md).
 
 ---
 
@@ -118,8 +155,8 @@ repository checks in [repository gates](../development/repository-gates.md).
 
 ## Adding or removing an export
 
-1. **Implement the behaviour in the Rust core crate.** Business logic stays in
-   Rust (AGENTS.md rule 2).
+1. **Implement the behavior in the Rust core crate.** Business logic stays in
+   Rust (`AGENTS.md` rule 2).
 2. **Add the bridge entry** in `cpp-bindings/classic-cpp-bridge/src/`: a CXX
    shared struct for a DTO, an opaque type for stateful handles, and
    `block_on()` for async work on the shared runtime.
@@ -130,9 +167,7 @@ repository checks in [repository gates](../development/repository-gates.md).
    the changed consumers.
 
 To remove an export, delete the last production call and the bridge code listed
-under the consumer-driven rule together, then run the same checks. If a
-conformance family enrols `cxx` with a capability that depended on the export,
-update `tests/conformance/participants.json` in the same change.
+under the consumer-driven rule together, then run the same checks.
 
 For an older `ClassicLib-rs/...` instruction, use the
 [`workspace migration matrix`](../workspace-migration-matrix.md).
@@ -142,5 +177,5 @@ For an older `ClassicLib-rs/...` instruction, use the
 ## Reference
 
 - [`AGENTS.md`](../../AGENTS.md) -- rules 3 and 4
-- [`binding-parity-overview.md`](binding-parity-overview.md) -- per-crate bridge surface reference
-- [`../development/repository-gates.md`](../development/repository-gates.md) -- the gate's CI home and the conformance verdict
+- [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md) -- consumer-driven CXX bridge and retired conformance anchors
+- [`../development/repository-gates.md`](../development/repository-gates.md) -- repository gates and CI mapping
