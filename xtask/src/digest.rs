@@ -1,14 +1,13 @@
-//! Lowercase hexadecimal and SHA-256 digests, shared by the conformance
-//! engine and the publish steps.
+//! Lowercase hexadecimal and SHA-256 digests, shared by the publish steps.
 //!
-//! Every digest xtask writes or compares (receipt hashes, run-plan ids,
-//! manifest `sha256` fields, fixture pins) is lowercase hex, so there is one
-//! encoder rather than one per caller.
+//! Every digest xtask writes or compares (manifest `sha256` fields, asset and
+//! Pages body hashes) is lowercase hex, so there is one encoder rather than one
+//! per caller.
 
 use sha2::{Digest, Sha256};
 
 /// Lowercase hexadecimal of `bytes`, two digits per byte.
-pub(crate) fn hex(bytes: &[u8]) -> String {
+fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
