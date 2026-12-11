@@ -281,6 +281,8 @@ if(BUILD_TESTING AND Catch2_FOUND)
         tests/test_user_settings_action.cpp
         tests/test_scan_run_launch.cpp
         tests/test_installation_root.cpp
+        tests/test_cxx_bridge_surfaces.cpp
+        tests/test_user_settings_bridge.cpp
         src/yaml_update.cpp
         src/app_update.cpp
         src/installation_root.cpp

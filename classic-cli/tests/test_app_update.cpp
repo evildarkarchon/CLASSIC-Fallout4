@@ -6,6 +6,8 @@
 
 #include "../src/app_update.h"
 
+#include "classic_cxx_bridge/update.h"
+
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -111,4 +113,19 @@ TEST_CASE("App update rejects an invalid working-directory fallback",
     // policy, and never reaches User Settings or the notification pipeline.
     REQUIRE(exit_code == kCliInstallationRootNotFoundExitCode);
     REQUIRE_FALSE(settings_created);
+}
+
+TEST_CASE("CXX check_app_notification rejects an invalid installed semver before transport",
+          "[bridge][update][app]") {
+    const auto status = classic::update::check_app_notification("conformance", "fixture", "invalid");
+
+    REQUIRE(std::string(status.classification) == "error");
+    REQUIRE(std::string(status.error_message).rfind("installed version `invalid` is not a valid semver:", 0) == 0);
+    REQUIRE(std::string(status.latest_version).empty());
+    REQUIRE(std::string(status.published_at).empty());
+    REQUIRE(std::string(status.min_supported_version).empty());
+    REQUIRE(std::string(status.display_title).empty());
+    REQUIRE(std::string(status.display_body).empty());
+    REQUIRE(std::string(status.display_cta_url).empty());
+    REQUIRE(std::string(status.parse_error).empty());
 }

@@ -135,6 +135,13 @@ TEST_CASE("CliArgs scan-path and max-concurrent", "[cli_args]") {
         REQUIRE(args.max_concurrent_was_explicit);
     }
 
+    SECTION("--max-concurrent 0 marks adaptive concurrency as an explicit override") {
+        ArgvBuilder ab({"classic-cli", "--max-concurrent", "0"});
+        CliArgs args = parse_args(ab.argc(), ab.argv());
+        REQUIRE(args.max_concurrent == 0);
+        REQUIRE(args.max_concurrent_was_explicit);
+    }
+
     SECTION("--unsolved-logs-destination sets persistent destination") {
         ArgvBuilder ab({"classic-cli", "--unsolved-logs-destination", "C:/CLASSIC/Unsolved"});
         CliArgs args = parse_args(ab.argc(), ab.argv());

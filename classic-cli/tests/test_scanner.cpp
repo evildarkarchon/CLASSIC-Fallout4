@@ -462,6 +462,56 @@ TEST_CASE("CLI scan presentation never exits on a failure it could not describe"
     REQUIRE_FALSE(presentation.messages[0].text.empty());
 }
 
+TEST_CASE("CLI scan presentation delivers all Display Content segment kinds unchanged on stdout",
+          "[scanner][scan-run][render]") {
+    auto execution = execution_with_result(scanner::ScanRunContractStatus::NoCrashLogsFound);
+    push_lines(execution.display_lines,
+               {display_line(scanner::ScanRunDisplaySeverity::Info,
+                             {segment(scanner::ScanRunDisplaySegmentKind::Text, "unowned preface"),
+                              segment(scanner::ScanRunDisplaySegmentKind::Label, "unowned label"),
+                              count_segment(7, "singular-widget"),
+                              path_segment("C:/Receipt Fixture/unowned crash.log"),
+                              segment(scanner::ScanRunDisplaySegmentKind::Name, "unowned name"),
+                              segment(scanner::ScanRunDisplaySegmentKind::Emphasis, "unowned emphasis")})});
+
+    const auto presentation = present_cli_scan_run_execution(execution, 1.0);
+
+    REQUIRE(presentation.exit_code == 0);
+    REQUIRE(presentation.messages.size() == 1);
+    REQUIRE_FALSE(presentation.messages[0].error);
+    REQUIRE(presentation.messages[0].text ==
+            "unowned preface unowned label 7 singular-widget C:/Receipt Fixture/unowned crash.log unowned name "
+            "unowned emphasis");
+}
+
+TEST_CASE("CLI scan presentation routes every line of an intake failure to stderr with exit code 2",
+          "[scanner][scan-run][render]") {
+    scanner::ScanRunContractExecutionResult execution{};
+    execution.has_error = true;
+    push_lines(execution.display_lines,
+               {display_line(scanner::ScanRunDisplaySeverity::Failure,
+                             {segment(scanner::ScanRunDisplaySegmentKind::Text, "unowned failure")}),
+                display_line(scanner::ScanRunDisplaySeverity::Info,
+                             {segment(scanner::ScanRunDisplaySegmentKind::Text, "unowned detail")})});
+
+    const auto presentation = present_cli_scan_run_execution(execution, 1.0);
+
+    REQUIRE(presentation.exit_code == 2);
+    REQUIRE(presentation.messages.size() == 2);
+    REQUIRE(presentation.messages[0].error);
+    REQUIRE(presentation.messages[0].text == "unowned failure");
+    REQUIRE(presentation.messages[1].error);
+    REQUIRE(presentation.messages[1].text == "unowned detail");
+}
+
+TEST_CASE("CLI scan presentation maps pre-discovery cancellation to exit code 130", "[scanner][scan-run][render]") {
+    const auto execution = execution_with_result(scanner::ScanRunContractStatus::CancelledBeforeDiscovery);
+
+    const auto presentation = present_cli_scan_run_execution(execution, 1.0);
+
+    REQUIRE(presentation.exit_code == 130);
+}
+
 TEST_CASE("CLI Local Ignore recovery description offers retained discovery and diagnostics",
           "[scanner][scan-run][local-ignore]") {
     // The pending recovery's prompt is self-contained: `context_lines` carries the focused
