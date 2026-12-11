@@ -281,6 +281,11 @@ fn a_tui_started_scan_reaches_recovery_from_its_own_installation_root() {
     );
 
     app.accept_local_ignore_recovery(LocalIgnoreRecoveryDecision::ProceedWithoutIgnore);
+    assert_eq!(app.scan_status, "Resuming 1 discovered crash log");
+    assert_eq!(
+        app.scan_status_severity(),
+        Some(classic_scan_presentation::DisplaySeverity::Info)
+    );
     pump_until_settled(&mut app);
 
     assert_eq!(
@@ -472,6 +477,18 @@ fn recovery_overlay_presents_retained_discovery_and_installation_diagnostics() {
         text.contains("Retained discovery: 2 crash logs will be scanned once you decide."),
         "overlay text: {text}"
     );
+    assert!(
+        text.contains("Installed YAML Data"),
+        "focused Installed YAML Data context should be present.\noverlay text: {text}"
+    );
+    assert!(
+        !text.contains("Outcomes:"),
+        "recovery overlay must not dump zeroed outcome tallies.\noverlay text: {text}"
+    );
+    assert!(
+        !text.contains("Searched:"),
+        "recovery overlay must not dump searched directories.\noverlay text: {text}"
+    );
     for label in [
         InstalledYamlDataProvenance::Bundled.label(),
         LocalIgnoreRunState::RecoveryRequired.label(),
@@ -512,6 +529,11 @@ fn accepting_a_decision_closes_the_overlay_and_settles_in_the_background() {
     );
     assert_eq!(fixture.app.active_overlay, None);
     assert!(fixture.app.scan_in_progress);
+    assert_eq!(fixture.app.scan_status, "Resuming 2 discovered crash logs");
+    assert_eq!(
+        fixture.app.scan_status_severity(),
+        Some(classic_scan_presentation::DisplaySeverity::Info)
+    );
 
     pump_until_settled(&mut fixture.app);
 

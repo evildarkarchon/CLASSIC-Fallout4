@@ -47,16 +47,6 @@ std::string to_std_string(const rust::String& value) {
     return std::string(value.data(), value.size());
 }
 
-/// Chooses a noun form for the one sentence this frontend still writes.
-///
-/// Exactly one caller remains: the Local Ignore recovery prompt's retained-discovery line. That
-/// prompt's prose is still the CLI's because the recovery renderer lands with the gated recovery
-/// phase, not with this one. Every other count the CLI prints is now a `Count` segment whose noun
-/// Rust already agreed with its value. The TUI kept its own copy on the same terms.
-std::string plural(std::size_t count, std::string singular, std::string plural_value) {
-    return count == 1 ? std::move(singular) : std::move(plural_value);
-}
-
 // What a Crash Log Scan Run says is decided in Rust, by `classic-scan-presentation`, and reaches
 // this file already rendered into display lines on the execution envelope and on every observed
 // event. This file used to compose those sentences itself, next to a GUI and a TUI composing their
@@ -542,28 +532,14 @@ const scanner::ScanRunCancellation& CliScanRunCancellation::token() const noexce
 }
 
 CliLocalIgnoreRecoveryPresentation describe_cli_local_ignore_recovery(
-    const scanner::ScanRunContractExecutionResult& execution, const scanner::ScanRunRecoveryPrompt& prompt) {
-    const auto& result = execution.result;
+    const scanner::ScanRunRecoveryPrompt& prompt) {
     CliLocalIgnoreRecoveryPresentation recovery;
-    // The rendered run opens with why it paused and carries the Installed YAML Data block that says
-    // what is wrong, so the CLI no longer restates either. It used to lead with the run message; now
-    // that message is one of the lines below.
-    append_display_lines(execution.display_lines, recovery.details);
-    if (result.has_discovery) {
-        // The retained discovery set is the reason recovery is a choice rather than a restart:
-        // whichever decision the user makes resumes these exact Crash Logs. Still this frontend's
-        // own sentence, and the last one it writes about a run: `render_local_ignore_recovery`
-        // reads Installed YAML Data, which carries no discovery count.
-        const auto accepted = result.discovery.accepted_logs.size();
-        recovery.details.push_back({false, fmt::format("  Retained discovery: {} {} will be scanned once you decide.",
-                                                       accepted, plural(accepted, "crash log", "crash logs"))});
-    }
-    // Rust's question, last, so it sits immediately above the menu rather than at the top of a
-    // block the user has already scrolled past. This is where the CLI used to resolve absent
-    // Installed YAML Data into an availability flag for itself, next to the GUI and the TUI each
-    // resolving it for themselves; `render_local_ignore_recovery` takes that `Option` so the rule
-    // is written once. A prompt describing no decision leaves Cancel as the only offered answer —
-    // the safe reading of a contract violation.
+    // Focused Installed YAML Data context first (without zeroed outcome tallies or searched
+    // directories), followed by Rust's prompt lines (which carry the pause statement,
+    // retained-discovery count, and any unavailability notice) immediately above the menu.
+    // A prompt describing no decision leaves Cancel as the only offered answer — the safe reading
+    // of a contract violation.
+    append_display_lines(prompt.context_lines, recovery.details);
     append_display_lines(prompt.lines, recovery.details);
     for (const auto& description : prompt.decisions) {
         recovery.decisions.push_back({description.decision, to_std_string(description.label),
@@ -664,7 +640,7 @@ CliScanRunExecutionOutcome resolve_cli_local_ignore_recovery(scanner::ScanRunCon
     // never printed: settling with no decision is the only answer a cancelled run can take.
     if (!scanner::scan_run_pending_recovery_cancellation_requested(*pending)) {
         const auto choice = prompt(
-            describe_cli_local_ignore_recovery(outcome.execution, scanner::scan_run_pending_recovery_prompt(*pending)));
+            describe_cli_local_ignore_recovery(scanner::scan_run_pending_recovery_prompt(*pending)));
 
         // Cancel maps to *no decision*, which is how settling spells abandonment. The switch stays
         // exhaustive so a choice added later trips `-Wswitch` here rather than silently resolving

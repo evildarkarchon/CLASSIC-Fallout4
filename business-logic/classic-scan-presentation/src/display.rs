@@ -113,6 +113,9 @@ impl CountedNoun {
 pub(crate) const LOG: CountedNoun = CountedNoun::new("log", "logs");
 /// Crash Logs, counted where the line does not already establish what is being counted.
 pub(crate) const CRASH_LOG: CountedNoun = CountedNoun::new("crash log", "crash logs");
+/// Discovered Crash Logs retained across a Local Ignore recovery pause.
+pub(crate) const DISCOVERED_CRASH_LOG: CountedNoun =
+    CountedNoun::new("discovered crash log", "discovered crash logs");
 /// Explicit user-selected inputs that discovery refused.
 pub(crate) const TARGETED_INPUT: CountedNoun =
     CountedNoun::new("targeted input", "targeted inputs");

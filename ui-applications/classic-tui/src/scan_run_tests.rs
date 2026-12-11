@@ -725,7 +725,13 @@ fn every_terminal_run_status_renders_its_display_label() {
 /// A pending recovery cannot be fabricated, so these layout tests render its prompt the way the
 /// presentation crate does when it bundles one: from the paused run's Installed YAML Data.
 fn recovery_prompt_for(result: &RunResult) -> classic_scan_presentation::RecoveryPrompt {
-    render_local_ignore_recovery(result.installed_yaml_data.as_ref())
+    render_local_ignore_recovery(
+        result.installed_yaml_data.as_ref(),
+        result
+            .discovery
+            .as_ref()
+            .map(|discovery| discovery.accepted_logs.len()),
+    )
 }
 
 /// Builds a paused-run projection carrying retained discovery but no fabricated continuation.
@@ -765,19 +771,19 @@ fn paused_recovery_result(message: Option<&str>) -> RunResult {
 fn recovery_prompt_offers_both_decisions_and_a_non_mutating_cancel() {
     let result = paused_recovery_result(Some("Local Ignore recovery is required"));
 
-    let prompt = describe_local_ignore_recovery(&result, &recovery_prompt_for(&result));
+    let core = recovery_prompt_for(&result);
+    let prompt = describe_local_ignore_recovery(&result, &core);
     let text = join_presented(&prompt.overlay_lines());
 
-    assert_eq!(prompt.retained_logs, 2);
     assert_eq!(
         prompt.message.as_deref(),
         Some("Local Ignore recovery is required")
     );
-    assert!(text.contains("Local Ignore recovery is required"));
     assert!(text.contains("Retained discovery: 2 crash logs will be scanned once you decide."));
+    assert!(!text.contains("Outcomes:"));
+    assert!(!text.contains("Searched:"));
     assert!(text.contains(CANCEL_RECOVERY_CHOICE));
 
-    let core = render_local_ignore_recovery(result.installed_yaml_data.as_ref());
     assert_eq!(core.decisions.len(), 2);
     for description in &core.decisions {
         assert!(
@@ -804,21 +810,25 @@ fn recovery_prompt_offers_both_decisions_and_a_non_mutating_cancel() {
     assert!(text.contains("[R] Reset To Default"));
 }
 
-/// Verifies the paused run is described to the user by core rather than by this frontend.
+/// Verifies the recovery overlay carries core's focused context below the choices, not the full run.
 #[test]
-fn recovery_prompt_carries_the_run_as_core_describes_it() {
+fn recovery_prompt_carries_focused_context_lines_below_choices() {
     let result = paused_recovery_result(Some("Local Ignore recovery is required"));
-    let prompt = describe_local_ignore_recovery(&result, &recovery_prompt_for(&result));
+    let mut core = recovery_prompt_for(&result);
+    core.context_lines = vec![classic_scan_presentation::DisplayLine {
+        severity: classic_scan_presentation::DisplaySeverity::Info,
+        segments: vec![DisplaySegment::Text("Installed YAML Data")],
+    }];
+    let prompt = describe_local_ignore_recovery(&result, &core);
 
-    assert_renders_core_lines(&prompt.run_detail, &render_run_result(&result));
-    assert_renders_core_lines(
-        &prompt.prompt_lines,
-        &render_local_ignore_recovery(result.installed_yaml_data.as_ref()).lines,
-    );
-    // The detail sits below the choices, because a choice the user cannot see is not a choice they
-    // were offered and every line here wraps.
+    assert_renders_core_lines(&prompt.context_lines, &core.context_lines);
+    assert_renders_core_lines(&prompt.prompt_lines, &core.lines);
+    // The focused context sits below the choices, because a choice the user cannot see is not a
+    // choice they were offered and every line here wraps.
     let text = join_presented(&prompt.overlay_lines());
-    assert!(text.find(CANCEL_RECOVERY_CHOICE) < text.find(&prompt.run_detail[0].text));
+    assert!(text.find(CANCEL_RECOVERY_CHOICE) < text.find(&prompt.context_lines[0].text));
+    assert!(!text.contains("Outcomes:"));
+    assert!(!text.contains("Searched:"));
 }
 
 /// Verifies an unavailable Reset To Default is withheld from the overlay and from the key map.
@@ -834,8 +844,7 @@ fn recovery_prompt_carries_the_run_as_core_describes_it() {
 fn recovery_prompt_omits_reset_when_the_contract_says_it_cannot_succeed() {
     let prompt = LocalIgnoreRecoveryPrompt {
         message: Some("Local Ignore recovery is required".to_string()),
-        retained_logs: 2,
-        run_detail: Vec::new(),
+        context_lines: Vec::new(),
         prompt_lines: Vec::from([PresentedLine {
             severity: classic_scan_presentation::DisplaySeverity::Notice,
             text: "Reset To Default is unavailable: the selected Main YAML Data retains no usable \
@@ -881,26 +890,21 @@ fn recovery_prompt_omits_reset_when_the_contract_says_it_cannot_succeed() {
 
 /// Verifies a paused run without a Rust message still explains why a decision is needed.
 ///
-/// It used to explain it with a sentence written here. That sentence is gone, because core's own
-/// status line says the same thing two lines further down the same overlay and the two were free to
-/// disagree. What replaces it is not silence: the status row falls through to core's rendered
-/// status, and the overlay still opens on it.
+/// When `result.message` is absent, the status row falls back to core's first prompt line rather
+/// than a locally invented fallback sentence.
 #[test]
 fn recovery_prompt_explains_a_paused_run_that_carried_no_message() {
     let result = paused_recovery_result(None);
-    let prompt = describe_local_ignore_recovery(&result, &recovery_prompt_for(&result));
+    let core = recovery_prompt_for(&result);
+    let prompt = describe_local_ignore_recovery(&result, &core);
 
     assert_eq!(prompt.message, None);
     let status = prompt.status_line();
-    assert!(
-        status.contains(CrashLogScanRunStatus::LocalIgnoreRecoveryRequired.label()),
-        "the status row must still name why the run paused: {status}"
-    );
-    // And the overlay says it too, from core's run detail rather than from a headline written here.
+    assert_eq!(status, prompt.prompt_lines[0].text);
     let text = join_presented(&prompt.overlay_lines());
     assert!(
-        text.contains(CrashLogScanRunStatus::LocalIgnoreRecoveryRequired.label()),
-        "the overlay must still name why the run paused: {text}"
+        text.contains(&prompt.prompt_lines[0].text),
+        "the overlay must open on core's pause statement: {text}"
     );
 }
 
@@ -913,10 +917,10 @@ fn recovery_prompt_explains_a_paused_run_that_carried_no_message() {
 #[test]
 fn recovery_prompt_does_not_restate_the_run_message_above_the_choices() {
     let result = paused_recovery_result(Some("Local Ignore recovery is required"));
-    let prompt = describe_local_ignore_recovery(&result, &recovery_prompt_for(&result));
+    let core = recovery_prompt_for(&result);
+    let prompt = describe_local_ignore_recovery(&result, &core);
     let lines = prompt.overlay_lines();
 
-    let core = render_local_ignore_recovery(result.installed_yaml_data.as_ref());
     assert!(!core.lines.is_empty());
     assert_renders_core_lines(&lines[..core.lines.len()], &core.lines);
     let before_choices = lines

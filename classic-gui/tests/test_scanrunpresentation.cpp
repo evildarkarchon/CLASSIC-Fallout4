@@ -586,11 +586,36 @@ void ScanRunPresentationTests::local_ignore_reset_is_offered_unless_the_run_deni
     // this frontend's — that the described decisions cross the projection intact, availability and
     // all, so a dialog reading `available` reads what the run actually said.
     auto execution = executionWithStatus(classic::scanner::ScanRunContractStatus::LocalIgnoreRecoveryRequired);
+    classic::scanner::ScanRunDisplayLine unrelatedRunLine{};
+    unrelatedRunLine.severity = classic::scanner::ScanRunDisplaySeverity::Info;
+    unrelatedRunLine.segments.push_back(
+        segment(classic::scanner::ScanRunDisplaySegmentKind::Text, "Outcomes: 0 logs succeeded"));
+    execution.display_lines.push_back(std::move(unrelatedRunLine));
+
     execution.has_recovery_prompt = true;
+    classic::scanner::ScanRunDisplayLine contextLine{};
+    contextLine.severity = classic::scanner::ScanRunDisplaySeverity::Info;
+    contextLine.segments.push_back(
+        segment(classic::scanner::ScanRunDisplaySegmentKind::Text, "Installed YAML Data"));
+    execution.recovery_prompt.context_lines.push_back(std::move(contextLine));
+
     classic::scanner::ScanRunDisplayLine promptLine{};
     promptLine.severity = classic::scanner::ScanRunDisplaySeverity::Warning;
     promptLine.segments.push_back(segment(classic::scanner::ScanRunDisplaySegmentKind::Text, "why the run paused"));
     execution.recovery_prompt.lines.push_back(std::move(promptLine));
+
+    classic::scanner::ScanRunDisplayLine retainedLine{};
+    retainedLine.severity = classic::scanner::ScanRunDisplaySeverity::Info;
+    retainedLine.segments.push_back(
+        segment(classic::scanner::ScanRunDisplaySegmentKind::Text, "Retained discovery:"));
+    classic::scanner::ScanRunDisplaySegment countSegment{};
+    countSegment.kind = classic::scanner::ScanRunDisplaySegmentKind::Count;
+    countSegment.count = 2;
+    countSegment.text = "crash logs";
+    retainedLine.segments.push_back(std::move(countSegment));
+    retainedLine.segments.push_back(
+        segment(classic::scanner::ScanRunDisplaySegmentKind::Text, "will be scanned once you decide."));
+    execution.recovery_prompt.lines.push_back(std::move(retainedLine));
 
     classic::scanner::ScanRunRecoveryDecisionDescription proceed{};
     proceed.decision = classic::scanner::ScanRunLocalIgnoreRecoveryDecision::ProceedWithoutIgnore;
@@ -609,9 +634,12 @@ void ScanRunPresentationTests::local_ignore_reset_is_offered_unless_the_run_deni
 
     QVERIFY(presentation.hasRecoveryPrompt);
     QVERIFY(presentation.recoveryPrompt.prompt.contains(QStringLiteral("why the run paused")));
-    // The whole rendered run travels with the question, because Rust exposes the Installed YAML Data
-    // block only as part of it.
-    QCOMPARE(presentation.recoveryPrompt.message, presentation.richText);
+    QVERIFY(presentation.recoveryPrompt.prompt.contains(QStringLiteral("Retained discovery:")));
+    QVERIFY(presentation.recoveryPrompt.prompt.contains(QStringLiteral("crash logs")));
+    // Recovery message comes from focused `prompt.context_lines` rather than dumping full-run
+    // `execution.display_lines` (which include unrelated zeroed tallies and searched directories).
+    QVERIFY(presentation.recoveryPrompt.message.contains(QStringLiteral("Installed YAML Data")));
+    QVERIFY(!presentation.recoveryPrompt.message.contains(QStringLiteral("Outcomes:")));
     QCOMPARE(presentation.recoveryPrompt.decisions.size(), 2);
     QCOMPARE(presentation.recoveryPrompt.decisions[0].label, QStringLiteral("Proceed Without Ignore"));
     QVERIFY(presentation.recoveryPrompt.decisions[0].description.contains(QStringLiteral("what proceeding does")));
@@ -631,6 +659,7 @@ void ScanRunPresentationTests::a_finished_run_carries_no_question_to_ask()
 
     QVERIFY(!presentation.hasRecoveryPrompt);
     QVERIFY(presentation.recoveryPrompt.decisions.isEmpty());
+    QVERIFY(presentation.recoveryPrompt.message.isEmpty());
     QVERIFY(presentation.recoveryPrompt.prompt.isEmpty());
 }
 

@@ -462,12 +462,17 @@ carries no prompt rather than an empty one. It follows the presence-flag
 convention `has_local_ignore_reset` already uses, because CXX has no optional
 struct.
 
-`ScanRunRecoveryPrompt` is two vectors:
+`ScanRunRecoveryPrompt` is three vectors:
 
 | Field | Contents |
 |---|---|
-| `lines` | Why the run paused and what is being decided about, as ordinary `ScanRunDisplayLine`s |
+| `context_lines` | Focused Installed YAML Data block for the paused run, rendered via `render_installed_yaml_data` when available (without zeroed outcome tallies or searched directories), as ordinary `ScanRunDisplayLine`s |
+| `lines` | Why the run paused, the Rust-pluralized retained-discovery count (when discovery completed), and any unavailability notice, as ordinary `ScanRunDisplayLine`s |
 | `decisions` | One `ScanRunRecoveryDecisionDescription` per decision the continuation contract accepts |
+
+Populated identically on both the execution envelope (`recovery_prompt`) and
+`scan_run_pending_recovery_prompt`. Rust-only `PendingRecoveryWithPrompt::resuming_line()` is not
+exported on the C++ bridge under the consumer-driven bridge rule because no C++ frontend calls it.
 
 Each `ScanRunRecoveryDecisionDescription` carries the
 `ScanRunLocalIgnoreRecoveryDecision` to hand back to

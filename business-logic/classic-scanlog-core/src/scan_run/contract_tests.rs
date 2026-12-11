@@ -1655,6 +1655,18 @@ fn only_a_paused_run_offers_a_pending_recovery_and_only_once() {
     assert!(paused.discovery.is_some());
 }
 
+/// Taking a pending recovery captures the paused run's accepted discovery count.
+#[test]
+fn pending_recovery_captures_retained_log_count_from_paused_discovery() {
+    let (_temp_one, _logs_one, _ignore_one, _malformed_one, _cancel_one, _paused_one, pending_one) =
+        pending_recovery_fixture(&["crash-retained-one.log"]);
+    assert_eq!(pending_one.retained_log_count(), 1);
+
+    let (_temp_two, _logs_two, _ignore_two, _malformed_two, _cancel_two, _paused_two, pending_two) =
+        pending_recovery_fixture(&["crash-retained-first.log", "crash-retained-second.log"]);
+    assert_eq!(pending_two.retained_log_count(), 2);
+}
+
 #[test]
 fn targeted_run_keeps_the_accepted_updated_snapshot_when_installation_files_change() {
     let temp = tempdir().expect("tempdir should succeed");

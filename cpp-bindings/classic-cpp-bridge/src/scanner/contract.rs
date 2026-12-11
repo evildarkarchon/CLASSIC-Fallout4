@@ -318,6 +318,10 @@ fn success_execution_result_dto(
     let recovery_prompt = if has_recovery_prompt {
         recovery_prompt_to_dto(&render_local_ignore_recovery(
             result.installed_yaml_data.as_ref(),
+            result
+                .discovery
+                .as_ref()
+                .map(|discovery| discovery.accepted_logs.len()),
         ))
     } else {
         empty_recovery_prompt_dto()
@@ -450,6 +454,7 @@ fn display_segment_to_dto(segment: &DisplaySegment) -> ffi::ScanRunDisplaySegmen
 /// beside them use, so a C++ consumer reads a description with the renderer it already has.
 fn recovery_prompt_to_dto(prompt: &RecoveryPrompt) -> ffi::ScanRunRecoveryPrompt {
     ffi::ScanRunRecoveryPrompt {
+        context_lines: display_lines_to_dto(&prompt.context_lines),
         lines: display_lines_to_dto(&prompt.lines),
         decisions: prompt
             .decisions
@@ -490,6 +495,7 @@ fn map_local_ignore_recovery_decision_to_dto(
 /// Builds the prompt an envelope carries when it is not waiting on a decision.
 fn empty_recovery_prompt_dto() -> ffi::ScanRunRecoveryPrompt {
     ffi::ScanRunRecoveryPrompt {
+        context_lines: Vec::new(),
         lines: Vec::new(),
         decisions: Vec::new(),
     }

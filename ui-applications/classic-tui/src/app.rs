@@ -34,7 +34,8 @@ mod update_workflow;
 use crate::results_markdown::MarkdownLink;
 use crate::scan_run::{
     LocalIgnoreRecoveryPrompt, PresentedLine, describe_local_ignore_recovery, format_error,
-    format_event, format_launch_diagnostics, format_result, format_resume_error, join_presented,
+    format_event, format_launch_diagnostics, format_result, format_resume_error,
+    format_status_line, join_presented,
 };
 use crate::state::{
     InstallationRootNotFound, legacy_tui_state_file_path, locate_installation_root,
@@ -798,7 +799,7 @@ impl App {
     /// matches the pending recovery's own single-use contract instead of relying on the overlay
     /// closing in time. Does nothing when no run is paused.
     fn settle_local_ignore_recovery(&mut self, decision: Option<LocalIgnoreRecoveryDecision>) {
-        let Some(PendingLocalIgnoreRecovery { recovery, prompt }) =
+        let Some(PendingLocalIgnoreRecovery { recovery, .. }) =
             self.pending_local_ignore_recovery.take()
         else {
             return;
@@ -808,10 +809,15 @@ impl App {
         self.scan_in_progress = true;
         self.scan_progress = -1.0;
         self.scan_progress_tracker = ScanProgressTracker::new();
-        self.scan_status = match decision {
-            Some(_) => prompt.resume_status(),
-            None => "Cancelling; Local Ignore will not be modified...".to_string(),
-        };
+        match decision {
+            Some(_) => {
+                let resuming = format_status_line(&recovery.resuming_line());
+                self.set_scan_status(resuming.text, resuming.severity);
+            }
+            None => {
+                self.scan_status = "Cancelling; Local Ignore will not be modified...".to_string();
+            }
+        }
         self.status_clear_at = None;
         // The paused run's own control, so the scan-cancel key still reaches the settling run.
         self.scan_cancellation = Some(recovery.recovery().cancellation().clone());

@@ -57,14 +57,15 @@ struct ScanRunRecoveryDecisionPresentation {
 /// Rendered on the worker thread before the hop to the GUI thread, because the bridged envelope
 /// cannot cross that hop and cannot be re-rendered on the far side.
 struct ScanRunLocalIgnoreRecoveryPresentation {
-    /// The paused run rendered as rich text, not a sentence about it.
+    /// Focused Installed YAML Data context lines rendered as rich text from `prompt.context_lines`.
     ///
-    /// The whole rendered run, because Rust exposes the Installed YAML Data block — the facts this
-    /// decision is about — only as part of it. An implementation must be prepared for markup and
-    /// for more than one line.
+    /// Carries only the malformed-file facts needed to decide (without zeroed outcome tallies or
+    /// searched directories). An implementation must be prepared for markup and for more than one
+    /// line.
     QString message;
-    /// Rust's own question, rendered as rich text: why the run paused, which file is at fault, and
-    /// — when one is being withheld — why fewer decisions are about to be offered.
+    /// Rust's own prompt lines rendered as rich text from `prompt.lines`: why the run paused, how
+    /// many discovered Crash Logs are retained, and — when one is being withheld — why fewer
+    /// decisions are about to be offered.
     QString prompt;
     /// Every decision the continuation contract accepts, in Rust's declared order.
     ///

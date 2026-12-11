@@ -114,6 +114,9 @@ recommended:
 Reset To Default is unavailable:
 Scan now with an empty ignore list.
 byte-exactly, replace it with the selected Main defaults
+Retained discovery:
+will be scanned once you decide.
+discovered crash
 
 # From `render_outcome_summary`. A fragment rather than a sentence, and the only
 # entry here that is not prose on its own -- it earns its place because it is the

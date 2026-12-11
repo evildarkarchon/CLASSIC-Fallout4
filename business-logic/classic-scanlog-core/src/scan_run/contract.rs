@@ -41,6 +41,7 @@ pub use super::types::*;
 pub struct PendingRecovery {
     continuation: CrashLogScanRunContinuation,
     installed_yaml_data: InstalledYamlDataRunData,
+    retained_log_count: usize,
 }
 
 impl fmt::Debug for PendingRecovery {
@@ -48,6 +49,7 @@ impl fmt::Debug for PendingRecovery {
         formatter
             .debug_struct("PendingRecovery")
             .field("continuation", &self.continuation)
+            .field("retained_log_count", &self.retained_log_count)
             .field("cancellation_requested", &self.cancellation_requested())
             .finish_non_exhaustive()
     }
@@ -80,6 +82,12 @@ impl PendingRecovery {
     #[must_use]
     pub const fn installed_yaml_data(&self) -> &InstalledYamlDataRunData {
         &self.installed_yaml_data
+    }
+
+    /// Returns the number of discovered Crash Logs retained for this paused run.
+    #[must_use]
+    pub const fn retained_log_count(&self) -> usize {
+        self.retained_log_count
     }
 
     /// Settles the paused run once, with a Local Ignore Recovery Decision or with none.
@@ -219,10 +227,15 @@ impl RunResult {
             .continuation
             .as_ref()
             .and(self.installed_yaml_data.clone())?;
+        let retained_log_count = self
+            .discovery
+            .as_ref()
+            .map_or(self.total, |discovery| discovery.accepted_logs.len());
         let continuation = self.continuation.take()?;
         Some(PendingRecovery {
             continuation,
             installed_yaml_data,
+            retained_log_count,
         })
     }
 }

@@ -5,7 +5,8 @@
 //! assembling one by hand.
 
 use classic_scan_presentation::{
-    DisplaySeverity, PendingRecoveryWithPrompt, render_local_ignore_recovery, take_pending_recovery,
+    DisplayLine, DisplaySegment, DisplaySeverity, PendingRecoveryWithPrompt,
+    render_installed_yaml_data, render_local_ignore_recovery, take_pending_recovery,
 };
 use classic_scanlog_core::CrashLogScanFacts;
 use classic_scanlog_core::scan_run::TargetedCrashLogScanSource;
@@ -35,7 +36,7 @@ struct PausedRun {
 ///
 /// `main_yaml` replaces the fixture Main YAML Data when given, which is how a run without
 /// retained defaults is produced.
-fn paused_run(main_yaml: Option<&str>) -> PausedRun {
+fn paused_run_with_logs(main_yaml: Option<&str>, log_names: &[&str]) -> PausedRun {
     let root = tempdir().expect("scenario root should be created");
     let cache = tempdir().expect("isolated YAML cache root should be created");
     let fixtures = Path::new(FIXTURE_ROOT);
@@ -57,8 +58,15 @@ fn paused_run(main_yaml: Option<&str>) -> PausedRun {
         root.path().join("CLASSIC Data/CLASSIC Ignore.yaml"),
     )
     .expect("malformed Local Ignore fixture should be copied");
-    let log: PathBuf = root.path().join("crash-pending-recovery.log");
-    fs::copy(fixtures.join("valid-crash.log"), &log).expect("Crash Log fixture should be copied");
+    let inputs: Vec<PathBuf> = log_names
+        .iter()
+        .map(|name| {
+            let log = root.path().join(name);
+            fs::copy(fixtures.join("valid-crash.log"), &log)
+                .expect("Crash Log fixture should be copied");
+            log
+        })
+        .collect();
 
     let request = contract::Request::targeted(
         contract::Configuration {
@@ -69,7 +77,7 @@ fn paused_run(main_yaml: Option<&str>) -> PausedRun {
             scan_facts: CrashLogScanFacts::default(),
             max_concurrent: Some(1),
         },
-        TargetedCrashLogScanSource { inputs: vec![log] },
+        TargetedCrashLogScanSource { inputs },
     );
     let cancellation = contract::Cancellation::new();
     // The per-user YAML Data update cache is resolved from LOCALAPPDATA; isolating it keeps a
@@ -95,6 +103,10 @@ fn paused_run(main_yaml: Option<&str>) -> PausedRun {
     }
 }
 
+fn paused_run(main_yaml: Option<&str>) -> PausedRun {
+    paused_run_with_logs(main_yaml, &["crash-pending-recovery.log"])
+}
+
 /// Takes the pending recovery a paused run offers.
 fn take(paused: &mut PausedRun) -> PendingRecoveryWithPrompt {
     take_pending_recovery(&mut paused.result).expect("a paused run should offer a pending recovery")
@@ -103,11 +115,18 @@ fn take(paused: &mut PausedRun) -> PendingRecoveryWithPrompt {
 #[test]
 fn the_pending_recovery_prompt_is_the_rendered_recovery_prompt() {
     let mut paused = paused_run(None);
-    let expected = render_local_ignore_recovery(paused.result.installed_yaml_data.as_ref());
+    let installed = paused
+        .result
+        .installed_yaml_data
+        .as_ref()
+        .expect("paused run should retain Installed YAML Data");
+    let expected = render_local_ignore_recovery(Some(installed), Some(1));
+    let expected_context = render_installed_yaml_data(installed);
 
     let pending = take(&mut paused);
 
     assert_eq!(pending.prompt(), &expected);
+    assert_eq!(pending.prompt().context_lines, expected_context);
     assert!(
         pending
             .prompt()
@@ -120,9 +139,45 @@ fn the_pending_recovery_prompt_is_the_rendered_recovery_prompt() {
 }
 
 #[test]
+fn the_pending_recovery_resuming_line_agrees_with_retained_log_count() {
+    let mut paused_one = paused_run_with_logs(None, &["crash-one.log"]);
+    let pending_one = take(&mut paused_one);
+    assert_eq!(
+        pending_one.resuming_line(),
+        DisplayLine {
+            severity: DisplaySeverity::Info,
+            segments: vec![
+                DisplaySegment::Text("Resuming"),
+                DisplaySegment::Count {
+                    value: 1,
+                    noun: "discovered crash log",
+                },
+            ],
+        }
+    );
+
+    let mut paused_two = paused_run_with_logs(None, &["crash-one.log", "crash-two.log"]);
+    let pending_two = take(&mut paused_two);
+    assert_eq!(
+        pending_two.resuming_line(),
+        DisplayLine {
+            severity: DisplaySeverity::Info,
+            segments: vec![
+                DisplaySegment::Text("Resuming"),
+                DisplaySegment::Count {
+                    value: 2,
+                    noun: "discovered crash logs",
+                },
+            ],
+        }
+    );
+}
+
+#[test]
 fn the_pending_recovery_prompt_withholds_reset_when_classic_cannot_safely_reset() {
     let mut paused = paused_run(Some(MAIN_WITHOUT_DEFAULT_IGNORE));
-    let expected = render_local_ignore_recovery(paused.result.installed_yaml_data.as_ref());
+    let expected =
+        render_local_ignore_recovery(paused.result.installed_yaml_data.as_ref(), Some(1));
 
     let pending = take(&mut paused);
 

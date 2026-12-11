@@ -15,9 +15,10 @@ use super::{
     render_observer_delivery_failure, render_resume_error, render_run_result, render_setup_result,
 };
 use crate::display::{
-    BYTE, CONCURRENT_SCAN, CRASH_LOG, CountedNoun, LOG, SEARCHED_LOCATION, TARGETED_INPUT,
+    BYTE, CONCURRENT_SCAN, CRASH_LOG, CountedNoun, DISCOVERED_CRASH_LOG, LOG, SEARCHED_LOCATION,
+    TARGETED_INPUT,
 };
-use crate::recovery::render_recovery_prompt;
+use crate::recovery::{render_recovery_prompt, render_resuming_line};
 use crate::render::{
     render_installed_yaml_data_diagnostic, render_installed_yaml_data_header, render_local_ignore,
     render_local_ignore_reset, render_yaml_data_file,
@@ -60,6 +61,7 @@ use DisplaySeverity::{Failure, Info, Notice, Success, Warning};
 const COUNTED_NOUNS: &[CountedNoun] = &[
     LOG,
     CRASH_LOG,
+    DISCOVERED_CRASH_LOG,
     TARGETED_INPUT,
     SEARCHED_LOCATION,
     CONCURRENT_SCAN,
@@ -2269,16 +2271,22 @@ fn rendered_corpus() -> Vec<DisplayLine> {
     // What this adds is coverage by the crate-wide invariants, which no per-module test file
     // can give it — a description that grew a placeholder or a re-derived plural would escape
     // every check in this crate if the prompt were absent from this corpus.
-    let mut prompts = vec![render_local_ignore_recovery(None)];
+    let mut prompts = vec![render_local_ignore_recovery(None, None)];
     for reset_available in [true, false] {
-        prompts.push(render_recovery_prompt(reset_available));
+        for retained_logs in [None, Some(1), Some(2)] {
+            prompts.push(render_recovery_prompt(reset_available, retained_logs));
+        }
     }
     for prompt in prompts {
+        lines.extend(prompt.context_lines);
         lines.extend(prompt.lines);
         lines.extend(prompt.decisions.into_iter().map(|description| DisplayLine {
             severity: Notice,
             segments: description.description,
         }));
+    }
+    for retained_logs in [1, 2] {
+        lines.push(render_resuming_line(retained_logs));
     }
 
     for value in [
