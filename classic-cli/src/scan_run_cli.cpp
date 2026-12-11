@@ -751,10 +751,18 @@ CliScanRunPresentation present_cli_scan_run_outcome(const CliScanRunExecutionOut
 
     // Read from the run result rather than from the CLI's own observer: Rust stops delivering after
     // the first failure and has already applied the CLI's policy, so the envelope is the one place
-    // that knows a failure happened. The sentence stays this frontend's own because Rust renders no
-    // line for it; the exit code stays the run's.
-    presentation.messages.insert(
-        presentation.messages.begin(),
-        CliScanRunMessage{true, "Warning: scan progress presentation failed; safe cancellation was requested."});
+    // that knows a failure happened. The warning line itself arrives as Rust-rendered Display
+    // Content matched to that policy; the CLI decides only its leading position and stderr
+    // routing, and leaves the exit code to the run.
+    std::vector<CliScanRunMessage> delivery_messages;
+    append_display_lines(outcome.execution.observer_delivery_failure_display_lines, delivery_messages,
+                         CliLineRouting::AllToStderr);
+    if (delivery_messages.empty() && !outcome.execution.observer_delivery_failure_message.empty()) {
+        delivery_messages.push_back({true, to_std_string(outcome.execution.observer_delivery_failure_message)});
+    }
+    if (!delivery_messages.empty()) {
+        presentation.messages.insert(presentation.messages.begin(), delivery_messages.begin(),
+                                     delivery_messages.end());
+    }
     return presentation;
 }

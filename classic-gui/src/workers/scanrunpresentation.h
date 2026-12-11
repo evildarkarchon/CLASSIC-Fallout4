@@ -275,8 +275,17 @@ QString renderScanRunDisplayLinesAsRichText(const QVector<ScanRunDisplayLinePres
 /// content.
 QString formatInstalledYamlDataWarning(const ScanRunInstalledYamlDataPresentation& installedYamlData);
 
-/// Formats Targeted discovery rejections without reapplying GUI-owned rejection policy.
-QString formatScanRunRejections(const classic::scanner::ScanRunContractDiscoveryResult& discovery);
+/// Renders Targeted discovery rejections as rich text with clickable `file:` anchors, or returns
+/// an empty string when Rust reported no rejections.
+///
+/// The words come from Rust (`event.rejection_display_lines`, populated only on
+/// `DiscoveryCompleted` when rejections exist), keeping `event.display_lines` compact for the
+/// single-row live progress bar while the warning dialog receives clickable paths.
+QString formatScanRunRejections(const classic::scanner::ScanRunContractEvent& event);
+
+/// Renders an observer delivery failure as rich text from Rust's policy-matched Display Content,
+/// or returns an empty string when the execution envelope carries no delivery failure lines.
+QString formatScanRunObserverDeliveryFailure(const classic::scanner::ScanRunContractExecutionResult& execution);
 
 /// Returns unique report directories derived from Rust-accepted Crash Logs.
 QStringList scanRunReportDirectories(const classic::scanner::ScanRunContractDiscoveryResult& discovery);

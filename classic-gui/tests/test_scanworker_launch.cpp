@@ -23,6 +23,8 @@ private slots:
     void fcx_scan_with_missing_setup_folders_runs_and_reports_the_setup_result();
     /// Verifies launch diagnostics are published as a warning while the run goes ahead.
     void launch_diagnostics_are_published_as_a_warning();
+    /// Verifies Targeted discovery rejections emit rich-text clickable links while live progress stays compact.
+    void targeted_rejections_emit_rich_text_links_while_progress_stays_compact();
 
 private:
     /// Stages YAML Data and one Crash Log in `<root>/Crash Logs`, returning false on any I/O failure.
@@ -148,6 +150,46 @@ void ScanWorkerLaunchTests::launch_diagnostics_are_published_as_a_warning()
     QCOMPARE(warningSpy.count(), 1);
     QVERIFY(!warningSpy.at(0).at(0).toString().isEmpty());
     // A degraded document still launches from defaults, so the run itself goes ahead.
+    QCOMPARE(finishedSpy.count(), 1);
+}
+
+void ScanWorkerLaunchTests::targeted_rejections_emit_rich_text_links_while_progress_stays_compact()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QVERIFY(stageInstallation(root));
+
+    const QString validLog = root.filePath(QStringLiteral("Crash Logs/crash-launch.log"));
+    const QString rejectedPath = root.filePath(QStringLiteral("not-a-crash-log.txt"));
+    QFile rejectedFile(rejectedPath);
+    QVERIFY(rejectedFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(rejectedFile.write("plain text"), qint64{10});
+    rejectedFile.close();
+
+    ScanWorker worker;
+    QSignalSpy discoverySpy(&worker, &ScanWorker::discoveryCompleted);
+    QSignalSpy progressSpy(&worker, &ScanWorker::progress);
+    QSignalSpy finishedSpy(&worker, &ScanWorker::finished);
+    QSignalSpy errorSpy(&worker, &ScanWorker::error);
+
+    worker.doScan(root.path(), {validLog, rejectedPath});
+
+    QCOMPARE(errorSpy.count(), 0);
+    QCOMPARE(discoverySpy.count(), 1);
+    QCOMPARE(discoverySpy.at(0).at(0).toInt(), 1);
+
+    const QString rejectionWarning = discoverySpy.at(0).at(1).toString();
+    QVERIFY2(rejectionWarning.contains(QStringLiteral("Rejected")), qPrintable(rejectionWarning));
+    QVERIFY2(rejectionWarning.contains(QStringLiteral("<a href=\"file:")), qPrintable(rejectionWarning));
+    QVERIFY2(rejectionWarning.contains(QStringLiteral("not-a-crash-log.txt")), qPrintable(rejectionWarning));
+    QVERIFY2(!rejectionWarning.contains(QStringLiteral("Ignored")), qPrintable(rejectionWarning));
+
+    QVERIFY(!progressSpy.isEmpty());
+    const QString discoveryStatus = progressSpy.at(0).at(1).toString();
+    QVERIFY2(discoveryStatus.contains(QStringLiteral("Discovered")), qPrintable(discoveryStatus));
+    QVERIFY2(discoveryStatus.contains(QStringLiteral("Rejected")), qPrintable(discoveryStatus));
+    QVERIFY2(!discoveryStatus.contains(QStringLiteral("not-a-crash-log.txt")), qPrintable(discoveryStatus));
+    QVERIFY2(!discoveryStatus.contains(QStringLiteral("<a href=")), qPrintable(discoveryStatus));
     QCOMPARE(finishedSpy.count(), 1);
 }
 

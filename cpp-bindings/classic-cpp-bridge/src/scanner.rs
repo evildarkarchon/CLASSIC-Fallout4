@@ -670,6 +670,9 @@ mod ffi {
         /// The first failed delivery's message; empty when `has_observer_delivery_failure` is
         /// false.
         observer_delivery_failure_message: String,
+        /// What the observer delivery failure says, in Rust's words, rendered for the caller's
+        /// `ScanRunObserverFailurePolicy`. Empty when `has_observer_delivery_failure` is false.
+        observer_delivery_failure_display_lines: Vec<ScanRunDisplayLine>,
     }
 
     /// One serialized lifecycle event from the final contract.
@@ -696,6 +699,12 @@ mod ffi {
         /// renders. An adapter that shows only some kinds omits whole lines, which the
         /// adapter contract allows.
         display_lines: Vec<ScanRunDisplayLine>,
+        /// Detailed rejection lines for Targeted discovery, populated only on `DiscoveryCompleted`
+        /// when rejections exist.
+        ///
+        /// Kept separate from `display_lines` so single-row live progress and status bars stay
+        /// compact while warning dialogs receive every refused input as a `Path` + `Emphasis` line.
+        rejection_display_lines: Vec<ScanRunDisplayLine>,
     }
 
     /// Papyrus log statistics transferred across the FFI boundary.

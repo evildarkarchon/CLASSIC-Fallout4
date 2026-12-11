@@ -902,6 +902,9 @@ TEST_CASE("Rust cancels a run whose C++ observer reports a delivery failure unde
     REQUIRE(scanner::scan_run_cancellation_is_cancelled(*cancellation));
     REQUIRE(execution.has_observer_delivery_failure);
     REQUIRE(std::string(execution.observer_delivery_failure_message) == "simulated progress view failure");
+    REQUIRE(execution.observer_delivery_failure_display_lines.size() == 1);
+    REQUIRE(execution.observer_delivery_failure_display_lines[0].severity ==
+            scanner::ScanRunDisplaySeverity::Warning);
     REQUIRE(execution.has_result);
     REQUIRE_FALSE(execution.has_error);
     REQUIRE(execution.result.status == scanner::ScanRunContractStatus::Cancelled);
@@ -926,6 +929,9 @@ TEST_CASE("A C++ observer delivery failure under the continue policy is reported
     REQUIRE(observer.event_count() == 1);
     REQUIRE_FALSE(scanner::scan_run_cancellation_is_cancelled(*cancellation));
     REQUIRE(execution.has_observer_delivery_failure);
+    REQUIRE(execution.observer_delivery_failure_display_lines.size() == 1);
+    REQUIRE(execution.observer_delivery_failure_display_lines[0].severity ==
+            scanner::ScanRunDisplaySeverity::Warning);
     REQUIRE(execution.has_result);
     REQUIRE(execution.result.status == scanner::ScanRunContractStatus::Completed);
 }
@@ -1166,6 +1172,7 @@ TEST_CASE("CLI reports observer delivery failure from the run result under its c
     REQUIRE(CLI_SCAN_RUN_OBSERVER_FAILURE_POLICY == scanner::ScanRunObserverFailurePolicy::CancelRun);
     REQUIRE(observer.event_count() == 1);
     REQUIRE(outcome.execution.has_observer_delivery_failure);
+    REQUIRE(outcome.execution.observer_delivery_failure_display_lines.size() == 1);
     REQUIRE(outcome.execution.has_result);
     REQUIRE(outcome.execution.result.status == scanner::ScanRunContractStatus::Cancelled);
     REQUIRE(scanner::scan_run_cancellation_is_cancelled(cancellation.token()));
@@ -1174,7 +1181,7 @@ TEST_CASE("CLI reports observer delivery failure from the run result under its c
     REQUIRE(presentation.exit_code == 130);
     REQUIRE_FALSE(presentation.messages.empty());
     REQUIRE(presentation.messages[0].error);
-    REQUIRE(presentation.messages[0].text.find("presentation failed") != std::string::npos);
+    REQUIRE(presentation.messages[0].text == "Scan progress delivery failed; safe cancellation was requested.");
 }
 
 TEST_CASE("CLI surfaces a typed reset conflict raised while the user decided", "[cli][scan-run][local-ignore]") {
@@ -1395,6 +1402,7 @@ TEST_CASE("CXX settling applies the observer failure policy and reports the fail
         const bool cancels = policy == scanner::ScanRunObserverFailurePolicy::CancelRun;
         REQUIRE(observer.event_count() == 1);
         REQUIRE(settled.has_observer_delivery_failure);
+        REQUIRE(settled.observer_delivery_failure_display_lines.size() == 1);
         REQUIRE(settled.has_result);
         REQUIRE(settled.result.status == (cancels ? scanner::ScanRunContractStatus::Cancelled
                                                   : scanner::ScanRunContractStatus::Completed));

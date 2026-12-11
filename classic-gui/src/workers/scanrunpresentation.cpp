@@ -354,20 +354,15 @@ QString formatInstalledYamlDataWarning(const ScanRunInstalledYamlDataPresentatio
            renderScanRunDisplayLinesAsRichText(installedYamlData.warningDisplayLines);
 }
 
-QString formatScanRunRejections(const classic::scanner::ScanRunContractDiscoveryResult& discovery)
+QString formatScanRunRejections(const classic::scanner::ScanRunContractEvent& event)
 {
-    if (discovery.rejected_inputs.empty()) {
-        return {};
-    }
+    return renderScanRunDisplayLinesAsRichText(presentScanRunDisplayLines(event.rejection_display_lines));
+}
 
-    QStringList lines;
-    const auto count = discovery.rejected_inputs.size();
-    lines.append(QStringLiteral("Ignored %1 targeted input%2:").arg(count).arg(count == 1 ? "" : "s"));
-    for (const auto& rejection : discovery.rejected_inputs) {
-        lines.append(
-            QStringLiteral("- %1 (%2)").arg(classic::toQString(rejection.path), classic::toQString(rejection.reason)));
-    }
-    return lines.join('\n');
+QString formatScanRunObserverDeliveryFailure(const classic::scanner::ScanRunContractExecutionResult& execution)
+{
+    return renderScanRunDisplayLinesAsRichText(
+        presentScanRunDisplayLines(execution.observer_delivery_failure_display_lines));
 }
 
 QStringList scanRunReportDirectories(const classic::scanner::ScanRunContractDiscoveryResult& discovery)

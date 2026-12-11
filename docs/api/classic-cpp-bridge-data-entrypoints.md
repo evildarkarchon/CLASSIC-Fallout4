@@ -313,8 +313,10 @@ a `ScanRunObserverFailurePolicy` — `ContinueRun` or `CancelRun` — that decid
 whether Rust cancels the run at the first failed delivery; out-of-range values
 throw before anything runs. Under either policy Rust stops delivering to that
 observer, and the envelope reports the failure in
-`has_observer_delivery_failure` / `observer_delivery_failure_message`, so an
-adapter no longer tracks it in its observer. A failure before the run pauses
+`has_observer_delivery_failure` / `observer_delivery_failure_message` along
+with policy-matched `observer_delivery_failure_display_lines` (rendered from
+`render_observer_delivery_failure(policy)`, empty when no failure occurred), so
+an adapter no longer tracks or rephrases it locally. A failure before the run pauses
 for Local Ignore recovery makes Rust abandon the recovery: the envelope is
 cancelled after discovery, `scan_run_contract_execution_has_pending_recovery`
 is false, and nothing on disk changed.
@@ -382,7 +384,10 @@ one field covers the initial run, a settled run, and an abandoned run alike, and
 it is populated for a result, an infrastructure error, and a resume error
 equally. An abandoned run is an ordinary
 cancelled one, so it describes itself here like any other; a frontend never has
-to write the cancellation sentence. A moved-from envelope leaves it empty, as it
+to write the cancellation sentence. When `has_observer_delivery_failure` is
+true, `observer_delivery_failure_display_lines` carries the Rust-rendered
+warning matched to the caller's `ScanRunObserverFailurePolicy` (empty otherwise).
+A moved-from envelope leaves it empty, as it
 does every other field.
 
 Beside `display_lines`, the envelope carries `installed_yaml_data_warning_lines`:
