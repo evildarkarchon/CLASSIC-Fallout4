@@ -183,15 +183,13 @@ struct ScanRunInstalledYamlDataPresentation {
     bool localIgnoreResetAvailable = false;
     bool hasLocalIgnoreReset = false;
     ScanRunLocalIgnoreResetPresentation localIgnoreReset;
-    /// The rendered run this Installed YAML Data snapshot belongs to.
+    /// Rust-rendered actionable Installed YAML Data warning lines for this run, or empty when
+    /// nothing in the Installed YAML Data snapshot warrants interrupting the user.
     ///
-    /// It rides on this struct rather than reaching the window by some other route because the
-    /// run-level warning is raised from the slot this struct arrives on, and the Rust core exposes
-    /// the Installed YAML Data block only as part of the whole rendered run. Picking that block back
-    /// out by position would be a structural assumption about a sequence that deliberately carries
-    /// no structure; the native CLI and the TUI resolved the same problem the same way for their
-    /// recovery prompts.
-    QVector<ScanRunDisplayLinePresentation> runDisplayLines;
+    /// Populated from `ScanRunContractExecutionResult::installed_yaml_data_warning_lines` so the
+    /// warning dialog renders only the focused Installed YAML Data warning block without dumping
+    /// unrelated discovery or per-log lines or filtering `Emphasis` payload strings in C++.
+    QVector<ScanRunDisplayLinePresentation> warningDisplayLines;
 };
 
 /// Presentation-ready terminal state without flattening typed counts or per-log dispositions.
@@ -266,24 +264,15 @@ QString renderScanRunDisplayLineAsRichText(const ScanRunDisplayLinePresentation&
 /// Joins every line's rich text with `<br>`, preserving Rust's line order.
 QString renderScanRunDisplayLinesAsRichText(const QVector<ScanRunDisplayLinePresentation>& lines);
 
-/// Aggregates degraded Installed YAML Data selection and durable Local Ignore recovery into one
-/// run-level warning, or returns an empty string when the run has nothing the user must act on.
+/// Renders Rust's pre-selected actionable Installed YAML Data warning lines under the GUI's bold
+/// warning header, or returns an empty string when `warningDisplayLines` is empty.
 ///
-/// Which situations are worth interrupting the user is Display Layout and stays here.
-/// `LocalIgnoreGenerated` is deliberately excluded: generating a missing Local Ignore file from the
-/// selected Main defaults is an expected successful path, so a clean first run stays silent. The
-/// result is run-level only and never contributes to Autoscan Report content.
-///
-/// What the warning *says* is no longer this frontend's. Once the decision to warn is made, the body
-/// is the run's rendered lines under a GUI-owned section header. It carries the whole run rather
-/// than the Installed YAML Data block alone because that block is only reachable as part of the
-/// rendered run, and every surrounding line describes the very run whose YAML Data went wrong.
-///
-/// Two classes of line are withheld, both of them whole-line omissions the adapter contract allows:
-/// an expected first-run Local Ignore generation, and any Local Ignore problem the recovery dialog
-/// already asked the user about. A withheld line is recognised by the diagnostic message it carries,
-/// which this frontend already holds a typed copy of — it compares that payload rather than reading
-/// the prose around it.
+/// Rust owns the actionable-warning selection policy (`render_installed_yaml_data_warning`): clean
+/// runs, `RecoveryRequired` snapshots, clean first-run `LocalIgnoreGenerated`, and already-answered
+/// Local Ignore diagnostics arrive with empty `warningDisplayLines`, while degraded selection
+/// fallbacks and durable Local Ignore resets arrive as the focused warning block with clickable
+/// `Path` segments preserved. The result is run-level only and never contributes to Autoscan Report
+/// content.
 QString formatInstalledYamlDataWarning(const ScanRunInstalledYamlDataPresentation& installedYamlData);
 
 /// Formats Targeted discovery rejections without reapplying GUI-owned rejection policy.

@@ -218,9 +218,9 @@ constexpr auto RENDERED_ENUMS = std::to_array<RenderedEnum>({
     {"ScanRunContractInfrastructureErrorStage", "scanner::scan_run_infrastructure_error_stage_label", false, false},
     {"ScanRunLocalIgnoreResetFailureStage", "scanner::scan_run_local_ignore_reset_failure_stage_label", false, false},
     {"ScanRunInstalledYamlDataProvenance", "scanner::scan_run_installed_yaml_data_provenance_label", false, false},
-    {"ScanRunLocalIgnoreYamlDataState", "scanner::scan_run_local_ignore_yaml_data_state_label", false, true},
+    {"ScanRunLocalIgnoreYamlDataState", "scanner::scan_run_local_ignore_yaml_data_state_label", false, false},
     {"ScanRunInstalledYamlDataDiagnosticKind", "scanner::scan_run_installed_yaml_data_diagnostic_kind_label", false,
-     true},
+     false},
     {"ScanRunContractLogDisposition", "scanner::scan_run_log_disposition_label", false, true},
 });
 
@@ -470,9 +470,6 @@ std::size_t findBodyEnd(const std::string& source, std::size_t bodyStart)
 /// usable: a function that merely takes a diagnostic kind and formats a wider
 /// message is not a naming table and should not be counted. Note that this is a
 /// narrower exemption than it sounds — it excludes nothing in this file today.
-/// `formatInstalledYamlDataWarning` returns `QString` and would not survive the
-/// return-type filter; what actually spares it is that no audited type is named
-/// in its signature, only in its body.
 ///
 /// **Known limits.** Two shapes still escape all three detectors, and are
 /// recorded here rather than papered over. A table keyed by index —
@@ -733,10 +730,9 @@ void DisplayLabelAuditTests::no_gui_source_turns_an_audited_enum_into_a_string_l
             //
             // All three run under every name the type answers to, aliases
             // included. That is not hypothetical tidiness: `presentLog` spells
-            // its disposition switch `using Disposition = ...;` and
-            // `formatInstalledYamlDataWarning` spells its state comparison
-            // `using State = ...;`, so a table added beside either would name
-            // the audited type on no line but the `using` one.
+            // its disposition switch `using Disposition = ...;`, so a table
+            // added beside it would name the audited type on no line but the
+            // `using` one.
             const auto tables = countNamingTables(source, rendered.typeName);
             if (tables == 0) {
                 continue;

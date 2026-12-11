@@ -5,8 +5,8 @@ use classic_config_core::{
 };
 use classic_scan_presentation::{
     DisplayLine, DisplaySegment, DisplaySeverity, PendingRecoveryWithPrompt, RecoveryPrompt,
-    render_event, render_infrastructure_error, render_local_ignore_recovery, render_resume_error,
-    render_run_result, take_pending_recovery,
+    render_event, render_infrastructure_error, render_installed_yaml_data_warning,
+    render_local_ignore_recovery, render_resume_error, render_run_result, take_pending_recovery,
 };
 use classic_scanlog_core::scan_run::contract;
 use classic_scanlog_core::{
@@ -248,6 +248,7 @@ fn execution_result_from_settled(
             // code is machine-facing identity for a consumer to match on, and a sentence is
             // not where it belongs.
             display_lines: display_lines_to_dto(&render_resume_error(&error)),
+            installed_yaml_data_warning_lines: Vec::new(),
             resume_error: resume_error_to_dto(error),
             // A resume that failed is not waiting on a decision; it already had one.
             has_recovery_prompt: false,
@@ -268,6 +269,12 @@ fn success_execution_result_dto(
     // Rendered from the borrowed result before `run_result_to_dto` consumes it. The
     // caller has already taken the pending recovery out, which is what makes the borrow legal.
     let display_lines = display_lines_to_dto(&render_run_result(&result));
+    let installed_yaml_data_warning_lines = result
+        .installed_yaml_data
+        .as_ref()
+        .map(render_installed_yaml_data_warning)
+        .map(|lines| display_lines_to_dto(&lines))
+        .unwrap_or_default();
     // Rendered only for the one status that pauses for an answer. Every other status has
     // nothing to ask, and a prompt attached to a finished run would invite a frontend to show
     // one. This is also exactly when the execution offers a pending recovery to answer with.
@@ -287,6 +294,7 @@ fn success_execution_result_dto(
         has_resume_error: false,
         resume_error: empty_resume_error_dto(),
         display_lines,
+        installed_yaml_data_warning_lines,
         has_recovery_prompt,
         recovery_prompt,
         has_observer_delivery_failure,
@@ -308,6 +316,7 @@ fn infrastructure_execution_result_dto(
         has_resume_error: false,
         resume_error: empty_resume_error_dto(),
         display_lines,
+        installed_yaml_data_warning_lines: Vec::new(),
         // A run that failed run-wide never reached a decision to pause on.
         has_recovery_prompt: false,
         recovery_prompt: empty_recovery_prompt_dto(),
@@ -829,6 +838,7 @@ fn empty_execution_result_dto() -> ffi::ScanRunContractExecutionResult {
         resume_error: empty_resume_error_dto(),
         // No payload is present, so there is nothing for this envelope to say.
         display_lines: Vec::new(),
+        installed_yaml_data_warning_lines: Vec::new(),
         has_recovery_prompt: false,
         recovery_prompt: empty_recovery_prompt_dto(),
         has_observer_delivery_failure: false,

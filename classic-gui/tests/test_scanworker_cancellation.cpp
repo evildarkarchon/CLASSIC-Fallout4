@@ -157,6 +157,7 @@ void ScanWorkerCancellationTests::completed_run_publishes_installed_yaml_data_be
     QVERIFY(!published->main.sha256.isEmpty());
     QVERIFY(!published->gameFile.sha256.isEmpty());
     QVERIFY(!published->localIgnoreIdentity.sha256.isEmpty());
+    QVERIFY(classic::gui::formatInstalledYamlDataWarning(*published).isEmpty());
 }
 
 void ScanWorkerCancellationTests::malformed_local_ignore_recovery_resumes_or_cancels_retained_scan_run_data()
@@ -267,9 +268,14 @@ void ScanWorkerCancellationTests::malformed_local_ignore_recovery_resumes_or_can
     }
     if (expectsReset) {
         // A reset still warns, because the durable backup location is information the dialog could
-        // not have given, but it must not restate the parse failure the user already answered.
+        // not have given, but it must not restate the parse failure the user already answered or
+        // leak unrelated per-log lines.
         QVERIFY(!warning.isEmpty());
         QVERIFY(warning.contains(resumed.localIgnoreReset.backupPath));
+        QVERIFY(warning.contains(resumed.localIgnoreReset.localIgnorePath));
+        QVERIFY(warning.contains(QStringLiteral("href=\"file:")));
+        QVERIFY2(!warning.contains(QStringLiteral("crash-worker-recovery.log")),
+                 qPrintable(QStringLiteral("warning must not leak unrelated per-log lines, got: %1").arg(warning)));
         QVERIFY2(!warning.contains(QStringLiteral("could not be parsed")),
                  qPrintable(QStringLiteral("reset should not restate the answered parse failure, got: %1")
                                 .arg(warning)));

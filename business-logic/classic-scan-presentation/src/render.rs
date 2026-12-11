@@ -11,10 +11,10 @@ use classic_config_core::{
     InstalledYamlDataProvenance, InstalledYamlDataRole, YamlDataContentIdentity,
 };
 use classic_scanlog_core::scan_run::contract::{
-    Event, InfrastructureError, InstalledYamlDataRunData, InstalledYamlDataRunDiagnosticKind,
-    LocalIgnoreResetConflictError, LocalIgnoreResetDurabilityUnknownError, LocalIgnoreResetFailure,
-    LocalIgnoreResetRunData, LocalIgnoreRunState, LogDisposition, LogEvent, LogResult, ResumeError,
-    RunResult, RunStatus,
+    Event, InfrastructureError, InstalledYamlDataRunData, InstalledYamlDataRunDiagnostic,
+    InstalledYamlDataRunDiagnosticKind, LocalIgnoreResetConflictError,
+    LocalIgnoreResetDurabilityUnknownError, LocalIgnoreResetFailure, LocalIgnoreResetRunData,
+    LocalIgnoreRunState, LogDisposition, LogEvent, LogResult, ResumeError, RunResult, RunStatus,
 };
 use classic_scanlog_core::{CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource};
 use classic_vocabulary::Vocabulary;
@@ -79,6 +79,65 @@ pub fn render_run_result(result: &RunResult) -> Vec<DisplayLine> {
         append_log_outcome(log, &mut lines);
     }
     lines
+}
+
+/// Renders the standalone run-level Installed YAML Data block.
+///
+/// Shares the single internal block renderer with [`render_run_result`] so standalone callers
+/// (such as recovery prompts or diagnostics views) and full run results stay byte-identical.
+#[must_use]
+pub fn render_installed_yaml_data(data: &InstalledYamlDataRunData) -> Vec<DisplayLine> {
+    let mut lines = Vec::new();
+    append_installed_yaml_data(data, &mut lines);
+    lines
+}
+
+/// Renders the focused actionable Installed YAML Data warning block, or an empty vector when
+/// nothing warrants interrupting the user.
+///
+/// Selection policy owned here rather than in frontends:
+/// - `RecoveryRequired` returns empty (handled by the recovery prompt).
+/// - `LocalIgnoreGenerated` is excluded so clean first-run default generation stays silent.
+/// - Under `ProceedWithoutIgnore` or `ResetToDefault`, Local Ignore diagnostics (those without
+///   a Main/game role, including `LocalIgnoreReset`) are excluded because the user already
+///   answered the recovery prompt and a durable reset's backup and replacement lines carry the
+///   actionable paths.
+/// - Any remaining degraded selection diagnostic or a durable Local Ignore reset emits the
+///   focused Installed YAML Data block with only the actionable diagnostics included.
+#[must_use]
+pub fn render_installed_yaml_data_warning(data: &InstalledYamlDataRunData) -> Vec<DisplayLine> {
+    if data.local_ignore_state == LocalIgnoreRunState::RecoveryRequired {
+        return Vec::new();
+    }
+
+    let has_actionable_diagnostic = data.diagnostics.iter().any(|diagnostic| {
+        is_actionable_installed_yaml_data_warning_diagnostic(data.local_ignore_state, diagnostic)
+    });
+
+    if data.local_ignore_reset.is_none() && !has_actionable_diagnostic {
+        return Vec::new();
+    }
+
+    let mut lines = Vec::new();
+    append_installed_yaml_data_filtered(data, &mut lines, |diagnostic| {
+        is_actionable_installed_yaml_data_warning_diagnostic(data.local_ignore_state, diagnostic)
+    });
+    lines
+}
+
+/// Returns whether `diagnostic` warrants inclusion in [`render_installed_yaml_data_warning`].
+fn is_actionable_installed_yaml_data_warning_diagnostic(
+    local_ignore_state: LocalIgnoreRunState,
+    diagnostic: &InstalledYamlDataRunDiagnostic,
+) -> bool {
+    if diagnostic.kind() == InstalledYamlDataRunDiagnosticKind::LocalIgnoreGenerated {
+        return false;
+    }
+    let local_ignore_was_decided = matches!(
+        local_ignore_state,
+        LocalIgnoreRunState::ProceedWithoutIgnore | LocalIgnoreRunState::ResetToDefault
+    );
+    !(local_ignore_was_decided && diagnostic.role().is_none())
 }
 
 /// Renders one observed Crash Log Scan Run event.
@@ -321,12 +380,19 @@ fn append_discovery(discovery: &CrashLogScanDiscoveryResult, lines: &mut Vec<Dis
 /// These are operational diagnostics. Nothing here reaches Autoscan Report content, which
 /// stays byte-identical for equivalent accepted data.
 ///
-/// The four line renderers below are `pub(crate)` rather than private because
-/// `InspectedYamlDataFile` and `InstalledYamlDataRunDiagnostic` are accessor-only with no
-/// public constructor: no test can assemble an [`InstalledYamlDataRunData`] to feed through
-/// [`render_run_result`], so pinning this block means calling its line renderers with the
-/// same facts this function reads out of those types.
+/// Shared between [`render_run_result`] and [`render_installed_yaml_data`] so there is only
+/// one block renderer.
 fn append_installed_yaml_data(data: &InstalledYamlDataRunData, lines: &mut Vec<DisplayLine>) {
+    append_installed_yaml_data_filtered(data, lines, |_| true);
+}
+
+/// Appends the run-level Installed YAML Data block, keeping only diagnostics matching
+/// `include_diagnostic`.
+fn append_installed_yaml_data_filtered(
+    data: &InstalledYamlDataRunData,
+    lines: &mut Vec<DisplayLine>,
+    mut include_diagnostic: impl FnMut(&InstalledYamlDataRunDiagnostic) -> bool,
+) {
     lines.push(render_installed_yaml_data_header());
     lines.push(render_yaml_data_file(
         data.main.role(),
@@ -348,13 +414,15 @@ fn append_installed_yaml_data(data: &InstalledYamlDataRunData, lines: &mut Vec<D
         lines.extend(render_local_ignore_reset(reset));
     }
     for diagnostic in &data.diagnostics {
-        lines.push(render_installed_yaml_data_diagnostic(
-            diagnostic.role(),
-            diagnostic.candidate(),
-            diagnostic.path(),
-            diagnostic.kind(),
-            diagnostic.message(),
-        ));
+        if include_diagnostic(diagnostic) {
+            lines.push(render_installed_yaml_data_diagnostic(
+                diagnostic.role(),
+                diagnostic.candidate(),
+                diagnostic.path(),
+                diagnostic.kind(),
+                diagnostic.message(),
+            ));
+        }
     }
 }
 

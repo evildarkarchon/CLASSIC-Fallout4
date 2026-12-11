@@ -647,6 +647,10 @@ mod ffi {
         /// Empty when no payload is present, which is what a moved-from envelope leaves
         /// behind.
         display_lines: Vec<ScanRunDisplayLine>,
+        /// Actionable Installed YAML Data warning lines rendered by `classic-scan-presentation`,
+        /// or empty when nothing in the Installed YAML Data snapshot warrants interrupting the
+        /// user.
+        installed_yaml_data_warning_lines: Vec<ScanRunDisplayLine>,
         /// Whether `recovery_prompt` below describes a decision this run is waiting on.
         ///
         /// True only when `result.status` is `LocalIgnoreRecoveryRequired`, which is also
