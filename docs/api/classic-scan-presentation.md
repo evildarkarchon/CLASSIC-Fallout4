@@ -74,6 +74,7 @@ pub struct RecoveryDecisionDescription {
 }
 
 pub fn render_run_result(result: &RunResult) -> Vec<DisplayLine>;
+pub fn render_setup_result(setup: &CrashLogScanSetupResult) -> Vec<DisplayLine>;
 pub fn render_installed_yaml_data(data: &InstalledYamlDataRunData) -> Vec<DisplayLine>;
 pub fn render_installed_yaml_data_warning(data: &InstalledYamlDataRunData) -> Vec<DisplayLine>;
 pub fn render_event(event: &Event) -> Vec<DisplayLine>;
@@ -100,6 +101,21 @@ impl ScanProgressTracker {
 All render entry points are pure over a borrowed value, so wording can be pinned without running a
 scan; `ScanProgressTracker` is pure over observed contract events and terminal results, so progress
 weighting is pinned once here too.
+
+### FCX Mode setup Display Content
+
+`render_setup_result` renders a `CrashLogScanSetupResult`'s structured typed FCX Mode fields using
+the closed six-kind `DisplaySegment` taxonomy: top-level status (`GameSetupIntakeStatus`), optional
+concise message, per-check state/kind/message and detail lines (`GameSetupCheckState`,
+`GameSetupCheckKind`), proposed path updates (`GameSetupPathUpdateKind` + `Path`), configuration
+issues (`IssueSeverity` + `Path` + optional `Name(section)` + `Name(setting)` + description/current/recommended),
+required actions (`GameSetupRequiredAction`), and fatal errors.
+
+It deliberately ignores `CrashLogScanSetupResult::rendered_report`, which remains strictly for
+persisted Autoscan Report Assembly so setup checks and required actions are never duplicated. It
+also stays separate from `render_run_result` so each frontend keeps its own Display Layout over
+setup placement (leading vs following in the CLI, logged on all statuses and appended to dialog
+rich text only on `SetupFailed` in the GUI, grouped after run lines in the TUI).
 
 ### Standalone Installed YAML Data and actionable warnings
 
@@ -308,11 +324,11 @@ prompt against
 ## Locked versus free
 
 **Locked** — byte-identical everywhere, pinned by the tests in `src/lib_tests.rs`,
-`src/recovery_tests.rs`, and `src/progress_tests.rs`: terminal status prose, infrastructure error
-prose, resume error prose, the per-log outcome line, the Installed YAML Data block, the per-event
-progress line, Targeted discovery rejection lines, observer delivery failure warnings, the Local
-Ignore recovery decision descriptions, the launch diagnostic lines, and the canonical
-phase-weighted progress ladder.
+`src/recovery_tests.rs`, and `src/progress_tests.rs`: terminal status prose, FCX Mode setup lines,
+infrastructure error prose, resume error prose, the per-log outcome line, the Installed YAML Data
+block, the per-event progress line, Targeted discovery rejection lines, observer delivery failure
+warnings, the Local Ignore recovery decision descriptions, the launch diagnostic lines, and the
+canonical phase-weighted progress ladder.
 
 **Free, and expected to differ** — line ordering and grouping, section headers, colour and emphasis
 mapping, truncation and wrapping, widget choice, collapsibility, pre-discovery indeterminate
@@ -333,11 +349,6 @@ Two consequences worth naming, because they look like omissions:
 
 ## What this crate does not render
 
-- **The FCX Mode setup projection.** Its check state, check kind, issue severity, and update kind are
-  four types in a different subsystem that have not adopted `Vocabulary`, so rendering them here
-  would mean inventing prose for machine identifiers — the exact failure this crate exists to
-  remove. Adapters keep their existing `Display`-based setup projection until those types adopt
-  `Vocabulary` in their own change.
 - **The retained-discovery sentence beside a recovery prompt.** How much work an accepted decision
   resumes is a count the prompt's own input does not carry — `render_local_ignore_recovery` reads
   Installed YAML Data, not the run's discovery. It stays each frontend's, and is the one remaining
@@ -366,7 +377,7 @@ it does not re-export. `classic-tui` carries the same dependency for the same re
 
 `classic-tui` is the worked example. `ui-applications/classic-tui/src/scan_run.rs` concatenates each
 line's segments into one string, keeps the whole path in the scrollable overlay and shortens it to a
-filename in the one-row status line, groups the FCX Mode setup projection in after the rendered
+filename in the one-row status line, groups `render_setup_result` lines in after the rendered run
 lines, and hands the severity through to `theme::severity_color`. It composes no sentence about a
 run and keeps a `plural` helper for one caller only — the Local Ignore recovery overlay. That
 overlay still writes its own choice text; `render_local_ignore_recovery` now exists and reaches
@@ -397,7 +408,11 @@ core-resolved noun. Any seam consumes that one flattening, which is what lets a 
 every consumer without separate readings of the same segment.
 
 The bridge has one execution envelope with presence flags, so a single `display_lines` on it covers
-the run result, the infrastructure error, and the resume error. The same envelope also carries
+the run result, the infrastructure error, and the resume error. Beside `display_lines`, the
+envelope carries `setup_display_lines` populated from `render_setup_result` whenever `result.setup`
+is present (and empty otherwise) — retiring the four display-only FCX setup DTOs
+(`ScanRunContractSetupResult`, `ScanRunSetupCheckDto`, `ScanRunSetupPathUpdateDto`, `FcxIssueDto`)
+and `has_setup`/`setup` from the bridge under the consumer-driven rule. The same envelope also carries
 `installed_yaml_data_warning_lines` populated from `render_installed_yaml_data_warning` whenever
 `result.installed_yaml_data` is present (and empty otherwise), so C++ frontends render actionable
 Installed YAML Data warnings directly without filtering whole-run display lines. When

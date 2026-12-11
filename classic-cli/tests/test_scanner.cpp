@@ -370,47 +370,63 @@ TEST_CASE("CLI scan cancellation is actionable and has a distinct terminal resul
     REQUIRE(message_text(presentation.messages).back() == "the run stopped early");
 }
 
-TEST_CASE("CLI scan presentation explains FCX setup outcomes", "[scanner][scan-run]") {
-    // The FCX Mode setup projection is still composed by this frontend. Its check state, check kind,
-    // issue severity, and update kind belong to a subsystem that has not adopted the shared
-    // vocabulary, so Rust renders no lines for it and there is nothing here to replace yet.
+TEST_CASE("CLI scan presentation places setup display lines after run lines on setup failure",
+          "[scanner][scan-run]") {
     auto execution = execution_with_result(scanner::ScanRunContractStatus::SetupFailed);
-    push_lines(execution.display_lines, {text_line("the run could not start")});
-    execution.result.has_setup = true;
-    execution.result.setup.status = "action_required";
-    execution.result.setup.has_message = true;
-    execution.result.setup.message = "Select the Fallout 4 installation.";
-    scanner::ScanRunSetupCheckDto check{};
-    check.kind = "game_executable";
-    check.state = "missing";
-    check.message = "Fallout4.exe was not found";
-    check.details.push_back("Expected under the configured game root.");
-    execution.result.setup.checks.push_back(std::move(check));
-    execution.result.setup.actions.push_back("Configure the game path and retry.");
+    push_lines(execution.display_lines,
+               {display_line(scanner::ScanRunDisplaySeverity::Failure,
+                             {segment(scanner::ScanRunDisplaySegmentKind::Text, "run headline")})});
+    push_lines(execution.setup_display_lines,
+               {display_line(scanner::ScanRunDisplaySeverity::Warning,
+                             {segment(scanner::ScanRunDisplaySegmentKind::Text, "setup lead"),
+                              segment(scanner::ScanRunDisplaySegmentKind::Label, "unreal status")}),
+                display_line(scanner::ScanRunDisplaySeverity::Info,
+                             {segment(scanner::ScanRunDisplaySegmentKind::Text, "setup path"),
+                              path_segment("C:/Games/Fallout 4/Fallout4.ini")}),
+                display_line(scanner::ScanRunDisplaySeverity::Failure,
+                             {segment(scanner::ScanRunDisplaySegmentKind::Text, "setup detail"),
+                              segment(scanner::ScanRunDisplaySegmentKind::Emphasis, "missing exe")})});
 
     const auto presentation = present_cli_scan_run_execution(execution, 0.25);
     const auto lines = message_text(presentation.messages);
 
     REQUIRE(presentation.exit_code == 1);
-    REQUIRE(lines[0] == "the run could not start");
-    REQUIRE(lines[1] == "FCX setup: action_required");
-    REQUIRE(lines[2] == "  Select the Fallout 4 installation.");
-    REQUIRE(lines[3] == "  [missing] game_executable: Fallout4.exe was not found");
-    REQUIRE(lines[4] == "    Expected under the configured game root.");
-    REQUIRE(lines[5] == "  Action: Configure the game path and retry.");
+    REQUIRE(lines.size() == 4);
+    REQUIRE(lines[0] == "run headline");
+    REQUIRE(lines[1] == "setup lead unreal status");
+    REQUIRE(lines[2] == "setup path C:/Games/Fallout 4/Fallout4.ini");
+    REQUIRE(lines[3] == "setup detail missing exe");
+    REQUIRE(presentation.messages[0].error);
+    REQUIRE(presentation.messages[1].error);
+    REQUIRE_FALSE(presentation.messages[2].error);
+    REQUIRE(presentation.messages[3].error);
 }
 
-TEST_CASE("CLI scan presentation leads a completed run with the setup projection it still owns",
+TEST_CASE("CLI scan presentation leads completed, cancelled, and recovery-required runs with setup display lines",
           "[scanner][scan-run]") {
-    auto execution = execution_with_result(scanner::ScanRunContractStatus::Completed);
-    execution.result.has_setup = true;
-    execution.result.setup.status = "ok";
-    push_lines(execution.display_lines, {text_line("what the run says")});
+    struct Case {
+        scanner::ScanRunContractStatus status;
+        int expected_exit_code;
+    };
+    const std::vector<Case> cases = {
+        {scanner::ScanRunContractStatus::Completed, 0},
+        {scanner::ScanRunContractStatus::Cancelled, 130},
+        {scanner::ScanRunContractStatus::LocalIgnoreRecoveryRequired, 1},
+    };
 
-    const auto lines = message_text(present_cli_scan_run_execution(execution, 1.0).messages);
+    for (const auto& entry : cases) {
+        auto execution = execution_with_result(entry.status);
+        push_lines(execution.setup_display_lines, {text_line("setup summary")});
+        push_lines(execution.display_lines, {text_line("what the run says")});
 
-    REQUIRE(lines[0] == "FCX setup: ok");
-    REQUIRE(lines[1] == "what the run says");
+        const auto presentation = present_cli_scan_run_execution(execution, 1.0);
+        const auto lines = message_text(presentation.messages);
+
+        REQUIRE(presentation.exit_code == entry.expected_exit_code);
+        REQUIRE(lines.size() >= 2);
+        REQUIRE(lines[0] == "setup summary");
+        REQUIRE(lines[1] == "what the run says");
+    }
 }
 
 TEST_CASE("CLI scan presentation keeps Local Ignore recovery distinct from setup and infrastructure failures",

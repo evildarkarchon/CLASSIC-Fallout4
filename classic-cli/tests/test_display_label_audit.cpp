@@ -114,6 +114,20 @@ constexpr auto RENDERED_ENUMS = std::to_array<RenderedEnum>({
     {"ScanRunInstalledYamlDataDiagnosticKind", "scanner::scan_run_installed_yaml_data_diagnostic_kind_label"},
 });
 
+/// The six Game Setup Intake and configuration-issue enums that adopted `Vocabulary` in Rust and
+/// cross C++ exclusively via `ScanRunContractExecutionResult::setup_display_lines`.
+///
+/// None of the six is exposed as a bridge enum or label accessor, so auditing their names catches
+/// any attempt to introduce a local C++ mirror enum and naming table for FCX setup prose.
+constexpr auto SETUP_VOCABULARY_ENUMS = std::to_array<std::string_view>({
+    "GameSetupIntakeStatus",
+    "GameSetupCheckState",
+    "GameSetupCheckKind",
+    "GameSetupRequiredAction",
+    "GameSetupPathUpdateKind",
+    "IssueSeverity",
+});
+
 /// Returns one past the `:` terminating the `case` label starting at `case_start`.
 ///
 /// A scoped-enum label contains `::`, so the first colon is not the terminator.
@@ -444,7 +458,43 @@ TEST_CASE("No CLI source turns an audited enum into a string literal", "[display
             // report them a file at a time across as many runs as they wrote.
             CHECK(tables == 0);
         }
+        for (const auto& enum_name : SETUP_VOCABULARY_ENUMS) {
+            const auto tables = count_literal_returning_arms(source, enum_name) +
+                                count_literal_returning_lines(source, enum_name) +
+                                count_literals_in_label_shaped_functions(source, enum_name);
+            INFO(relative_path << " turns " << enum_name << " into " << tables
+                               << " string literal(s); render execution.setup_display_lines instead");
+            CHECK(tables == 0);
+        }
     }
+}
+
+TEST_CASE("The naming detectors catch local tables on newly adopted setup enums", "[display-label][audit]") {
+    const std::string switch_table =
+        "const char* label(GameSetupCheckKind kind) {\n"
+        "    switch (kind) {\n"
+        "    case GameSetupCheckKind::RegistryMetadata:\n"
+        "        return \"Version Registry metadata\";\n"
+        "    case GameSetupCheckKind::AddressLibrary:\n"
+        "        return \"Address Library\";\n"
+        "    }\n"
+        "}\n";
+    CHECK(count_literal_returning_arms(switch_table, "GameSetupCheckKind") == 2);
+    CHECK(count_literals_in_label_shaped_functions(switch_table, "GameSetupCheckKind") == 2);
+
+    const std::string inline_table =
+        "const char* status_text(GameSetupIntakeStatus status) {\n"
+        "    return status == GameSetupIntakeStatus::Ready ? \"ready\" : \"action required\";\n"
+        "}\n";
+    CHECK(count_literal_returning_lines(inline_table, "GameSetupIntakeStatus") == 1);
+
+    const std::string non_table =
+        "bool is_error(IssueSeverity severity) {\n"
+        "    return severity == IssueSeverity::Error;\n"
+        "}\n";
+    CHECK(count_literal_returning_arms(non_table, "IssueSeverity") == 0);
+    CHECK(count_literal_returning_lines(non_table, "IssueSeverity") == 0);
+    CHECK(count_literals_in_label_shaped_functions(non_table, "IssueSeverity") == 0);
 }
 
 TEST_CASE("Every CLI Display Label arrives inside a rendered display line", "[display-label][audit]") {
@@ -514,6 +564,7 @@ TEST_CASE("The shared deny-list is readable and not empty", "[display-label][aud
     const auto phrases = core_owned_phrases();
     CHECK(phrases.size() >= 10);
     CHECK(std::find(phrases.begin(), phrases.end(), "Crash Log Scan Run failed during") != phrases.end());
+    CHECK(std::find(phrases.begin(), phrases.end(), "FCX setup:") != phrases.end());
 
     // No constraint on an entry's shape is asserted any more, and that is
     // deliberate. An earlier version required each entry to contain a space,
@@ -536,6 +587,14 @@ TEST_CASE("The phrase detector catches the drift it exists for", "[display-label
     SECTION("a sentence template reusing a core-owned phrase is caught") {
         const std::string drift = string_literals(std::string(REWORDED_SENTENCE));
         CHECK(drift.find("Crash Log Scan Run failed during") != std::string::npos);
+
+        const std::string setup_drift = string_literals(
+            "const auto header = fmt::format(\"FCX setup: {}\", status);\n"
+            "const auto update = fmt::format(\"Proposed {} path: {}\", kind, path);\n"
+            "const auto action = fmt::format(\"Required action: {}\", action_name);\n");
+        CHECK(setup_drift.find("FCX setup:") != std::string::npos);
+        CHECK(setup_drift.find("Proposed {} path:") != std::string::npos);
+        CHECK(setup_drift.find("Required action:") != std::string::npos);
     }
 
     SECTION("a comment describing the drift is documentation, not the drift") {

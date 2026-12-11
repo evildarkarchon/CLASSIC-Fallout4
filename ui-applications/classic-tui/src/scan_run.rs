@@ -12,10 +12,9 @@
 //! 2. Whole lines may be reordered, grouped, or omitted — and [`format_result`] does group.
 //! 3. A Display Label already carried in a segment is never re-derived. No non-test code in this
 //!    crate calls `Vocabulary::label()` at all now, because every label the TUI shows arrives
-//!    inside a [`DisplaySegment::Label`]. `classic-vocabulary` is imported here only for
-//!    `Vocabulary::as_str` in [`append_setup_details`] until setup Display Content moves to
-//!    [`classic_scan_presentation`]. The tests still call `label()`, to prove the label rather
-//!    than the token is what reaches the user.
+//!    inside a [`DisplaySegment::Label`]. `classic-vocabulary` is a dev-dependency only: the
+//!    tests still call `label()`, to prove the label rather than the token is what reaches the
+//!    user.
 //! 4. A [`DisplaySegment::Count`] prints its value and then core's noun, which already agrees with
 //!    that value. This frontend's `plural` helper survives only for the Local Ignore recovery
 //!    prompt, whose renderer lands with the gated recovery phase.
@@ -30,12 +29,11 @@ use classic_scan_launch::CrashLogScanLaunchDiagnostic;
 use classic_scan_presentation::{
     DisplayLine, DisplaySegment, DisplaySeverity, RecoveryDecisionDescription, RecoveryPrompt,
     ScanProgressTracker, render_event, render_infrastructure_error, render_launch_diagnostics,
-    render_resume_error, render_run_result,
+    render_resume_error, render_run_result, render_setup_result,
 };
 use classic_scanlog_core::scan_run::contract::{
     Event, InfrastructureError, LocalIgnoreRecoveryDecision, ResumeError, RunResult,
 };
-use classic_vocabulary::Vocabulary;
 
 /// One core display line, flattened into the text this frontend will draw.
 ///
@@ -53,12 +51,8 @@ pub struct PresentedLine {
 impl PresentedLine {
     /// Builds a line the TUI owns outright, at the neutral severity.
     ///
-    /// Three kinds of line reach this, and none of them is leftover Display Content. The FCX Mode
-    /// setup projection is out of scope for the presentation crate — its check state, check kind,
-    /// issue severity, and update kind have not adopted the shared vocabulary, so rendering it
-    /// there would mean inventing prose for machine identifiers. The Local Ignore recovery prompt's
-    /// choices are out of scope too, until the prompt renderer lands with the gated recovery phase.
-    /// Blank spacers are pure Display Layout and say nothing at all.
+    /// Used for TUI Display Layout lines (Local Ignore recovery overlay choice rows and blank
+    /// spacers), never for core-owned Display Content.
     fn local(text: String) -> Self {
         Self {
             severity: DisplaySeverity::Info,
@@ -456,10 +450,9 @@ pub(crate) struct TerminalPresentation {
 /// would not be: core documents the terminal status as the line the run result opens with, and
 /// every branch of that renderer emits it first.
 ///
-/// The FCX Mode setup projection is grouped in **after** the rendered lines rather than at the
-/// position it used to hold. Regrouping whole lines is Display Layout and explicitly allowed;
-/// splicing into the middle of core's sequence is not something a flat list of lines supports, and
-/// guessing an index would be the structural assumption this consolidation removes.
+/// The FCX Mode setup Display Content ([`render_setup_result`]) is grouped in **after** the run
+/// lines. Regrouping whole lines is Display Layout and explicitly allowed; splicing into the
+/// middle of core's sequence is not something a flat list of lines supports.
 pub(crate) fn format_result(result: &RunResult) -> TerminalPresentation {
     let lines = render_run_result(result);
     let percent = ScanProgressTracker::terminal_percent(result);
@@ -468,9 +461,7 @@ pub(crate) fn format_result(result: &RunResult) -> TerminalPresentation {
 
     let mut details = present_lines(&lines);
     if let Some(setup) = result.setup.as_ref() {
-        let mut setup_lines = Vec::new();
-        append_setup_details(setup, &mut setup_lines);
-        details.extend(setup_lines.into_iter().map(PresentedLine::local));
+        details.extend(present_lines(&render_setup_result(setup)));
     }
 
     TerminalPresentation {
@@ -511,60 +502,5 @@ fn present_error(lines: &[DisplayLine]) -> TerminalPresentation {
         status: present_headline(lines),
         severity: present_severity(lines),
         details: present_lines(lines),
-    }
-}
-
-/// Appends the full structured FCX setup projection to terminal detail lines.
-fn append_setup_details(
-    setup: &classic_scanlog_core::CrashLogScanSetupResult,
-    lines: &mut Vec<String>,
-) {
-    lines.push(format!("Setup: {}", setup.status.as_str()));
-    if let Some(message) = setup.message.as_deref() {
-        lines.push(format!("Setup message: {message}"));
-    }
-    for check in &setup.checks {
-        lines.push(format!(
-            "Setup check [{}] {}: {}",
-            check.state.as_str(),
-            check.kind.as_str(),
-            check.message
-        ));
-        for detail in &check.details {
-            lines.push(format!("   {detail}"));
-        }
-    }
-    for update in &setup.path_updates {
-        lines.push(format!(
-            "Proposed {} path: {}",
-            update.kind.as_str(),
-            update.path.display()
-        ));
-    }
-    for issue in &setup.configuration_issues {
-        let section = issue
-            .section
-            .as_deref()
-            .map(|section| format!("/[{section}]"))
-            .unwrap_or_default();
-        lines.push(format!(
-            "Setup issue [{}] {}{} {}: {} (current: {}, recommended: {})",
-            issue.severity.as_str(),
-            issue.file_path,
-            section,
-            issue.setting,
-            issue.description,
-            issue.current_value,
-            issue.recommended_value
-        ));
-    }
-    for action in &setup.actions {
-        lines.push(format!("Setup action: {}", action.as_str()));
-    }
-    for error in &setup.fatal_errors {
-        lines.push(format!("Setup error: {error}"));
-    }
-    if !setup.rendered_report.trim().is_empty() {
-        lines.push(setup.rendered_report.clone());
     }
 }

@@ -12,7 +12,7 @@ use super::{
     DisplayLine, DisplaySegment, DisplaySeverity, render_discovery_rejections, render_event,
     render_infrastructure_error, render_installed_yaml_data, render_installed_yaml_data_warning,
     render_launch_diagnostic, render_launch_diagnostics, render_local_ignore_recovery,
-    render_observer_delivery_failure, render_resume_error, render_run_result,
+    render_observer_delivery_failure, render_resume_error, render_run_result, render_setup_result,
 };
 use crate::display::{
     BYTE, CONCURRENT_SCAN, CRASH_LOG, CountedNoun, LOG, SEARCHED_LOCATION, TARGETED_INPUT,
@@ -40,13 +40,16 @@ use classic_scanlog_core::scan_run::contract::{
     SettledRunResult,
 };
 use classic_scanlog_core::{
-    CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRejectedInput,
-    ScanProgressPhase,
+    ConfigIssue, CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource,
+    CrashLogScanRejectedInput, CrashLogScanSetupCheck, CrashLogScanSetupPathUpdate,
+    CrashLogScanSetupResult, GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus,
+    GameSetupPathUpdateKind, GameSetupRequiredAction, IssueSeverity, ScanProgressPhase,
 };
 use classic_shared_core::GameId;
+use classic_vocabulary::Vocabulary;
 use std::path::PathBuf;
 
-use DisplaySegment::{Count, Emphasis, Label, Path, Text};
+use DisplaySegment::{Count, Emphasis, Label, Name, Path, Text};
 use DisplaySeverity::{Failure, Info, Notice, Success, Warning};
 
 /// Every noun this crate is allowed to count with.
@@ -1563,6 +1566,386 @@ fn observer_delivery_failure_pins_both_policies() {
     );
 }
 
+// -- FCX Mode setup result --------------------------------------------------------------
+
+/// Builds a minimal setup result with only the top-level status populated.
+fn empty_setup(status: GameSetupIntakeStatus) -> CrashLogScanSetupResult {
+    CrashLogScanSetupResult {
+        status,
+        checks: Vec::new(),
+        path_updates: Vec::new(),
+        configuration_issues: Vec::new(),
+        actions: Vec::new(),
+        fatal_errors: Vec::new(),
+        message: None,
+        rendered_report: String::new(),
+    }
+}
+
+/// Pins header severity, optional concise message severity, and omission of `rendered_report`
+/// across all three `GameSetupIntakeStatus` variants.
+#[test]
+fn setup_result_pins_status_headers_optional_messages_and_ignores_rendered_report() {
+    let cases = [
+        (GameSetupIntakeStatus::Ready, Info, "ready", Notice),
+        (
+            GameSetupIntakeStatus::ActionRequired,
+            Warning,
+            "action required",
+            Notice,
+        ),
+        (
+            GameSetupIntakeStatus::FatalError,
+            Failure,
+            "fatal error",
+            Failure,
+        ),
+    ];
+
+    assert_eq!(cases.len(), GameSetupIntakeStatus::VARIANTS.len());
+    for (status, header_severity, expected_label, message_severity) in cases {
+        let mut without_message = empty_setup(status);
+        without_message.rendered_report = "# Raw Autoscan Setup Report\n- duplicate".to_string();
+        assert_eq!(
+            render_setup_result(&without_message),
+            vec![DisplayLine {
+                severity: header_severity,
+                segments: vec![Text("FCX setup:"), Label(expected_label)],
+            }]
+        );
+
+        let mut with_message = empty_setup(status);
+        with_message.message = Some("Concise setup note".to_string());
+        with_message.rendered_report = "# Raw Autoscan Setup Report\n- duplicate".to_string();
+        assert_eq!(
+            render_setup_result(&with_message),
+            vec![
+                DisplayLine {
+                    severity: header_severity,
+                    segments: vec![Text("FCX setup:"), Label(expected_label)],
+                },
+                DisplayLine {
+                    severity: message_severity,
+                    segments: vec![Emphasis("Concise setup note".to_string())],
+                },
+            ]
+        );
+    }
+}
+
+/// Pins every `GameSetupCheckState` severity and label, every `GameSetupCheckKind` glossary
+/// Display Label, and per-check detail lines.
+#[test]
+fn setup_result_pins_all_check_states_kinds_and_details() {
+    let state_cases = [
+        (GameSetupCheckState::Passed, Success, "passed"),
+        (GameSetupCheckState::Failed, Failure, "failed"),
+        (GameSetupCheckState::Warning, Warning, "warning"),
+        (GameSetupCheckState::Skipped, Notice, "skipped"),
+        (GameSetupCheckState::Unsupported, Notice, "unsupported"),
+        (
+            GameSetupCheckState::ActionRequired,
+            Warning,
+            "action required",
+        ),
+    ];
+    assert_eq!(state_cases.len(), GameSetupCheckState::VARIANTS.len());
+
+    let mut state_setup = empty_setup(GameSetupIntakeStatus::ActionRequired);
+    state_setup.checks = state_cases
+        .iter()
+        .enumerate()
+        .map(|(index, (state, _, _))| CrashLogScanSetupCheck {
+            kind: GameSetupCheckKind::GamePath,
+            state: *state,
+            message: format!("state check {index}"),
+            details: if index == 1 {
+                vec!["first detail".to_string(), "second detail".to_string()]
+            } else {
+                Vec::new()
+            },
+        })
+        .collect();
+
+    let mut expected_state_lines = vec![DisplayLine {
+        severity: Warning,
+        segments: vec![Text("FCX setup:"), Label("action required")],
+    }];
+    for (index, (_, severity, state_label)) in state_cases.iter().enumerate() {
+        expected_state_lines.push(DisplayLine {
+            severity: *severity,
+            segments: vec![
+                Label(state_label),
+                Text("-"),
+                Label("game path"),
+                Text("-"),
+                Emphasis(format!("state check {index}")),
+            ],
+        });
+        if index == 1 {
+            expected_state_lines.push(DisplayLine {
+                severity: Info,
+                segments: vec![Emphasis("first detail".to_string())],
+            });
+            expected_state_lines.push(DisplayLine {
+                severity: Info,
+                segments: vec![Emphasis("second detail".to_string())],
+            });
+        }
+    }
+    assert_eq!(render_setup_result(&state_setup), expected_state_lines);
+
+    let kind_cases = [
+        (GameSetupCheckKind::GamePath, "game path"),
+        (GameSetupCheckKind::DocumentsPath, "documents path"),
+        (
+            GameSetupCheckKind::RegistryMetadata,
+            "Version Registry metadata",
+        ),
+        (GameSetupCheckKind::ExecutableVersion, "executable version"),
+        (GameSetupCheckKind::ExecutableHash, "executable hash"),
+        (
+            GameSetupCheckKind::InstallationLocation,
+            "installation location",
+        ),
+        (GameSetupCheckKind::DocumentsFolder, "documents folder"),
+        (GameSetupCheckKind::XseLoader, "XSE loader"),
+        (GameSetupCheckKind::XseVersion, "XSE version"),
+        (GameSetupCheckKind::XseLoaderVersion, "XSE loader version"),
+        (GameSetupCheckKind::AddressLibrary, "Address Library"),
+        (GameSetupCheckKind::XseScriptHashes, "XSE script hashes"),
+    ];
+    assert_eq!(kind_cases.len(), GameSetupCheckKind::VARIANTS.len());
+
+    let mut kind_setup = empty_setup(GameSetupIntakeStatus::Ready);
+    kind_setup.checks = kind_cases
+        .iter()
+        .map(|(kind, _)| CrashLogScanSetupCheck {
+            kind: *kind,
+            state: GameSetupCheckState::Passed,
+            message: "ok".to_string(),
+            details: Vec::new(),
+        })
+        .collect();
+
+    let mut expected_kind_lines = vec![DisplayLine {
+        severity: Info,
+        segments: vec![Text("FCX setup:"), Label("ready")],
+    }];
+    for (_, kind_label) in kind_cases {
+        expected_kind_lines.push(DisplayLine {
+            severity: Success,
+            segments: vec![
+                Label("passed"),
+                Text("-"),
+                Label(kind_label),
+                Text("-"),
+                Emphasis("ok".to_string()),
+            ],
+        });
+    }
+    assert_eq!(render_setup_result(&kind_setup), expected_kind_lines);
+}
+
+/// Pins proposed path updates, configuration issues (with and without sections across all
+/// severities), required actions, and fatal errors — verifying paths cross as `Path` segments.
+#[test]
+fn setup_result_pins_path_updates_config_issues_actions_and_fatal_errors() {
+    let update_cases = [
+        (
+            GameSetupPathUpdateKind::GameRoot,
+            "game folder",
+            "C:/Games/Fallout 4",
+        ),
+        (
+            GameSetupPathUpdateKind::DocsRoot,
+            "documents folder",
+            "C:/Users/Test/Documents/My Games/Fallout4",
+        ),
+    ];
+    assert_eq!(update_cases.len(), GameSetupPathUpdateKind::VARIANTS.len());
+
+    let severity_cases = [
+        (IssueSeverity::Error, Failure, "error"),
+        (IssueSeverity::Warning, Warning, "warning"),
+        (IssueSeverity::Info, Info, "info"),
+    ];
+    assert_eq!(severity_cases.len(), IssueSeverity::VARIANTS.len());
+
+    let action_cases = [
+        (GameSetupRequiredAction::ChooseGamePath, "choose game path"),
+        (
+            GameSetupRequiredAction::ChooseDocumentsPath,
+            "choose documents path",
+        ),
+        (
+            GameSetupRequiredAction::ChooseGameVersion,
+            "choose game version",
+        ),
+    ];
+    assert_eq!(action_cases.len(), GameSetupRequiredAction::VARIANTS.len());
+
+    let setup = CrashLogScanSetupResult {
+        status: GameSetupIntakeStatus::ActionRequired,
+        checks: Vec::new(),
+        path_updates: update_cases
+            .iter()
+            .map(|(kind, _, path)| CrashLogScanSetupPathUpdate {
+                kind: *kind,
+                path: PathBuf::from(path),
+            })
+            .collect(),
+        configuration_issues: vec![
+            ConfigIssue::new(
+                "C:/Users/Test/Documents/My Games/Fallout4/Fallout4Custom.ini".to_string(),
+                Some("Display".to_string()),
+                "iPresentInterval".to_string(),
+                "1".to_string(),
+                "0".to_string(),
+                "Disable VSync".to_string(),
+                IssueSeverity::Error,
+            ),
+            ConfigIssue::new(
+                "C:/Games/Fallout 4/Data/F4SE/Plugins/Buffout4.toml".to_string(),
+                None,
+                "MemoryManager".to_string(),
+                "false".to_string(),
+                "true".to_string(),
+                "Enable memory manager".to_string(),
+                IssueSeverity::Warning,
+            ),
+            ConfigIssue::new(
+                "C:/Users/Test/Documents/My Games/Fallout4/Fallout4Prefs.ini".to_string(),
+                Some("Launcher".to_string()),
+                "bEnableFileSelection".to_string(),
+                "0".to_string(),
+                "1".to_string(),
+                "Allow loose files".to_string(),
+                IssueSeverity::Info,
+            ),
+        ],
+        actions: action_cases.iter().map(|(action, _)| *action).collect(),
+        fatal_errors: vec![
+            "Registry lookup failed".to_string(),
+            "Unable to inspect executable".to_string(),
+        ],
+        message: None,
+        rendered_report: "## Should Never Be Rendered".to_string(),
+    };
+
+    assert_eq!(
+        render_setup_result(&setup),
+        vec![
+            DisplayLine {
+                severity: Warning,
+                segments: vec![Text("FCX setup:"), Label("action required")],
+            },
+            DisplayLine {
+                severity: Info,
+                segments: vec![
+                    Text("Proposed"),
+                    Label("game folder"),
+                    Text("path:"),
+                    Path(PathBuf::from("C:/Games/Fallout 4")),
+                ],
+            },
+            DisplayLine {
+                severity: Info,
+                segments: vec![
+                    Text("Proposed"),
+                    Label("documents folder"),
+                    Text("path:"),
+                    Path(PathBuf::from("C:/Users/Test/Documents/My Games/Fallout4")),
+                ],
+            },
+            DisplayLine {
+                severity: Failure,
+                segments: vec![
+                    Label("error"),
+                    Text("-"),
+                    Path(PathBuf::from(
+                        "C:/Users/Test/Documents/My Games/Fallout4/Fallout4Custom.ini"
+                    )),
+                    Text("section"),
+                    Name("Display".to_string()),
+                    Text("setting"),
+                    Name("iPresentInterval".to_string()),
+                    Text("-"),
+                    Emphasis("Disable VSync".to_string()),
+                    Text("current:"),
+                    Emphasis("1".to_string()),
+                    Text("recommended:"),
+                    Emphasis("0".to_string()),
+                ],
+            },
+            DisplayLine {
+                severity: Warning,
+                segments: vec![
+                    Label("warning"),
+                    Text("-"),
+                    Path(PathBuf::from(
+                        "C:/Games/Fallout 4/Data/F4SE/Plugins/Buffout4.toml"
+                    )),
+                    Text("setting"),
+                    Name("MemoryManager".to_string()),
+                    Text("-"),
+                    Emphasis("Enable memory manager".to_string()),
+                    Text("current:"),
+                    Emphasis("false".to_string()),
+                    Text("recommended:"),
+                    Emphasis("true".to_string()),
+                ],
+            },
+            DisplayLine {
+                severity: Info,
+                segments: vec![
+                    Label("info"),
+                    Text("-"),
+                    Path(PathBuf::from(
+                        "C:/Users/Test/Documents/My Games/Fallout4/Fallout4Prefs.ini"
+                    )),
+                    Text("section"),
+                    Name("Launcher".to_string()),
+                    Text("setting"),
+                    Name("bEnableFileSelection".to_string()),
+                    Text("-"),
+                    Emphasis("Allow loose files".to_string()),
+                    Text("current:"),
+                    Emphasis("0".to_string()),
+                    Text("recommended:"),
+                    Emphasis("1".to_string()),
+                ],
+            },
+            DisplayLine {
+                severity: Warning,
+                segments: vec![Text("Required action:"), Label("choose game path")],
+            },
+            DisplayLine {
+                severity: Warning,
+                segments: vec![Text("Required action:"), Label("choose documents path")],
+            },
+            DisplayLine {
+                severity: Warning,
+                segments: vec![Text("Required action:"), Label("choose game version")],
+            },
+            DisplayLine {
+                severity: Failure,
+                segments: vec![
+                    Text("Setup error:"),
+                    Emphasis("Registry lookup failed".to_string()),
+                ],
+            },
+            DisplayLine {
+                severity: Failure,
+                segments: vec![
+                    Text("Setup error:"),
+                    Emphasis("Unable to inspect executable".to_string()),
+                ],
+            },
+        ]
+    );
+}
+
 // -- launch diagnostics -----------------------------------------------------------------
 
 /// Builds the game-differs diagnostic for `value`, scanning Fallout 4 VR while Fallout 4 is
@@ -1918,6 +2301,47 @@ fn rendered_corpus() -> Vec<DisplayLine> {
         ObserverFailurePolicy::ContinueRun,
     ] {
         lines.push(render_observer_delivery_failure(policy));
+    }
+
+    for &status in GameSetupIntakeStatus::VARIANTS {
+        let mut setup = empty_setup(status);
+        setup.message = Some("a setup message".to_string());
+        setup.checks = GameSetupCheckState::VARIANTS
+            .iter()
+            .zip(GameSetupCheckKind::VARIANTS.iter().cycle())
+            .map(|(&state, &kind)| CrashLogScanSetupCheck {
+                kind,
+                state,
+                message: "a check message".to_string(),
+                details: vec!["a check detail".to_string()],
+            })
+            .collect();
+        setup.path_updates = GameSetupPathUpdateKind::VARIANTS
+            .iter()
+            .map(|&kind| CrashLogScanSetupPathUpdate {
+                kind,
+                path: PathBuf::from("C:/Games/Fallout 4"),
+            })
+            .collect();
+        setup.configuration_issues = IssueSeverity::VARIANTS
+            .iter()
+            .enumerate()
+            .map(|(index, &severity)| {
+                ConfigIssue::new(
+                    "C:/Games/Fallout 4/Fallout4.ini".to_string(),
+                    (index % 2 == 0).then(|| "Display".to_string()),
+                    "iPresentInterval".to_string(),
+                    "1".to_string(),
+                    "0".to_string(),
+                    "Disable VSync".to_string(),
+                    severity,
+                )
+            })
+            .collect();
+        setup.actions = GameSetupRequiredAction::VARIANTS.to_vec();
+        setup.fatal_errors = vec!["a fatal setup error".to_string()];
+        setup.rendered_report = "# raw markdown report".to_string();
+        lines.extend(render_setup_result(&setup));
     }
 
     lines

@@ -237,8 +237,9 @@ void ScanWorker::doScan(const QString& installationRoot, const QStringList& targ
         // per-log warnings this worker used to compose: every fact they carried — the Crash Log
         // path, its outcome, the Autoscan Report, movement to Unsolved Logs, and each structured
         // failure's stage and message — is a line in the rendered run, stated once by Rust rather
-        // than twice in two frontends able to disagree. The FCX setup projection still follows,
-        // because the presentation crate deliberately does not render it.
+        // than twice in two frontends able to disagree. Rust-rendered FCX setup lines follow as
+        // plain text on every status when present, while only `SetupFailed` appends them to the
+        // modal dialog's rich text.
         qInfo().noquote() << terminal.message;
         if (!terminal.setupDetails.isEmpty()) {
             qInfo().noquote() << terminal.setupDetails;

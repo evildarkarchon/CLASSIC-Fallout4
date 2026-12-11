@@ -19,12 +19,13 @@ use classic_scanlog_core::scan_run::contract::{
 };
 use classic_scanlog_core::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRejectedInput,
+    CrashLogScanSetupResult, GameSetupCheckState, GameSetupIntakeStatus, IssueSeverity,
 };
 use classic_vocabulary::Vocabulary;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use DisplaySegment::{Emphasis, Label, Path as PathSegment, Text};
+use DisplaySegment::{Emphasis, Label, Name, Path as PathSegment, Text};
 use DisplaySeverity::{Failure, Info, Notice, Success, Warning};
 
 /// Renders a terminal Crash Log Scan Run Result.
@@ -46,11 +47,10 @@ use DisplaySeverity::{Failure, Info, Notice, Success, Warning};
 ///
 /// # What is not rendered
 ///
-/// The FCX Mode setup projection is deliberately absent. Its check state, check kind, issue
-/// severity, and update kind are four types in a different subsystem that have not adopted
-/// the shared vocabulary, so rendering them here would mean inventing prose for machine
-/// identifiers — the exact failure this crate exists to remove. Adapters keep their existing
-/// `Display`-based setup projection until those types adopt `Vocabulary` in their own change.
+/// The FCX Mode setup projection is rendered separately by [`render_setup_result`] so each
+/// frontend keeps its own Display Layout over setup placement (leading vs following in the CLI,
+/// logged on all statuses and appended to dialog rich text only on `SetupFailed` in the GUI,
+/// grouped after run lines in the TUI).
 #[must_use]
 pub fn render_run_result(result: &RunResult) -> Vec<DisplayLine> {
     let mut lines = vec![render_terminal_status(result)];
@@ -81,6 +81,105 @@ pub fn render_run_result(result: &RunResult) -> Vec<DisplayLine> {
     for log in &result.logs {
         append_log_outcome(log, &mut lines);
     }
+    lines
+}
+
+/// Renders a Crash Log Scan Setup Result's structured FCX Mode fields as typed Display Content.
+///
+/// Renders only the structured typed setup fields (status, optional concise message, checks and
+/// detail lines, proposed path updates, configuration issues, required actions, and fatal errors)
+/// using the closed six-kind [`DisplaySegment`] taxonomy. Paths cross as [`DisplaySegment::Path`]
+/// so rich frontends can turn them into clickable links.
+///
+/// Deliberately ignores [`CrashLogScanSetupResult::rendered_report`], which remains strictly for
+/// persisted Autoscan Report Assembly so setup checks and required actions are never duplicated.
+#[must_use]
+pub fn render_setup_result(setup: &CrashLogScanSetupResult) -> Vec<DisplayLine> {
+    let mut lines = vec![DisplayLine::new(
+        severity_for_setup_status(setup.status),
+        vec![Text("FCX setup:"), Label(setup.status.label())],
+    )];
+
+    if let Some(message) = setup.message.as_deref() {
+        let severity = if setup.status == GameSetupIntakeStatus::FatalError {
+            Failure
+        } else {
+            Notice
+        };
+        lines.push(DisplayLine::new(
+            severity,
+            vec![Emphasis(message.to_string())],
+        ));
+    }
+
+    for check in &setup.checks {
+        lines.push(DisplayLine::new(
+            severity_for_check_state(check.state),
+            vec![
+                Label(check.state.label()),
+                Text("-"),
+                Label(check.kind.label()),
+                Text("-"),
+                Emphasis(check.message.clone()),
+            ],
+        ));
+        for detail in &check.details {
+            lines.push(DisplayLine::new(Info, vec![Emphasis(detail.clone())]));
+        }
+    }
+
+    for update in &setup.path_updates {
+        lines.push(DisplayLine::new(
+            Info,
+            vec![
+                Text("Proposed"),
+                Label(update.kind.label()),
+                Text("path:"),
+                PathSegment(update.path.clone()),
+            ],
+        ));
+    }
+
+    for issue in &setup.configuration_issues {
+        let mut segments = vec![
+            Label(issue.severity.label()),
+            Text("-"),
+            PathSegment(PathBuf::from(&issue.file_path)),
+        ];
+        if let Some(section) = issue.section.as_deref() {
+            segments.push(Text("section"));
+            segments.push(Name(section.to_string()));
+        }
+        segments.extend([
+            Text("setting"),
+            Name(issue.setting.clone()),
+            Text("-"),
+            Emphasis(issue.description.clone()),
+            Text("current:"),
+            Emphasis(issue.current_value.clone()),
+            Text("recommended:"),
+            Emphasis(issue.recommended_value.clone()),
+        ]);
+        lines.push(DisplayLine::new(
+            severity_for_issue_severity(issue.severity),
+            segments,
+        ));
+    }
+
+    for action in &setup.actions {
+        lines.push(DisplayLine::new(
+            Warning,
+            vec![Text("Required action:"), Label(action.label())],
+        ));
+    }
+
+    for error in &setup.fatal_errors {
+        lines.push(DisplayLine::new(
+            Failure,
+            vec![Text("Setup error:"), Emphasis(error.clone())],
+        ));
+    }
+
     lines
 }
 
@@ -811,5 +910,33 @@ const fn severity_for_disposition(disposition: LogDisposition) -> DisplaySeverit
         // Nothing failed, but the log yielded no analysis, which the user should notice.
         LogDisposition::Unsolved => Warning,
         LogDisposition::CancelledBeforeStart => Notice,
+    }
+}
+
+/// Maps a top-level Game Setup Intake status onto how gravely its header line should read.
+const fn severity_for_setup_status(status: GameSetupIntakeStatus) -> DisplaySeverity {
+    match status {
+        GameSetupIntakeStatus::Ready => Info,
+        GameSetupIntakeStatus::ActionRequired => Warning,
+        GameSetupIntakeStatus::FatalError => Failure,
+    }
+}
+
+/// Maps a Game Setup Check state onto how gravely its check line should read.
+const fn severity_for_check_state(state: GameSetupCheckState) -> DisplaySeverity {
+    match state {
+        GameSetupCheckState::Passed => Success,
+        GameSetupCheckState::Failed => Failure,
+        GameSetupCheckState::Warning | GameSetupCheckState::ActionRequired => Warning,
+        GameSetupCheckState::Skipped | GameSetupCheckState::Unsupported => Notice,
+    }
+}
+
+/// Maps a configuration-issue severity onto how gravely its issue line should read.
+const fn severity_for_issue_severity(severity: IssueSeverity) -> DisplaySeverity {
+    match severity {
+        IssueSeverity::Error => Failure,
+        IssueSeverity::Warning => Warning,
+        IssueSeverity::Info => Info,
     }
 }

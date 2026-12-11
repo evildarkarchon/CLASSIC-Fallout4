@@ -76,7 +76,7 @@ pub use recovery::{RecoveryDecisionDescription, RecoveryPrompt, render_local_ign
 pub use render::{
     render_discovery_rejections, render_event, render_infrastructure_error,
     render_installed_yaml_data, render_installed_yaml_data_warning,
-    render_observer_delivery_failure, render_resume_error, render_run_result,
+    render_observer_delivery_failure, render_resume_error, render_run_result, render_setup_result,
 };
 
 #[cfg(test)]

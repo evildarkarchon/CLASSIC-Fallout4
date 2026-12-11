@@ -97,6 +97,19 @@ void appendInstalledYamlDataWarningLine(classic::scanner::ScanRunContractExecuti
     execution.installed_yaml_data_warning_lines.push_back(std::move(line));
 }
 
+/// Appends one rendered line to an execution envelope's FCX Mode setup Display Content.
+void appendSetupDisplayLine(classic::scanner::ScanRunContractExecutionResult& execution,
+                            classic::scanner::ScanRunDisplaySeverity severity,
+                            std::initializer_list<classic::scanner::ScanRunDisplaySegment> segments)
+{
+    classic::scanner::ScanRunDisplayLine line{};
+    line.severity = severity;
+    for (const auto& created : segments) {
+        line.segments.push_back(created);
+    }
+    execution.setup_display_lines.push_back(std::move(line));
+}
+
 } // namespace
 
 class ScanRunPresentationTests : public QObject {
@@ -116,7 +129,8 @@ private slots:
     void local_ignore_reset_is_offered_unless_the_run_denied_it();
     /// Verifies a run with nothing to ask carries no prompt for a frontend to show.
     void a_finished_run_carries_no_question_to_ask();
-    void setup_failure_presents_checks_updates_configuration_issues_actions_and_fatal_errors();
+    void setup_failure_appends_rich_setup_display_lines_with_clickable_paths();
+    void non_setup_failure_statuses_log_setup_display_lines_without_cluttering_dialog_rich_text();
     void installed_yaml_data_presence_preserves_generated_ignore_metadata_and_diagnostics();
     /// Verifies successful reset metadata remains typed and Qt-owned for later interaction work.
     void reset_to_default_preserves_durable_metadata_and_diagnostic();
@@ -620,67 +634,67 @@ void ScanRunPresentationTests::a_finished_run_carries_no_question_to_ask()
     QVERIFY(presentation.recoveryPrompt.prompt.isEmpty());
 }
 
-void ScanRunPresentationTests::setup_failure_presents_checks_updates_configuration_issues_actions_and_fatal_errors()
+void ScanRunPresentationTests::setup_failure_appends_rich_setup_display_lines_with_clickable_paths()
 {
+    using Kind = classic::scanner::ScanRunDisplaySegmentKind;
+    using Severity = classic::scanner::ScanRunDisplaySeverity;
+
     auto execution = executionWithStatus(classic::scanner::ScanRunContractStatus::SetupFailed);
-    execution.result.has_message = true;
-    execution.result.message = "FCX setup failed";
-    execution.result.has_setup = true;
-    execution.result.setup.status = "failed";
-    execution.result.setup.has_message = true;
-    execution.result.setup.message = "Review the setup details";
-    execution.result.setup.rendered_report = "Rendered setup report";
-
-    classic::scanner::ScanRunSetupCheckDto check{};
-    check.kind = "game_executable";
-    check.state = "failed";
-    check.message = "Executable was not found";
-    check.details.push_back("Expected Fallout4.exe under the selected game root");
-    execution.result.setup.checks.push_back(std::move(check));
-
-    classic::scanner::ScanRunSetupPathUpdateDto update{};
-    update.kind = "documents";
-    update.path = "C:/Users/Test/Documents/My Games/Fallout4";
-    execution.result.setup.path_updates.push_back(std::move(update));
-
-    classic::scanner::FcxIssueDto issue{};
-    issue.severity = "warning";
-    issue.file_path = "Fallout4.ini";
-    issue.has_section = true;
-    issue.section_or_empty = "Display";
-    issue.setting = "bEnableSomething";
-    issue.current_value = "0";
-    issue.recommended_value = "1";
-    issue.description = "The setting should be enabled";
-    execution.result.setup.configuration_issues.push_back(std::move(issue));
-    execution.result.setup.actions.push_back("Select the correct game root");
-    execution.result.setup.fatal_errors.push_back("Setup could not continue");
+    appendDisplayLine(execution, Severity::Failure, {segment(Kind::Label, "unreal run headline")});
+    appendSetupDisplayLine(execution, Severity::Warning,
+                           {segment(Kind::Text, "unreal setup lead"), segment(Kind::Label, "unreal status")});
+    appendSetupDisplayLine(
+        execution, Severity::Info,
+        {segment(Kind::Text, "unreal path lead"), segment(Kind::Path, "", "C:/Games/Fallout 4/Fallout4Custom.ini"),
+         segment(Kind::Text, "setting"), segment(Kind::Name, "iPresentInterval"), segment(Kind::Text, "-"),
+         segment(Kind::Emphasis, "unreal advice")});
 
     const auto presentation = classic::gui::presentScanRunExecution(execution);
 
     QCOMPARE(presentation.kind, classic::gui::ScanRunTerminalKind::SetupFailed);
-    // The FCX Mode setup projection is still this frontend's, because its four types have not
-    // adopted the shared vocabulary and the presentation crate deliberately does not render it. It
-    // is grouped in after the rendered lines rather than spliced into them. `FCX setup failed` — the
-    // run's own message — is absent from this list on purpose: that sentence is Rust's now.
-    //
-    // Asserted through `richText`, which is where the projection is grouped in, and separately
-    // through `setupDetails`, which is what the worker logs. `message` deliberately carries neither,
-    // so the log cannot print the block twice.
-    QCOMPARE(presentation.richText, presentation.setupDetails.toHtmlEscaped().replace(QLatin1Char('\n'),
-                                                                                      QStringLiteral("<br>")));
-    QVERIFY(presentation.message.isEmpty());
-    for (const QString& expected :
-         {QStringLiteral("Review the setup details"),
-          QStringLiteral("Rendered setup report"), QStringLiteral("game_executable"),
-          QStringLiteral("Executable was not found"), QStringLiteral("Expected Fallout4.exe"),
-          QStringLiteral("documents"), QStringLiteral("C:/Users/Test/Documents/My Games/Fallout4"),
-          QStringLiteral("warning"), QStringLiteral("Fallout4.ini"), QStringLiteral("Display"),
-          QStringLiteral("bEnableSomething"), QStringLiteral("The setting should be enabled"),
-          QStringLiteral("current: 0"), QStringLiteral("recommended: 1"),
-          QStringLiteral("Select the correct game root"), QStringLiteral("Setup could not continue")}) {
-        QVERIFY2(presentation.setupDetails.contains(expected),
-                 qPrintable(QStringLiteral("Setup presentation omitted: %1").arg(expected)));
+    QCOMPARE(presentation.setupDisplayLines.size(), 2);
+    // `message` carries only run lines while `setupDetails` carries setup lines as plain text so
+    // `ScanWorker` logs each block once.
+    QCOMPARE(presentation.message, QStringLiteral("unreal run headline"));
+    QCOMPARE(presentation.setupDetails,
+             QStringLiteral("unreal setup lead unreal status\n"
+                            "unreal path lead C:/Games/Fallout 4/Fallout4Custom.ini setting iPresentInterval - "
+                            "unreal advice"));
+
+    // On `SetupFailed`, `richText` appends setup display lines rendered through the shared rich
+    // renderer so paths become clickable `file:` anchors and severities keep their theme colours.
+    const QString expectedRich = classic::gui::renderScanRunDisplayLinesAsRichText(presentation.displayLines) +
+                                 QStringLiteral("<br>") +
+                                 classic::gui::renderScanRunDisplayLinesAsRichText(presentation.setupDisplayLines);
+    QCOMPARE(presentation.richText, expectedRich);
+    QVERIFY2(presentation.richText.contains(QStringLiteral(R"(href="file:///C:/Games/Fallout%204/Fallout4Custom.ini")")),
+             qPrintable(presentation.richText));
+    QVERIFY2(presentation.richText.contains(classic::gui::scanRunSeverityColor(Severity::Warning)),
+             qPrintable(presentation.richText));
+}
+
+void ScanRunPresentationTests::
+    non_setup_failure_statuses_log_setup_display_lines_without_cluttering_dialog_rich_text()
+{
+    using Kind = classic::scanner::ScanRunDisplaySegmentKind;
+    using Severity = classic::scanner::ScanRunDisplaySeverity;
+    using Status = classic::scanner::ScanRunContractStatus;
+
+    for (const Status status : {Status::Completed, Status::Cancelled, Status::LocalIgnoreRecoveryRequired}) {
+        auto execution = executionWithStatus(status);
+        appendDisplayLine(execution, Severity::Success, {segment(Kind::Text, "unreal run line")});
+        appendSetupDisplayLine(execution, Severity::Info,
+                               {segment(Kind::Text, "unreal setup line"),
+                                segment(Kind::Path, "", "C:/Games/Fallout 4/Fallout4.ini")});
+
+        const auto presentation = classic::gui::presentScanRunExecution(execution);
+
+        QCOMPARE(presentation.setupDisplayLines.size(), 1);
+        QCOMPARE(presentation.setupDetails, QStringLiteral("unreal setup line C:/Games/Fallout 4/Fallout4.ini"));
+        QCOMPARE(presentation.message, QStringLiteral("unreal run line"));
+        QCOMPARE(presentation.richText, classic::gui::renderScanRunDisplayLinesAsRichText(presentation.displayLines));
+        QVERIFY(!presentation.richText.contains(QStringLiteral("unreal setup line")));
+        QVERIFY(!presentation.richText.contains(QStringLiteral("Fallout4.ini")));
     }
 }
 

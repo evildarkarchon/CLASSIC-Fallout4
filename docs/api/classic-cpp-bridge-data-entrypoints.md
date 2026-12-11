@@ -341,7 +341,7 @@ continue to use the typed infrastructure envelope.
 The result retains:
 
 - typed lifecycle status
-- optional complete discovery and FCX setup results
+- optional complete discovery result (FCX Mode setup details cross as Display Content on the execution envelope's `setup_display_lines` rather than display-only setup DTOs)
 - optional Installed YAML Data metadata when intake was reached
 - optional Rust-selected effective concurrency
 - aggregate counts
@@ -390,7 +390,16 @@ warning matched to the caller's `ScanRunObserverFailurePolicy` (empty otherwise)
 A moved-from envelope leaves it empty, as it
 does every other field.
 
-Beside `display_lines`, the envelope carries `installed_yaml_data_warning_lines`:
+Beside `display_lines`, the envelope carries `setup_display_lines`: FCX Mode
+setup Display Content rendered by `classic_scan_presentation::render_setup_result`
+whenever `result.setup` is present, and empty for non-FCX runs and error/empty
+envelopes. The four display-only FCX setup DTOs (`ScanRunContractSetupResult`,
+`ScanRunSetupCheckDto`, `ScanRunSetupPathUpdateDto`, and `FcxIssueDto`) and
+`has_setup`/`setup` on `ScanRunContractRunResult` were retired under the
+consumer-driven bridge rule (#330); `CrashLogScanSetupResult::rendered_report`
+stays strictly inside Rust Autoscan Report Assembly.
+
+The envelope also carries `installed_yaml_data_warning_lines`:
 the focused actionable Installed YAML Data warning block rendered by
 `classic_scan_presentation::render_installed_yaml_data_warning` when
 `result.installed_yaml_data` is present, and empty when nothing in the Installed
@@ -523,8 +532,8 @@ For a complete scan:
    worker count
 4. correlate live events by `discovery_index`
 5. inspect terminal logs directly in discovery order
-6. use structured setup, per-log failure, and infrastructure stage fields
-   instead of parsing messages
+6. use structured per-log failure and infrastructure stage fields and
+   Rust-rendered `setup_display_lines` instead of parsing messages
 
 For data helpers, debug the owning namespace first. Do not work around a final
 scan result by invoking generic file or collector helpers around the execution

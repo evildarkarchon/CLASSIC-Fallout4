@@ -135,20 +135,6 @@ mod ffi {
         message: String,
     }
 
-    /// One setup check in a Crash Log Scan Setup Result.
-    struct ScanRunSetupCheckDto {
-        kind: String,
-        state: String,
-        message: String,
-        details: Vec<String>,
-    }
-
-    /// Proposed setup path update.
-    struct ScanRunSetupPathUpdateDto {
-        kind: String,
-        path: String,
-    }
-
     /// Shared configuration for the final Crash Log Scan Run contract.
     struct ScanRunConfigurationDto {
         installation_root: String,
@@ -409,19 +395,6 @@ mod ffi {
         suspect_count: usize,
     }
 
-    /// FCX setup details with explicit optional-message presence.
-    struct ScanRunContractSetupResult {
-        status: String,
-        has_message: bool,
-        message: String,
-        rendered_report: String,
-        checks: Vec<ScanRunSetupCheckDto>,
-        path_updates: Vec<ScanRunSetupPathUpdateDto>,
-        configuration_issues: Vec<FcxIssueDto>,
-        actions: Vec<String>,
-        fatal_errors: Vec<String>,
-    }
-
     /// Content identity derived from exact bytes retained by the scan run.
     struct ScanRunYamlDataContentIdentityDto {
         sha256: String,
@@ -578,8 +551,6 @@ mod ffi {
         status: ScanRunContractStatus,
         has_discovery: bool,
         discovery: ScanRunContractDiscoveryResult,
-        has_setup: bool,
-        setup: ScanRunContractSetupResult,
         has_installed_yaml_data: bool,
         installed_yaml_data: ScanRunInstalledYamlDataRunDataDto,
         has_effective_concurrency: bool,
@@ -647,6 +618,9 @@ mod ffi {
         /// Empty when no payload is present, which is what a moved-from envelope leaves
         /// behind.
         display_lines: Vec<ScanRunDisplayLine>,
+        /// FCX Mode setup Display Content rendered by `classic-scan-presentation`, or empty when
+        /// the run did not evaluate FCX setup (including non-FCX runs and error/empty envelopes).
+        setup_display_lines: Vec<ScanRunDisplayLine>,
         /// Actionable Installed YAML Data warning lines rendered by `classic-scan-presentation`,
         /// or empty when nothing in the Installed YAML Data snapshot warrants interrupting the
         /// user.
@@ -722,33 +696,6 @@ mod ffi {
         errors: u32,
         lines_processed: u32,
         dumps_stacks_ratio: f64,
-    }
-
-    /// Run-scoped FCX configuration issue returned by the final scan-run contract.
-    ///
-    /// The single `Option<String>` field (`section`) is flattened following the
-    /// Bridge String/Path Contract from plan 02-01:
-    ///   - `section_or_empty`: the section name, or `""` when `section` was `None`
-    ///   - `has_section`: `true` when `section` was `Some(…)`, `false` when `None`
-    ///
-    /// All other fields are plain `String` copies — no `Option` wrappers (Pitfall 6 CLEAR).
-    struct FcxIssueDto {
-        /// Path to the configuration file (e.g., "Fallout4.ini")
-        file_path: String,
-        /// INI section name, or `""` when the source `section` field was `None`
-        section_or_empty: String,
-        /// `true` when `section` was `Some(…)`, `false` when it was `None`
-        has_section: bool,
-        /// Setting/key name (e.g., "iNumThreads")
-        setting: String,
-        /// Current value found in the file
-        current_value: String,
-        /// Recommended replacement value
-        recommended_value: String,
-        /// Human-readable description of the issue
-        description: String,
-        /// Severity level: "error", "warning", or "info"
-        severity: String,
     }
 
     unsafe extern "C++" {
