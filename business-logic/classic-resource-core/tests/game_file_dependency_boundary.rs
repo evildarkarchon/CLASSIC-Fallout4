@@ -62,8 +62,8 @@ fn file_io_core_does_not_depend_on_resource_core() {
     let names = normal_dependency_names(&read_manifest("classic-file-io-core"));
 
     assert!(
-        names.iter().any(|name| name == "classic-shared-core"),
-        "expected classic-shared-core in {names:?}"
+        names.iter().any(|name| name == "tokio"),
+        "expected tokio in {names:?}"
     );
     assert!(
         !names.iter().any(|name| name == "classic-resource-core"),

@@ -8,16 +8,13 @@
 //!
 //! - **Version Lookup**: Find version info by ID, exact version, or short name
 //! - **Version Matching**: Match unknown versions to nearest known version
-//! - **Scoped Snapshots**: [`VersionRegistryScope`] handles keep independent,
-//!   lazily taken, immutable registry snapshots
 //! - **YAML Loading**: Load version data from CLASSIC Main.yaml
 //! - **Embedded YAML Fallback**: Use the checked-in CLASSIC Main.yaml when runtime loading fails
 //!
 //! ## Architecture
 //!
 //! - Pure Rust, usable by TUI/CLI directly
-//! - Thread-safe lazy snapshots: one per [`VersionRegistryScope`], with a
-//!   process default scope behind [`get_version_registry`]
+//! - Thread-safe lazy process-global snapshot behind [`get_version_registry`]
 //! - Custom `GameVersion` type for 4-component versions (e.g., 1.10.163.0)
 //!
 //! # Usage Example
@@ -57,7 +54,7 @@ pub use models::{
     AddressLibFormat, AddressLibraryConfig, CompatibleRange, CrashgenConfig, LogLevel,
     UnknownVersionHandling, UnknownVersionStrategy, VersionInfo, XseConfig,
 };
-pub use registry::{VersionRegistry, VersionRegistryScope, get_version_registry};
+pub use registry::{VersionRegistry, get_version_registry};
 pub use version::GameVersion;
 
 /// Result type for version registry operations.

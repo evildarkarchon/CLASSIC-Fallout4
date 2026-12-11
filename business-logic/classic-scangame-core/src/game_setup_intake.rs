@@ -14,7 +14,7 @@ use classic_shared_core::version::{extract_pe_version, parse_version};
 use classic_user_settings_core::GameSetupSettings;
 use classic_version_registry_core::{
     GameVersion as RegistryGameVersion, MatchConfidence, VersionInfo, VersionRegistry,
-    VersionRegistryScope,
+    get_version_registry,
 };
 use classic_vocabulary::Vocabulary;
 use classic_xse_core::{
@@ -494,18 +494,7 @@ impl GameSetupIntake {
     /// Executable and XSE script hashes go through [`FileHasher::hash_file`].
     #[must_use]
     pub fn run(&self) -> GameSetupIntakeResult {
-        self.run_in_scopes(&VersionRegistryScope::default_scope())
-    }
-
-    /// Run Game Setup Intake through a caller-selected Version Registry scope.
-    ///
-    /// Behaves exactly like [`GameSetupIntake::run`], except that every Version
-    /// Registry fact (version detection, expectations, and known Address
-    /// Library files) is read only from `version_registry`'s snapshot. No other
-    /// registry snapshot, including the process default, is read or changed.
-    #[must_use]
-    pub fn run_in_scopes(&self, version_registry: &VersionRegistryScope) -> GameSetupIntakeResult {
-        let registry = version_registry.registry();
+        let registry = get_version_registry();
         let mut checks = Vec::new();
         let mut actions = Vec::new();
         let mut path_updates = Vec::new();

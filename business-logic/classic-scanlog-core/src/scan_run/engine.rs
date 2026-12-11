@@ -26,14 +26,13 @@ use crate::{AnalysisResult, ConfigIssue, OrchestratorCore, ScanProgressPhase};
 use classic_config_core::{InstalledYamlDataLoadError, load_installed_yaml_data_with_env};
 use classic_config_core::{
     InstalledYamlDataLoadOutcome, InstalledYamlDataLoadRequest, LocalIgnoreRecoveryPlan,
-    LocalIgnoreResetOutcome, load_installed_yaml_data_in_version_registry_scope,
+    LocalIgnoreResetOutcome, load_installed_yaml_data,
 };
 use classic_database_core::DatabasePool;
-use classic_scangame_core::resolve_xse_folder_for_scan_in_version_registry_scope;
+use classic_scangame_core::resolve_xse_folder_for_scan;
 use classic_scangame_core::{
     ConfigFileCache, GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult, ModIniScanner,
 };
-use classic_version_registry_core::VersionRegistryScope;
 use std::collections::VecDeque;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -265,7 +264,6 @@ impl CrashLogScanRunContinuation {
 /// Shared execution implementation for the public contract and its request-scoped test harness.
 pub(super) async fn execute_inner(
     request: Request,
-    version_registry: VersionRegistryScope,
     cancellation: &Cancellation,
     observer: Option<&mut dyn Observer>,
     observer_failure_policy: ObserverFailurePolicy,
@@ -290,7 +288,6 @@ pub(super) async fn execute_inner(
     let mut dispatch = ObserverDispatch::new(observer, observer_failure_policy, cancellation);
     let outcome = execute_validated(
         request,
-        version_registry,
         cancellation,
         &mut dispatch,
         #[cfg(test)]
@@ -316,7 +313,6 @@ pub(super) async fn execute_inner(
 
 async fn execute_validated(
     request: Request,
-    version_registry: VersionRegistryScope,
     cancellation: &Cancellation,
     dispatch: &mut ObserverDispatch<'_, '_>,
     #[cfg(test)] test_hooks: ScanRunTestHooks,
@@ -336,7 +332,7 @@ async fn execute_validated(
         return Ok((cancelled_before_discovery(), None));
     }
 
-    let Some(discovery) = discover_scan_source(&request, &version_registry, cancellation)
+    let Some(discovery) = discover_scan_source(&request, cancellation)
         .await
         .map_err(|error| {
             InfrastructureError::new(
@@ -382,15 +378,14 @@ async fn execute_validated(
         ));
     }
 
-    let (setup, setup_failed) =
-        evaluate_setup_for_scan(&configuration, setup_context.as_ref(), &version_registry)
-            .map_err(|error| {
-                InfrastructureError::new(
-                    InfrastructureErrorStage::Intake,
-                    intake_path.clone(),
-                    error.to_string(),
-                )
-            })?;
+    let (setup, setup_failed) = evaluate_setup_for_scan(&configuration, setup_context.as_ref())
+        .map_err(|error| {
+            InfrastructureError::new(
+                InfrastructureErrorStage::Intake,
+                intake_path.clone(),
+                error.to_string(),
+            )
+        })?;
     if setup_failed {
         let message = setup
             .as_ref()
@@ -424,11 +419,9 @@ async fn execute_validated(
     };
     let installed_yaml_data_path = configuration.installation_root.join("CLASSIC Data");
     #[cfg(test)]
-    let installed_outcome =
-        load_installed_yaml_data_for_run(load_request, &version_registry, &test_hooks);
+    let installed_outcome = load_installed_yaml_data_for_run(load_request, &test_hooks);
     #[cfg(not(test))]
-    let installed_outcome =
-        load_installed_yaml_data_in_version_registry_scope(load_request, &version_registry);
+    let installed_outcome = load_installed_yaml_data(load_request);
     let installed_outcome = installed_outcome.map_err(|error| {
         InfrastructureError::new(
             InfrastructureErrorStage::Intake,
@@ -448,7 +441,6 @@ async fn execute_validated(
                 options,
             )
             .with_scan_facts(scan_facts)
-            .with_version_registry_scope(version_registry)
             .prepare()
             .map_err(|error| {
                 InfrastructureError::new(
@@ -479,7 +471,6 @@ async fn execute_validated(
                 options,
             )
             .with_scan_facts(scan_facts)
-            .with_version_registry_scope(version_registry)
             .prepare()
             .map_err(|error| {
                 InfrastructureError::new(
@@ -606,11 +597,10 @@ async fn execute_prepared_scan_run(
 #[cfg(test)]
 fn load_installed_yaml_data_for_run(
     request: InstalledYamlDataLoadRequest,
-    version_registry: &VersionRegistryScope,
     hooks: &ScanRunTestHooks,
 ) -> std::result::Result<InstalledYamlDataLoadOutcome, InstalledYamlDataLoadError> {
     let Some(cache_root) = hooks.yaml_cache_root() else {
-        return load_installed_yaml_data_in_version_registry_scope(request, version_registry);
+        return load_installed_yaml_data(request);
     };
     let cache_root = cache_root.to_string_lossy().into_owned();
     load_installed_yaml_data_with_env(request, move |name| match name {
@@ -1271,7 +1261,6 @@ fn disposition_from_analysis(result: &AnalysisResult) -> LogDisposition {
 /// cancellation wins before the discovery result is committed.
 async fn discover_scan_source(
     request: &Request,
-    version_registry: &VersionRegistryScope,
     cancellation: &Cancellation,
 ) -> Result<Option<CrashLogScanDiscoveryResult>> {
     match request {
@@ -1279,12 +1268,11 @@ async fn discover_scan_source(
             let configuration = &standard.configuration;
             let source = &standard.source;
             let yaml_dir_data = configuration.installation_root.join("CLASSIC Data");
-            let xse_folder = resolve_xse_folder_for_scan_in_version_registry_scope(
+            let xse_folder = resolve_xse_folder_for_scan(
                 &yaml_dir_data,
                 configuration.game.as_str(),
                 &configuration.game_version,
                 source.configured_documents_root.as_deref(),
-                version_registry,
             );
             // Simplified Logs holds `-simple` copies whose names still match `crash-*.log`.
             // Scanning that folder would analyze each copy as a new Crash Log and
@@ -1363,7 +1351,6 @@ async fn discover_scan_source(
 fn evaluate_setup_for_scan(
     configuration: &Configuration,
     setup_context: Option<&CrashLogScanSetupContext>,
-    version_registry: &VersionRegistryScope,
 ) -> Result<(Option<CrashLogScanSetupResult>, bool)> {
     let Some(context) = setup_context else {
         return Ok((None, false));
@@ -1383,9 +1370,7 @@ fn evaluate_setup_for_scan(
         intake = intake.with_xse_log_path(path);
     }
 
-    // FCX setup reads this run's Version Registry scope; unscoped runs carry
-    // the process default.
-    let game_setup = intake.run_in_scopes(version_registry);
+    let game_setup = intake.run();
     let configuration_issues = detect_setup_configuration_issues(
         game_setup.paths.game_root.as_deref(),
         context.game_root.as_deref(),

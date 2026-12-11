@@ -8,17 +8,14 @@
 //! (`classic-scanlog-core`), and the C++ bridge all resolve through here.
 
 use classic_config_core::{GameLocalFacts, read_game_local_facts};
-use classic_version_registry_core::VersionRegistryScope;
 use classic_xse_core::{
-    XseGameLocalFacts, XseLogError,
-    resolve_xse_folder_from_game_local_facts_in_version_registry_scope,
-    resolve_xse_log_from_game_local_facts_in_version_registry_scope,
+    XseGameLocalFacts, XseLogError, resolve_xse_folder_from_game_local_facts,
+    resolve_xse_log_from_game_local_facts,
 };
 use std::path::{Path, PathBuf};
 
 /// Resolve the XSE Folder for `game` from the Game Local document in
-/// `yaml_dir_data` (the `CLASSIC Data` directory), reading Version Registry
-/// metadata from the process default snapshot.
+/// `yaml_dir_data` (the `CLASSIC Data` directory).
 ///
 /// Precedence is the explicit `Game_Info.Docs_Folder_XSE`, then the folder
 /// derived from `Game_Info.Root_Folder_Docs`, then the folder derived from
@@ -32,41 +29,17 @@ pub fn resolve_xse_folder_for_scan(
     selected_game_version: &str,
     configured_docs_root: Option<&Path>,
 ) -> Option<PathBuf> {
-    resolve_xse_folder_for_scan_in_version_registry_scope(
-        yaml_dir_data,
-        game,
-        selected_game_version,
-        configured_docs_root,
-        &VersionRegistryScope::default_scope(),
-    )
-}
-
-/// Resolve the XSE Folder like [`resolve_xse_folder_for_scan`], reading
-/// Version Registry metadata only from `version_registry`.
-///
-/// The scope's snapshot is taken lazily, and only for a Fallout 4 game; no
-/// other snapshot, including the process default, is read.
-#[must_use]
-pub fn resolve_xse_folder_for_scan_in_version_registry_scope(
-    yaml_dir_data: impl AsRef<Path>,
-    game: &str,
-    selected_game_version: &str,
-    configured_docs_root: Option<&Path>,
-    version_registry: &VersionRegistryScope,
-) -> Option<PathBuf> {
     let facts = read_game_local_facts(yaml_dir_data.as_ref(), game);
-    resolve_xse_folder_from_game_local_facts_in_version_registry_scope(
+    resolve_xse_folder_from_game_local_facts(
         &xse_game_local_facts(facts),
         game,
         selected_game_version,
         configured_docs_root,
-        version_registry,
     )
 }
 
 /// Locate the XSE log for `game` and `selected_game_version` from the Game
-/// Local document in `yaml_dir_data` (the `CLASSIC Data` directory), reading
-/// Version Registry metadata from the process default snapshot.
+/// Local document in `yaml_dir_data` (the `CLASSIC Data` directory).
 ///
 /// The log is looked for only in the XSE Folder [`resolve_xse_folder_for_scan`]
 /// selects, under the selected version's Version Registry XSE log name, so
@@ -85,36 +58,12 @@ pub fn resolve_xse_log_for_scan(
     selected_game_version: &str,
     configured_docs_root: Option<&Path>,
 ) -> Result<Option<PathBuf>, XseLogError> {
-    resolve_xse_log_for_scan_in_scopes(
-        yaml_dir_data,
-        game,
-        selected_game_version,
-        configured_docs_root,
-        &VersionRegistryScope::default_scope(),
-    )
-}
-
-/// Locate the XSE log like [`resolve_xse_log_for_scan`], reading Version
-/// Registry metadata only from `version_registry`.
-///
-/// # Errors
-///
-/// Returns [`XseLogError::Inspect`] when the candidate log cannot be inspected
-/// for a reason other than absence.
-pub fn resolve_xse_log_for_scan_in_scopes(
-    yaml_dir_data: impl AsRef<Path>,
-    game: &str,
-    selected_game_version: &str,
-    configured_docs_root: Option<&Path>,
-    version_registry: &VersionRegistryScope,
-) -> Result<Option<PathBuf>, XseLogError> {
     let facts = read_game_local_facts(yaml_dir_data.as_ref(), game);
-    resolve_xse_log_from_game_local_facts_in_version_registry_scope(
+    resolve_xse_log_from_game_local_facts(
         &xse_game_local_facts(facts),
         game,
         selected_game_version,
         configured_docs_root,
-        version_registry,
     )
 }
 
