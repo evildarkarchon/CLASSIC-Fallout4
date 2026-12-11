@@ -1,6 +1,6 @@
 # Executable cross-adapter conformance
 
-*Partly superseded by ADR-0010; see it for what still holds.*
+*Deprecated by ADR-0013; scheduled for deletion when the conformance engine leaves the repository.*
 
 Binding parity uses executable, scenario-owned conformance as its behavioral evidence. Rust, CXX, Node, and Python execute the same versioned scenario packs and emit normalized observations that are compared with expectations owned by the scenario rather than with Rust output. CLI, GUI, and TUI participate separately as consumers: they prove that binding-owned facts and Rust-owned Display Content survive their presentation and layout seams without being treated as additional semantic adapters. The existing `tools/binding_compliance/` suite owns scenario discovery, receipt validation, comparison, coverage accounting, failure classification, and the combined report.
 
