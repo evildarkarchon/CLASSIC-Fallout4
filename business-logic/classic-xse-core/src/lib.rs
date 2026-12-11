@@ -26,7 +26,7 @@
 use classic_path_core::DocsPathFinder;
 use classic_shared_core::GameId;
 use classic_shared_core::version::pe_version::extract_pe_version;
-use classic_version_registry_core::{Fallout4Version, VersionInfo, VersionRegistryScope};
+use classic_version_registry_core::{Fallout4Version, VersionInfo, get_version_registry};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -573,8 +573,7 @@ pub struct XseGameLocalFacts {
     pub root_folder_docs: Option<PathBuf>,
 }
 
-/// Resolve the XSE Folder from caller-supplied Game Local facts, reading
-/// Version Registry metadata from the default snapshot.
+/// Resolve the XSE Folder from caller-supplied Game Local facts.
 ///
 /// Precedence is the explicit `docs_folder_xse`, then the folder derived from
 /// `root_folder_docs`, then the folder derived from `configured_docs_root`,
@@ -589,38 +588,12 @@ pub fn resolve_xse_folder_from_game_local_facts(
     selected_game_version: &str,
     configured_docs_root: Option<&Path>,
 ) -> Option<PathBuf> {
-    resolve_xse_folder_from_game_local_facts_in_version_registry_scope(
-        game_local,
-        game,
-        selected_game_version,
-        configured_docs_root,
-        &VersionRegistryScope::default_scope(),
-    )
-}
-
-/// Resolve the XSE Folder like [`resolve_xse_folder_from_game_local_facts`],
-/// reading Version Registry metadata only from `version_registry`.
-///
-/// The scope's snapshot is taken lazily, and only for a Fallout 4 game; no
-/// other snapshot, including the process default, is read.
-#[must_use]
-pub fn resolve_xse_folder_from_game_local_facts_in_version_registry_scope(
-    game_local: &XseGameLocalFacts,
-    game: &str,
-    selected_game_version: &str,
-    configured_docs_root: Option<&Path>,
-    version_registry: &VersionRegistryScope,
-) -> Option<PathBuf> {
-    // Resolve the registry entry before the explicit-folder check, as the
-    // former Local.yaml-reading resolver always did, so a scope's lazy
-    // first-use snapshot is taken at the same point it always was.
-    let version_info = resolve_version_info(game, selected_game_version, version_registry);
+    let version_info = resolve_version_info(game, selected_game_version);
     xse_folder_for_version(game_local, configured_docs_root, version_info)
 }
 
 /// Locate the XSE log for `game` and `selected_game_version` from
-/// caller-supplied Game Local facts, reading Version Registry metadata from
-/// the default snapshot.
+/// caller-supplied Game Local facts.
 ///
 /// The log is looked for only in the XSE Folder that
 /// [`resolve_xse_folder_from_game_local_facts`] selects (same precedence; a
@@ -643,30 +616,7 @@ pub fn resolve_xse_log_from_game_local_facts(
     selected_game_version: &str,
     configured_docs_root: Option<&Path>,
 ) -> Result<Option<PathBuf>, XseLogError> {
-    resolve_xse_log_from_game_local_facts_in_version_registry_scope(
-        game_local,
-        game,
-        selected_game_version,
-        configured_docs_root,
-        &VersionRegistryScope::default_scope(),
-    )
-}
-
-/// Locate the XSE log like [`resolve_xse_log_from_game_local_facts`], reading
-/// Version Registry metadata only from `version_registry`.
-///
-/// # Errors
-///
-/// Returns [`XseLogError::Inspect`] when the candidate log cannot be
-/// inspected for a reason other than absence.
-pub fn resolve_xse_log_from_game_local_facts_in_version_registry_scope(
-    game_local: &XseGameLocalFacts,
-    game: &str,
-    selected_game_version: &str,
-    configured_docs_root: Option<&Path>,
-    version_registry: &VersionRegistryScope,
-) -> Result<Option<PathBuf>, XseLogError> {
-    let version_info = resolve_version_info(game, selected_game_version, version_registry);
+    let version_info = resolve_version_info(game, selected_game_version);
     let Some(folder) = xse_folder_for_version(game_local, configured_docs_root, version_info)
     else {
         return Ok(None);
@@ -741,11 +691,7 @@ fn xse_folder_for_version(
     discover_xse_folder(version_info)
 }
 
-fn resolve_version_info<'r>(
-    game: &str,
-    selected_game_version: &str,
-    version_registry: &'r VersionRegistryScope,
-) -> Option<&'r VersionInfo> {
+fn resolve_version_info(game: &str, selected_game_version: &str) -> Option<&'static VersionInfo> {
     if !matches!(game, "Fallout4" | "Fallout4VR") {
         return None;
     }
@@ -762,7 +708,7 @@ fn resolve_version_info<'r>(
         version_key.parse::<Fallout4Version>().ok()?
     };
 
-    selected.version_info_in(version_registry.registry())
+    get_version_registry().get_by_id(selected.registry_id())
 }
 
 fn non_empty_path(path: &Path) -> Option<&Path> {

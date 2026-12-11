@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{GameVersion, VersionInfo, VersionRegistry, get_version_registry};
+use crate::{GameVersion, get_version_registry};
 
 /// Fallout 4-specific version variants.
 ///
@@ -17,7 +17,7 @@ use crate::{GameVersion, VersionInfo, VersionRegistry, get_version_registry};
 /// **MANDATORY**: All version metadata is sourced from the [`crate::VersionRegistry`].
 /// Methods like [`game_version()`](Self::game_version), [`xse_acronym()`](Self::xse_acronym),
 /// and [`display_name()`](Self::display_name) delegate to the VersionRegistry for their data.
-/// Look up the full [`VersionInfo`] directly with
+/// Look up the full [`crate::VersionInfo`] directly with
 /// `get_version_registry().get_by_id(version.registry_id())`.
 ///
 /// # Examples
@@ -61,16 +61,6 @@ impl Fallout4Version {
         }
     }
 
-    /// Get the full [`VersionInfo`] from a caller-selected registry snapshot,
-    /// such as [`VersionRegistryScope::registry`](crate::VersionRegistryScope::registry).
-    ///
-    /// The result borrows from `registry`, so a scoped caller never reaches
-    /// the default snapshot.
-    #[must_use]
-    pub fn version_info_in<'r>(&self, registry: &'r VersionRegistry) -> Option<&'r VersionInfo> {
-        registry.get_by_id(self.registry_id())
-    }
-
     /// Report whether this variant represents Fallout 4 VR.
     #[must_use]
     pub const fn is_vr(&self) -> bool {
@@ -109,34 +99,23 @@ impl Fallout4Version {
         if self.is_vr() { 611660 } else { 377160 }
     }
 
-    /// Get the game version from the default version registry snapshot.
+    /// Get the game version from the version registry, or `0.0.0.0` when the
+    /// registry has no entry for this variant.
     #[must_use]
     pub fn game_version(&self) -> GameVersion {
-        self.game_version_in(get_version_registry())
-    }
-
-    /// Get the game version from a caller-selected registry snapshot,
-    /// or `0.0.0.0` when the snapshot has no entry for this variant.
-    #[must_use]
-    pub fn game_version_in(&self, registry: &VersionRegistry) -> GameVersion {
-        self.version_info_in(registry)
+        get_version_registry()
+            .get_by_id(self.registry_id())
             .map(|info| info.version)
             .unwrap_or_else(|| GameVersion::new(0, 0, 0, 0))
     }
 
-    /// Return the canonical script extender acronym for this variant,
-    /// read from the default version registry snapshot.
+    /// Return the canonical script extender acronym for this variant, read
+    /// from the version registry. Without registry XSE data the VR variant
+    /// reports `F4SEVR` and every other variant `F4SE`.
     #[must_use]
     pub fn xse_acronym(&self) -> &'static str {
-        self.xse_acronym_in(get_version_registry())
-    }
-
-    /// Return the canonical script extender acronym for this variant, read
-    /// from a caller-selected registry snapshot. Without registry XSE data
-    /// the VR variant reports `F4SEVR` and every other variant `F4SE`.
-    #[must_use]
-    pub fn xse_acronym_in(&self, registry: &VersionRegistry) -> &'static str {
-        self.version_info_in(registry)
+        get_version_registry()
+            .get_by_id(self.registry_id())
             .and_then(|info| info.xse.as_ref())
             .map(|xse| match xse.acronym.as_str() {
                 "F4SEVR" => "F4SEVR",
@@ -146,18 +125,12 @@ impl Fallout4Version {
     }
 
     /// Return a human-readable display name for this version variant,
-    /// classified from the default version registry snapshot.
+    /// classified from the version registry's short name; `"Unknown"` when
+    /// the registry has no recognizable entry.
     #[must_use]
     pub fn display_name(&self) -> &'static str {
-        self.display_name_in(get_version_registry())
-    }
-
-    /// Return a human-readable display name for this version variant,
-    /// classified from a caller-selected registry snapshot's short name;
-    /// `"Unknown"` when the snapshot has no recognizable entry.
-    #[must_use]
-    pub fn display_name_in(&self, registry: &VersionRegistry) -> &'static str {
-        self.version_info_in(registry)
+        get_version_registry()
+            .get_by_id(self.registry_id())
             .map(|info| match info.short_name.as_str() {
                 "OG" => "Fallout 4 Original",
                 "NG" => "Fallout 4 Next-Gen",

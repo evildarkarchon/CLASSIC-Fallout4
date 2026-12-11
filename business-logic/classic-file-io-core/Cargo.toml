@@ -11,8 +11,6 @@ version = "9.1.0"
 crate-type = ["rlib"] # Pure Rust library only
 
 [dependencies]
-# CLASSIC shared utilities
-classic-shared-core = {path = "../../foundation/classic-shared-core"}
 # Crash Log collection (and with it the XSE Folder and operation-context
 # cancellation dependencies) moved to classic-scanlog-core (#254).
 

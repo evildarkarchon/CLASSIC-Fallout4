@@ -785,3 +785,41 @@ Version_Registry:
     assert_eq!(xse.runtime_versions[0].0.to_string(), "1.11.240.0");
     assert_eq!(xse.runtime_versions[0].1, "0.7.9");
 }
+
+#[test]
+fn load_from_yaml_leaves_shared_yaml_file_cache_untouched() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let yaml_path = dir.path().join("CLASSIC Main.yaml");
+    std::fs::write(
+        &yaml_path,
+        r#"Version_Registry:
+  versions:
+    - id: FO4_OG
+      game: Fallout4
+      is_vr: false
+      version: "1.10.163.0"
+      display_name: Cache Probe Original
+      short_name: OG
+      docs_name: Fallout4
+      xse:
+        acronym: F4SE
+        compatible_version: "0.6.23"
+"#,
+    )
+    .expect("write probe YAML");
+
+    let before = classic_shared_core::yaml::yaml_cache_stats();
+    let registry = VersionRegistry::load_from_yaml(&yaml_path).expect("probe YAML should load");
+    assert_eq!(
+        version_entry(&registry, "FO4_OG").display_name,
+        "Cache Probe Original"
+    );
+
+    // Version Registry file reads must bypass the shared path/mtime YAML-file
+    // cache so initialization neither adds entries nor moves its counters.
+    let after = classic_shared_core::yaml::yaml_cache_stats();
+    assert_eq!(
+        (after.hits, after.misses, after.size),
+        (before.hits, before.misses, before.size)
+    );
+}

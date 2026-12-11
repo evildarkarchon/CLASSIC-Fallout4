@@ -51,8 +51,8 @@ This crate currently exposes a single public file, `src/lib.rs`. There are no pu
 - `is_xse_installed()` - loader existence check for a game directory
 - `get_xse_info()` - combined installation + optional version probe
 - `XseGameLocalFacts` - XSE's narrow input for config-owned Game Local facts (`docs_folder_xse`, `root_folder_docs`)
-- `resolve_xse_folder_from_game_local_facts()` / `resolve_xse_folder_from_game_local_facts_in_version_registry_scope()` - fail-soft XSE Folder derivation from caller-supplied Game Local facts, reading Version Registry metadata from the default snapshot or a caller-selected scope
-- `resolve_xse_log_from_game_local_facts()` / `resolve_xse_log_from_game_local_facts_in_version_registry_scope()` - locate the XSE log inside the XSE Folder the same precedence selects; `Ok(None)` for absence, `XseLogError` for operational failure (see [XSE log](#xse-log-from-game-local-facts))
+- `resolve_xse_folder_from_game_local_facts()` - fail-soft XSE Folder derivation from caller-supplied Game Local facts, reading Version Registry metadata from `get_version_registry()`
+- `resolve_xse_log_from_game_local_facts()` - locate the XSE log inside the XSE Folder the same precedence selects; `Ok(None)` for absence, `XseLogError` for operational failure (see [XSE log](#xse-log-from-game-local-facts))
 - `XseLogError` - the XSE log resolvers' typed operational failure (`Inspect { path, source }`)
 - `xse_folder_name(acronym)` - the sole owner of the on-disk XSE folder-name rule: maps a Version Registry XSE acronym to the folder used both under the documents root (the XSE Folder) and under `Data/<folder>/Plugins`; `F4SEVR` maps to the shared `F4SE` folder, every other acronym (trimmed) is its own folder. Game Setup Intake's `plugins_path` uses it. Rust-only: no CXX export
 - `XseError`, `XseResult<T>` - crate-specific error model
@@ -196,9 +196,9 @@ Behavior worth knowing:
 - `Fallout4VR` with `selected_game_version = "auto"` resolves as the VR registry entry
 - Version Registry XSE metadata selects the XSE family, but the derived documents subfolder uses the on-disk XSE docs folder name from `xse_folder_name()`; Fallout 4 VR uses the shared `F4SE` folder even though its XSE acronym is `F4SEVR`
 - an explicit `docs_folder_xse` always wins over derived values, and needs no registry entry
-- Version Registry metadata comes from the process default snapshot; `resolve_xse_folder_from_game_local_facts_in_version_registry_scope(..., &VersionRegistryScope)` applies the same order but reads only the caller's [scope](classic-version-registry-core.md#version-registry-scopes), taking its snapshot only for a Fallout 4 game (before the explicit-folder check, as it always has)
+- Version Registry metadata comes from `get_version_registry()` (queried only for a Fallout 4 game)
 
-Callers that start from an installation's `CLASSIC Data` directory use [`classic_scangame_core::resolve_xse_folder_for_scan`](classic-scangame-core.md#xse-folder-from-the-game-local-document) (and its `_in_version_registry_scope` form), which reads the facts with `classic_config_core::read_game_local_facts` and calls this function. Crash Log collection goes through it (`classic_scanlog_core::LogCollector::new_for_scan(...)` and the Crash Log Scan Run's Standard discovery, which passes the run's scope). Standard crash scans keep custom folders additive to XSE Folder collection.
+Callers that start from an installation's `CLASSIC Data` directory use [`classic_scangame_core::resolve_xse_folder_for_scan`](classic-scangame-core.md#xse-folder-from-the-game-local-document), which reads the facts with `classic_config_core::read_game_local_facts` and calls this function. Crash Log collection goes through it (`classic_scanlog_core::LogCollector::new_for_scan(...)` and the Crash Log Scan Run's Standard discovery). Standard crash scans keep custom folders additive to XSE Folder collection.
 
 This crate is the `domainOwner` of the `xse-folder` Binding Compliance Suite family. Its `xse-folder.derive` capability exercises `resolve_xse_folder_from_game_local_facts` directly with supplied facts (Rust only; no binding exposes the facts resolver). The Local.yaml composition is credited separately to `classic-scangame-core` as `xse-folder.resolve`.
 
@@ -210,7 +210,6 @@ This crate is the `domainOwner` of the `xse-folder` Binding Compliance Suite fam
 - The file name is the selected version's Version Registry XSE acronym, trimmed and lower-cased, plus `.log`. Fallout 4 gets `F4SE/f4se.log`; Fallout 4 VR (`Fallout4VR` with `auto`, or `VR`) gets its own `F4SE/f4sevr.log` in the shared folder. An edition never borrows the other edition's log.
 - `Ok(Some(path))` is an existing log file. `Ok(None)` means no XSE Folder resolved, the version has no XSE metadata (for example an explicit folder for an unknown game), or the folder or log is missing; a directory named like the log is not a log.
 - `Err(XseLogError::Inspect { path, source })` means the candidate log could not be inspected for a reason other than absence (for example access denied, or a path that is not a valid file name). Its message starts with `cannot inspect XSE log `.
-- `resolve_xse_log_from_game_local_facts_in_version_registry_scope(..., &VersionRegistryScope)` reads Version Registry metadata only from the caller's scope.
 
 Callers that start from `CLASSIC Data` use [`classic_scangame_core::resolve_xse_log_for_scan`](classic-scangame-core.md#xse-folder-from-the-game-local-document), which is what CXX exposes as `classic::xse::resolve_xse_log_for_scan` (the GUI's setup-detection hint calls it). The `xse-folder` family's `xse-folder.log` capability runs on the Rust and CXX participants.
 

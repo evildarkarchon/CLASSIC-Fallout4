@@ -88,7 +88,7 @@ Bulk YAML dataset loader for scanlog/business logic.
 - `YamlDataCore` - combined view of Main/Game/Ignore YAML data
 - `CrashgenEntryRaw` - raw per-crashgen registry entry extracted from merged game YAML
 - `ConfigError` - typed errors for bulk YAML loading/parsing
-- `resolve_registry_version_info()` / `resolve_registry_version_info_in()` - version-registry lookup helper against the default or a caller-selected snapshot
+- `resolve_registry_version_info()` - version-registry lookup helper against the process-global Version Registry snapshot
 - `format_registry_game_version()` - formatting helper for registry versions
 
 ### `explicit_yaml_data`
@@ -102,7 +102,6 @@ Typed, mutation-free loading for caller-selected Main, game, and Local Ignore YA
 - `ExplicitYamlDataRole` - Main, game, or Local Ignore error attribution
 - `ExplicitYamlDataLoadError` - typed unsupported-game, read, decoding, parse, and role-validation failures
 - `load_explicit_yaml_data()` - async entry point for the deterministic explicit-file operation
-- `load_explicit_yaml_data_in_version_registry_scope()` - the same operation reading Version Registry metadata only from a caller-selected scope
 
 ### `installed_yaml_data`
 
@@ -121,7 +120,6 @@ Config-owned selection and immutable loading of Installed YAML Data.
 - `LocalIgnoreYamlDataState::{Existing, Generated, ProceedWithoutIgnore, ResetToDefault}` - distinguishes preserved user content, successful initialization, operation-scoped empty ignores, and accepted reset state
 - `InstalledYamlDataLoadError` - typed fatal selection, I/O, default, publication, and parsed-data failures
 - `load_installed_yaml_data()` - production installed snapshot entry point
-- `load_installed_yaml_data_in_version_registry_scope()` - the same production load reading Version Registry metadata only from a caller-selected scope
 - `load_installed_yaml_data_with_env()` - deterministic Rust test/tooling seam for cache-environment injection
 
 ### Vocabulary Tokens and Display Labels
@@ -213,7 +211,7 @@ The Game Local document (`CLASSIC Data/CLASSIC {game} Local.yaml`) records per-i
 
 Each value is trimmed; an absent, non-string, or blank value is `None`. The reader is fail-soft: a missing, unreadable, or malformed document returns `GameLocalFacts::default()`, because these facts only refine path discovery. It reads through the process-global path/mtime YAML-file cache (`YamlOperations::new()`). `GameLocalFacts::from_yaml(&Yaml)` extracts the same facts from an already-loaded document.
 
-`GameLocalFacts` carries no YAML and no policy, so crates that must not depend on config consume its plain paths. The XSE Folder resolver takes them as `classic_xse_core::XseGameLocalFacts` through `resolve_xse_folder_from_game_local_facts[_in_version_registry_scope]`; [`classic_scangame_core::resolve_xse_folder_for_scan[_in_version_registry_scope]`](classic-scangame-core.md#xse-folder-from-the-game-local-document) is the composing caller: it reads the facts here and copies `docs_folder_xse` and `root_folder_docs` across, and every setup, scan, and C++ bridge caller resolves through it (#252). There is no XSE-to-config Cargo edge, and XSE no longer reads Local.yaml itself.
+`GameLocalFacts` carries no YAML and no policy, so crates that must not depend on config consume its plain paths. The XSE Folder resolver takes them as `classic_xse_core::XseGameLocalFacts` through `resolve_xse_folder_from_game_local_facts`; [`classic_scangame_core::resolve_xse_folder_for_scan`](classic-scangame-core.md#xse-folder-from-the-game-local-document) is the composing caller: it reads the facts here and copies `docs_folder_xse` and `root_folder_docs` across, and every setup, scan, and C++ bridge caller resolves through it (#252). There is no XSE-to-config Cargo edge, and XSE no longer reads Local.yaml itself.
 
 ## Game Local Path Persistence
 
@@ -425,7 +423,6 @@ Representative field groups:
 Important methods:
 
 - `from_yaml_content(main_content, game_content, ignore_content, game, selected_game_version) -> Result<YamlDataCore, ConfigError>`
-- `from_yaml_content_in_version_registry_scope(main_content, game_content, ignore_content, game, selected_game_version, &VersionRegistryScope) -> Result<YamlDataCore, ConfigError>`
 - `get_crashgen_name(&self) -> &str`
 - `get_crashgen_ignore(&self) -> &[String]`
 - `get_game_root_name(&self) -> &str`
@@ -471,20 +468,11 @@ Variants:
 ## Registry Helpers
 
 - `resolve_registry_version_info(main_root_name, selected_game_version) -> Option<VersionInfo>`
-- `resolve_registry_version_info_in(&VersionRegistry, main_root_name, selected_game_version) -> Option<VersionInfo>`
 - `format_registry_game_version(version: &RegistryGameVersion) -> String`
 
 These helpers bridge the config layer to [`classic-version-registry-core`](../../business-logic/classic-version-registry-core). They are used both inside this crate and by downstream analysis code.
 
-### Version Registry scope
-
-Building a `YamlDataCore` backfills crashgen name, latest crashgen version, XSE acronym, and game version from Version Registry metadata, but only when the game YAML sets `Game_Info.Main_Root_Name`. Every construction path reads that metadata from one [`VersionRegistryScope`](classic-version-registry-core.md#version-registry-scopes):
-
-- `from_yaml_content()`, `load_installed_yaml_data()`, `load_explicit_yaml_data()`, and `resolve_registry_version_info()` read the process default scope, as Rust and CXX callers always have
-- the `*_in_version_registry_scope()` forms read only the caller's scope, including the eager Local Ignore recovery snapshots built during an installed load; `resolve_registry_version_info_in()` reads only the snapshot it is given
-- the scope's snapshot is taken lazily, so a document without `Main_Root_Name` never takes it
-
-A caller that passes its own scope to the `*_in_version_registry_scope()` forms is isolated from every other caller, so another caller's first use cannot decide its registry metadata.
+Building a `YamlDataCore` backfills crashgen name, latest crashgen version, XSE acronym, and game version from the process-global Version Registry snapshot, but only when the game YAML sets `Game_Info.Main_Root_Name` (so a document without `Main_Root_Name` never forces lazy initialization).
 
 ---
 

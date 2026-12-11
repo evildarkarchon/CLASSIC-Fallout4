@@ -14,8 +14,7 @@
       "id": "fallout4-metadata.observe",
       "rustSymbols": [
         "Fallout4Version",
-        "game_version",
-        "game_version_in"
+        "game_version"
       ],
       "observationFamilies": [
         "value-results"

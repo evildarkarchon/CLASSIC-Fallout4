@@ -89,8 +89,8 @@ agree.
 - `GameSetupIntake`, `GameSetupIntakeResult`, `GameSetupCheck`, `GameSetupPathUpdate`, `GameSetupPathUpdateKind`, `GameSetupIntakeStatus`, `GameSetupCheckState`, `GameSetupCheckKind`, `GameSetupRequiredAction`, `IssueSeverity`, `game_setup_needs_path_detection()`
 - `GameIntegrityChecker`, `IntegrityConfig`
 - `XseChecker`, `GameVersion`, `ValidationResult`
-- `resolve_xse_folder_for_scan()`, `resolve_xse_folder_for_scan_in_version_registry_scope()`
-- `resolve_xse_log_for_scan()`, `resolve_xse_log_for_scan_in_scopes()`, and `XseLogError` (re-exported from `classic-xse-core`)
+- `resolve_xse_folder_for_scan()`
+- `resolve_xse_log_for_scan()`, and `XseLogError` (re-exported from `classic-xse-core`)
 - `CrashgenChecker`, `TomlConfigIssue`
 - `ModIniScanner`, `ModIniScanResult`
 - `UnpackedScanner`, `UnpackedIssues`
@@ -124,7 +124,6 @@ Contributor note:
 Important methods:
 
 - `GameScanOrchestrator::new(config)`
-- `with_version_registry_scope(VersionRegistryScope) -> Self` - read Address Library metadata for the XSE plugins check from that scope; the handle moves into the blocking check task
 - `run_game_checks() -> Result<GameScanResult, OrchestratorError>`
 - `run_mod_scans() -> Result<ModScanResult, OrchestratorError>`
 - `run_full_scan() -> Result<(GameScanResult, ModScanResult), OrchestratorError>`
@@ -212,9 +211,8 @@ Important types and methods:
 
 - `GameVersion` variants: `Null`, `Original`, `NextGen`, `AnniversaryEdition`, `Vr`
 - `GameVersion::is_null()`
-- `AddressLibInfo::{vr, original, next_gen, anniversary_edition}()` and the `*_in(&VersionRegistry)` forms
+- `AddressLibInfo::{vr, original, next_gen, anniversary_edition}()`
 - `XseChecker::new(plugins_path, game_version)`
-- `XseChecker::with_version_registry_scope(VersionRegistryScope) -> Self`
 - `check() -> ValidationResult`
 - `format_message(result)`
 - `validate()`
@@ -229,7 +227,7 @@ Important types and methods:
 
 Behavior worth knowing:
 
-- Address Library metadata is pulled from [`classic-version-registry-core`](../../business-logic/classic-version-registry-core) when available, with hardcoded Fallout 4 fallbacks otherwise; the unscoped constructors read the process default snapshot, `AddressLibInfo::*_in(registry)` reads the snapshot it is given, and an `XseChecker` reads the [scope](classic-version-registry-core.md#version-registry-scopes) set by `with_version_registry_scope()` (default scope otherwise)
+- Address Library metadata is pulled from [`classic-version-registry-core`](../../business-logic/classic-version-registry-core) via `get_version_registry()` when available, with hardcoded Fallout 4 fallbacks otherwise
 - non-VR mode treats OG, NG, and AE Address Library files as acceptable; VR mode expects only the VR file
 - `PluginsPathNotFound` is public but not produced by `check()`; invalid paths fail earlier in `XseChecker::new()` with `XseError::InvalidPath`
 
@@ -271,7 +269,6 @@ Important items:
 - `GameSetupIntake::with_papyrus_log_path(path)`
 - `GameSetupIntake::with_xse_log_path(path)`
 - `GameSetupIntake::run() -> GameSetupIntakeResult`
-- `GameSetupIntake::run_in_scopes(&VersionRegistryScope) -> GameSetupIntakeResult`
 - `normalize_game_setup_version_selection(value)`
 - `game_setup_needs_path_detection(game_path, docs_path)`
 
@@ -307,7 +304,7 @@ Behavior worth knowing:
 - a caller-provided executable path is used for root fallback, auto-version detection, executable version checks, hash checks, and installation-location checks.
 - the resolved `plugins_path` is `<game root>/Data/<folder>/Plugins`, with the folder named by [`classic_xse_core::xse_folder_name`](classic-xse-core.md#root-level-api) from the selected Version Registry XSE acronym, so Fallout 4 VR uses `Data/F4SE/Plugins`. Intake keeps no copy of that rule.
 - executable and XSE script hashes go directly through `classic_file_io_core::FileHasher::hash_file`.
-- every Version Registry fact (version detection and matching, expectations, and known Address Library files) comes from one snapshot: `run()` reads the process default scope; `run_in_scopes(version_registry)` reads only `version_registry`.
+- every Version Registry fact (version detection and matching, expectations, and known Address Library files) comes from `get_version_registry()`.
 - failed setup diagnostics are typed checks; the top-level status is `ActionRequired` only when user input is missing.
 - documents-folder state is mapped from `classic-path-core`'s structured `DocumentsCheckState`, not rendered message text.
 - the module covers setup-only diagnostics, not ENB, crashgen TOML, Wrye, BA2, loose-file, or mod INI scans.
@@ -321,11 +318,11 @@ Neither owner can do this alone: config owns the Game Local document and XSE own
 1. `classic_config_core::read_game_local_facts(yaml_dir_data, game)` reads `<yaml_dir_data>/CLASSIC <game> Local.yaml` fail-soft (missing, malformed, or blank values become absent facts).
 2. The `docs_folder_xse` and `root_folder_docs` facts are passed as `classic_xse_core::XseGameLocalFacts` to [`resolve_xse_folder_from_game_local_facts`](classic-xse-core.md#xse-folder-from-game-local-facts), which applies the precedence (explicit folder, recorded documents root, `configured_docs_root`, documents discovery) and the Fallout 4 VR `F4SE` folder convention.
 
-`resolve_xse_folder_for_scan_in_version_registry_scope(..., &VersionRegistryScope)` reads Version Registry metadata only from the caller's scope; both forms read the Game Local document through `classic_config_core::read_game_local_facts`. `None` means "no XSE Folder"; the function never errors.
+The function reads the Game Local document through `classic_config_core::read_game_local_facts` and Version Registry metadata from `get_version_registry()`. `None` means "no XSE Folder"; the function never errors.
 
 Callers:
 
-- Crash Log collection: `classic_scanlog_core::LogCollector::new_for_scan(...)` and the Crash Log Scan Run's Standard discovery (with the run's Version Registry scope)
+- Crash Log collection: `classic_scanlog_core::LogCollector::new_for_scan(...)` and the Crash Log Scan Run's Standard discovery
 - the `xse-folder` Binding Compliance Suite family's `xse-folder.resolve` capability (Rust participant; CXX left with the bridge's folder-resolution export in #309), which credits this Local.yaml composition to this crate; the family's `domainOwner` is `classic-xse-core`, which owns the derivation (`xse-folder.derive`)
 
 ### XSE log from the Game Local document
@@ -336,12 +333,10 @@ Callers:
 - `Ok(None)`: no XSE Folder resolved, or the folder or log is missing. The Game Local read stays fail-soft.
 - `Err(XseLogError::Inspect { .. })`: the log could not be inspected for a reason other than absence.
 
-`resolve_xse_log_for_scan_in_scopes(..., &VersionRegistryScope)` reads Version Registry metadata only from the caller's scope.
-
 Callers:
 
 - the GUI's setup-detection hint, FCX crash-log scan and game-files scan, through the C++ bridge's `classic::xse::resolve_xse_log_for_scan` (empty string = no log; operational failure raises `rust::Error`, which the GUI logs and treats as no hint). No frontend names XSE log files any more.
-- Crash Log Scan Launch (`classic-scan-launch`, #286), which calls `resolve_xse_log_for_scan_in_scopes` for the FCX setup context and reports an operational failure as the typed `XseLogInspect` launch error ([`classic-scan-launch.md`](classic-scan-launch.md))
+- Crash Log Scan Launch (`classic-scan-launch`, #286), which calls `resolve_xse_log_for_scan` for the FCX setup context and reports an operational failure as the typed `XseLogInspect` launch error ([`classic-scan-launch.md`](classic-scan-launch.md))
 - the `xse-folder` family's `xse-folder.log` capability, which runs on the Rust and CXX adapters
 
 ## Loose-file and archive scanning APIs

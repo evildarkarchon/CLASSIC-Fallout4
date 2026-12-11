@@ -14,7 +14,6 @@
 mod tests;
 
 use super::engine::{self, CrashLogScanRunContinuation};
-use classic_version_registry_core::VersionRegistryScope;
 use std::fmt;
 
 #[cfg(test)]
@@ -272,38 +271,8 @@ pub async fn execute(
     observer: Option<&mut dyn Observer>,
     observer_failure_policy: ObserverFailurePolicy,
 ) -> Result<RunResult, InfrastructureError> {
-    execute_in_version_registry_scope(
-        request,
-        VersionRegistryScope::default_scope(),
-        cancellation,
-        observer,
-        observer_failure_policy,
-    )
-    .await
-}
-
-/// Executes one Crash Log Scan Run like [`execute`], reading Version Registry
-/// metadata only from `version_registry`.
-///
-/// Every registry-backed stage of the run reads that scope: Standard XSE
-/// Folder discovery, FCX setup, Installed YAML Data metadata, analysis
-/// configuration, and per-log analysis. A pending recovery returned for Local
-/// Ignore recovery keeps the scope, so [`PendingRecovery::settle`] reads it
-/// too. No other snapshot, including the process default, is read.
-///
-/// # Errors
-///
-/// Same as [`execute`].
-pub async fn execute_in_version_registry_scope(
-    request: Request,
-    version_registry: VersionRegistryScope,
-    cancellation: &Cancellation,
-    observer: Option<&mut dyn Observer>,
-    observer_failure_policy: ObserverFailurePolicy,
-) -> Result<RunResult, InfrastructureError> {
     let (settled, continuation) = engine::execute_inner(
         request,
-        version_registry,
         cancellation,
         observer,
         observer_failure_policy,
@@ -325,7 +294,6 @@ pub(crate) async fn execute_with_test_hooks(
 ) -> Result<RunResult, InfrastructureError> {
     let (settled, continuation) = engine::execute_inner(
         request,
-        VersionRegistryScope::default_scope(),
         cancellation,
         observer,
         observer_failure_policy,

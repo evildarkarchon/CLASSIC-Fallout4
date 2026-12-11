@@ -38,8 +38,8 @@ fn file_io_core_has_no_xse_dependency() {
     // Sanity check that the parser saw the real table, so an empty parse
     // cannot make the absence assertions pass vacuously.
     assert!(
-        names.iter().any(|name| name == "classic-shared-core"),
-        "expected classic-shared-core in {names:?}"
+        names.iter().any(|name| name == "tokio"),
+        "expected tokio in {names:?}"
     );
     assert!(
         !names.iter().any(|name| name == "classic-xse-core"),
@@ -59,8 +59,8 @@ fn file_io_core_has_no_durable_publication_dependency() {
 
     // Same vacuity guard as above: prove the table was actually parsed.
     assert!(
-        names.iter().any(|name| name == "classic-shared-core"),
-        "expected classic-shared-core in {names:?}"
+        names.iter().any(|name| name == "tokio"),
+        "expected tokio in {names:?}"
     );
     assert!(
         !names
