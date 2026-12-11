@@ -220,18 +220,6 @@ fn test_get_all_for_game() {
 }
 
 #[test]
-fn test_get_correct_wrong_versions() {
-    let registry = create_test_registry();
-
-    let correct_non_vr = registry.get_correct_versions(false);
-    assert_eq!(correct_non_vr.len(), 3); // OG, NG, AE
-
-    let wrong_for_non_vr = registry.get_wrong_versions(false);
-    assert_eq!(wrong_for_non_vr.len(), 1);
-    assert!(wrong_for_non_vr[0].is_vr);
-}
-
-#[test]
 fn test_match_version_exact() {
     let registry = create_test_registry();
 
@@ -240,15 +228,6 @@ fn test_match_version_exact() {
     assert!(result.is_exact());
     assert!(!result.should_warn());
     assert_eq!(result.version_info.as_ref().unwrap().id, "FO4_OG");
-}
-
-#[test]
-fn test_get_address_library_filename() {
-    let registry = create_test_registry();
-
-    let filename = registry.get_address_library_filename(&GameVersion::new(1, 10, 163, 0), false);
-
-    assert_eq!(filename, Some("version-1-10-163-0.bin".to_string()));
 }
 
 #[test]

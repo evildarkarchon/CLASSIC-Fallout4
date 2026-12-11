@@ -11,8 +11,8 @@
 //! falls back to the embedded data. Later working-directory or file changes
 //! never reload it, and there is no reset operation.
 //!
-//! The unscoped [`get_version_registry`] and [`VersionRegistry::get_instance`]
-//! use one process default scope, which is what Rust and CXX callers
+//! The unscoped [`get_version_registry`] accessor
+//! uses one process default scope, which is what Rust and CXX callers
 //! have always observed. A binding adapter that links several former
 //! extension images into one library (originally the merged Python extension,
 //! retired with ADR-0010) creates
@@ -80,7 +80,7 @@ pub struct VersionRegistryScope {
 
 impl VersionRegistryScope {
     /// Return a handle to the process default scope used by
-    /// [`get_version_registry`] and [`VersionRegistry::get_instance`].
+    /// [`get_version_registry`].
     #[must_use]
     pub fn default_scope() -> Self {
         DEFAULT_SCOPE.clone()
@@ -149,21 +149,6 @@ pub struct VersionRegistry {
 }
 
 impl VersionRegistry {
-    /// Get the process default scope's registry snapshot.
-    ///
-    /// The snapshot is taken on first access. This is thread-safe and
-    /// guaranteed to return the same instance; it is the snapshot behind
-    /// [`VersionRegistryScope::default_scope`].
-    ///
-    /// # Panics
-    ///
-    /// This function should not panic under normal circumstances.
-    /// If runtime YAML loading fails, it falls back to the embedded `CLASSIC Main.yaml`.
-    #[must_use]
-    pub fn get_instance() -> &'static Self {
-        DEFAULT_SCOPE.registry()
-    }
-
     /// Initialize the registry, loading from YAML or using defaults.
     fn initialize() -> Self {
         // Try to find and load YAML configuration
@@ -626,36 +611,6 @@ impl VersionRegistry {
         versions
     }
 
-    /// Get correct versions for current mode (VR or non-VR).
-    ///
-    /// Returns versions that match the specified VR mode.
-    ///
-    /// # Arguments
-    ///
-    /// * `is_vr` - Whether VR mode is active
-    #[must_use]
-    pub fn get_correct_versions(&self, is_vr: bool) -> Vec<&VersionInfo> {
-        self.versions
-            .values()
-            .filter(|v| v.is_vr == is_vr)
-            .collect()
-    }
-
-    /// Get wrong versions for current mode (opposite of is_vr).
-    ///
-    /// Returns versions that do NOT match the specified VR mode.
-    ///
-    /// # Arguments
-    ///
-    /// * `is_vr` - Whether VR mode is active
-    #[must_use]
-    pub fn get_wrong_versions(&self, is_vr: bool) -> Vec<&VersionInfo> {
-        self.versions
-            .values()
-            .filter(|v| v.is_vr != is_vr)
-            .collect()
-    }
-
     // === Public Matching API ===
 
     /// Match a detected version to the registry.
@@ -679,32 +634,6 @@ impl VersionRegistry {
     pub fn match_version(&self, detected: &GameVersion, game: &str, is_vr: bool) -> MatchResult {
         let matcher = VersionMatcher::new(self);
         matcher.match_version(detected, game, is_vr)
-    }
-
-    /// Get Address Library filename for a version.
-    ///
-    /// Convenience method to get just the Address Library filename.
-    ///
-    /// # Arguments
-    ///
-    /// * `version` - The game version
-    /// * `is_vr` - Whether VR mode is active
-    ///
-    /// # Returns
-    ///
-    /// The Address Library filename, or `None` if not found.
-    #[must_use]
-    pub fn get_address_library_filename(
-        &self,
-        version: &GameVersion,
-        is_vr: bool,
-    ) -> Option<String> {
-        let result = self.match_version(version, "Fallout4", is_vr);
-        result
-            .version_info
-            .as_ref()
-            .and_then(|v| v.address_library.as_ref())
-            .map(|al| al.filename.clone())
     }
 
     // === Crashgen API ===
@@ -822,7 +751,7 @@ impl VersionRegistry {
 /// ```
 #[must_use]
 pub fn get_version_registry() -> &'static VersionRegistry {
-    VersionRegistry::get_instance()
+    DEFAULT_SCOPE.registry()
 }
 
 #[cfg(test)]

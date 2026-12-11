@@ -4,8 +4,7 @@ use serde_json::{Value, json};
 
 /// Execute public operations, retaining the common CXX PE result contract.
 pub(super) fn execute(fixture: &Value) -> RunnerResult<Value> {
-    // Loose extraction and PE helpers are owned by shared core. The known-
-    // version queries are Version Registry policy (#244).
+    // Loose extraction and PE helpers are owned by shared core.
     use classic_shared_core::version;
     let request = &fixture["request"];
     let operation = text(&request["operation"])?;
@@ -14,15 +13,6 @@ pub(super) fn execute(fixture: &Value) -> RunnerResult<Value> {
         return Ok(
             json!({"filename":version::extract_version_from_filename(&text(&request["filename"])?).map(|v|v.to_string()), "log":version::extract_version_from_log(&content).map(|v|v.to_string()), "all":version::extract_all_versions(&content).iter().map(ToString::to_string).collect::<Vec<_>>()}),
         );
-    }
-    if operation.starts_with("known-") {
-        let native = version::parse_version(&text(&request["version"])?)?;
-        let known = if operation == "known-f4se" {
-            classic_version_registry_core::is_known_f4se_version(&native)
-        } else {
-            classic_version_registry_core::is_known_fallout4_version(&native)
-        };
-        return Ok(json!({operation:known}));
     }
     let temporary = tempfile::tempdir()?;
     let root = temporary.path();

@@ -13,7 +13,7 @@ pub(super) fn execute(fixture: &Value) -> RunnerResult<Value> {
     let operation = text(&fixture["operation"])?;
     if !matches!(
         operation.as_str(),
-        "lookup" | "match" | "enumerate" | "crashgen" | "xse" | "details" | "values"
+        "lookup" | "match" | "enumerate" | "crashgen" | "xse" | "values"
     ) {
         return Err(invalid("unsupported version registry operation").into());
     }
@@ -48,9 +48,6 @@ fn observe(
     request: &Value,
     registry: &classic_version_registry_core::VersionRegistry,
 ) -> RunnerResult<Value> {
-    if operation == "details" {
-        return details(request, registry);
-    }
     if operation == "values" {
         return values(request, registry);
     }
@@ -121,81 +118,6 @@ fn observe(
 fn crashgen(config: &classic_version_registry_core::CrashgenConfig) -> Value {
     json!({"version": config.version, "name": config.name, "acronym": config.acronym,
         "dllFile": config.dll_file, "description": config.description, "downloadUrl": config.download_url})
-}
-
-/// Observe the extended public queries plus stable projections of native hash collections.
-fn details(
-    request: &Value,
-    registry: &classic_version_registry_core::VersionRegistry,
-) -> RunnerResult<Value> {
-    use std::collections::{BTreeMap, BTreeSet};
-    let id = text(&request["id"])?;
-    let game = text(&request["game"])?;
-    let version = match GameVersion::parse(&text(&request["version"])?) {
-        Ok(version) => version,
-        Err(VersionRegistryError::InvalidVersion(_)) => {
-            return Ok(json!({"result": null, "error": {"code": "invalid_version"}}));
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let is_vr = request["isVr"]
-        .as_bool()
-        .ok_or_else(|| invalid("isVr must be boolean"))?;
-    let mut correct: Vec<_> = registry
-        .get_correct_versions(is_vr)
-        .iter()
-        .map(|info| info.id.clone())
-        .collect();
-    let mut wrong: Vec<_> = registry
-        .get_wrong_versions(is_vr)
-        .iter()
-        .map(|info| info.id.clone())
-        .collect();
-    correct.sort();
-    wrong.sort();
-    let filtered = registry.get_all_for_game(&game, Some(is_vr));
-    let mut hashes = BTreeSet::new();
-    let mut scripts: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for info in &filtered {
-        if let Some(hash) = &info.exe_hash {
-            hashes.insert(hash.clone());
-        }
-        if let Some(xse) = &info.xse {
-            for (name, hash) in &xse.script_hashes {
-                scripts
-                    .entry(name.clone())
-                    .or_default()
-                    .insert(hash.clone());
-            }
-        }
-    }
-    let version_scripts: BTreeMap<_, _> = registry
-        .get_by_id(&id)
-        .and_then(|info| info.xse.as_ref())
-        .map(|xse| xse.script_hashes.iter().cloned().collect())
-        .unwrap_or_default();
-    let handling = registry.unknown_version_handling();
-    let strategy = match handling.strategy {
-        classic_version_registry_core::UnknownVersionStrategy::NearestMatch => "nearest_match",
-        classic_version_registry_core::UnknownVersionStrategy::Strict => "strict",
-        classic_version_registry_core::UnknownVersionStrategy::DefaultOnly => "default_only",
-    };
-    let level = match handling.log_level {
-        classic_version_registry_core::LogLevel::Debug => "debug",
-        classic_version_registry_core::LogLevel::Warning => "warning",
-        classic_version_registry_core::LogLevel::Error => "error",
-    };
-    Ok(json!({"result": {
-        "byVersion": registry.get_by_version(&version).map(|info| &info.id),
-        "byShortName": registry.get_by_short_name(&text(&request["shortName"])?).map(|info| &info.id),
-        "correctIds": correct, "wrongIds": wrong,
-        "addressLibrary": registry.get_address_library_filename(&version, is_vr),
-        "crashgenVersions": registry.get_crashgen_version_strings(&id),
-        "exeHashes": hashes, "scriptHashes": scripts, "versionScriptHashes": version_scripts,
-        "strategy": strategy, "logLevel": level, "defaultId": handling.get_default(&game),
-        "compatible": registry.get_by_id(&id).is_some_and(|info| info.is_compatible_with(&version)),
-        "snapshotIds": filtered.iter().map(|info| &info.id).collect::<Vec<_>>()
-    }, "error": null}))
 }
 
 /// Execute model compatibility methods and compare the ID semantics exposed by Python values.

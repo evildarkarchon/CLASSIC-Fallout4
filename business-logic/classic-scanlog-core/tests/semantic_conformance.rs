@@ -619,7 +619,6 @@ fn execute(plan: &Value, scenario: &Value) -> RunnerResult<Value> {
             | "resource-operations"
             | "version-operations"
             | "version-extraction"
-            | "version-f4se"
             | "version-pe"
             | "version-pe-path",
         ) => {
@@ -637,7 +636,7 @@ fn execute(plan: &Value, scenario: &Value) -> RunnerResult<Value> {
             return yaml_update_operations::execute(&fixture, scenario);
         }
         Some("database-operations") => return database_operations::execute(&fixture),
-        Some("version-registry" | "version-registry-details" | "version-registry-values") => {
+        Some("version-registry" | "version-registry-values") => {
             return version_registry::execute(&fixture);
         }
         Some("scan-game") => return scan_game::observe(&fixture),

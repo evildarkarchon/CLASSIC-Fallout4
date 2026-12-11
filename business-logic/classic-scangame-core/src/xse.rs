@@ -42,41 +42,9 @@ pub enum GameVersion {
 }
 
 impl GameVersion {
-    /// Get the VersionRegistry ID for this version.
-    fn registry_id(&self) -> Option<&'static str> {
-        match self {
-            Self::Null => None,
-            Self::Original => Some("FO4_OG"),
-            Self::NextGen => Some("FO4_NG"),
-            Self::AnniversaryEdition => Some("FO4_AE"),
-            Self::Vr => Some("FO4_VR"),
-        }
-    }
-
     /// Returns true if this is the null version (not detected).
     pub fn is_null(&self) -> bool {
         matches!(self, Self::Null)
-    }
-
-    /// Returns a human-readable description of this version.
-    ///
-    /// Uses the VersionRegistry to get the display name and version string.
-    /// Falls back to hardcoded values if registry lookup fails.
-    pub fn description(&self) -> String {
-        if let Some(id) = self.registry_id() {
-            let registry = get_version_registry();
-            if let Some(info) = registry.get_by_id(id) {
-                return format!("{} ({})", info.display_name, info.version);
-            }
-        }
-        // Fallback to hardcoded values if registry fails
-        match self {
-            Self::Null => "Not Detected".to_string(),
-            Self::Original => "Original (1.10.163.0)".to_string(),
-            Self::NextGen => "Next Gen (1.10.984.0)".to_string(),
-            Self::AnniversaryEdition => "Anniversary Edition (1.11.137.0 - 1.11.191.0)".to_string(),
-            Self::Vr => "VR (1.2.72.0)".to_string(),
-        }
     }
 }
 
