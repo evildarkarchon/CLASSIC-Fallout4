@@ -484,7 +484,8 @@ TEST_CASE("The naming detectors catch local tables on newly adopted setup enums"
 
     const std::string inline_table =
         "const char* status_text(GameSetupIntakeStatus status) {\n"
-        "    return status == GameSetupIntakeStatus::Ready ? \"ready\" : \"action required\";\n"
+        "    if (status == GameSetupIntakeStatus::Ready) { return \"ready\"; }\n"
+        "    return \"action required\";\n"
         "}\n";
     CHECK(count_literal_returning_lines(inline_table, "GameSetupIntakeStatus") == 1);
 
