@@ -8,7 +8,6 @@ This document describes the different caching patterns used in the CLASSIC Rust 
 |---------|-------|----------|------------|--------------|----------|
 | File Mod-Time Cache | `classic-shared-core` (`yaml`) | `PathBuf` | YAML + metadata | Automatic (file change) | Config files |
 | String-Key Cache | `classic-shared-core` (`yaml`) | `String` | `Arc<Vec<Yaml>>` | Manual | Loaded YAML settings |
-| Dynamic Registry | `classic-registry-core` | `String` | `Arc<dyn Any>` | Manual | Application state |
 | Path Hash Cache | `classic-file-io-core` | `PathBuf` | `String` | Manual | File integrity |
 | Time Series Metrics | `classic-shared-core` (`performance_core`) | `String` | Rolling `Duration` stats | Manual | Performance data |
 | Typed FormID Lookup Cache | `classic-database-core` | `CacheKey` | `CacheEntry` | TTL + capacity eviction | FormID DB lookups |
@@ -98,48 +97,7 @@ if is_cached("game_config") {
 
 ---
 
-### 3. Dynamic Registry
-
-**Location**: `business-logic/classic-registry-core/src/registry.rs`
-
-**Purpose**: Store application-wide state with dynamic typing.
-
-**Key Features**:
-- Stores any `Send + Sync + 'static` type
-- Type-safe retrieval with `downcast_ref`
-- Predefined keys for common values
-- Convenience getters for typed access
-
-**Data Structure**:
-```rust
-type RegistryValue = Arc<dyn Any + Send + Sync>;
-static REGISTRY: Lazy<DashMap<String, RegistryValue>> = Lazy::new(DashMap::new);
-```
-
-**When to Use**:
-- Global application state (current game, GUI mode, paths)
-- Sharing data across modules without tight coupling
-- When value types vary (strings, bools, paths, custom types)
-
-**Example Usage**:
-```rust
-// Register values
-register(Keys::GAME, "Fallout4".to_string());
-register(Keys::IS_GUI_MODE, true);
-register(Keys::LOCAL_DIR, PathBuf::from("/app/path"));
-
-// Retrieve with type specification
-let game: Option<String> = get(Keys::GAME);
-let gui_mode: Option<bool> = get(Keys::IS_GUI_MODE);
-
-// Use convenience functions
-let game = get_game(); // Returns String with default
-let is_gui = is_gui_mode(); // Returns bool
-```
-
----
-
-### 4. Path Hash Cache
+### 3. Path Hash Cache
 
 **Location**: `business-logic/classic-file-io-core/src/hash.rs`
 
@@ -190,7 +148,7 @@ let stats = scope.cache_stats();
 
 ---
 
-### 5. Time Series Metrics
+### 4. Time Series Metrics
 
 **Location**: `foundation/classic-shared-core/src/performance_core.rs` (the former `classic-perf-core` seconds facade was retired in #256)
 
@@ -232,7 +190,7 @@ clear_metrics();
 
 ---
 
-### 6. Typed FormID Lookup Cache
+### 5. Typed FormID Lookup Cache
 
 **Location**: `business-logic/classic-database-core/src/pool_sqlx.rs`
 
@@ -286,10 +244,6 @@ if let Some(entry) = query_cache.get(&key) {
 2. **Is the data a computed result?**
    - Yes, file hash → **Path Hash Cache**
    - Yes, timing measurement → **Time Series Metrics**
-   - No → Continue
-
-3. **Is the data application state?**
-   - Yes → **Dynamic Registry**
 
 ### Quick Reference
 
@@ -297,8 +251,6 @@ if let Some(entry) = query_cache.get(&key) {
 |----------|---------|
 | Parse config file once, reload if changed | File Mod-Time Cache |
 | Load multiple config files at startup | String-Key Cache |
-| Store current game name | Dynamic Registry |
-| Store GUI mode flag | Dynamic Registry |
 | Cache file SHA256 hashes | Path Hash Cache |
 | Track operation performance | Time Series Metrics |
 ---

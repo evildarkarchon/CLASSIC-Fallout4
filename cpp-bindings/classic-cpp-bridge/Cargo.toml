@@ -40,7 +40,6 @@ classic-shared-core = { path = "../../foundation/classic-shared-core" }
 classic-vocabulary = { path = "../../foundation/classic-vocabulary" }
 
 # Business Logic crates
-classic-registry-core = { path = "../../business-logic/classic-registry-core" }
 classic-message-core = { path = "../../business-logic/classic-message-core" }
 classic-user-settings-core = { path = "../../business-logic/classic-user-settings-core" }
 classic-config-core = { path = "../../business-logic/classic-config-core" }

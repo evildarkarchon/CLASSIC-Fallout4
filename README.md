@@ -33,7 +33,7 @@ packs with independent expectations and real adapter receipts. The
 records covered operations, adapter limits, and retained runtime/structural
 evidence; runtime evidence comes from authenticated receipts.
 
-Registry, settings, and version owner packs also execute convenience accessors,
+Settings and version owner packs also execute convenience accessors,
 cache and YAML operations, version extraction and synthetic PE resources against
 test-owned state. Their [evidence map](docs/implementation/registry_settings_version_conformance_equivalence.md)
 records exact adapter applicability, transport limits, and retained checks.

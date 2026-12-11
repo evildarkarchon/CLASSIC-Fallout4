@@ -35,20 +35,18 @@
 //!   Unlike the broader [`crate::atomic_install::rollback`] helper,
 //!   [`crate::atomic_install::self_heal`] only promotes `.prev` when the
 //!   canonical target is missing; when both exist it is a strict no-op.
-//! - We deliberately **do not** repurpose `YamlSource::Cache` for the cache
-//!   directory: that variant already names `cache.yaml` and was plumbed
-//!   through the (since retired) Python/Node FFI as a stable enum ordinal, so
-//!   repurposing it would have broken binding parity. This helper is the new
-//!   public surface for cache-aware shippable loads instead.
+//! - This helper is the crate-internal surface for cache-aware shippable loads
+//!   and uses [`crate::yaml_cache::yaml_cache_dir`] rather than any legacy
+//!   `cache.yaml` location.
 //!
 //! # Consumer pattern
 //!
 //! This loader is **crate-private**. Selection policy is owned by
-//! [`crate::installed_yaml_data`], and the only other in-crate consumers are
-//! [`super::main_version`] (the `CLASSIC Main.yaml` version reader) and
-//! [`crate::yaml_source`]. Each supplies its own `ShippableFile` and the
-//! matching `client_schemas` range internally, so no external caller can pair
-//! an arbitrary file with an arbitrary compatibility range:
+//! [`crate::installed_yaml_data`], and the only other in-crate consumer is
+//! [`super::main_version`] (the `CLASSIC Main.yaml` version reader). Each
+//! supplies its own `ShippableFile` and the matching `client_schemas` range
+//! internally, so no external caller can pair an arbitrary file with an
+//! arbitrary compatibility range:
 //!
 //! ```ignore
 //! let loaded = load_shippable_yaml(

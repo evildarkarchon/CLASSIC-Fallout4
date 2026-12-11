@@ -31,8 +31,6 @@ mod log_parsing;
 mod papyrus_monitor;
 #[path = "semantic_conformance/shared_performance.rs"]
 mod shared_performance;
-#[path = "semantic_conformance/yaml_file_values.rs"]
-mod yaml_file_values;
 
 #[path = "semantic_conformance/installed_yaml_data.rs"]
 mod installed_yaml_data;
@@ -84,8 +82,6 @@ mod version_registry;
 mod wrye_report;
 #[path = "semantic_conformance/xse_plugin_validation.rs"]
 mod xse_plugin_validation;
-#[path = "semantic_conformance/yaml_source_values.rs"]
-mod yaml_source_values;
 #[path = "semantic_conformance/yaml_update_operations.rs"]
 mod yaml_update_operations;
 
@@ -99,10 +95,6 @@ mod installation_paths;
 mod message_logging;
 #[path = "semantic_conformance/performance.rs"]
 mod performance;
-#[path = "semantic_conformance/registry_accessors.rs"]
-mod registry_accessors;
-#[path = "semantic_conformance/registry_keys.rs"]
-mod registry_keys;
 #[path = "semantic_conformance/settings_extended.rs"]
 mod settings_extended;
 #[path = "semantic_conformance/settings_load.rs"]
@@ -585,11 +577,7 @@ fn execute(plan: &Value, scenario: &Value) -> RunnerResult<Value> {
             | "fallout4-paths"
             | "fallout4-metadata",
         ) => return version_values::execute(&text(&plan["familyId"])?, &fixture),
-        Some("registry-keys") => return registry_keys::execute(&fixture),
         Some("file-fingerprint") => return file_fingerprint::execute(&fixture),
-        Some("registry-game" | "registry-gui" | "registry-context" | "registry-paths") => {
-            return registry_accessors::execute(&text(&plan["familyId"])?, &fixture);
-        }
         Some("settings-validation" | "settings-cached-docs") => {
             return settings_extended::execute(&text(&plan["familyId"])?, &fixture);
         }
@@ -611,7 +599,7 @@ fn execute(plan: &Value, scenario: &Value) -> RunnerResult<Value> {
         Some("windows-platform-paths") => return windows_platform_paths::observe(&fixture),
         Some("update-decisions") => return update_decisions::execute(&fixture),
         Some("update-services") => return update_services::execute(&fixture, scenario),
-        Some("string-operations" | "registry-operations") => {
+        Some("string-operations") => {
             return shared_registry::execute(&text(&plan["familyId"])?, &fixture);
         }
         Some(
@@ -626,7 +614,6 @@ fn execute(plan: &Value, scenario: &Value) -> RunnerResult<Value> {
             return aux_operations::execute(&text(&plan["familyId"])?, &fixture);
         }
         Some("config-operations") => return config_operations::execute(&fixture),
-        Some("yaml-source-values") => return yaml_source_values::execute(&fixture),
         Some("file-backups") => return file_backups::execute(&fixture),
         Some("xse-plugin-validation") => return xse_plugin_validation::execute(&fixture),
         Some("path-backups") => return path_backups::execute(&fixture),
@@ -642,7 +629,6 @@ fn execute(plan: &Value, scenario: &Value) -> RunnerResult<Value> {
         }
         Some("scan-game") => return scan_game::observe(&fixture),
         Some("dds-header") => return dds_header::observe(&fixture),
-        Some("yaml-file-values") => return yaml_file_values::observe(&fixture),
         Some("shared-performance") => return shared_performance::observe(&fixture),
         Some("log-parsing") => return log_parsing::observe(&fixture),
         Some("file-generation") => return file_generation::observe(&fixture),

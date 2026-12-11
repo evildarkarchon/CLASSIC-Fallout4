@@ -38,8 +38,8 @@ calls.
   calls survives the same as a shared one. The two frontends do not need a
   common surface.
 - **There is no "coherent API" exception.** Lopsided pairs are fine: the bridge
-  keeps `log_warning` without the other log levels, and `registry_set_bool`
-  without `registry_get_bool`. A sibling comes back the day a frontend calls it.
+  keeps `log_warning` without the other log levels. A sibling comes back the
+  day a frontend calls it.
 - **Conformance never keeps an export alive.** A conformance runner is not a
   production caller. When a conformance family needs an export that production
   does not, CXX leaves that family in `tests/conformance/participants.json`

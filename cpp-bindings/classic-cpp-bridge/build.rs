@@ -2,7 +2,6 @@
 fn main() {
     cxx_build::bridges([
         "src/runtime.rs",
-        "src/registry.rs",
         "src/settings.rs",
         "src/shared.rs",
         "src/config.rs",

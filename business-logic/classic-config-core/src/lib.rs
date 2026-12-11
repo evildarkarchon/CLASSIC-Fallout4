@@ -27,7 +27,6 @@ pub mod installed_yaml_data;
 // `CLASSIC Main.yaml` are re-exported below.
 pub(crate) mod shippable;
 pub mod yaml_cache;
-pub mod yaml_source;
 pub mod yamldata;
 
 // YAML Data install, one-step rollback, and read-path self-heal (#248). These
@@ -82,7 +81,6 @@ pub use shippable::{
 pub use yaml_cache::{
     ensure_yaml_cache_dir, ensure_yaml_cache_dir_with_env, yaml_cache_dir, yaml_cache_dir_with_env,
 };
-pub use yaml_source::YamlSource;
 pub use yamldata::{
     ConfigError, CoreModEntry, CoreModExclude, CrashgenEntryRaw, ModConflictEntry,
     ModSolutionCriteria, ModSolutionEntry, SuspectErrorRule, SuspectStackCountRule,

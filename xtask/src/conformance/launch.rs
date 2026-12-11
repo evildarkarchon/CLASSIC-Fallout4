@@ -334,7 +334,6 @@ fn semantic_sources(family: &str) -> Vec<String> {
     ]);
     for owner in [
         "classic-xse-core",
-        "classic-registry-core",
         "classic-web-core",
         "classic-resource-core",
         "classic-update-core",
@@ -363,7 +362,6 @@ fn cxx_sources(family: &str) -> Vec<String> {
         // Directory expansion fingerprints newly included helpers.
         "classic-cli/tests/conformance",
         "foundation/classic-shared-core/src/yaml",
-        "business-logic/classic-registry-core/src",
         "business-logic/classic-web-core/src",
         "business-logic/classic-update-core/src",
         "business-logic/classic-xse-core/src",
