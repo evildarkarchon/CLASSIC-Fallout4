@@ -1,8 +1,10 @@
 # classic-scan-presentation
 
-`business-logic/classic-scan-presentation` decides **what a Crash Log Scan Run says**. It turns a
-Crash Log Scan Run Result, a single run event, a run-wide infrastructure failure, or a resume failure
-into an ordered sequence of display lines. Each frontend decides only **how it looks**.
+`business-logic/classic-scan-presentation` decides **what a Crash Log Scan Run says** and **how its
+live progress advances**. It turns a Crash Log Scan Run Result, a single run event, a run-wide
+infrastructure failure, or a resume failure into an ordered sequence of display lines, and tracks
+monotonic per-log phase-weighted progress through `ScanProgressTracker`. Each frontend decides only
+**how it looks**.
 
 `GLOSSARY.md` defines **Display Content** and **Display Layout**;
 [`../adr/0007-rust-owns-crash-log-scan-run-display-content.md`](../adr/0007-rust-owns-crash-log-scan-run-display-content.md)
@@ -78,10 +80,22 @@ pub fn render_resume_error(error: &ResumeError) -> Vec<DisplayLine>;
 pub fn render_local_ignore_recovery(data: Option<&InstalledYamlDataRunData>) -> RecoveryPrompt;
 pub fn render_launch_diagnostics(diagnostics: &[CrashLogScanLaunchDiagnostic]) -> Vec<DisplayLine>;
 pub fn render_launch_diagnostic(diagnostic: &CrashLogScanLaunchDiagnostic) -> DisplayLine;
+
+pub struct ScanProgressTracker { /* ... */ }
+
+impl ScanProgressTracker {
+    pub fn new() -> Self;
+    pub fn observe(&mut self, event: &Event) -> f64;
+    pub fn progress_percent(&self) -> f64;
+    pub fn total_logs(&self) -> usize;
+    pub fn effective_concurrency(&self) -> Option<usize>;
+    pub fn terminal_percent(result: &RunResult) -> f64;
+}
 ```
 
-All of these entry points are pure over a borrowed value, so wording can be pinned without running
-a scan.
+All render entry points are pure over a borrowed value, so wording can be pinned without running a
+scan; `ScanProgressTracker` is pure over observed contract events and terminal results, so progress
+weighting is pinned once here too.
 
 ### Launch diagnostics
 
@@ -135,6 +149,29 @@ each frontend's.
 the same thing — a run that reported nothing has not reported a denial, so withdrawing an option on
 silence would regress the behaviour that shipped before the fact existed — and each wrote that rule
 for itself. Taking the `Option` here makes it one rule rather than three.
+
+### Live scan progress
+
+`ScanProgressTracker` owns the canonical monotonic per-log phase-weighted progress model so
+frontends never duplicate phase weights or under-count concurrent in-flight Crash Logs:
+
+- **Canonical rank and weight ladder:** `LogQueued` (`0.00`), `LogStarted` (`0.08`), `Setup`
+  (`0.15`), `Parse` (`0.40`), `Analyze` (`0.82`), `Finalize` (`0.95`), and `LogFinished` (`1.00`
+  across every terminal log disposition, including failed and Unsolved Logs).
+- **Concurrent per-log tracking and monotonic clamping:** per-log stage state is keyed by
+  `discovery_index` and only accepts same-or-higher rank transitions, suppressing late or
+  out-of-order phase regressions. Overall progress sums all tracked per-log contributions divided
+  by `total_logs` and clamps monotonically via `max`.
+- **Pause-to-settle continuity:** `total_logs` initializes from `DiscoveryCompleted` and lazily
+  seeds from `log.total` whenever `total_logs == 0`, so a fresh tracker created for post-discovery
+  Local Ignore recovery settlement advances smoothly from `0%` across retained Crash Logs even
+  though discovery is not emitted a second time.
+- **Terminal completion:** `ScanProgressTracker::terminal_percent(&RunResult)` computes
+  `(succeeded + failed + unsolved) / total * 100.0`, returning `0.0` when `total == 0`.
+
+Frontend Display Layout around progress — such as `classic-tui`'s `-1.0` pre-discovery
+indeterminate spinner sentinel, status-line formatting, and gauge widget styling — stays in each
+frontend.
 
 ### The segment taxonomy is closed
 
@@ -229,15 +266,17 @@ prompt against
 
 ## Locked versus free
 
-**Locked** — byte-identical everywhere, pinned by the tests in `src/lib_tests.rs`: terminal status
-prose, infrastructure error prose, resume error prose, the per-log outcome line, the Installed YAML
-Data block, the per-event progress line, the Local Ignore recovery decision descriptions, and the
-launch diagnostic lines.
+**Locked** — byte-identical everywhere, pinned by the tests in `src/lib_tests.rs`,
+`src/recovery_tests.rs`, and `src/progress_tests.rs`: terminal status prose, infrastructure error
+prose, resume error prose, the per-log outcome line, the Installed YAML Data block, the per-event
+progress line, the Local Ignore recovery decision descriptions, the launch diagnostic lines, and
+the canonical phase-weighted progress ladder.
 
 **Free, and expected to differ** — line ordering and grouping, section headers, colour and emphasis
-mapping, truncation and wrapping, widget choice, collapsibility, and whether a section is shown at
-all. A CLI's bracketed letters and a TUI's key hints are Display Layout, and so is the affordance
-beside a recovery decision — a button, a key, a menu letter. The description next to it is not.
+mapping, truncation and wrapping, widget choice, collapsibility, pre-discovery indeterminate
+spinner sentinels, and whether a section is shown at all. A CLI's bracketed letters and a TUI's key
+hints are Display Layout, and so is the affordance beside a recovery decision — a button, a key, a
+menu letter. The description next to it is not.
 
 Two consequences worth naming, because they look like omissions:
 
@@ -346,8 +385,9 @@ the tag's spelling.
 cargo test -p classic-scan-presentation
 ```
 
-Rust unit tests live in `src/lib_tests.rs`, declared from `src/lib.rs` with
-`#[cfg(test)] #[path = "lib_tests.rs"] mod tests;`.
+Rust unit tests live in sibling `*_tests.rs` modules (`src/lib_tests.rs`, `src/recovery_tests.rs`,
+and `src/progress_tests.rs`), declared from their parent files with
+`#[cfg(test)] #[path = "<name>_tests.rs"] mod tests;`.
 
 Wording is pinned once, here. Per-frontend golden suites are deliberately not used: they would assert
 the same wording four times, so one rewording would produce four diffs and four chances to disagree —

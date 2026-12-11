@@ -1,9 +1,12 @@
 use super::{App, AsyncMessage, LastScanRun, Overlay, TabIndex};
 use crate::widgets::path_input::PathValidationState;
-use classic_scanlog_core::CrashLogScanRunStatus;
 use classic_scanlog_core::scan_run::contract::{
     Cancellation, Event as ScanRunEvent, LocalIgnoreRecoveryDecision, LogDisposition, LogEvent,
     ResumeError, RunResult, SettledRunResult,
+};
+use classic_scanlog_core::{
+    CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRunStatus,
+    ScanProgressPhase,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -284,6 +287,17 @@ fn recovery_overlay_text_is_absent_without_a_paused_run() {
 #[test]
 fn scan_run_event_updates_progress_from_the_final_contract() {
     let mut app = App::new_for_testing();
+    app.handle_async_message(AsyncMessage::ScanEvent(ScanRunEvent::LogFinished {
+        log: LogEvent {
+            discovery_index: 0,
+            crash_log: PathBuf::from("Crash Logs/crash-01.log"),
+            completed: 1,
+            total: 4,
+        },
+        disposition: LogDisposition::Succeeded,
+    }));
+    assert_eq!(app.scan_progress, 25.0);
+
     let event = ScanRunEvent::LogFinished {
         log: LogEvent {
             discovery_index: 1,
@@ -308,6 +322,166 @@ fn scan_run_event_updates_progress_from_the_final_contract() {
         "unexpected status: {}",
         app.scan_status
     );
+}
+
+#[test]
+fn concurrent_in_flight_scan_events_sum_progress_and_clear_pre_discovery_spinner() {
+    let mut app = App::new_for_testing();
+    // Pre-discovery indeterminate spinner sentinel stays intact until discovery arrives.
+    app.scan_progress = -1.0;
+
+    app.handle_async_message(AsyncMessage::ScanEvent(ScanRunEvent::DiscoveryCompleted(
+        CrashLogScanDiscoveryResult {
+            source: CrashLogScanDiscoverySource::Targeted,
+            accepted_logs: vec![
+                PathBuf::from("Crash Logs/crash-01.log"),
+                PathBuf::from("Crash Logs/crash-02.log"),
+            ],
+            rejected_inputs: Vec::new(),
+            searched_locations: vec![PathBuf::from("Crash Logs")],
+        },
+    )));
+    assert_eq!(app.scan_progress, 0.0);
+
+    app.handle_async_message(AsyncMessage::ScanEvent(ScanRunEvent::LogPhase {
+        log: LogEvent {
+            discovery_index: 0,
+            crash_log: PathBuf::from("Crash Logs/crash-01.log"),
+            completed: 0,
+            total: 2,
+        },
+        phase: ScanProgressPhase::Parse,
+    }));
+    assert_eq!(app.scan_progress, 20.0);
+
+    // Log 1 advances concurrently to Analyze while log 0 is still in Parse:
+    // combined progress is (0.40 + 0.82) / 2 = 61.0%, not 41.0% from single-in-flight math.
+    app.handle_async_message(AsyncMessage::ScanEvent(ScanRunEvent::LogPhase {
+        log: LogEvent {
+            discovery_index: 1,
+            crash_log: PathBuf::from("Crash Logs/crash-02.log"),
+            completed: 0,
+            total: 2,
+        },
+        phase: ScanProgressPhase::Analyze,
+    }));
+    assert_eq!(app.scan_progress, 61.0);
+    assert!(app.scan_status.starts_with("61% - "));
+
+    app.handle_async_message(AsyncMessage::ScanEvent(ScanRunEvent::LogFinished {
+        log: LogEvent {
+            discovery_index: 0,
+            crash_log: PathBuf::from("Crash Logs/crash-01.log"),
+            completed: 1,
+            total: 2,
+        },
+        disposition: LogDisposition::Succeeded,
+    }));
+    assert_eq!(app.scan_progress, 91.0);
+
+    app.handle_async_message(AsyncMessage::ScanEvent(ScanRunEvent::LogFinished {
+        log: LogEvent {
+            discovery_index: 1,
+            crash_log: PathBuf::from("Crash Logs/crash-02.log"),
+            completed: 2,
+            total: 2,
+        },
+        disposition: LogDisposition::Succeeded,
+    }));
+    assert_eq!(app.scan_progress, 100.0);
+}
+
+#[test]
+fn pause_and_settle_events_track_progress_without_second_discovery() {
+    let mut app = App::new_for_testing();
+    app.scan_progress = -1.0;
+
+    // Initial run discovers 2 logs, then pauses for Local Ignore recovery (no continuation here,
+    // so simulate the fresh post-pause settle state directly).
+    app.handle_async_message(AsyncMessage::ScanEvent(ScanRunEvent::DiscoveryCompleted(
+        CrashLogScanDiscoveryResult {
+            source: CrashLogScanDiscoverySource::Targeted,
+            accepted_logs: vec![
+                PathBuf::from("Crash Logs/crash-01.log"),
+                PathBuf::from("Crash Logs/crash-02.log"),
+            ],
+            rejected_inputs: Vec::new(),
+            searched_locations: vec![PathBuf::from("Crash Logs")],
+        },
+    )));
+    assert_eq!(app.scan_progress, 0.0);
+
+    // Terminal/paused transition resets tracker state; resuming starts at indeterminate `-1.0`.
+    app.handle_async_message(AsyncMessage::ScanFinished(Box::new(Ok(RunResult::from(
+        SettledRunResult {
+            status: CrashLogScanRunStatus::LocalIgnoreRecoveryRequired,
+            discovery: None,
+            setup: None,
+            installed_yaml_data: None,
+            effective_concurrency: None,
+            message: None,
+            total: 2,
+            succeeded: 0,
+            failed: 0,
+            unsolved: 0,
+            cancelled: 0,
+            logs: Vec::new(),
+            observer_delivery_failure: None,
+        },
+    )))));
+    assert_eq!(app.scan_progress, 0.0);
+    app.scan_progress = -1.0;
+
+    // Settlement emits concurrency and per-log events without a second DiscoveryCompleted.
+    app.handle_async_message(AsyncMessage::ScanEvent(
+        ScanRunEvent::EffectiveConcurrencySelected {
+            effective_concurrency: 2,
+        },
+    ));
+    assert_eq!(app.scan_progress, 0.0);
+
+    app.handle_async_message(AsyncMessage::ScanEvent(ScanRunEvent::LogStarted(
+        LogEvent {
+            discovery_index: 0,
+            crash_log: PathBuf::from("Crash Logs/crash-01.log"),
+            completed: 0,
+            total: 2,
+        },
+    )));
+    assert_eq!(app.scan_progress, 4.0);
+
+    app.handle_async_message(AsyncMessage::ScanEvent(ScanRunEvent::LogPhase {
+        log: LogEvent {
+            discovery_index: 0,
+            crash_log: PathBuf::from("Crash Logs/crash-01.log"),
+            completed: 0,
+            total: 2,
+        },
+        phase: ScanProgressPhase::Analyze,
+    }));
+    assert_eq!(app.scan_progress, 41.0);
+
+    app.handle_async_message(AsyncMessage::ScanEvent(ScanRunEvent::LogFinished {
+        log: LogEvent {
+            discovery_index: 0,
+            crash_log: PathBuf::from("Crash Logs/crash-01.log"),
+            completed: 1,
+            total: 2,
+        },
+        disposition: LogDisposition::Succeeded,
+    }));
+    assert_eq!(app.scan_progress, 50.0);
+
+    app.handle_async_message(AsyncMessage::ScanEvent(ScanRunEvent::LogFinished {
+        log: LogEvent {
+            discovery_index: 1,
+            crash_log: PathBuf::from("Crash Logs/crash-02.log"),
+            completed: 2,
+            total: 2,
+        },
+        disposition: LogDisposition::Succeeded,
+    }));
+    assert_eq!(app.scan_progress, 100.0);
 }
 
 #[test]

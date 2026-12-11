@@ -5,7 +5,7 @@ use super::{
 };
 use classic_config_core::YamlDataContentIdentity;
 use classic_scan_presentation::{
-    DisplayLine, DisplaySegment, RecoveryDecisionDescription, render_event,
+    DisplayLine, DisplaySegment, RecoveryDecisionDescription, ScanProgressTracker, render_event,
     render_infrastructure_error, render_local_ignore_recovery, render_resume_error,
     render_run_result,
 };
@@ -268,7 +268,8 @@ fn an_event_renders_cores_lines_in_cores_order() {
     // Compared case-insensitively rather than by slicing the first character off, because the
     // status row is sentence-cased and a byte slice would panic the day that character is not
     // one byte wide.
-    let status = format_event(&event).status.to_lowercase();
+    let mut tracker = ScanProgressTracker::new();
+    let status = format_event(&event, &mut tracker).status.to_lowercase();
     let accepted = status
         .find(&expected_text(&rendered[0]).to_lowercase())
         .expect("the acceptance line must reach the status row");
@@ -337,7 +338,8 @@ fn a_path_is_whole_in_the_overlay_and_shortened_in_the_status_row() {
         completed: 0,
         total: 2,
     });
-    let status = format_event(&event).status;
+    let mut tracker = ScanProgressTracker::new();
+    let status = format_event(&event, &mut tracker).status;
     assert!(
         status.contains("crash-01.log") && !status.contains("C:/Crash Logs/crash-01.log"),
         "one absolute path fills the status row; it is shortened there: {status}"
@@ -410,21 +412,23 @@ fn the_setup_projection_is_grouped_in_unchanged() {
 // Display Layout the TUI still owns
 // ---------------------------------------------------------------------------
 
-/// Verifies the gauge weighting, which is this frontend's and not core's.
+/// Verifies `format_event` drives core's `ScanProgressTracker` through the canonical lifecycle.
 #[test]
 fn event_progress_weighting_advances_the_gauge_by_lifecycle_step() {
-    let crash_log = PathBuf::from("C:/Crash Logs/crash-01.log");
-    let log = |completed| LogEvent {
-        discovery_index: 0,
-        crash_log: crash_log.clone(),
+    let first_log = PathBuf::from("C:/Crash Logs/crash-01.log");
+    let second_log = PathBuf::from("C:/Crash Logs/crash-02.log");
+    let log = |index, path: &PathBuf, completed| LogEvent {
+        discovery_index: index,
+        crash_log: path.clone(),
         completed,
         total: 2,
     };
+    let mut tracker = ScanProgressTracker::new();
     let cases = [
         (
             Event::DiscoveryCompleted(CrashLogScanDiscoveryResult {
                 source: CrashLogScanDiscoverySource::Targeted,
-                accepted_logs: vec![crash_log.clone()],
+                accepted_logs: vec![first_log.clone(), second_log.clone()],
                 rejected_inputs: Vec::new(),
                 searched_locations: vec![PathBuf::from("C:/Selected")],
             }),
@@ -436,26 +440,33 @@ fn event_progress_weighting_advances_the_gauge_by_lifecycle_step() {
             },
             0.0,
         ),
-        (Event::LogQueued(log(0)), 0.0),
-        (Event::LogStarted(log(0)), 4.0),
+        (Event::LogQueued(log(0, &first_log, 0)), 0.0),
+        (Event::LogStarted(log(0, &first_log, 0)), 4.0),
         (
             Event::LogPhase {
-                log: log(0),
+                log: log(0, &first_log, 0),
                 phase: ScanProgressPhase::Analyze,
             },
             41.0,
         ),
         (
             Event::LogFinished {
-                log: log(1),
+                log: log(0, &first_log, 1),
                 disposition: LogDisposition::Succeeded,
             },
             50.0,
         ),
+        (
+            Event::LogFinished {
+                log: log(1, &second_log, 2),
+                disposition: LogDisposition::Succeeded,
+            },
+            100.0,
+        ),
     ];
 
     for (event, expected_percent) in cases {
-        assert_eq!(format_event(&event).percent, expected_percent);
+        assert_eq!(format_event(&event, &mut tracker).percent, expected_percent);
     }
 }
 
@@ -465,18 +476,23 @@ fn event_progress_weighting_advances_the_gauge_by_lifecycle_step() {
 /// would claim progress the run has not made.
 #[test]
 fn only_log_scoped_events_lead_the_status_row_with_progress() {
+    let mut tracker = ScanProgressTracker::new();
     let log_event = Event::LogStarted(LogEvent {
         discovery_index: 0,
         crash_log: PathBuf::from("C:/Crash Logs/crash-01.log"),
         completed: 0,
         total: 2,
     });
-    assert!(format_event(&log_event).status.starts_with("4% - "));
+    assert!(
+        format_event(&log_event, &mut tracker)
+            .status
+            .starts_with("4% - ")
+    );
 
     let concurrency = Event::EffectiveConcurrencySelected {
         effective_concurrency: 2,
     };
-    let status = format_event(&concurrency).status;
+    let status = format_event(&concurrency, &mut tracker).status;
     assert!(
         !status.contains('%'),
         "a concurrency selection reports no progress: {status}"
@@ -489,15 +505,19 @@ fn only_log_scoped_events_lead_the_status_row_with_progress() {
 /// upper-casing it here is a capitalization rule, not a second copy of the word.
 #[test]
 fn the_status_row_is_sentence_cased() {
-    let status = format_event(&Event::LogPhase {
-        log: LogEvent {
-            discovery_index: 0,
-            crash_log: PathBuf::from("C:/Crash Logs/crash-01.log"),
-            completed: 0,
-            total: 2,
+    let mut tracker = ScanProgressTracker::new();
+    let status = format_event(
+        &Event::LogPhase {
+            log: LogEvent {
+                discovery_index: 0,
+                crash_log: PathBuf::from("C:/Crash Logs/crash-01.log"),
+                completed: 0,
+                total: 2,
+            },
+            phase: ScanProgressPhase::Analyze,
         },
-        phase: ScanProgressPhase::Analyze,
-    })
+        &mut tracker,
+    )
     .status;
 
     assert!(status.contains(&sentence_case(ScanProgressPhase::Analyze.label())));
@@ -572,15 +592,19 @@ fn per_log_lines_stay_in_discovery_order() {
 #[test]
 fn every_scan_progress_phase_renders_its_display_label() {
     for phase in <ScanProgressPhase as Vocabulary>::VARIANTS.iter().copied() {
-        let presentation = format_event(&Event::LogPhase {
-            log: LogEvent {
-                discovery_index: 0,
-                crash_log: PathBuf::from("C:/Crash Logs/crash-01.log"),
-                completed: 0,
-                total: 2,
+        let mut tracker = ScanProgressTracker::new();
+        let presentation = format_event(
+            &Event::LogPhase {
+                log: LogEvent {
+                    discovery_index: 0,
+                    crash_log: PathBuf::from("C:/Crash Logs/crash-01.log"),
+                    completed: 0,
+                    total: 2,
+                },
+                phase,
             },
-            phase,
-        });
+            &mut tracker,
+        );
 
         // Sentence-initial in the status line, which is this frontend's capitalization rule rather
         // than part of the phase's name. Calling `sentence_case` rather than reimplementing it
@@ -942,9 +966,10 @@ fn public_contract_cancellation_before_and_after_discovery_flows_through_tui_pro
         },
     );
     let mut event_statuses = Vec::new();
+    let mut tracker = ScanProgressTracker::new();
     let after = {
         let mut observer = |event| {
-            event_statuses.push(format_event(&event).status);
+            event_statuses.push(format_event(&event, &mut tracker).status);
             if matches!(event, Event::DiscoveryCompleted(_)) {
                 observer_cancellation.cancel();
             }
@@ -998,9 +1023,10 @@ fn public_contract_cancellation_after_admission_retains_durable_tui_outcomes() {
     let cancellation = classic_scanlog_core::scan_run::contract::Cancellation::new();
     let observer_cancellation = cancellation.clone();
     let mut event_statuses = Vec::new();
+    let mut tracker = ScanProgressTracker::new();
     let result = {
         let mut observer = |event| {
-            event_statuses.push(format_event(&event).status);
+            event_statuses.push(format_event(&event, &mut tracker).status);
             if matches!(event, Event::LogStarted(_)) {
                 observer_cancellation.cancel();
             }
