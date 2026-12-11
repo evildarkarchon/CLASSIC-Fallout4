@@ -95,6 +95,12 @@ Scan progress delivery failed;
 safe cancellation was requested.
 continued without further progress updates.
 
+# From `render_setup_result`.
+FCX setup:
+Required action:
+Setup error:
+recommended:
+
 # From `recovery.rs`. The first is a prompt line; the other two are the decision
 # descriptions themselves. All three were written identically in the TUI overlay,
 # the native CLI menu, and the Qt dialog before the frontends adopted the rendered
@@ -112,10 +118,7 @@ byte-exactly, replace it with the selected Main defaults
 # From `render_outcome_summary`. A fragment rather than a sentence, and the only
 # entry here that is not prose on its own -- it earns its place because it is the
 # exact shape the drift took twice: the Python CLI wrote
-# `Scanlog binding completed
-Ignored %1 targeted input
-progress delivery failed; the run was cancelled safely
-scan progress presentation failed; safe cancellation: 1 succeeded, 0 failed` and the Qt GUI's status bar
+# `Scanlog binding completed: 1 succeeded, 0 failed` and the Qt GUI's status bar
 # wrote `(3 succeeded, 4 failed)`, each re-deciding the wording and the plural of
 # the noun beside it. The trailing comma is load-bearing: it is what stops this
 # matching an identifier.
@@ -139,3 +142,9 @@ Scanlog binding completed
 Ignored %1 targeted input
 progress delivery failed; the run was cancelled safely
 scan progress presentation failed; safe cancellation
+Setup check [
+Setup issue [
+Setup action:
+Setup message:
+Proposed {} path:
+Proposed %1 path:

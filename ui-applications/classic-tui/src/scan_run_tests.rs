@@ -7,7 +7,7 @@ use classic_config_core::YamlDataContentIdentity;
 use classic_scan_presentation::{
     DisplayLine, DisplaySegment, RecoveryDecisionDescription, ScanProgressTracker, render_event,
     render_infrastructure_error, render_local_ignore_recovery, render_resume_error,
-    render_run_result,
+    render_run_result, render_setup_result,
 };
 use classic_scanlog_core::scan_run::contract::{
     Configuration, Event, InfrastructureError, InfrastructureErrorStage,
@@ -379,33 +379,40 @@ fn severity_reaches_the_frontend_without_changing_a_word() {
     );
 }
 
-/// Verifies the FCX Mode setup projection is grouped in unchanged.
-///
-/// Explicitly out of scope for the initial presentation migration: FCX setup Display Content
-/// moves to `classic-scan-presentation` in the follow-up ticket, so this frontend keeps its
-/// existing token-based projection via `Vocabulary::as_str` until then.
+/// Verifies FCX Mode setup lines are rendered via `render_setup_result` after core run lines,
+/// preserving exact text and severities and never duplicating `rendered_report`.
 #[test]
-fn the_setup_projection_is_grouped_in_unchanged() {
+fn setup_display_lines_are_rendered_through_core_without_raw_markdown_report() {
     let mut result = mixed_outcome_result();
-    result.setup = Some(CrashLogScanSetupResult {
-        status: classic_scanlog_core::GameSetupIntakeStatus::Ready,
+    let setup = CrashLogScanSetupResult {
+        status: classic_scanlog_core::GameSetupIntakeStatus::ActionRequired,
         checks: vec![CrashLogScanSetupCheck {
             kind: classic_scanlog_core::GameSetupCheckKind::GamePath,
-            state: classic_scanlog_core::GameSetupCheckState::Passed,
-            message: "Game root is valid".to_string(),
-            details: Vec::new(),
+            state: classic_scanlog_core::GameSetupCheckState::Failed,
+            message: "Game root is missing".to_string(),
+            details: vec!["Expected Fallout4.exe".to_string()],
         }],
         path_updates: Vec::new(),
         configuration_issues: Vec::new(),
-        actions: Vec::new(),
+        actions: vec![classic_scanlog_core::GameSetupRequiredAction::ChooseGamePath],
         fatal_errors: Vec::new(),
-        message: None,
-        rendered_report: String::new(),
-    });
+        message: Some("Configure paths before scanning".to_string()),
+        rendered_report: "# Duplicate Raw Markdown Setup Report".to_string(),
+    };
+    let expected_run = render_run_result(&result);
+    let expected_setup = render_setup_result(&setup);
+    result.setup = Some(setup);
 
-    let details = details_of(&format_result(&result));
-    assert!(details.contains("Setup: ready"));
-    assert!(details.contains("Setup check [passed] game_path: Game root is valid"));
+    let presentation = format_result(&result);
+    let expected_all: Vec<_> = expected_run.into_iter().chain(expected_setup).collect();
+    assert_eq!(presentation.details.len(), expected_all.len());
+    assert_renders_core_lines(&presentation.details, &expected_all);
+
+    let details = details_of(&presentation);
+    assert!(
+        !details.contains("Duplicate Raw Markdown Setup Report"),
+        "raw markdown rendered_report must never be duplicated into TUI setup details: {details}"
+    );
 }
 
 // ---------------------------------------------------------------------------

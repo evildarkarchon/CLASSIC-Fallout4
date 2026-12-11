@@ -48,59 +48,16 @@ namespace classic::gui {
 //     `presentLog` below maps the three variants onto booleans that select
 //     control flow and feed counts; the disposition a user reads arrives inside
 //     the rendered per-log line instead.
-//   * The FCX Mode setup projection keeps its `Display`-based rendering. Its
-//     four types have not adopted the shared vocabulary, so the presentation
-//     crate deliberately does not render it, and this frontend groups those
-//     lines in after the rendered ones rather than splicing into a flat sequence
-//     by guessing an index.
+//   * FCX Mode setup lines arrive already rendered by `classic-scan-presentation`
+//     as `execution.setup_display_lines` and cross the exact same segment
+//     renderers as every other line — plain text logged on every status, rich
+//     text with clickable `file:` anchors appended to dialog `richText` only on
+//     `SetupFailed`.
 //
 // That audit is what stops any of this growing back. It reads this file as
 // text, so it catches shapes the compiler cannot object to.
 
 namespace {
-
-QString setupDetails(const classic::scanner::ScanRunContractRunResult& result)
-{
-    QStringList lines;
-    if (!result.has_setup) {
-        return {};
-    }
-
-    lines.append(QStringLiteral("FCX setup: %1").arg(classic::toQString(result.setup.status)));
-    if (result.setup.has_message) {
-        lines.append(classic::toQString(result.setup.message));
-    }
-    if (!result.setup.rendered_report.empty()) {
-        lines.append(classic::toQString(result.setup.rendered_report));
-    }
-    for (const auto& check : result.setup.checks) {
-        lines.append(QStringLiteral("[%1] %2: %3")
-                         .arg(classic::toQString(check.state), classic::toQString(check.kind),
-                              classic::toQString(check.message)));
-        for (const auto& detail : check.details) {
-            lines.append(QStringLiteral("  %1").arg(classic::toQString(detail)));
-        }
-    }
-    for (const auto& update : result.setup.path_updates) {
-        lines.append(QStringLiteral("Proposed %1 path: %2")
-                         .arg(classic::toQString(update.kind), classic::toQString(update.path)));
-    }
-    for (const auto& issue : result.setup.configuration_issues) {
-        const QString section =
-            issue.has_section ? QStringLiteral("/[%1]").arg(classic::toQString(issue.section_or_empty)) : QString{};
-        lines.append(QStringLiteral("[%1] %2%3 %4: %5 (current: %6, recommended: %7)")
-                         .arg(classic::toQString(issue.severity), classic::toQString(issue.file_path), section,
-                              classic::toQString(issue.setting), classic::toQString(issue.description),
-                              classic::toQString(issue.current_value), classic::toQString(issue.recommended_value)));
-    }
-    for (const auto& action : result.setup.actions) {
-        lines.append(QStringLiteral("Action: %1").arg(classic::toQString(action)));
-    }
-    for (const auto& error : result.setup.fatal_errors) {
-        lines.append(QStringLiteral("Setup error: %1").arg(classic::toQString(error)));
-    }
-    return lines.join('\n');
-}
 
 ScanRunLogPresentation presentLog(const classic::scanner::ScanRunContractLogResult& log)
 {
@@ -467,7 +424,8 @@ ScanRunTerminalPresentation presentScanRunExecution(const classic::scanner::Scan
     presentation.failed = static_cast<int>(result.failed);
     presentation.unsolved = static_cast<int>(result.unsolved);
     presentation.cancelled = static_cast<int>(result.cancelled);
-    presentation.setupDetails = setupDetails(result);
+    presentation.setupDisplayLines = presentScanRunDisplayLines(execution.setup_display_lines);
+    presentation.setupDetails = renderScanRunDisplayLinesAsPlainText(presentation.setupDisplayLines);
     presentation.hasInstalledYamlData = result.has_installed_yaml_data;
     if (result.has_installed_yaml_data) {
         presentation.installedYamlData = presentInstalledYamlData(result.installed_yaml_data);
@@ -492,18 +450,15 @@ ScanRunTerminalPresentation presentScanRunExecution(const classic::scanner::Scan
         break;
     case Status::SetupFailed:
         presentation.kind = ScanRunTerminalKind::SetupFailed;
-        // The FCX Mode setup projection is grouped in after the rendered lines rather than spliced
-        // into them. The presentation crate deliberately does not render it, and a flat sequence
-        // carries no structure to splice into without guessing an index.
+        // Setup Display Content arrives already rendered by Rust (`execution.setup_display_lines`).
         //
-        // Only `richText` gains it, and that asymmetry is deliberate. `richText` is what reaches the
-        // failure dialog, which is the one surface that has to state the whole failure in one place.
-        // `message` stays exactly the rendered lines, because it is what `ScanWorker` logs — and the
-        // worker logs `setupDetails` on its own line straight afterwards, for every status rather
-        // than just this one. Folding it into both would print the setup block twice in the log.
-        if (!presentation.setupDetails.isEmpty()) {
-            const QString setupHtml =
-                presentation.setupDetails.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"));
+        // Only `richText` appends it, and only on `SetupFailed`: `richText` reaches the failure
+        // dialog, which needs the full setup diagnostics with clickable `file:` anchors in one
+        // place, whereas non-setup modal dialogs stay focused on the run outcome. `message` stays
+        // strictly the run lines because `ScanWorker` logs `setupDetails` (plain text) on its own
+        // line for every status; folding setup into `message` would log the block twice.
+        if (!presentation.setupDisplayLines.isEmpty()) {
+            const QString setupHtml = renderScanRunDisplayLinesAsRichText(presentation.setupDisplayLines);
             presentation.richText.append(presentation.richText.isEmpty() ? setupHtml
                                                                          : QStringLiteral("<br>") + setupHtml);
         }

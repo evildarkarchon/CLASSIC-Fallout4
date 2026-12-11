@@ -7,16 +7,15 @@ use classic_scan_presentation::{
     DisplayLine, DisplaySegment, DisplaySeverity, PendingRecoveryWithPrompt, RecoveryPrompt,
     render_discovery_rejections, render_event, render_infrastructure_error,
     render_installed_yaml_data_warning, render_local_ignore_recovery,
-    render_observer_delivery_failure, render_resume_error, render_run_result,
+    render_observer_delivery_failure, render_resume_error, render_run_result, render_setup_result,
     take_pending_recovery,
 };
 use classic_scanlog_core::scan_run::contract;
 use classic_scanlog_core::{
-    ConfigIssue as CoreFcxConfigIssue, CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource,
-    CrashLogScanRunStatus, CrashLogScanSetupResult, ScanProgressPhase,
+    CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRunStatus,
+    ScanProgressPhase,
 };
 use classic_shared_core::GameId;
-use classic_vocabulary::Vocabulary;
 use std::path::PathBuf;
 
 use super::ffi;
@@ -253,6 +252,7 @@ fn execution_result_from_settled(
             // code is machine-facing identity for a consumer to match on, and a sentence is
             // not where it belongs.
             display_lines: display_lines_to_dto(&render_resume_error(&error)),
+            setup_display_lines: Vec::new(),
             installed_yaml_data_warning_lines: Vec::new(),
             resume_error: resume_error_to_dto(error),
             // A resume that failed is not waiting on a decision; it already had one.
@@ -279,6 +279,12 @@ fn success_execution_result_dto(
     // Rendered from the borrowed result before `run_result_to_dto` consumes it. The
     // caller has already taken the pending recovery out, which is what makes the borrow legal.
     let display_lines = display_lines_to_dto(&render_run_result(&result));
+    let setup_display_lines = result
+        .setup
+        .as_ref()
+        .map(render_setup_result)
+        .map(|lines| display_lines_to_dto(&lines))
+        .unwrap_or_default();
     let installed_yaml_data_warning_lines = result
         .installed_yaml_data
         .as_ref()
@@ -304,6 +310,7 @@ fn success_execution_result_dto(
         has_resume_error: false,
         resume_error: empty_resume_error_dto(),
         display_lines,
+        setup_display_lines,
         installed_yaml_data_warning_lines,
         has_recovery_prompt,
         recovery_prompt,
@@ -331,6 +338,7 @@ fn infrastructure_execution_result_dto(
         has_resume_error: false,
         resume_error: empty_resume_error_dto(),
         display_lines,
+        setup_display_lines: Vec::new(),
         installed_yaml_data_warning_lines: Vec::new(),
         // A run that failed run-wide never reached a decision to pause on.
         has_recovery_prompt: false,
@@ -645,10 +653,6 @@ fn run_result_to_dto(value: contract::RunResult) -> ffi::ScanRunContractRunResul
         .discovery
         .map(|discovery| (true, discovery_to_dto(discovery)))
         .unwrap_or_else(|| (false, empty_discovery_dto()));
-    let (has_setup, setup) = value
-        .setup
-        .map(|setup| (true, setup_to_dto(setup)))
-        .unwrap_or_else(|| (false, empty_setup_dto()));
     let (has_installed_yaml_data, installed_yaml_data) = value
         .installed_yaml_data
         .map(|installed| (true, installed_yaml_data_to_dto(installed)))
@@ -663,8 +667,6 @@ fn run_result_to_dto(value: contract::RunResult) -> ffi::ScanRunContractRunResul
         status: map_run_status(value.status),
         has_discovery,
         discovery,
-        has_setup,
-        setup,
         has_installed_yaml_data,
         installed_yaml_data,
         has_effective_concurrency,
@@ -702,67 +704,11 @@ fn empty_discovery_dto() -> ffi::ScanRunContractDiscoveryResult {
     }
 }
 
-/// Maps run-scoped setup data without collapsing an absent message into an empty present value.
-fn setup_to_dto(value: CrashLogScanSetupResult) -> ffi::ScanRunContractSetupResult {
-    let (has_message, message) = optional_string_to_dto(value.message);
-    ffi::ScanRunContractSetupResult {
-        status: value.status.as_str().to_string(),
-        has_message,
-        message,
-        rendered_report: value.rendered_report,
-        checks: value
-            .checks
-            .into_iter()
-            .map(|check| ffi::ScanRunSetupCheckDto {
-                kind: check.kind.as_str().to_string(),
-                state: check.state.as_str().to_string(),
-                message: check.message,
-                details: check.details,
-            })
-            .collect(),
-        path_updates: value
-            .path_updates
-            .into_iter()
-            .map(|update| ffi::ScanRunSetupPathUpdateDto {
-                kind: update.kind.as_str().to_string(),
-                path: path_to_string(update.path),
-            })
-            .collect(),
-        configuration_issues: value
-            .configuration_issues
-            .iter()
-            .map(fcx_issue_to_dto)
-            .collect(),
-        actions: value
-            .actions
-            .into_iter()
-            .map(|action| action.as_str().to_string())
-            .collect(),
-        fatal_errors: value.fatal_errors,
-    }
-}
-
-fn empty_setup_dto() -> ffi::ScanRunContractSetupResult {
-    ffi::ScanRunContractSetupResult {
-        status: String::new(),
-        has_message: false,
-        message: String::new(),
-        rendered_report: String::new(),
-        checks: Vec::new(),
-        path_updates: Vec::new(),
-        configuration_issues: Vec::new(),
-        actions: Vec::new(),
-        fatal_errors: Vec::new(),
-    }
-}
-
 fn empty_run_result_dto() -> ffi::ScanRunContractRunResult {
     ffi::ScanRunContractRunResult {
         status: ffi::ScanRunContractStatus::Completed,
         has_discovery: false,
         discovery: empty_discovery_dto(),
-        has_setup: false,
-        setup: empty_setup_dto(),
         has_installed_yaml_data: false,
         installed_yaml_data: empty_installed_yaml_data_dto(),
         has_effective_concurrency: false,
@@ -864,6 +810,7 @@ fn empty_execution_result_dto() -> ffi::ScanRunContractExecutionResult {
         resume_error: empty_resume_error_dto(),
         // No payload is present, so there is nothing for this envelope to say.
         display_lines: Vec::new(),
+        setup_display_lines: Vec::new(),
         installed_yaml_data_warning_lines: Vec::new(),
         has_recovery_prompt: false,
         recovery_prompt: empty_recovery_prompt_dto(),
@@ -956,20 +903,6 @@ fn empty_event_dto(kind: ffi::ScanRunContractEventKind) -> ffi::ScanRunContractE
         // helpers below never populate them.
         display_lines: Vec::new(),
         rejection_display_lines: Vec::new(),
-    }
-}
-
-/// Maps one run-scoped FCX setup issue into the final CXX contract shape.
-fn fcx_issue_to_dto(issue: &CoreFcxConfigIssue) -> ffi::FcxIssueDto {
-    ffi::FcxIssueDto {
-        file_path: issue.file_path.clone(),
-        section_or_empty: issue.section.clone().unwrap_or_default(),
-        has_section: issue.section.is_some(),
-        setting: issue.setting.clone(),
-        current_value: issue.current_value.clone(),
-        recommended_value: issue.recommended_value.clone(),
-        description: issue.description.clone(),
-        severity: issue.severity.as_str().to_string(),
     }
 }
 

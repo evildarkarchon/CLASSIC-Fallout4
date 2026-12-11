@@ -154,8 +154,12 @@ fn core_owned_phrases() -> Vec<String> {
 /// its own and the detail block printed `Run status: <token>`; both are gone, and the status now
 /// reaches the user as one Display Label inside a segment core owns.
 ///
+/// The six FCX Mode setup and configuration-issue enums (`GameSetupIntakeStatus` through
+/// `IssueSeverity`) joined when #329 adopted `Vocabulary` on them and #330 moved FCX setup Display
+/// Content behind `classic-scan-presentation::render_setup_result`.
+///
 /// The adopter that is *not* here is named in [`DEFERRED_ENUMS`] with its reason.
-const AUDITED_ENUMS: [&str; 10] = [
+const AUDITED_ENUMS: [&str; 16] = [
     "InstalledYamlDataProvenance",
     "LocalIgnoreRunState",
     "InstalledYamlDataRunDiagnosticKind",
@@ -166,6 +170,12 @@ const AUDITED_ENUMS: [&str; 10] = [
     "ScanProgressPhase",
     "InstalledYamlDataRole",
     "CrashLogScanRunStatus",
+    "GameSetupIntakeStatus",
+    "GameSetupCheckState",
+    "GameSetupCheckKind",
+    "GameSetupRequiredAction",
+    "GameSetupPathUpdateKind",
+    "IssueSeverity",
 ];
 
 /// The Vocabulary adopter this frontend cannot be audited for yet, and why.
@@ -186,16 +196,22 @@ const AUDITED_ENUMS: [&str; 10] = [
 /// them both lists have to change together.
 const DEFERRED_ENUMS: [&str; 1] = ["LocalIgnoreRecoveryDecision"];
 
-/// The four enums that adopted the Vocabulary naming contract alongside this audit.
+/// The enums that adopted the Vocabulary naming contract across the scan-run and FCX setup waves.
 ///
-/// Fixed at the four this frontend was asked to account for, so that "audited or
+/// Fixed at the ten this frontend was asked to account for, so that "audited or
 /// deferred" stays a claim about a known set rather than a tautology over
 /// whatever the two lists happen to contain.
-const NEWLY_ADOPTED_ENUMS: [&str; 4] = [
+const NEWLY_ADOPTED_ENUMS: [&str; 10] = [
     "CrashLogScanRunStatus",
     "ScanProgressPhase",
     "LocalIgnoreRecoveryDecision",
     "InstalledYamlDataRole",
+    "GameSetupIntakeStatus",
+    "GameSetupCheckState",
+    "GameSetupCheckKind",
+    "GameSetupRequiredAction",
+    "GameSetupPathUpdateKind",
+    "IssueSeverity",
 ];
 
 #[test]
@@ -369,6 +385,10 @@ fn the_shared_deny_list_is_readable_and_not_empty() {
     assert!(
         phrases.contains(&"Crash Log Scan Run failed during".to_string()),
         "the shared deny-list no longer carries the phrase the original drift took"
+    );
+    assert!(
+        phrases.contains(&"FCX setup:".to_string()),
+        "the shared deny-list no longer carries the consolidated FCX setup header phrase"
     );
     // No constraint on an entry's shape is asserted any more, and that is deliberate. An earlier
     // version required each entry to contain a space, because the detector searched comment-stripped
@@ -798,6 +818,20 @@ fn each_detector_catches_the_table_shape_it_exists_for() {
         count_naming_tables(ALIASED_TABLE, "LogDisposition") > 0,
         "a table written under `use ... as Alias` should still be found"
     );
+
+    // Negative self-test covering the six newly adopted FCX setup enums.
+    let setup_table = r#"
+fn setup_kind_label(kind: GameSetupCheckKind) -> &'static str {
+    match kind {
+        GameSetupCheckKind::RegistryMetadata => "Version Registry metadata",
+        GameSetupCheckKind::AddressLibrary => "Address Library",
+    }
+}
+"#;
+    assert!(
+        count_naming_tables(setup_table, "GameSetupCheckKind") > 0,
+        "a local naming table on a newly adopted setup enum must be caught"
+    );
 }
 
 #[test]
@@ -833,6 +867,21 @@ fn the_phrase_detector_catches_the_drift_it_exists_for() {
         contains(&code, b"Crash Log Scan Run failed during"),
         "a sentence template reusing a core-owned phrase should be caught"
     );
+
+    let setup_drift = string_literals(
+        r#"
+fn local_setup(status: &str, kind: &str, path: &str) -> Vec<String> {
+    vec![
+        format!("FCX setup: {status}"),
+        format!("Setup check [{status}] {kind}: failed"),
+        format!("Proposed {} path: {}", kind, path),
+    ]
+}
+"#,
+    );
+    assert!(contains(&setup_drift, b"FCX setup:"));
+    assert!(contains(&setup_drift, b"Setup check ["));
+    assert!(contains(&setup_drift, b"Proposed {} path:"));
 }
 
 #[test]

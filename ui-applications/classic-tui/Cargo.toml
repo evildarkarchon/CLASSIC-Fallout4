@@ -16,9 +16,6 @@ ratatui = "0.30"
 crossterm = "0.28"
 
 classic-shared-core = { path = "../../foundation/classic-shared-core" }
-# Temporary runtime edge solely for `Vocabulary::as_str` in `append_setup_details` until FCX setup
-# Display Content moves behind `classic-scan-presentation` (#330); no non-test code calls `label()`.
-classic-vocabulary = { path = "../../foundation/classic-vocabulary" }
 classic-scanlog-core = { path = "../../business-logic/classic-scanlog-core" }
 # Crash Log Scan Run Display Content. The TUI links this crate directly and never crosses a binding
 # seam, so it renders the display lines core produces rather than composing its own sentences about
@@ -54,6 +51,7 @@ color-eyre = "0.6"
 rfd = "0.15"
 
 [dev-dependencies]
+classic-vocabulary = { path = "../../foundation/classic-vocabulary" }
 tempfile = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

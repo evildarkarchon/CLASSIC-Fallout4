@@ -194,18 +194,21 @@ struct ScanRunInstalledYamlDataPresentation {
 
 /// Presentation-ready terminal state without flattening typed counts or per-log dispositions.
 ///
-/// `displayLines` is what the run says; every other field is what this frontend needs as data.
-/// `message` and `richText` are those lines in the two shapes Qt surfaces want — one for a plain
-/// single-string sink, one for a widget that can style and link.
+/// `displayLines` and `setupDisplayLines` are what the run and its FCX Mode setup evaluation say;
+/// every other field is what this frontend needs as data. `message` and `richText` are those lines
+/// in the two shapes Qt surfaces want — one for a plain single-string sink, one for a widget that
+/// can style and link.
 ///
-/// The two are not always identical, and the one place they differ is deliberate: on a setup
-/// failure `richText` also carries the FCX Mode setup projection, because it reaches the failure
-/// dialog and that dialog has to state the whole failure in one place. `message` stays exactly the
-/// rendered lines, because it is what the worker logs — and the worker logs `setupDetails` on its
-/// own line for every status, so folding it into both would print that block twice.
+/// The two are not always identical, and the one place they differ is deliberate: on `SetupFailed`
+/// only, `richText` also appends `setupDisplayLines` rendered as rich text (preserving severity
+/// colours and clickable `file:` anchors for `Path` segments), because the failure dialog has to
+/// state the whole failure in one place while non-setup modal dialogs stay uncluttered. `message`
+/// stays strictly `displayLines` as plain text, and `setupDetails` is `setupDisplayLines` as plain
+/// text logged by `ScanWorker` on every status so the setup block is never logged twice.
 struct ScanRunTerminalPresentation {
     ScanRunTerminalKind kind = ScanRunTerminalKind::InfrastructureError;
     QVector<ScanRunDisplayLinePresentation> displayLines;
+    QVector<ScanRunDisplayLinePresentation> setupDisplayLines;
     QString message;
     QString richText;
     QString setupDetails;

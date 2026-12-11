@@ -143,46 +143,6 @@ bool append_display_lines(const rust::Vec<scanner::ScanRunDisplayLine>& lines,
     return !lines.empty();
 }
 
-/// Appends all present run-scoped FCX setup facts, diagnostics, and actions.
-void append_setup_messages(const scanner::ScanRunContractRunResult& result, std::vector<CliScanRunMessage>& messages) {
-    if (!result.has_setup) {
-        return;
-    }
-
-    messages.push_back({false, fmt::format("FCX setup: {}", to_std_string(result.setup.status))});
-    if (result.setup.has_message) {
-        messages.push_back({false, fmt::format("  {}", to_std_string(result.setup.message))});
-    }
-    if (!result.setup.rendered_report.empty()) {
-        messages.push_back({false, to_std_string(result.setup.rendered_report)});
-    }
-    for (const auto& check : result.setup.checks) {
-        messages.push_back({false, fmt::format("  [{}] {}: {}", to_std_string(check.state), to_std_string(check.kind),
-                                               to_std_string(check.message))});
-        for (const auto& detail : check.details) {
-            messages.push_back({false, fmt::format("    {}", to_std_string(detail))});
-        }
-    }
-    for (const auto& update : result.setup.path_updates) {
-        messages.push_back(
-            {false, fmt::format("  Proposed {} path: {}", to_std_string(update.kind), to_std_string(update.path))});
-    }
-    for (const auto& issue : result.setup.configuration_issues) {
-        const auto section = issue.has_section ? fmt::format("/[{}]", to_std_string(issue.section_or_empty)) : "";
-        messages.push_back(
-            {false, fmt::format("  [{}] {}{} {}: {} (current: {}, recommended: {})", to_std_string(issue.severity),
-                                to_std_string(issue.file_path), section, to_std_string(issue.setting),
-                                to_std_string(issue.description), to_std_string(issue.current_value),
-                                to_std_string(issue.recommended_value))});
-    }
-    for (const auto& action : result.setup.actions) {
-        messages.push_back({false, fmt::format("  Action: {}", to_std_string(action))});
-    }
-    for (const auto& error : result.setup.fatal_errors) {
-        messages.push_back({true, fmt::format("  Setup error: {}", to_std_string(error))});
-    }
-}
-
 /// Trims surrounding whitespace and lowercases one console answer for choice matching.
 std::string normalize_console_answer(const std::string& answer) {
     const auto first = answer.find_first_not_of(" \t\r\n");
@@ -446,13 +406,12 @@ CliScanRunPresentation present_cli_scan_run_execution(const scanner::ScanRunCont
         return presentation;
     }
 
-    // Section ordering, and only section ordering, is decided below. The FCX Mode setup projection
-    // is still composed locally, because its check state, check kind, issue severity, and update
-    // kind belong to a subsystem that has not adopted the shared vocabulary and so is not rendered
-    // by Rust yet. It leads for a run that reached a real outcome, where it reports on the
-    // installation rather than on the run; it follows for a setup failure, where the outcome is the
-    // headline and the setup detail explains it. Both orderings predate this change and are kept.
-    // Everything Rust does render is emitted in Rust's order, unsplit.
+    // Section ordering, and only section ordering, is decided below. Both `execution.display_lines`
+    // and `execution.setup_display_lines` arrive already rendered by Rust (`classic-scan-presentation`).
+    // Setup lines lead for `Completed`, `Cancelled`, and `LocalIgnoreRecoveryRequired`, where they
+    // report on the installation ahead of the run outcome; they follow the run lines on
+    // `SetupFailed`, where the outcome is the headline and the setup lines explain it. Both
+    // orderings are Display Layout and are preserved without rewording a segment.
     const auto& result = execution.result;
     switch (result.status) {
     case scanner::ScanRunContractStatus::NoCrashLogsFound:
@@ -461,7 +420,7 @@ CliScanRunPresentation present_cli_scan_run_execution(const scanner::ScanRunCont
     case scanner::ScanRunContractStatus::SetupFailed:
         presentation.exit_code = 1;
         append_display_lines(execution.display_lines, presentation.messages);
-        append_setup_messages(result, presentation.messages);
+        append_display_lines(execution.setup_display_lines, presentation.messages);
         return presentation;
     case scanner::ScanRunContractStatus::CancelledBeforeDiscovery:
         presentation.exit_code = 130;
@@ -469,19 +428,19 @@ CliScanRunPresentation present_cli_scan_run_execution(const scanner::ScanRunCont
         return presentation;
     case scanner::ScanRunContractStatus::Cancelled:
         presentation.exit_code = 130;
-        append_setup_messages(result, presentation.messages);
+        append_display_lines(execution.setup_display_lines, presentation.messages);
         append_display_lines(execution.display_lines, presentation.messages);
         return presentation;
     case scanner::ScanRunContractStatus::LocalIgnoreRecoveryRequired:
         presentation.exit_code = 1;
-        append_setup_messages(result, presentation.messages);
+        append_display_lines(execution.setup_display_lines, presentation.messages);
         append_display_lines(execution.display_lines, presentation.messages);
         return presentation;
     case scanner::ScanRunContractStatus::Completed:
         break;
     }
 
-    append_setup_messages(result, presentation.messages);
+    append_display_lines(execution.setup_display_lines, presentation.messages);
     append_display_lines(execution.display_lines, presentation.messages);
 
     // The four totals below are the only run-level facts this process holds that Rust never saw:

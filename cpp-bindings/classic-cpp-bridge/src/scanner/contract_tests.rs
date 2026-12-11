@@ -6,8 +6,8 @@ use classic_scan_presentation::RecoveryDecisionDescription;
 // The request fixtures below build core requests directly, so they name the core
 // source and setup types `contract.rs` no longer needs.
 use classic_scanlog_core::{
-    CrashLogScanFacts, CrashLogScanSetupContext, StandardCrashLogScanSource,
-    StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
+    CrashLogScanFacts, CrashLogScanSetupContext, CrashLogScanSetupResult,
+    StandardCrashLogScanSource, StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
 };
 use tempfile::tempdir;
 
@@ -499,7 +499,6 @@ fn structured_result_mapping_preserves_pairs_options_failures_and_paths() {
     assert_eq!(dto.discovery.rejected_inputs.len(), 1);
     assert_eq!(dto.discovery.rejected_inputs[0].path, "rejected.log");
     assert_eq!(dto.discovery.rejected_inputs[0].reason, "unsupported");
-    assert!(!dto.has_setup);
     assert!(!dto.has_installed_yaml_data);
     assert!(dto.has_effective_concurrency);
     assert_eq!(dto.effective_concurrency, 2);
@@ -875,7 +874,7 @@ fn execute_covers_standard_no_logs_and_cancellation_before_discovery() {
 }
 
 #[test]
-fn setup_mapping_preserves_optional_message_checks_updates_and_configuration_issues() {
+fn setup_display_lines_project_render_setup_result_and_stay_empty_without_setup() {
     let setup = CrashLogScanSetupResult {
         status: classic_scanlog_core::GameSetupIntakeStatus::ActionRequired,
         checks: vec![classic_scanlog_core::CrashLogScanSetupCheck {
@@ -909,37 +908,82 @@ fn setup_mapping_preserves_optional_message_checks_updates_and_configuration_iss
             ),
         ],
         actions: vec![classic_scanlog_core::GameSetupRequiredAction::ChooseGameVersion],
-        fatal_errors: Vec::new(),
+        fatal_errors: vec!["fatal setup failure".to_string()],
         message: Some("Setup needs attention".to_string()),
         rendered_report: "# Setup".to_string(),
     };
+    let expected = display_lines_to_dto(&render_setup_result(&setup));
 
-    let dto = setup_to_dto(setup);
+    let with_setup = success_execution_result_dto(
+        contract::RunResult::from(contract::SettledRunResult {
+            status: CrashLogScanRunStatus::SetupFailed,
+            discovery: None,
+            setup: Some(setup),
+            installed_yaml_data: None,
+            effective_concurrency: None,
+            message: None,
+            total: 0,
+            succeeded: 0,
+            failed: 0,
+            unsolved: 0,
+            cancelled: 0,
+            logs: Vec::new(),
+            observer_delivery_failure: None,
+        }),
+        contract::ObserverFailurePolicy::ContinueRun,
+    );
+    assert_display_lines_match(&with_setup.setup_display_lines, &expected);
+    assert!(
+        with_setup.setup_display_lines.iter().all(|line| {
+            line.segments
+                .iter()
+                .all(|segment| !segment.text.contains("# Setup"))
+        }),
+        "raw rendered_report must never be projected into setup_display_lines"
+    );
 
-    assert_eq!(dto.status, "action_required");
-    assert!(dto.has_message);
-    assert_eq!(dto.message, "Setup needs attention");
-    assert_eq!(dto.checks[0].kind, "executable_version");
-    assert_eq!(dto.checks[0].state, "failed");
-    assert_eq!(dto.path_updates[0].kind, "game_root");
-    assert_eq!(dto.path_updates[0].path, "detected-game");
-    assert!(!dto.configuration_issues[0].has_section);
-    assert_eq!(dto.configuration_issues[0].section_or_empty, "");
-    assert_eq!(dto.configuration_issues[0].severity, "warning");
-    assert!(dto.configuration_issues[1].has_section);
-    assert_eq!(dto.configuration_issues[1].section_or_empty, "Display");
-    assert_eq!(dto.configuration_issues[1].file_path, "Fallout4Custom.ini");
-    assert_eq!(dto.configuration_issues[1].setting, "iPresentInterval");
-    assert_eq!(dto.configuration_issues[1].current_value, "1");
-    assert_eq!(dto.configuration_issues[1].recommended_value, "0");
-    assert_eq!(dto.configuration_issues[1].description, "Disable VSync");
-    assert_eq!(dto.configuration_issues[1].severity, "error");
-    assert_eq!(dto.actions, vec!["choose_game_version"]);
+    let without_setup = success_execution_result_dto(
+        contract::RunResult::from(contract::SettledRunResult {
+            status: CrashLogScanRunStatus::Completed,
+            discovery: None,
+            setup: None,
+            installed_yaml_data: None,
+            effective_concurrency: None,
+            message: None,
+            total: 0,
+            succeeded: 0,
+            failed: 0,
+            unsolved: 0,
+            cancelled: 0,
+            logs: Vec::new(),
+            observer_delivery_failure: None,
+        }),
+        contract::ObserverFailurePolicy::ContinueRun,
+    );
+    assert!(without_setup.setup_display_lines.is_empty());
+
+    let infra_error = infrastructure_execution_result_dto(
+        contract::InfrastructureError {
+            stage: contract::InfrastructureErrorStage::Intake,
+            message: "intake error".to_string(),
+            path: None,
+            observer_delivery_failure: None,
+        },
+        contract::ObserverFailurePolicy::ContinueRun,
+    );
+    assert!(infra_error.setup_display_lines.is_empty());
+
+    let resume_error = execution_result_from_settled(
+        Err(contract::ResumeError::ContinuationConsumed),
+        contract::ObserverFailurePolicy::ContinueRun,
+    );
+    assert!(resume_error.setup_display_lines.is_empty());
+    assert!(empty_execution_result_dto().setup_display_lines.is_empty());
 }
 
 #[test]
-/// Verifies FCX execution preserves structured setup data with host-independent path fixtures.
-fn execute_retains_structured_setup_result_data() {
+/// Verifies FCX execution projects setup Display Content with host-independent path fixtures.
+fn execute_projects_setup_display_lines_for_fcx_runs() {
     let temp = tempdir().unwrap();
     let data = temp.path().join("CLASSIC Data");
     write_minimal_scan_yaml_tree(temp.path(), &data);
@@ -981,8 +1025,21 @@ fn execute_retains_structured_setup_result_data() {
         execution.result.status,
         ffi::ScanRunContractStatus::Completed
     );
-    assert!(execution.result.has_setup);
-    assert!(!execution.result.setup.status.is_empty());
+    assert!(!execution.setup_display_lines.is_empty());
+    assert_eq!(execution.setup_display_lines[0].segments.len(), 2);
+    assert_eq!(
+        execution.setup_display_lines[0].segments[0].kind,
+        ffi::ScanRunDisplaySegmentKind::Text
+    );
+    assert_eq!(
+        execution.setup_display_lines[0].segments[0].text,
+        "FCX setup:"
+    );
+    assert_eq!(
+        execution.setup_display_lines[0].segments[1].kind,
+        ffi::ScanRunDisplaySegmentKind::Label
+    );
+    assert!(!execution.setup_display_lines[0].segments[1].text.is_empty());
     assert!(execution.result.has_installed_yaml_data);
     assert_eq!(
         execution.result.installed_yaml_data.local_ignore_state,

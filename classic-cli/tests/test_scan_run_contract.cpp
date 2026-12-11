@@ -981,7 +981,7 @@ TEST_CASE("CLI Standard and Targeted scans reach recovery from one installation 
     REQUIRE(presentation.exit_code == 1);
     REQUIRE_FALSE(targeted.execution.has_error);
     REQUIRE_FALSE(targeted.execution.has_resume_error);
-    REQUIRE_FALSE(targeted.execution.result.has_setup);
+    REQUIRE(targeted.execution.setup_display_lines.empty());
     REQUIRE(read_file_bytes(temporary.path() / "CLASSIC Data" / "CLASSIC Ignore.yaml") ==
             fixture::MALFORMED_LOCAL_IGNORE);
 }
