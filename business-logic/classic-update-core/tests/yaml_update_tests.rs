@@ -25,7 +25,9 @@
 #![allow(clippy::disallowed_methods)]
 
 use classic_shared_core::yaml::{SchemaCompat, SchemaVersion};
-use classic_update_core::yaml_update::check_yaml_data_update_with_env;
+use classic_update_core::yaml_update::{
+    apply_yaml_data_update_with_decision, check_yaml_data_update, check_yaml_data_update_with_env,
+};
 use classic_update_core::{
     ApprovedUpdate, ClientSchemaSet, FileInstallOutcome, GithubClient, MAX_MANIFEST_VERSION,
     UpdateCheckConfig, UpdateError, YamlManifest, YamlManifestFile, YamlUpdateStatus,
@@ -2136,6 +2138,97 @@ async fn apply_with_decision_refuses_when_check_disabled() {
         matches!(err, UpdateError::UpdateCheckDisabled),
         "expected UpdateCheckDisabled, got: {err:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn first_party_check_and_apply_short_circuit_when_disabled() {
+    let client = tokenless_client("http://127.0.0.1:1");
+    let bundled = TempDir::new().unwrap();
+    let disabled =
+        UpdateCheckConfig::disabled().with_bundled_yaml_dir(bundled.path().to_path_buf());
+
+    let status = check_yaml_data_update(&client, disabled.clone())
+        .await
+        .expect("disabled first-party check must return Disabled");
+    assert!(matches!(status, YamlUpdateStatus::Disabled));
+
+    let approved = ApprovedUpdate {
+        release_tag: "yaml-data-v2026.04.17".into(),
+        file_names: vec!["CLASSIC Main.yaml".into()],
+        file_sha256: vec!["a".repeat(64)],
+    };
+    let err = apply_yaml_data_update_with_decision(&client, disabled, &approved)
+        .await
+        .expect_err("disabled first-party apply must return UpdateCheckDisabled");
+    assert!(
+        matches!(err, UpdateError::UpdateCheckDisabled),
+        "expected UpdateCheckDisabled, got: {err:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_with_decision_empty_consent_installs_nothing_for_available_update() {
+    let mut server = mockito::Server::new_async().await;
+    let pages_url = format!("{}/yaml-data/manifest-latest.json", server.url());
+    let canonical_download =
+        "https://github.com/owner/repo/releases/download/yaml-data-v2026.09.08/CLASSIC%20Main.yaml";
+    let body = valid_manifest_json(
+        "yaml-data-v2026.09.08",
+        &"0".repeat(64),
+        canonical_download,
+        24,
+    );
+    let pages_mock = server
+        .mock("GET", "/yaml-data/manifest-latest.json")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(body)
+        .expect(2)
+        .create_async()
+        .await;
+
+    let bundled = TempDir::new().unwrap();
+    let client = tokenless_client(&server.url());
+    let set = client_set("CLASSIC Main.yaml", SchemaCompat::new(1, 0), None);
+    let config = UpdateCheckConfig::enabled().with_bundled_yaml_dir(bundled.path().to_path_buf());
+
+    let check = check_yaml_update(&client, &pages_url, "yaml-data-v", &set, config.clone())
+        .await
+        .expect("check should report an available update");
+    match check {
+        YamlUpdateStatus::UpdateAvailable {
+            manifest,
+            compatible_files,
+            incompatible_files,
+        } => {
+            assert_eq!(manifest.release_tag, "yaml-data-v2026.09.08");
+            assert_eq!(compatible_files.len(), 1);
+            assert_eq!(compatible_files[0].name, "CLASSIC Main.yaml");
+            assert!(incompatible_files.is_empty());
+        }
+        other => panic!("expected UpdateAvailable, got {other:?}"),
+    }
+
+    // Matching release tag with empty approved file list: user reviewed and approved zero files.
+    let empty_consent = ApprovedUpdate {
+        release_tag: "yaml-data-v2026.09.08".into(),
+        file_names: Vec::new(),
+        file_sha256: Vec::new(),
+    };
+    let report = apply_yaml_update_with_decision(
+        &client,
+        &pages_url,
+        "yaml-data-v",
+        &set,
+        config,
+        &empty_consent,
+    )
+    .await
+    .expect("empty consent should succeed without installing anything");
+
+    assert!(report.installed.is_empty());
+    assert!(report.failed.is_empty());
+    pages_mock.assert_async().await;
 }
 
 /// Regression for Codex adversarial review, finding #2 ("apply installs a

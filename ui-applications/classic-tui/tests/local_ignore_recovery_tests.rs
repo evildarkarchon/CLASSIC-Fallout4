@@ -421,10 +421,26 @@ fn recovery_overlay_ignores_keys_that_were_not_offered() {
 #[test]
 fn recovery_overlay_proceed_key_applies_the_operation_scoped_decision() {
     let mut fixture = awaiting_decision(&["crash-01.log"]);
+    assert!(
+        fixture
+            .app
+            .local_ignore_decision_available(LocalIgnoreRecoveryDecision::ProceedWithoutIgnore)
+    );
+    assert!(
+        fixture
+            .app
+            .local_ignore_decision_available(LocalIgnoreRecoveryDecision::ResetToDefault)
+    );
 
     press(&mut fixture.app, KeyCode::Char('p'));
     pump_until_settled(&mut fixture.app);
 
+    assert_eq!(fixture.app.active_overlay, None);
+    assert!(fixture.app.pending_local_ignore_recovery.is_none());
+    assert_eq!(
+        terminal_result(&fixture.app).status,
+        CrashLogScanRunStatus::Completed
+    );
     assert_eq!(
         resumed_installed_yaml_data(&fixture.app).local_ignore_state,
         LocalIgnoreRunState::ProceedWithoutIgnore
@@ -432,19 +448,37 @@ fn recovery_overlay_proceed_key_applies_the_operation_scoped_decision() {
     fixture.assert_local_ignore_untouched();
 }
 
-/// Verifies the advertised Reset key applies the durable decision.
+/// Verifies the advertised Reset key applies the durable decision for both lower and upper case.
 #[test]
 fn recovery_overlay_reset_key_applies_the_durable_decision() {
-    let mut fixture = awaiting_decision(&["crash-01.log"]);
+    for key in [KeyCode::Char('r'), KeyCode::Char('R')] {
+        let mut fixture = awaiting_decision(&["crash-01.log"]);
+        assert!(
+            fixture
+                .app
+                .local_ignore_decision_available(LocalIgnoreRecoveryDecision::ProceedWithoutIgnore)
+        );
+        assert!(
+            fixture
+                .app
+                .local_ignore_decision_available(LocalIgnoreRecoveryDecision::ResetToDefault)
+        );
 
-    press(&mut fixture.app, KeyCode::Char('R'));
-    pump_until_settled(&mut fixture.app);
+        press(&mut fixture.app, key);
+        pump_until_settled(&mut fixture.app);
 
-    assert_eq!(
-        resumed_installed_yaml_data(&fixture.app).local_ignore_state,
-        LocalIgnoreRunState::ResetToDefault
-    );
-    assert_ne!(fixture.local_ignore_bytes(), fixture.malformed);
+        assert_eq!(fixture.app.active_overlay, None);
+        assert!(fixture.app.pending_local_ignore_recovery.is_none());
+        assert_eq!(
+            terminal_result(&fixture.app).status,
+            CrashLogScanRunStatus::Completed
+        );
+        assert_eq!(
+            resumed_installed_yaml_data(&fixture.app).local_ignore_state,
+            LocalIgnoreRunState::ResetToDefault
+        );
+        assert_ne!(fixture.local_ignore_bytes(), fixture.malformed);
+    }
 }
 
 /// Verifies Escape dismisses the question without mutation or analysis.
@@ -455,6 +489,8 @@ fn recovery_overlay_escape_key_cancels_without_mutation() {
     press(&mut fixture.app, KeyCode::Esc);
     pump_until_settled(&mut fixture.app);
 
+    assert_eq!(fixture.app.active_overlay, None);
+    assert!(fixture.app.pending_local_ignore_recovery.is_none());
     assert_eq!(
         terminal_result(&fixture.app).status,
         CrashLogScanRunStatus::Cancelled
