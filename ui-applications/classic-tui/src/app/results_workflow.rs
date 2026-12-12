@@ -1,7 +1,8 @@
-use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use classic_scanlog_core::{discover_reports, read_report_file_sync};
 
 use super::{App, Overlay, ReportEntry, ResultsFocus, STATUS_CLEAR_SECONDS, TabIndex};
 use crate::results_markdown::render_markdown;
@@ -100,14 +101,20 @@ impl App {
             .collect();
 
         self.results.filtered_indices.sort_by(|left, right| {
-            self.results.reports[*left]
-                .filename
-                .cmp(&self.results.reports[*right].filename)
+            let left_entry = &self.results.reports[*left];
+            let right_entry = &self.results.reports[*right];
+            if self.results.sort_ascending {
+                left_entry
+                    .modified_unix_ms
+                    .cmp(&right_entry.modified_unix_ms)
+                    .then_with(|| left_entry.filename.cmp(&right_entry.filename))
+            } else {
+                right_entry
+                    .modified_unix_ms
+                    .cmp(&left_entry.modified_unix_ms)
+                    .then_with(|| right_entry.filename.cmp(&left_entry.filename))
+            }
         });
-
-        if !self.results.sort_ascending {
-            self.results.filtered_indices.reverse();
-        }
 
         self.results.has_results = !self.results.filtered_indices.is_empty();
 
@@ -409,7 +416,7 @@ impl App {
 
         self.results.selected_report_path = Some(report.path.clone());
         self.results.selected_report_content =
-            std::fs::read_to_string(&report.path).unwrap_or_else(|_| String::new());
+            read_report_file_sync(&report.path).unwrap_or_default();
         let rendered = render_markdown(&self.results.selected_report_content);
         self.results.rendered_lines = rendered.lines;
         self.results.rendered_links = rendered.links;
@@ -479,64 +486,31 @@ impl App {
 }
 
 fn discover_result_reports(classic_root: &Path, custom_scan: Option<PathBuf>) -> Vec<ReportEntry> {
-    let mut entries = Vec::new();
-    let mut seen = HashSet::new();
-
     let mut directories = vec![classic_root.join("Crash Logs")];
     if let Some(custom) = custom_scan {
         directories.push(custom);
     }
 
-    for directory in directories {
-        if !directory.exists() || !directory.is_dir() {
-            continue;
-        }
-
-        let Ok(read_dir) = std::fs::read_dir(&directory) else {
-            continue;
-        };
-
-        for entry in read_dir.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-
-            let is_markdown = path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
-            if !is_markdown {
-                continue;
-            }
-
-            let canonical = path.canonicalize().unwrap_or(path.clone());
-            if !seen.insert(canonical.to_string_lossy().to_lowercase()) {
-                continue;
-            }
-
-            let filename = path
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_else(|| "unknown.md".to_string());
-
-            let timestamp = extract_timestamp(&filename);
-            let metadata = std::fs::metadata(&path).ok();
-            let size_bytes = metadata.as_ref().map_or(0, |meta| meta.len());
-            let size_label = format_size(size_bytes);
-            let modified_unix_ms = metadata
-                .and_then(|meta| meta.modified().ok())
+    discover_reports(&directories)
+        .into_iter()
+        .map(|discovered| {
+            let timestamp = discovered
+                .timestamp
+                .map(|ts| ts.to_string())
+                .unwrap_or_default();
+            let size_label = format_size(discovered.size_bytes);
+            let modified_unix_ms = discovered
+                .modified
                 .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |duration| duration.as_millis());
 
-            let mut report = ReportEntry::new(filename, path, timestamp, size_label);
-            report.size_bytes = size_bytes;
+            let mut report =
+                ReportEntry::new(discovered.filename, discovered.path, timestamp, size_label);
+            report.size_bytes = discovered.size_bytes;
             report.modified_unix_ms = modified_unix_ms;
-            entries.push(report);
-        }
-    }
-
-    entries
+            report
+        })
+        .collect()
 }
 
 fn hash_reports_snapshot(reports: &[ReportEntry]) -> u64 {
@@ -561,53 +535,6 @@ fn hash_reports_snapshot(reports: &[ReportEntry]) -> u64 {
     }
 
     hasher.finish()
-}
-
-fn extract_timestamp(filename: &str) -> String {
-    let clean = filename.replace('.', "-");
-    let parts: Vec<&str> = clean.split('-').collect();
-
-    for i in 0..parts.len() {
-        if parts[i].len() == 4 && parts[i].chars().all(|c| c.is_ascii_digit()) {
-            let year: u32 = match parts[i].parse() {
-                Ok(y) if (1900..=2100).contains(&y) => y,
-                _ => continue,
-            };
-
-            if i + 2 >= parts.len() {
-                continue;
-            }
-
-            let month: u32 = match parts[i + 1].parse() {
-                Ok(m) if (1..=12).contains(&m) => m,
-                _ => continue,
-            };
-            let day: u32 = match parts[i + 2].parse() {
-                Ok(d) if (1..=31).contains(&d) => d,
-                _ => continue,
-            };
-
-            if i + 5 < parts.len()
-                && let (Ok(hour), Ok(minute), Ok(second)) = (
-                    parts[i + 3].parse::<u32>(),
-                    parts[i + 4].parse::<u32>(),
-                    parts[i + 5].parse::<u32>(),
-                )
-                && hour < 24
-                && minute < 60
-                && second < 60
-            {
-                return format!(
-                    "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-                    year, month, day, hour, minute, second
-                );
-            }
-
-            return format!("{:04}-{:02}-{:02}", year, month, day);
-        }
-    }
-
-    String::new()
 }
 
 fn format_size(size_bytes: u64) -> String {

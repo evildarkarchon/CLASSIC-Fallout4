@@ -49,6 +49,7 @@ pub mod plugin_analyzer;
 pub mod plugin_evidence_analyzer;
 pub mod record_scanner;
 pub(crate) mod report;
+pub mod report_discovery;
 pub mod scan_run;
 pub mod segment_key;
 pub mod simplified_logs;
@@ -68,7 +69,10 @@ pub use crashgen_settings_analyzer::{
 };
 // Custom-scan folder policy moved here from classic-path-core (#254
 // follow-up); path core keeps no reverse re-export.
-pub use custom_scan::{is_restricted_path, validate_custom_scan_path, validate_settings_paths};
+pub use custom_scan::{
+    CustomScanFolderError, is_restricted_path, validate_custom_scan_folder,
+    validate_custom_scan_path, validate_settings_paths,
+};
 pub use error::ScanLogError;
 pub use fcx_handler::{ConfigIssue, IssueSeverity};
 pub use formid::{FormIDAnalyzer, RustFormIDAnalyzer};
@@ -104,6 +108,11 @@ pub use plugin_evidence_analyzer::{
 };
 pub use record_scanner::{
     RecordScanner, contains_record, scan_records_batch, try_scan_records_batch,
+};
+pub use report_discovery::{
+    AUTOSCAN_REPORT_SUFFIX, DiscoveredReport, ReportFilenameTimestamp, discover_reports,
+    is_autoscan_report_filename, parse_report_filename_timestamp, read_report_file,
+    read_report_file_sync,
 };
 pub use scan_run::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanFacts,

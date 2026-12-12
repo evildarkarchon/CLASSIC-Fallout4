@@ -17,7 +17,8 @@ Reference: [`AGENTS.md`](../../AGENTS.md).
 |---|---|---|
 | `classic::settings` | `src/settings.rs` | typed User Settings snapshots, migration, preview, and commit operations; one read-only YAML string accessor |
 | `classic::config` | `src/config.rs` | Installation Root discovery and Game Local YAML path persistence |
-| `classic::files` | `src/files.rs` | game-target backup, file writing, and Autoscan Report discovery and reading |
+| `classic::files` | `src/files.rs` | game-target backup, file writing, and Autoscan Report discovery/reading (delegating to `classic_scanlog_core::report_discovery`) |
+| `classic::markdown` | `src/markdown.rs` | Qt dark-theme HTML rendering via `pulldown-cmark` (delegating report Markdown normalization to `classic_scan_presentation::normalize_report_content`) |
 | `classic::scanner` | `src/scanner.rs` | final tagged Crash Log Scan Run contract, the Crash Log Scan Launch that builds its requests, and Papyrus monitoring |
 | `classic::update` | `src/update.rs` | app notifications and first-party YAML Data update workflows |
 
@@ -102,8 +103,18 @@ Autoscan Report path derivation and persistence for a complete run belong to
 game-file groups, Crash Log collection, targeted-input resolution and file
 similarity left the bridge with no frontend caller (#309).
 
-`discover_report_files(...)` remains non-recursive, sorts readable matches
-newest first, and returns an empty vector for an unreadable or absent directory.
+`discover_report_files(...)` delegates to `classic_scanlog_core::discover_reports` (non-recursive,
+case-insensitive `-AUTOSCAN.md` suffix, newest-first by modification time tie-broken by filename
+descending, empty vector for an unreadable or absent directory), and `read_report_file(...)`
+delegates to `classic_scanlog_core::read_report_file`.
+
+---
+
+## `classic::markdown`
+
+`markdown_to_html(markdown)` keeps Qt `QTextBrowser` HTML/CSS generation in the bridge while
+delegating pure-`std` report normalization to
+`classic_scan_presentation::normalize_report_content` with unchanged CXX signatures.
 
 ---
 

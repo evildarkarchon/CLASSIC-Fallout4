@@ -67,6 +67,7 @@ mod pending;
 mod progress;
 mod recovery;
 mod render;
+mod report_markdown;
 
 pub use display::{DisplayLine, DisplaySegment, DisplaySeverity};
 pub use launch::{render_launch_diagnostic, render_launch_diagnostics};
@@ -78,6 +79,7 @@ pub use render::{
     render_installed_yaml_data, render_installed_yaml_data_warning,
     render_observer_delivery_failure, render_resume_error, render_run_result, render_setup_result,
 };
+pub use report_markdown::normalize_report_content;
 
 #[cfg(test)]
 #[path = "lib_tests.rs"]
