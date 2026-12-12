@@ -1,15 +1,22 @@
-//! Blocking modal sheet renderers (`Help`, `About`, `Degraded Settings Diagnostics`, and
+//! Blocking modal sheet renderers (`Help`, `About`, `Degraded Settings Diagnostics`,
+//! `Scan Summary`, `Local Ignore Recovery Decision`, unified `Game Setup Intake`, and
 //! `Decision` confirmation modals).
 
 use classic_user_settings_core::UserSettings;
 use classic_vocabulary::Vocabulary;
-use iced::widget::{Column, Space, button, column, container, image, row, rule, scrollable, text};
+use iced::widget::{
+    Column, Space, button, column, container, image, row, rule, scrollable, text, text_input,
+};
 use iced::{Alignment, Element, Length};
 
 use crate::message::Message;
 use crate::startup::CLASSIC_APP_VERSION;
-use crate::state::modals::{ActiveModal, HelpModalContent};
+use crate::state::modals::{
+    ActiveModal, GameSetupIntakeModalState, HelpModalContent, LocalIgnoreRecoveryModalData,
+};
+use crate::state::scan::ScanSummaryData;
 use crate::theme::{self, palette};
+use crate::views::scan_presentation;
 
 const GITHUB_URL: &str = "https://github.com/evildarkarchon/CLASSIC-Fallout4";
 const INTER_URL: &str = "https://rsms.me/inter/";
@@ -25,6 +32,9 @@ pub fn view_modal<'a>(
         ActiveModal::Help { content } => view_help_modal(content),
         ActiveModal::About => view_about_modal(logo_handle),
         ActiveModal::DegradedSettingsDiagnostics => view_degraded_settings_modal(settings),
+        ActiveModal::ScanSummary(summary) => view_scan_summary_modal(summary),
+        ActiveModal::LocalIgnoreRecovery(data) => view_local_ignore_recovery_modal(data),
+        ActiveModal::GameSetupIntake(state) => view_game_setup_intake_modal(state),
         ActiveModal::Decision {
             title,
             body,
@@ -351,6 +361,375 @@ fn view_degraded_settings_modal(settings: &UserSettings) -> Element<'_, Message>
         .align_y(Alignment::Center)
         .into(),
         600.0,
+    )
+}
+
+/// Renders the Informational `Scan Summary` modal verbatim from ADR-0007 `DisplayLine`s with
+/// clickable `file:` links, `Copy Summary`, and `Open Results` (when reports exist).
+fn view_scan_summary_modal(summary: &ScanSummaryData) -> Element<'_, Message> {
+    let lines_panel = container(
+        scrollable(
+            container(scan_presentation::view_display_lines(&summary.lines))
+                .width(Length::Fill)
+                .padding([4, 6]),
+        )
+        .height(Length::Fixed(320.0)),
+    )
+    .width(Length::Fill)
+    .padding(10)
+    .style(theme::inset_code_container);
+
+    let plain_summary = scan_presentation::format_lines_plain(&summary.lines);
+
+    let mut footer = row![
+        button(text("Copy Summary").font(theme::INTER).size(12))
+            .padding([7, 14])
+            .style(theme::secondary_button)
+            .on_press(Message::CopyToClipboard {
+                label: "Summary".to_string(),
+                text: plain_summary,
+            }),
+        Space::new().width(Length::Fill),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    if summary.has_reports {
+        footer = footer.push(
+            button(text("Open Results").font(theme::INTER_BOLD).size(13))
+                .padding([7, 16])
+                .style(theme::primary_button)
+                .on_press(Message::OpenResultsFromSummary),
+        );
+    }
+
+    footer = footer.push(
+        button(text("Close").font(theme::INTER_BOLD).size(13))
+            .padding([7, 16])
+            .style(theme::secondary_button)
+            .on_press(Message::DismissModal),
+    );
+
+    modal_frame(
+        &summary.title,
+        Some(&summary.headline),
+        lines_panel.into(),
+        footer.into(),
+        680.0,
+    )
+}
+
+/// Formats complete plain-text details for clipboard copy from the `Local Ignore Recovery
+/// Decision` modal.
+pub fn format_recovery_details_text(data: &LocalIgnoreRecoveryModalData) -> String {
+    let mut sections = Vec::new();
+    if let Some(msg) = &data.run_message {
+        sections.push(msg.clone());
+    }
+    if !data.prompt.lines.is_empty() {
+        sections.push(scan_presentation::format_lines_plain(&data.prompt.lines));
+    }
+    if !data.prompt.context_lines.is_empty() {
+        sections.push(scan_presentation::format_lines_plain(
+            &data.prompt.context_lines,
+        ));
+    }
+    sections.join("\n\n")
+}
+
+/// Renders the blocking Decision-tier `Local Ignore Recovery Decision` modal (ADR-0007 / ADR-0009).
+///
+/// Renders `prompt.lines` and `prompt.context_lines` verbatim (with clickable `file:` links +
+/// inline `Copy Path`), renders **only** `available == true` decisions, and binds safe default /
+/// Escape to `Cancel Scan` (`settle(None)`).
+fn view_local_ignore_recovery_modal(data: &LocalIgnoreRecoveryModalData) -> Element<'_, Message> {
+    let mut body = Column::new().spacing(12).width(Length::Fill);
+
+    body = body.push(scan_presentation::view_display_lines(&data.prompt.lines));
+
+    let mut decisions_col = Column::new().spacing(8).width(Length::Fill);
+    for desc in data.prompt.decisions.iter().filter(|d| d.available) {
+        let description_text = scan_presentation::flatten_segments(&desc.description, true);
+        let choice_card = container(
+            column![
+                button(text(desc.label).font(theme::INTER_BOLD).size(13))
+                    .padding([7, 14])
+                    .style(theme::secondary_button)
+                    .on_press(Message::SettleLocalIgnoreRecovery(Some(desc.decision))),
+                text(description_text)
+                    .font(theme::INTER)
+                    .size(12)
+                    .color(palette::TEXT_SECONDARY),
+            ]
+            .spacing(6)
+            .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding(10)
+        .style(theme::file_chip_container);
+
+        decisions_col = decisions_col.push(choice_card);
+    }
+    body = body.push(decisions_col);
+
+    if !data.prompt.context_lines.is_empty() {
+        body = body.push(
+            text("Installed YAML Data")
+                .font(theme::INTER_BOLD)
+                .size(12)
+                .color(palette::TEXT_SECONDARY),
+        );
+        body = body.push(
+            container(
+                scrollable(
+                    container(scan_presentation::view_display_lines(
+                        &data.prompt.context_lines,
+                    ))
+                    .width(Length::Fill)
+                    .padding([4, 6]),
+                )
+                .height(Length::Fixed(180.0)),
+            )
+            .width(Length::Fill)
+            .padding(10)
+            .style(theme::inset_code_container),
+        );
+    }
+
+    let details_text = format_recovery_details_text(data);
+
+    let footer = row![
+        button(text("Copy Details").font(theme::INTER).size(12))
+            .padding([7, 14])
+            .style(theme::secondary_button)
+            .on_press(Message::CopyToClipboard {
+                label: "Recovery Details".to_string(),
+                text: details_text,
+            }),
+        Space::new().width(Length::Fill),
+        button(text("Cancel Scan").font(theme::INTER_BOLD).size(13))
+            .padding([7, 16])
+            .style(theme::danger_button)
+            .on_press(Message::SettleLocalIgnoreRecovery(None)),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    modal_frame(
+        "Local Ignore Recovery Decision",
+        data.run_message.as_deref(),
+        body.into(),
+        footer.into(),
+        680.0,
+    )
+}
+
+/// Renders the unified blocking first-run `Game Setup Intake` modal.
+///
+/// Combines pre-filled detected `Game Setup Path Update` proposals with missing/invalid Game and
+/// Documents folder inputs, inline existence + restricted-path validation, and the expected XSE
+/// loader hint from `classic-xse-core`.
+fn view_game_setup_intake_modal(state: &GameSetupIntakeModalState) -> Element<'_, Message> {
+    // Game Folder section
+    let mut game_label_row = row![
+        text("Game Folder")
+            .font(theme::INTER_BOLD)
+            .size(12)
+            .color(palette::TEXT_PRIMARY),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    if state.game_root_proposed {
+        game_label_row = game_label_row.push(
+            container(
+                text("Detected")
+                    .font(theme::INTER_BOLD)
+                    .size(10)
+                    .color(palette::ACCENT_PRIMARY),
+            )
+            .padding([2, 6])
+            .style(theme::accent_badge_container),
+        );
+    }
+
+    let mut game_input = text_input(
+        "Select your game installation folder…",
+        &state.game_root_input,
+    )
+    .font(theme::MONOSPACE)
+    .size(12)
+    .padding([7, 10])
+    .width(Length::Fill)
+    .style(theme::workbench_text_input(state.game_root_error.is_some()));
+    if !state.saving {
+        game_input = game_input.on_input(Message::IntakeGameRootChanged);
+    }
+
+    let mut game_browse = button(text("Browse…").font(theme::INTER).size(12))
+        .padding([7, 12])
+        .style(theme::secondary_button);
+    if !state.saving {
+        game_browse = game_browse.on_press(Message::IntakeBrowseGameRoot);
+    }
+
+    let mut game_block = Column::new()
+        .spacing(6)
+        .width(Length::Fill)
+        .push(game_label_row)
+        .push(
+            row![game_input, game_browse]
+                .spacing(8)
+                .align_y(Alignment::Center),
+        );
+
+    if let Some(err) = &state.game_root_error {
+        game_block = game_block.push(
+            text(err)
+                .font(theme::INTER)
+                .size(11)
+                .color(palette::SEVERITY_DANGER),
+        );
+    }
+
+    let xse_hint_text = if state.xse_loader_found {
+        format!(
+            "Expected XSE loader: {} ({}) — found in selected folder",
+            state.expected_xse_loader, state.expected_xse_name
+        )
+    } else {
+        format!(
+            "Expected XSE loader: {} ({})",
+            state.expected_xse_loader, state.expected_xse_name
+        )
+    };
+    game_block = game_block.push(text(xse_hint_text).font(theme::MONOSPACE).size(11).color(
+        if state.xse_loader_found {
+            palette::ACCENT_PRIMARY
+        } else {
+            palette::TEXT_MUTED
+        },
+    ));
+
+    // Documents Folder section
+    let mut docs_label_row = row![
+        text("Documents Folder")
+            .font(theme::INTER_BOLD)
+            .size(12)
+            .color(palette::TEXT_PRIMARY),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    if state.docs_root_proposed {
+        docs_label_row = docs_label_row.push(
+            container(
+                text("Detected")
+                    .font(theme::INTER_BOLD)
+                    .size(10)
+                    .color(palette::ACCENT_PRIMARY),
+            )
+            .padding([2, 6])
+            .style(theme::accent_badge_container),
+        );
+    }
+
+    let mut docs_input = text_input(
+        "Select your Documents / INI folder (My Games)…",
+        &state.docs_root_input,
+    )
+    .font(theme::MONOSPACE)
+    .size(12)
+    .padding([7, 10])
+    .width(Length::Fill)
+    .style(theme::workbench_text_input(state.docs_root_error.is_some()));
+    if !state.saving {
+        docs_input = docs_input.on_input(Message::IntakeDocsRootChanged);
+    }
+
+    let mut docs_browse = button(text("Browse…").font(theme::INTER).size(12))
+        .padding([7, 12])
+        .style(theme::secondary_button);
+    if !state.saving {
+        docs_browse = docs_browse.on_press(Message::IntakeBrowseDocsRoot);
+    }
+
+    let mut docs_block = Column::new()
+        .spacing(6)
+        .width(Length::Fill)
+        .push(docs_label_row)
+        .push(
+            row![docs_input, docs_browse]
+                .spacing(8)
+                .align_y(Alignment::Center),
+        );
+
+    if let Some(err) = &state.docs_root_error {
+        docs_block = docs_block.push(
+            text(err)
+                .font(theme::INTER)
+                .size(11)
+                .color(palette::SEVERITY_DANGER),
+        );
+    }
+
+    let mut body = column![
+        text(format!(
+            "Configure the {} Game and Documents folders so FCX Mode, Backups, and Game Files scans can locate your installation.",
+            state.game_display_name
+        ))
+        .font(theme::INTER)
+        .size(12)
+        .color(palette::TEXT_SECONDARY),
+        game_block,
+        docs_block,
+    ]
+    .spacing(14)
+    .width(Length::Fill);
+
+    if let Some(err) = &state.save_error {
+        body = body.push(
+            container(
+                text(err)
+                    .font(theme::INTER)
+                    .size(11)
+                    .color(palette::SEVERITY_DANGER),
+            )
+            .width(Length::Fill)
+            .padding([6, 10])
+            .style(theme::inset_code_container),
+        );
+    }
+
+    let mut skip_btn = button(text("Skip for Now").font(theme::INTER_BOLD).size(13))
+        .padding([7, 16])
+        .style(theme::secondary_button);
+    if !state.saving {
+        skip_btn = skip_btn.on_press(Message::IntakeSkipForNow);
+    }
+
+    let save_label = if state.saving {
+        "Saving…"
+    } else {
+        "Save Setup Paths"
+    };
+    let mut save_btn = button(text(save_label).font(theme::INTER_BOLD).size(13))
+        .padding([7, 16])
+        .style(theme::primary_button);
+    if state.can_save() {
+        save_btn = save_btn.on_press(Message::IntakeSaveSetupPaths);
+    }
+
+    let footer = row![Space::new().width(Length::Fill), skip_btn, save_btn]
+        .spacing(10)
+        .align_y(Alignment::Center);
+
+    modal_frame(
+        "Game Setup Intake",
+        Some("Confirm detected setup paths or select missing folders"),
+        body.into(),
+        footer.into(),
+        620.0,
     )
 }
 

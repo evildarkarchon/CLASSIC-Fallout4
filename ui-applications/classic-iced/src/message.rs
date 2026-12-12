@@ -2,19 +2,79 @@
 
 use std::path::PathBuf;
 
+use classic_scangame_core::GameSetupIntakeResult;
+use classic_scanlog_core::scan_run::contract::LocalIgnoreRecoveryDecision;
+use classic_user_settings_core::UserSettings;
 use iced::{Size, window};
 
 use crate::state::shell::Workspace;
+use crate::workflows::game_files::GameFilesScanOutcome;
+use crate::workflows::scan::CrashLogScanStreamEvent;
+
+/// Which Scan Locations field triggered a persistence commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanLocationField {
+    StagingModsFolder,
+    CustomScanFolder,
+}
 
 /// Every user interaction, keyboard shortcut, window event, and async workflow completion handled
 /// by `App::reduce`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum Message {
     // Navigation & shell chrome
     NavigateTo(Workspace),
     TopStripGameClicked,
     TopStripPapyrusClicked,
     TopStripCheckUpdatesClicked,
+    ClearShellNotice(u64),
+
+    // Scan workspace & Scan Locations
+    OpenCrashLogsFolder,
+    StartCrashLogScan,
+    StartGameFilesScan,
+    CancelActiveScan,
+    OpenLatestScanSummary,
+    OpenResultsFromSummary,
+    StagingModsFolderChanged(String),
+    StagingModsFolderSubmitted,
+    BrowseStagingModsFolder,
+    StagingModsFolderPicked(Option<PathBuf>),
+    ClearStagingModsFolder,
+    CustomScanFolderChanged(String),
+    CustomScanFolderSubmitted,
+    BrowseCustomScanFolder,
+    CustomScanFolderPicked(Option<PathBuf>),
+    ClearCustomScanFolder,
+    ScanLocationPersisted {
+        field: ScanLocationField,
+        result: Result<UserSettings, String>,
+    },
+
+    // Targeted Crash Log Queue & drag-and-drop
+    BrowseTargetedFiles,
+    TargetedFilesPicked(Vec<PathBuf>),
+    RemoveTargetedQueueItem(usize),
+    ClearTargetedQueue,
+    FlushDropAcknowledgement(u64),
+    ClearQueueNotice(u64),
+
+    // Crash Log Scan Run stream, PendingRecovery, Game Files scan & startup intake
+    CrashLogScanStream(CrashLogScanStreamEvent),
+    SettleLocalIgnoreRecovery(Option<LocalIgnoreRecoveryDecision>),
+    GameFilesScanFinished(Result<GameFilesScanOutcome, String>),
+    StartupGameSetupIntakeFinished(Result<GameSetupIntakeResult, String>),
+
+    // Unified first-run Game Setup Intake modal
+    IntakeGameRootChanged(String),
+    IntakeBrowseGameRoot,
+    IntakeGameRootPicked(Option<PathBuf>),
+    IntakeDocsRootChanged(String),
+    IntakeBrowseDocsRoot,
+    IntakeDocsRootPicked(Option<PathBuf>),
+    IntakeSaveSetupPaths,
+    IntakeSkipForNow,
+    IntakeSetupPathsSaved(Result<UserSettings, String>),
 
     // Modals (Informational & Decision tiers)
     OpenHelp,
@@ -48,11 +108,16 @@ pub enum Message {
     ClearClipboardFeedback(u64),
     DesktopActionFinished(Result<(), String>),
 
-    // Window lifecycle & single-instance focus signaling
+    // Window lifecycle, drag-and-drop hover clearing & single-instance focus signaling
     MainWindowOpened(window::Id),
     WindowResized(window::Id, Size),
     WindowMaximizedObserved(window::Id, bool),
     WindowCloseRequested(window::Id),
+    WindowFileHovered(window::Id),
+    WindowFilesHoveredLeft(window::Id),
+    WindowFileDropped(window::Id, PathBuf),
+    WindowUnfocused(window::Id),
+    WindowMousePressed,
     CloseGeometryCollected {
         maximized: bool,
         width: u32,

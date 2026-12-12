@@ -1,3 +1,4 @@
 //! Reusable Display Layout widgets for `classic-iced`.
 
+pub mod drop_zone;
 pub mod modal;

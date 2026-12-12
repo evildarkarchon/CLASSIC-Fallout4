@@ -1,21 +1,26 @@
 //! Variant A — Command Workbench persistent desktop shell chrome.
 //!
 //! Renders the 196 px left navigation rail, compact top context strip, conditional persistent
-//! amber `Degraded User Settings` banner, active workspace content area (placeholder panes in
-//! PR 5 for PRs 6–9), and dedicated bottom scan status/progress bar chrome.
+//! amber `Degraded User Settings` banner, active workspace content area (`Scan` workbench live in
+//! PR 6; remaining workspaces in PRs 7–9), and dedicated bottom scan status/progress bar chrome.
 
 use classic_user_settings_core::{CommitEligibility, UserSettings};
-use iced::widget::{Column, Row, Space, button, column, container, image, row, rule, text};
+use iced::widget::{
+    Column, Row, Space, button, column, container, image, progress_bar, row, rule, text,
+};
 use iced::{Alignment, Element, Length};
 
 use crate::message::Message;
 use crate::startup::CLASSIC_APP_VERSION;
+use crate::state::scan::ScanState;
 use crate::state::shell::{ShellState, Workspace};
 use crate::theme::{self, layout, palette};
+use crate::views::scan as scan_view;
 
 /// Renders the complete persistent desktop shell (without modal overlays).
 pub fn view_shell<'a>(
     shell: &'a ShellState,
+    scan: &'a ScanState,
     settings: &'a UserSettings,
     logo_handle: Option<&'a image::Handle>,
 ) -> Element<'a, Message> {
@@ -30,15 +35,20 @@ pub fn view_shell<'a>(
         center_col = center_col.push(view_degraded_settings_banner(settings));
     }
 
+    let workspace_body: Element<'a, Message> = match shell.active_workspace {
+        Workspace::Scan => scan_view::view_scan_workspace(shell, scan, settings),
+        other => view_workspace_placeholder(other),
+    };
+
     center_col = center_col.push(
-        container(view_workspace_placeholder(shell.active_workspace))
+        container(workspace_body)
             .width(Length::Fill)
             .height(Length::Fill)
             .padding(20)
             .style(theme::canvas_container),
     );
 
-    center_col = center_col.push(view_bottom_status_bar(shell));
+    center_col = center_col.push(view_bottom_status_bar(shell, scan));
 
     row![rail, center_col]
         .width(Length::Fill)
@@ -390,7 +400,7 @@ fn view_workspace_placeholder(workspace: Workspace) -> Element<'static, Message>
 }
 
 /// Dedicated bottom scan status/progress bar chrome.
-fn view_bottom_status_bar(shell: &ShellState) -> Element<'_, Message> {
+fn view_bottom_status_bar<'a>(shell: &'a ShellState, scan: &'a ScanState) -> Element<'a, Message> {
     let mut bar = row![
         text(&shell.bottom_status_text)
             .font(theme::INTER)
@@ -401,6 +411,56 @@ fn view_bottom_status_bar(shell: &ShellState) -> Element<'_, Message> {
     .spacing(12)
     .align_y(Alignment::Center)
     .width(Length::Fill);
+
+    if let Some(notice) = &shell.shell_notice {
+        bar = bar.push(
+            text(&notice.message)
+                .font(theme::INTER_BOLD)
+                .size(11)
+                .color(palette::SEVERITY_WARN),
+        );
+    }
+
+    if scan.active_scan.is_busy() {
+        if let Some(percent) = scan.progress_percent {
+            let clamped = percent.clamp(0.0, 100.0);
+            bar = bar.push(
+                progress_bar(0.0..=100.0, clamped)
+                    .length(Length::Fixed(140.0))
+                    .girth(Length::Fixed(8.0))
+                    .style(theme::scan_progress_bar),
+            );
+            bar = bar.push(
+                text(format!("{clamped:.0}%"))
+                    .font(theme::MONOSPACE)
+                    .size(11)
+                    .color(palette::ACCENT_PRIMARY),
+            );
+        }
+
+        if scan.active_scan.shows_cancel_button() {
+            let cancelling = scan.active_scan.is_cancelling();
+            let cancel_label = if cancelling {
+                "Cancelling…"
+            } else {
+                "Cancel"
+            };
+            let mut cancel_btn = button(text(cancel_label).font(theme::INTER_BOLD).size(11))
+                .padding([4, 12])
+                .style(theme::danger_button);
+            if !cancelling {
+                cancel_btn = cancel_btn.on_press(Message::CancelActiveScan);
+            }
+            bar = bar.push(cancel_btn);
+        }
+    } else if scan.latest_scan_summary.is_some() {
+        bar = bar.push(
+            button(text("View Scan Summary").font(theme::INTER_BOLD).size(11))
+                .padding([4, 10])
+                .style(theme::pill_button)
+                .on_press(Message::OpenLatestScanSummary),
+        );
+    }
 
     if let Some(feedback) = &shell.clipboard_feedback {
         let color = if feedback.is_error {

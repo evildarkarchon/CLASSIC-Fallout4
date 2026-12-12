@@ -222,3 +222,269 @@ fn clipboard_feedback_reports_copied_only_on_ok_and_auto_clears() {
     app.reduce(Message::ClearClipboardFeedback(1));
     assert!(app.shell.clipboard_feedback.is_none());
 }
+
+#[test]
+fn mutual_exclusion_prevents_concurrent_scans_and_blocks_during_yaml_update() {
+    let (_temp, mut app) = app_with_bootstrapped_settings();
+
+    // Start Crash Log scan (Standard)
+    let effects = app.reduce(Message::StartCrashLogScan);
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::RunCrashLogScan { .. }))
+    );
+    assert!(app.shell.is_scanning);
+    assert!(matches!(
+        app.scan.active_scan,
+        ActiveScanKind::CrashLogRunning { cancelling: false }
+    ));
+
+    // Starting a second Crash Log scan or a Game Files scan while busy is rejected
+    assert!(app.reduce(Message::StartCrashLogScan).is_empty());
+    assert!(app.reduce(Message::StartGameFilesScan).is_empty());
+
+    // Cooperative Cancel sets cancellation synchronously and switches to cancelling state
+    assert!(app.reduce(Message::CancelActiveScan).is_empty());
+    assert!(
+        app.active_cancellation()
+            .is_some_and(Cancellation::is_cancelled)
+    );
+    assert!(matches!(
+        app.scan.active_scan,
+        ActiveScanKind::CrashLogRunning { cancelling: true }
+    ));
+
+    // Once idle, YAML update lock also blocks scan launches
+    app.scan.active_scan = ActiveScanKind::Idle;
+    app.shell.is_scanning = false;
+    app.shell.yaml_update_in_flight = true;
+    assert!(app.reduce(Message::StartCrashLogScan).is_empty());
+    assert!(app.reduce(Message::StartGameFilesScan).is_empty());
+}
+
+#[test]
+fn all_six_hover_clear_triggers_reset_is_file_hovered_and_drop_coalesces() {
+    let (_temp, mut app) = app_with_bootstrapped_settings();
+    let id = app.main_window_id().unwrap();
+
+    // Hover accepted on Scan when no modal is open
+    app.reduce(Message::WindowFileHovered(id));
+    assert!(app.scan.is_file_hovered);
+
+    // 1. FilesHoveredLeft
+    app.reduce(Message::WindowFilesHoveredLeft(id));
+    assert!(!app.scan.is_file_hovered);
+
+    // 2. FileDropped (and coalescing + deduplication)
+    app.reduce(Message::WindowFileHovered(id));
+    assert!(app.scan.is_file_hovered);
+    let drop1 = app.reduce(Message::WindowFileDropped(
+        id,
+        PathBuf::from(r"C:\Logs\crash-a.log"),
+    ));
+    assert!(!app.scan.is_file_hovered);
+    assert_eq!(
+        drop1,
+        vec![Effect::ScheduleDropCoalesceFlush { generation: 1 }]
+    );
+
+    let drop2 = app.reduce(Message::WindowFileDropped(
+        id,
+        PathBuf::from(r"C:\Logs\crash-a.log"),
+    ));
+    assert_eq!(
+        drop2,
+        vec![Effect::ScheduleDropCoalesceFlush { generation: 2 }]
+    );
+    // Stale flush ignored
+    assert!(app.reduce(Message::FlushDropAcknowledgement(1)).is_empty());
+    // Current flush emits ScheduleQueueNoticeClear with coalesced count
+    let flush = app.reduce(Message::FlushDropAcknowledgement(2));
+    assert_eq!(
+        flush,
+        vec![Effect::ScheduleQueueNoticeClear { generation: 1 }]
+    );
+    assert_eq!(
+        app.scan.queue_notice.as_ref().map(|n| n.message.as_str()),
+        Some("Added 1 item (1 duplicate skipped)")
+    );
+
+    // 3. Unfocused
+    app.reduce(Message::WindowFileHovered(id));
+    assert!(app.scan.is_file_hovered);
+    app.reduce(Message::WindowUnfocused(id));
+    assert!(!app.scan.is_file_hovered);
+
+    // 4. Mouse press
+    app.reduce(Message::WindowFileHovered(id));
+    assert!(app.scan.is_file_hovered);
+    app.reduce(Message::WindowMousePressed);
+    assert!(!app.scan.is_file_hovered);
+
+    // 5. Workspace switch
+    app.reduce(Message::WindowFileHovered(id));
+    assert!(app.scan.is_file_hovered);
+    app.reduce(Message::NavigateTo(Workspace::Results));
+    assert!(!app.scan.is_file_hovered);
+
+    // Drop on non-Scan workspace shows brief non-blocking notice without mutating queue
+    let prev_len = app.scan.targeted_queue.len();
+    let non_scan_drop = app.reduce(Message::WindowFileDropped(
+        id,
+        PathBuf::from(r"C:\Logs\crash-b.log"),
+    ));
+    assert_eq!(app.scan.targeted_queue.len(), prev_len);
+    assert_eq!(
+        app.shell.shell_notice.as_ref().map(|n| n.message.as_str()),
+        Some("Switch to Scan to add targeted inputs.")
+    );
+    assert!(matches!(
+        non_scan_drop.as_slice(),
+        [Effect::ScheduleShellNoticeClear { .. }]
+    ));
+
+    // 6. Modal open
+    app.reduce(Message::NavigateTo(Workspace::Scan));
+    app.reduce(Message::WindowFileHovered(id));
+    assert!(app.scan.is_file_hovered);
+    app.reduce(Message::OpenAbout);
+    assert!(!app.scan.is_file_hovered);
+
+    // Drops while modal is open are ignored cleanly
+    let modal_drop = app.reduce(Message::WindowFileDropped(
+        id,
+        PathBuf::from(r"C:\Logs\crash-c.log"),
+    ));
+    assert!(modal_drop.is_empty());
+    assert_eq!(app.scan.targeted_queue.len(), prev_len);
+}
+
+#[test]
+fn custom_scan_validation_blocks_standard_scan_preserves_text_and_allows_targeted_scan() {
+    let (_temp, mut app) = app_with_bootstrapped_settings();
+
+    // Type invalid relative path
+    app.reduce(Message::CustomScanFolderChanged(
+        "not-absolute/logs".to_string(),
+    ));
+    assert!(app.scan.custom_scan_error.is_none());
+
+    // Pre-Standard-scan launch validates, sets red inline error, keeps text intact, and blocks launch
+    let effects = app.reduce(Message::StartCrashLogScan);
+    assert!(effects.is_empty());
+    assert_eq!(app.scan.custom_scan_folder, "not-absolute/logs");
+    assert!(app.scan.custom_scan_error.is_some());
+    assert!(!app.scan.active_scan.is_busy());
+
+    // Typing clears the inline error softly without wiping input
+    app.reduce(Message::CustomScanFolderChanged(
+        "not-absolute/logs2".to_string(),
+    ));
+    assert!(app.scan.custom_scan_error.is_none());
+    app.reduce(Message::CustomScanFolderSubmitted);
+    assert!(app.scan.custom_scan_error.is_some());
+
+    // Targeted scan ignores invalid Custom Scan Folder and launches immediately
+    app.scan
+        .targeted_queue
+        .push(PathBuf::from(r"C:\Logs\crash-1.log"));
+    let targeted_effects = app.reduce(Message::StartCrashLogScan);
+    assert!(targeted_effects.iter().any(|e| matches!(
+        e,
+        Effect::RunCrashLogScan {
+            intent: CrashLogScanIntent::Targeted(inputs),
+            ..
+        } if inputs.len() == 1
+    )));
+    assert_eq!(app.scan.custom_scan_folder, "not-absolute/logs2");
+}
+
+#[test]
+fn degraded_user_settings_applies_scan_location_edits_session_only_and_skips_startup_intake() {
+    let temp = TempDir::new().expect("temp dir");
+    std::fs::write(temp.path().join("CLASSIC Settings.yaml"), "bad: [yaml").unwrap();
+    let degraded = UserSettings::open(temp.path());
+    let mut app = App::new_for_testing(temp.path().to_path_buf(), degraded);
+
+    app.reduce(Message::StagingModsFolderChanged(
+        r"C:\Games\Mods".to_string(),
+    ));
+    let effects = app.reduce(Message::StagingModsFolderSubmitted);
+    assert!(
+        effects.is_empty(),
+        "degraded settings must not emit PersistScanLocation"
+    );
+    assert!(app.scan.staging_mods_session_only);
+
+    // Startup Game Setup Intake is skipped while BlockedUntrusted
+    let intake_res = classic_scangame_core::GameSetupIntakeResult {
+        status: classic_scangame_core::GameSetupIntakeStatus::ActionRequired,
+        game_id: classic_shared_core::GameId::Fallout4,
+        paths: Default::default(),
+        path_updates: Vec::new(),
+        version: Default::default(),
+        checks: Vec::new(),
+        actions: vec![classic_scangame_core::GameSetupRequiredAction::ChooseGamePath],
+        fatal_errors: Vec::new(),
+        rendered_report: String::new(),
+    };
+    app.reduce(Message::StartupGameSetupIntakeFinished(Ok(intake_res)));
+    assert!(app.active_modal.is_none());
+}
+
+#[test]
+fn shutting_down_drains_crash_log_scan_and_game_files_scan_before_exiting() {
+    let (_temp, mut app) = app_with_bootstrapped_settings();
+    let id = app.main_window_id().unwrap();
+
+    // Case 1: Active Crash Log Scan Run drains via cancellation -> terminal Completed -> CollectCloseGeometry
+    let _ = app.reduce(Message::StartCrashLogScan);
+    assert!(app.reduce(Message::WindowCloseRequested(id)).is_empty());
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::Decision { .. })
+    ));
+
+    let confirm_effects = app.reduce(Message::ConfirmDecisionModal);
+    assert!(
+        confirm_effects.is_empty(),
+        "must wait for active Crash Log Scan Run to finish before exiting"
+    );
+    assert!(app.shell.shutting_down);
+    assert!(
+        app.active_cancellation()
+            .is_some_and(Cancellation::is_cancelled)
+    );
+
+    let terminal = scan_workflow::CrashLogScanTerminal {
+        status: classic_scanlog_core::scan_run::contract::CrashLogScanRunStatus::Cancelled,
+        total: 1,
+        succeeded: 0,
+        failed: 0,
+        unsolved: 0,
+        cancelled: 1,
+        terminal_percent: 0.0,
+        report_paths: Vec::new(),
+        lines: Vec::new(),
+        is_clean_completed: false,
+    };
+    let after_drain = app.reduce(Message::CrashLogScanStream(
+        scan_workflow::CrashLogScanStreamEvent::Completed(terminal),
+    ));
+    assert_eq!(after_drain, vec![Effect::CollectCloseGeometry(id)]);
+    assert!(app.active_modal.is_none());
+
+    // Case 2: Active Game Files scan waits for spawn_blocking completion before exiting
+    let (_temp2, mut app2) = app_with_bootstrapped_settings();
+    let id2 = app2.main_window_id().unwrap();
+    let _ = app2.reduce(Message::StartGameFilesScan);
+    assert!(app2.reduce(Message::WindowCloseRequested(id2)).is_empty());
+    assert!(app2.reduce(Message::ConfirmDecisionModal).is_empty());
+    assert!(app2.shell.shutting_down);
+
+    let after_game_files = app2.reduce(Message::GameFilesScanFinished(Err(
+        "simulated finish".to_string()
+    )));
+    assert_eq!(after_game_files, vec![Effect::CollectCloseGeometry(id2)]);
+}
