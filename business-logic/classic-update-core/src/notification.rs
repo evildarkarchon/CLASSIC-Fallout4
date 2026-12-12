@@ -27,10 +27,16 @@ use crate::manifest_fetch::{
     CACHED_MANIFEST_FILENAME, ETAG_FILENAME, PagesError, try_pages, write_body_atomically,
 };
 use classic_shared_core::path_core::{PathError, non_empty_env_var};
+use classic_vocabulary::Vocabulary;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+
+/// Canonical GitHub latest-release page used as the safe CTA fallback when a
+/// notification manifest omits `display.cta_url` or carries a non-HTTPS URL.
+pub const DEFAULT_RELEASES_URL: &str =
+    "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/latest";
 
 /// GitHub Pages path segment where the notification manifest is mirrored.
 const PAGES_PATH_SEGMENT: &str = "app-notification/manifest-latest.json";
@@ -134,6 +140,50 @@ pub enum Classification {
     /// channel. Produced only when both channels report the manifest absent.
     #[serde(rename = "not_published")]
     NotPublished,
+}
+
+impl Vocabulary for Classification {
+    const VARIANTS: &'static [Self] = &[
+        Self::UpToDate,
+        Self::UpdateAvailable,
+        Self::DeprecatedClient,
+        Self::Unknown,
+        Self::NotPublished,
+    ];
+
+    /// Frozen machine-facing Vocabulary Tokens, matching the serde wire format
+    /// and CXX bridge classification discriminators.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::UpToDate => "up_to_date",
+            Self::UpdateAvailable => "update_available",
+            Self::DeprecatedClient => "deprecated_client",
+            Self::Unknown => "unknown",
+            Self::NotPublished => "not_published",
+        }
+    }
+
+    /// Human-facing Display Labels for app-update notification classifications.
+    fn label(self) -> &'static str {
+        match self {
+            Self::UpToDate => "Up to date",
+            Self::UpdateAvailable => "Update available",
+            Self::DeprecatedClient => "Client deprecated",
+            Self::Unknown => "Unknown status",
+            Self::NotPublished => "Not published",
+        }
+    }
+}
+
+impl Classification {
+    /// Returns the human-facing Display Label for this classification.
+    ///
+    /// Convenience forwarding wrapper around [`Vocabulary::label`] so callers
+    /// can render a classification label without importing the trait.
+    #[must_use]
+    pub fn display_label(self) -> &'static str {
+        Vocabulary::label(self)
+    }
 }
 
 /// Full result returned from [`check_app_notification`]. Carries the
@@ -1054,18 +1104,37 @@ fn is_rfc3339(s: &str) -> bool {
     }
 }
 
-/// Return `true` only when `s` parses as a URL with the `https` scheme.
+/// Validate an optional call-to-action URL from an app-update notification and
+/// fall back to [`DEFAULT_RELEASES_URL`] when absent, empty, malformed, or
+/// non-`https://`.
 ///
-/// Uses the `url` crate so the scheme check is RFC 3986-correct (case
-/// normalized, no leading whitespace tolerated, no scheme spoofing via
-/// raw `https://` substring matches inside another URL component).
+/// Rejects any non-`https` scheme (`http:`, `ftp:`, `file:`, `javascript:`,
+/// `data:`, protocol-relative URLs, etc.) and requires a non-empty host so a
+/// tampered or misconfigured manifest can never downgrade a user away from an
+/// authenticated HTTPS destination. Returns the normalized `https://` URL when
+/// valid.
+#[must_use]
+pub fn resolve_cta_url(candidate: Option<&str>) -> String {
+    candidate
+        .and_then(parse_https_cta_url)
+        .unwrap_or_else(|| DEFAULT_RELEASES_URL.to_string())
+}
+
+/// Parse `s` as an `https://` URL with a non-empty host, returning the
+/// normalized URL string on success.
+///
+/// Uses the `url` crate so the scheme check is RFC 3986 / WHATWG-correct
+/// (case-normalized scheme, no scheme spoofing via raw `https://` substrings).
 /// Mirrors the publish-side check in
 /// `xtask/src/app_notification/rules.rs::is_https_cta_url`.
+fn parse_https_cta_url(s: &str) -> Option<String> {
+    let parsed = url::Url::parse(s).ok()?;
+    (parsed.scheme() == "https" && parsed.has_host()).then(|| parsed.into())
+}
+
+/// Return `true` only when `s` parses as an `https://` URL with a host.
 fn is_https_cta_url(s: &str) -> bool {
-    url::Url::parse(s)
-        .ok()
-        .map(|u| u.scheme() == "https")
-        .unwrap_or(false)
+    parse_https_cta_url(s).is_some()
 }
 
 fn parse_notification_tag(tag: &str) -> Option<Version> {

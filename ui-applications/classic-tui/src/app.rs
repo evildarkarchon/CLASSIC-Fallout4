@@ -20,7 +20,7 @@ use classic_scanlog_core::scan_run::contract::{
 };
 use classic_scanlog_core::validate_custom_scan_folder;
 use classic_shared_core::get_runtime;
-use classic_update_core::NotificationStatus;
+use classic_update_core::{AppNotificationDisplayContent, NotificationStatus};
 use classic_user_settings_core::{
     AutomaticMigrationOutcome, CommitEligibility, LegacyTuiStateImportOutcome, Revision,
     UserSettings, UserSettingsCommitOutcome, UserSettingsUpdate, UserSettingsUpdatePreview,
@@ -413,6 +413,7 @@ pub struct App {
     pub status_clear_at: Option<Instant>,
     pub update_checking: bool,
     pub last_update_notification: Option<NotificationStatus>,
+    pub last_update_display: Option<AppNotificationDisplayContent>,
     pub papyrus_active: bool,
     pub pending_backup_remove: Option<BackupType>,
     pub pending_delete_report: Option<PathBuf>,
@@ -552,6 +553,7 @@ impl App {
             status_clear_at: None,
             update_checking: false,
             last_update_notification: None,
+            last_update_display: None,
             papyrus_active: false,
             pending_backup_remove: None,
             pending_delete_report: None,
@@ -681,27 +683,7 @@ impl App {
                 }
             }
             AsyncMessage::UpdateResult(result) => {
-                self.update_checking = false;
-                match &result {
-                    Ok(status) => {
-                        self.scan_status = update_workflow::format_update_status(status);
-                        if let Some(display) = status.display.as_ref() {
-                            let body = display.body.trim();
-                            if !body.is_empty() {
-                                tracing::info!(target: "classic_tui::update", "{}", body);
-                            }
-                            if let Some(cta) = display.cta_url.as_deref() {
-                                tracing::info!(target: "classic_tui::update", "See: {cta}");
-                            }
-                        }
-                    }
-                    Err(message) => {
-                        self.scan_status = format!("Update check failed: {message}");
-                    }
-                }
-                self.last_update_notification = result.ok();
-                self.status_clear_at =
-                    Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
+                self.apply_update_result(result);
             }
             AsyncMessage::BackupStatuses(statuses) => {
                 self.backup_exists = statuses;

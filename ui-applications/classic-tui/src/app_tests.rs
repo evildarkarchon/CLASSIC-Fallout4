@@ -1154,6 +1154,80 @@ fn update_result_err_formats_failure_and_clears_last_notification() {
         "err branch should surface the underlying message"
     );
     assert_eq!(app.last_update_notification, None);
+    let display = app
+        .last_update_display
+        .as_ref()
+        .expect("error branch should populate structured display content");
+    assert_eq!(display.headline, "Update check failed: network unreachable");
+    assert_eq!(display.cta_url, None);
+}
+
+#[test]
+fn update_result_deprecated_client_adopts_core_display_content_and_cta_fallback() {
+    use classic_update_core::{
+        AppNotificationDisplay, Classification, DEFAULT_RELEASES_URL, NotificationStatus,
+        UpdateDisplaySeverity,
+    };
+
+    let status = NotificationStatus {
+        classification: Classification::DeprecatedClient,
+        latest_version: "9.2.0".to_string(),
+        published_at: "2026-05-01T12:00:00Z".to_string(),
+        min_supported_version: Some("9.0.0".to_string()),
+        display: Some(AppNotificationDisplay {
+            title: "Upgrade required".to_string(),
+            body: "Old builds are no longer supported.".to_string(),
+            cta_url: Some("http://insecure.example/releases".to_string()),
+        }),
+        parse_error: None,
+    };
+
+    let mut app = App::new_for_testing();
+    app.handle_async_message(AsyncMessage::UpdateResult(Ok(status)));
+
+    assert_eq!(
+        app.scan_status,
+        "Client deprecated (min v9.0.0); upgrade to v9.2.0"
+    );
+    let display = app
+        .last_update_display
+        .as_ref()
+        .expect("display content should be retained");
+    assert_eq!(display.severity, UpdateDisplaySeverity::Warning);
+    assert_eq!(
+        display.label,
+        Classification::DeprecatedClient.display_label()
+    );
+    assert_eq!(display.cta_url.as_deref(), Some(DEFAULT_RELEASES_URL));
+    assert_eq!(app.update_cta_url(), DEFAULT_RELEASES_URL);
+}
+
+#[test]
+fn update_cta_url_preserves_valid_https_and_falls_back_when_absent() {
+    use classic_update_core::{
+        AppNotificationDisplay, Classification, DEFAULT_RELEASES_URL, NotificationStatus,
+    };
+
+    let mut app = App::new_for_testing();
+    assert_eq!(app.update_cta_url(), DEFAULT_RELEASES_URL);
+
+    let status = NotificationStatus {
+        classification: Classification::UpdateAvailable,
+        latest_version: "9.2.0".to_string(),
+        published_at: "2026-05-01T12:00:00Z".to_string(),
+        min_supported_version: None,
+        display: Some(AppNotificationDisplay {
+            title: "Release".to_string(),
+            body: String::new(),
+            cta_url: Some("https://example.invalid/releases/v9.2.0".to_string()),
+        }),
+        parse_error: None,
+    };
+    app.handle_async_message(AsyncMessage::UpdateResult(Ok(status)));
+    assert_eq!(
+        app.update_cta_url(),
+        "https://example.invalid/releases/v9.2.0"
+    );
 }
 
 #[test]

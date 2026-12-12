@@ -1,7 +1,13 @@
-use classic_shared_core::get_runtime;
-use classic_update_core::{Classification, NotificationStatus, check_app_notification};
+use std::time::{Duration, Instant};
 
-use super::{App, AsyncMessage};
+use classic_scan_presentation::DisplaySeverity;
+use classic_shared_core::get_runtime;
+use classic_update_core::{
+    NotificationStatus, UpdateDisplaySeverity, check_app_notification, describe_app_notification,
+    describe_app_notification_error_message, resolve_cta_url,
+};
+
+use super::{App, AsyncMessage, STATUS_CLEAR_SECONDS};
 
 impl App {
     pub fn check_updates(&mut self) {
@@ -35,31 +41,63 @@ impl App {
             let _ = tx.send(AsyncMessage::UpdateResult(payload));
         });
     }
-}
 
-pub(super) fn format_update_status(status: &NotificationStatus) -> String {
-    match status.classification {
-        Classification::UpToDate => "You are up to date".to_string(),
-        Classification::UpdateAvailable => {
-            let base = format!("Update available: v{}", status.latest_version);
-            match status.display.as_ref() {
-                Some(display) if !display.title.trim().is_empty() => {
-                    format!("{base} — {}", display.title.trim())
+    /// Resolves the validated HTTPS call-to-action URL for the most recent
+    /// app-update notification, falling back to the canonical GitHub
+    /// `releases/latest` page when absent or non-HTTPS.
+    #[must_use]
+    pub fn update_cta_url(&self) -> String {
+        let candidate = self
+            .last_update_notification
+            .as_ref()
+            .and_then(|status| status.display.as_ref())
+            .and_then(|display| display.cta_url.as_deref());
+        resolve_cta_url(candidate)
+    }
+
+    pub(super) fn apply_update_result(&mut self, result: Result<NotificationStatus, String>) {
+        self.update_checking = false;
+        match &result {
+            Ok(status) => {
+                let content = describe_app_notification(status);
+                self.set_scan_status(
+                    content.headline.clone(),
+                    map_update_severity(content.severity),
+                );
+                tracing::info!(
+                    target: "classic_tui::update",
+                    "[{}] {}",
+                    status.classification.display_label(),
+                    content.headline,
+                );
+                for line in &content.detail_lines {
+                    tracing::info!(target: "classic_tui::update", "{line}");
                 }
-                _ => base,
+                if let Some(cta) = content.cta_url.as_deref() {
+                    tracing::info!(target: "classic_tui::update", "See: {cta}");
+                }
+                self.last_update_display = Some(content);
+            }
+            Err(message) => {
+                let content = describe_app_notification_error_message(message);
+                self.set_scan_status(
+                    content.headline.clone(),
+                    map_update_severity(content.severity),
+                );
+                self.last_update_display = Some(content);
             }
         }
-        Classification::DeprecatedClient => {
-            let min = status.min_supported_version.as_deref().unwrap_or("unknown");
-            format!(
-                "Client deprecated (min v{min}); upgrade to v{}",
-                status.latest_version
-            )
-        }
-        Classification::Unknown => match status.parse_error.as_deref() {
-            Some(detail) => format!("Update check returned unknown status: {detail}"),
-            None => "Update check returned unknown status".to_string(),
-        },
-        Classification::NotPublished => "No update information available".to_string(),
+        self.last_update_notification = result.ok();
+        self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
+    }
+}
+
+fn map_update_severity(severity: UpdateDisplaySeverity) -> DisplaySeverity {
+    match severity {
+        UpdateDisplaySeverity::Info => DisplaySeverity::Info,
+        UpdateDisplaySeverity::Notice => DisplaySeverity::Notice,
+        UpdateDisplaySeverity::Warning => DisplaySeverity::Warning,
+        UpdateDisplaySeverity::Failure => DisplaySeverity::Failure,
+        UpdateDisplaySeverity::Success => DisplaySeverity::Success,
     }
 }

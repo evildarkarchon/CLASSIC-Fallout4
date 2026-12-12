@@ -1794,3 +1794,137 @@ mod cache_result_mapping {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Classification Vocabulary contract & HTTPS CTA URL resolution
+// ---------------------------------------------------------------------------
+
+mod classification_vocabulary {
+    use super::*;
+    use classic_vocabulary::{Vocabulary, assert_vocabulary_conformance, from_token};
+
+    #[test]
+    fn classification_satisfies_the_vocabulary_contract() {
+        assert_vocabulary_conformance::<Classification>();
+        assert_eq!(
+            Classification::VARIANTS.len(),
+            5,
+            "update VARIANTS and pinned tests whenever Classification grows",
+        );
+    }
+
+    #[test]
+    fn classification_tokens_are_the_frozen_published_spelling() {
+        assert_eq!(Classification::UpToDate.as_str(), "up_to_date");
+        assert_eq!(Classification::UpdateAvailable.as_str(), "update_available");
+        assert_eq!(
+            Classification::DeprecatedClient.as_str(),
+            "deprecated_client"
+        );
+        assert_eq!(Classification::Unknown.as_str(), "unknown");
+        assert_eq!(Classification::NotPublished.as_str(), "not_published");
+    }
+
+    #[test]
+    fn classification_tokens_match_serde_serialization_and_round_trip() {
+        for variant in Classification::VARIANTS.iter().copied() {
+            let token = variant.as_str();
+            assert_eq!(
+                from_token::<Classification>(token),
+                Some(variant),
+                "token `{token}` should resolve back to {variant:?}",
+            );
+            let serialized =
+                serde_json::to_string(&variant).expect("Classification must serialize to JSON");
+            assert_eq!(
+                serialized,
+                format!("\"{token}\""),
+                "Vocabulary Token `{token}` must stay identical to serde representation",
+            );
+        }
+        assert_eq!(from_token::<Classification>("error"), None);
+        assert_eq!(from_token::<Classification>(""), None);
+    }
+
+    #[test]
+    fn classification_display_labels_are_human_prose_and_match_inherent_helper() {
+        assert_eq!(Classification::UpToDate.label(), "Up to date");
+        assert_eq!(Classification::UpdateAvailable.label(), "Update available");
+        assert_eq!(
+            Classification::DeprecatedClient.label(),
+            "Client deprecated"
+        );
+        assert_eq!(Classification::Unknown.label(), "Unknown status");
+        assert_eq!(Classification::NotPublished.label(), "Not published");
+
+        for variant in Classification::VARIANTS.iter().copied() {
+            assert_eq!(variant.display_label(), variant.label());
+            assert!(
+                !variant.label().contains('_'),
+                "Display Label `{}` must not look like a snake_case token",
+                variant.label()
+            );
+            assert_ne!(
+                variant.label(),
+                variant.as_str(),
+                "Display Label for {variant:?} should differ from its Vocabulary Token",
+            );
+        }
+    }
+}
+
+mod cta_url_resolution {
+    use super::*;
+
+    #[test]
+    fn resolve_cta_url_returns_valid_https_urls() {
+        for (input, expected) in [
+            (
+                "https://example.invalid/releases/v9.2.0",
+                "https://example.invalid/releases/v9.2.0",
+            ),
+            (
+                "https://example.invalid/path?query=1#notes",
+                "https://example.invalid/path?query=1#notes",
+            ),
+            (
+                "HTTPS://Example.Invalid:8443/Changelog",
+                "https://example.invalid:8443/Changelog",
+            ),
+            (
+                "  https://example.invalid/trimmed  ",
+                "https://example.invalid/trimmed",
+            ),
+        ] {
+            assert_eq!(resolve_cta_url(Some(input)), expected);
+        }
+    }
+
+    #[test]
+    fn resolve_cta_url_falls_back_to_canonical_releases_url_for_absent_or_non_https_inputs() {
+        assert_eq!(resolve_cta_url(None), DEFAULT_RELEASES_URL);
+        assert_eq!(
+            DEFAULT_RELEASES_URL,
+            "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/latest",
+        );
+
+        for rejected in [
+            "",
+            "   ",
+            "http://example.invalid/releases",
+            "ftp://example.invalid/file",
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "//example.invalid/protocol-relative",
+            "github.com/evildarkarchon/CLASSIC-Fallout4/releases/latest",
+            "https://",
+        ] {
+            assert_eq!(
+                resolve_cta_url(Some(rejected)),
+                DEFAULT_RELEASES_URL,
+                "expected fallback URL for rejected CTA {rejected:?}",
+            );
+        }
+    }
+}
