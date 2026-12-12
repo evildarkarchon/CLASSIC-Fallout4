@@ -15,7 +15,7 @@
 use crate::error::{GamePathError, GamePathResult};
 use crate::validator::validate_required_files;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 #[cfg(target_os = "windows")]
 use crate::platform::windows::query_game_registry;
@@ -339,6 +339,69 @@ pub fn parse_xse_log(log_path: &Path) -> GamePathResult<PathBuf> {
     Err(GamePathError::XseLogParseError(
         "Could not find 'plugin directory' line in XSE log".to_string(),
     ))
+}
+
+/// Normalize a saved game executable path against the selected game root.
+///
+/// - When `game_root` is `None`, returns `saved_exe` unchanged.
+/// - When `game_root` is `Some(root)`, preserves `saved_exe` only if it is an
+///   existing file (`is_file()`) whose parent directory matches `root` (via
+///   canonicalization when both directories canonicalize, falling back to
+///   case-insensitive, separator-agnostic lexical comparison).
+/// - Otherwise returns `Some(root.join(fallback_exe_name))`.
+#[must_use]
+pub fn normalize_game_executable_path(
+    saved_exe: Option<&Path>,
+    game_root: Option<&Path>,
+    fallback_exe_name: &str,
+) -> Option<PathBuf> {
+    let Some(game_root) = game_root else {
+        return saved_exe.map(Path::to_path_buf);
+    };
+
+    if let Some(saved_exe) = saved_exe
+        && saved_exe.is_file()
+        && saved_exe
+            .parent()
+            .is_some_and(|parent| folders_match(parent, game_root))
+    {
+        return Some(saved_exe.to_path_buf());
+    }
+
+    Some(game_root.join(fallback_exe_name))
+}
+
+/// Compare two directory paths using canonicalization first, with a
+/// case-insensitive, separator-agnostic lexical fallback.
+fn folders_match(left: &Path, right: &Path) -> bool {
+    if let (Ok(left_canon), Ok(right_canon)) = (left.canonicalize(), right.canonicalize()) {
+        return left_canon == right_canon;
+    }
+
+    lexical_folder_parts(left) == lexical_folder_parts(right)
+}
+
+fn lexical_folder_parts(path: &Path) -> Vec<String> {
+    let mut parts: Vec<(bool, String)> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(parts.last(), Some((true, _))) {
+                    parts.pop();
+                } else {
+                    parts.push((false, "..".to_string()));
+                }
+            }
+            Component::Normal(segment) => {
+                parts.push((true, segment.to_string_lossy().to_lowercase()));
+            }
+            other => {
+                parts.push((false, other.as_os_str().to_string_lossy().to_lowercase()));
+            }
+        }
+    }
+    parts.into_iter().map(|(_, text)| text).collect()
 }
 
 #[cfg(test)]

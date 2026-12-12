@@ -53,6 +53,7 @@ All contributor-facing APIs are re-exported from `src/lib.rs`; the internal modu
 
 - `GamePathFinder` - multi-strategy game install detection and validation
 - `parse_xse_log()` - standalone XSE log parser that extracts the game root from `plugin directory = ...`
+- `normalize_game_executable_path()` - normalizes a saved game executable path against the selected game root and fallback executable name
 - `DocsPathFinder` - multi-strategy documents-folder detection and INI presence validation
 - `get_system_documents_path()` - platform-specific system documents helper re-exported from `platform`
 - `parse_steam_library()` - Steam library lookup helper re-exported from `platform`
@@ -168,6 +169,16 @@ Behavior visible in source:
 - returns `GamePathError::XseLogParseError` if that shape is missing or the marker line is absent
 
 That fixed `pop()` behavior is an important contributor assumption: if future XSE log formats change, this parser and its docs need to change together.
+
+## `normalize_game_executable_path()`
+
+`normalize_game_executable_path(saved_exe: Option<&Path>, game_root: Option<&Path>, fallback_exe_name: &str) -> Option<PathBuf>` normalizes a saved executable path against a game root:
+
+- when `game_root` is `None`, returns `saved_exe` unchanged
+- when `game_root` is `Some(root)`, preserves `saved_exe` only if it is an existing file (`is_file()`, not merely `exists()`) whose parent directory matches `root` (via canonicalization first, with a case-insensitive, separator-agnostic lexical fallback)
+- otherwise returns `Some(root.join(fallback_exe_name))`
+
+Shared across `classic-scan-launch` and `classic-scangame-core`.
 
 ## `DocsPathFinder`
 
@@ -384,7 +395,8 @@ Important direct dependencies:
 
 Related CLASSIC crates and consumers:
 
-- [`classic-scangame-core`](../../business-logic/classic-scangame-core) - uses `DocumentsChecker` in setup-time combined checks
+- [`classic-scangame-core`](../../business-logic/classic-scangame-core) - uses `DocumentsChecker` in setup-time combined checks and `normalize_game_executable_path()` in `GameSetupIntake`
+- [`classic-scan-launch`](../../business-logic/classic-scan-launch) - uses `normalize_game_executable_path()` when building `CrashLogScanSetupContext`
 - [`classic-config-core`](../../business-logic/classic-config-core) - neighboring config loader that supplies path settings but does not replace this crate's validation logic
 - [`classic-xse-core`](../../business-logic/classic-xse-core) - uses `DocsPathFinder` for XSE folder derivation
 - [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - owns the custom-scan folder policy and composes `validate_game_and_documents_paths()` into its combined `validate_settings_paths()`

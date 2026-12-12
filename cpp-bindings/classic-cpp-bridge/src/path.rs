@@ -22,16 +22,11 @@ use std::path::Path;
 // Fallout4-specific helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-fn resolve_fallout4_version_info(
-    selected_game_version: &str,
-) -> Option<classic_version_registry_core::VersionInfo> {
-    classic_config_core::resolve_registry_version_info("Fallout4", selected_game_version)
-}
-
 fn resolve_fallout4_exe_name(selected_game_version: &str) -> String {
-    resolve_fallout4_version_info(selected_game_version)
-        .map(|info| format!("{}.exe", info.docs_name))
-        .unwrap_or_else(|| "Fallout4.exe".to_string())
+    classic_config_core::resolve_game_executable_name(
+        classic_shared_core::GameId::Fallout4,
+        selected_game_version,
+    )
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

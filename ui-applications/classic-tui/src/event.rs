@@ -87,6 +87,23 @@ impl App {
                     KeyCode::Home => self.local_ignore_recovery_scroll = 0,
                     _ => {}
                 },
+                Overlay::Help => match key.code {
+                    KeyCode::Esc | KeyCode::Enter => self.close_overlay(),
+                    KeyCode::Up => {
+                        self.help_scroll = self.help_scroll.saturating_sub(1);
+                    }
+                    KeyCode::Down => {
+                        self.help_scroll = self.help_scroll.saturating_add(1);
+                    }
+                    KeyCode::PageUp => {
+                        self.help_scroll = self.help_scroll.saturating_sub(10);
+                    }
+                    KeyCode::PageDown => {
+                        self.help_scroll = self.help_scroll.saturating_add(10);
+                    }
+                    KeyCode::Home => self.help_scroll = 0,
+                    _ => {}
+                },
                 Overlay::ScanSummary => match key.code {
                     KeyCode::Esc | KeyCode::Enter => self.close_overlay(),
                     KeyCode::Up => {
@@ -119,7 +136,7 @@ impl App {
 
         match key.code {
             KeyCode::F(1) => {
-                self.active_overlay = Some(Overlay::Help);
+                self.open_help_overlay();
                 return;
             }
             KeyCode::F(5) => {
@@ -280,7 +297,7 @@ impl App {
         }
         if self.click_areas.main.help.contains(position) {
             self.main_focus = MainFocus::Help;
-            self.active_overlay = Some(Overlay::Help);
+            self.open_help_overlay();
             return;
         }
         if self.click_areas.main.settings.contains(position) {
@@ -564,7 +581,7 @@ impl App {
             MainFocus::ScanCrash => self.start_or_cancel_crash_scan(),
             MainFocus::ScanGame => self.start_game_files_scan(),
             MainFocus::About => self.active_overlay = Some(Overlay::About),
-            MainFocus::Help => self.active_overlay = Some(Overlay::Help),
+            MainFocus::Help => self.open_help_overlay(),
             MainFocus::Settings => self.active_overlay = Some(Overlay::Settings),
             MainFocus::OpenLogs => self.open_crash_logs_folder(),
             MainFocus::CheckUpdates => self.check_updates(),

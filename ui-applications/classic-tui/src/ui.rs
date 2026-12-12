@@ -178,12 +178,14 @@ impl App {
             return;
         };
 
-        let (maximum_width, maximum_height) =
-            if matches!(overlay, Overlay::ScanSummary | Overlay::LocalIgnoreRecovery) {
-                (88, 22)
-            } else {
-                (68, 11)
-            };
+        let (maximum_width, maximum_height) = if matches!(
+            overlay,
+            Overlay::Help | Overlay::ScanSummary | Overlay::LocalIgnoreRecovery
+        ) {
+            (88, 22)
+        } else {
+            (68, 11)
+        };
         let width = area.width.min(maximum_width);
         let height = area.height.min(maximum_height);
         let x = area.x + (area.width.saturating_sub(width)) / 2;
@@ -196,11 +198,7 @@ impl App {
                 "CLASSIC\nCrash Log Auto Scanner & Setup Integrity Checker\n\nVersion 9.0.0\n\nPress Esc to close"
                     .into(),
             ),
-            Overlay::Help => (
-                "Help",
-                "F5: Crash Scan | F6: Game Scan | F7: Papyrus | F8: Last Scan\nCtrl+O: Settings | 1-4: Switch Tabs | Q: Quit\n\nTab/Shift+Tab: Focus navigation\nPress Esc to close"
-                    .into(),
-            ),
+            Overlay::Help => ("Help", self.help_overlay_text().into()),
             Overlay::Settings => (
                 "Settings",
                 self.settings_overlay_text().into(),
@@ -244,6 +242,7 @@ impl App {
             .alignment(Alignment::Left)
             .wrap(Wrap { trim: false });
         let paragraph = match overlay {
+            Overlay::Help => paragraph.scroll((self.help_scroll, 0)),
             Overlay::ScanSummary => paragraph.scroll((self.scan_summary_scroll, 0)),
             Overlay::LocalIgnoreRecovery => {
                 paragraph.scroll((self.local_ignore_recovery_scroll, 0))

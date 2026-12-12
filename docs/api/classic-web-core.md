@@ -22,6 +22,7 @@ Use this crate when you need to:
 - construct a URL from a trusted base plus a relative path or query parameters
 - generate the shared CLASSIC user-agent string used by wrapper crates
 - map a [`GameId`](../../foundation/classic-shared-core) to a small set of well-known mod-site URLs
+- read the single-sourced list of curated Fallout 4 modding and support resource links (`CuratedArticle`, `CURATED_ARTICLES`, `curated_articles()`)
 
 Do not use this crate for:
 
@@ -48,6 +49,7 @@ This crate currently exposes a single public file, `src/lib.rs`. There are no pu
 
 - `CLASSIC_VERSION` - user-agent version string currently used by helper functions
 - `USER_AGENT_PREFIX` - fixed prefix used for user-agent strings
+- `CURATED_ARTICLES` - static array of 9 `CuratedArticle` entries in canonical 3x3 row-major order
 
 ## Root-level functions
 
@@ -58,10 +60,12 @@ This crate currently exposes a single public file, `src/lib.rs`. There are no pu
 - `extract_domain(url_str)` - returns `host_str()` from a validated URL
 - `join_url(base, path)` - joins a validated base URL with a path
 - `build_url_with_query(base, params)` - appends query parameters to a validated base URL
+- `curated_articles()` - returns `&'static [CuratedArticle; 9]`
 
-## Root-level enum
+## Root-level types
 
 - `ModSite` - small enum for `NexusMods`, `BethesdaNet`, and `ModDB`
+- `CuratedArticle` - static `{ title: &'static str, url: &'static str }` resource link entry
 
 ---
 
@@ -246,6 +250,22 @@ Behavior worth knowing:
 - the function does not clear pre-existing query parameters on the base URL; it appends to whatever is already there
 - the function returns a `String`, not `Url`
 
+## Curated Articles
+
+`CuratedArticle { title: &'static str, url: &'static str }`, `CURATED_ARTICLES: [CuratedArticle; 9]`, and `curated_articles() -> &'static [CuratedArticle; 9]` single-source the 9 curated Fallout 4 modding and support resource links in canonical 3x3 row-major order as static Rust data (avoiding `CLASSIC Main.yaml` schema churn):
+
+1. `BUFFOUT 4 INSTALLATION` — `https://www.nexusmods.com/fallout4/articles/3115`
+2. `FALLOUT 4 SETUP TIPS` — `https://www.nexusmods.com/fallout4/articles/4141`
+3. `IMPORTANT PATCHES LIST` — `https://www.nexusmods.com/fallout4/articles/3769`
+4. `BUFFOUT 4 NEXUS` — `https://www.nexusmods.com/fallout4/mods/47359`
+5. `CLASSIC NEXUS` — `https://www.nexusmods.com/fallout4/mods/56255`
+6. `CLASSIC GITHUB` — `https://github.com/evildarkarchon/CLASSIC-Fallout4`
+7. `DDS TEXTURE SCANNER` — `https://www.nexusmods.com/fallout4/mods/71588`
+8. `BETHINI PIE` — `https://www.nexusmods.com/site/mods/631`
+9. `WRYE BASH` — `https://www.nexusmods.com/fallout4/mods/20032`
+
+Consumed directly by `classic-tui` (and future Rust frontends).
+
 ---
 
 ## Web / URL Helper Flow
@@ -307,7 +327,7 @@ Current collaboration pattern in the repo:
 
 - `classic-web-core` keeps the pure-Rust shared logic small
 - the CXX bridge (`classic::web`) exposes `web_get_user_agent()` for C++ callers
-- there is no separate business-logic crate in current source that appears to depend on `classic-web-core` for HTTP behavior; the most visible consumer is the CXX bridge
+- `classic-tui` consumes `CURATED_ARTICLES` directly for its Articles tab
 
 ---
 

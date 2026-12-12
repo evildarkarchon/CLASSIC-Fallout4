@@ -56,7 +56,7 @@ pub use version_backup::{
 pub mod backup;
 pub mod game_files;
 
-pub use backup::{BackupInfo, BackupManager, BackupType};
+pub use backup::{BackupInfo, BackupManager, BackupType, OpenBackupsDir, resolve_open_backups_dir};
 pub use game_files::{FileOperation, FileOperationResult, GameFilesManager};
 
 /// Resource management errors.

@@ -154,7 +154,7 @@ where
     resolve_main_yaml_version_with_bundled_fallback(loaded, &file).await
 }
 
-fn main_yaml_file_with_bundled_dir(bundled_dir: Option<&Path>) -> ShippableFile {
+pub(super) fn main_yaml_file_with_bundled_dir(bundled_dir: Option<&Path>) -> ShippableFile {
     let mut file = ShippableFile::main();
     if let Some(dir) = bundled_dir {
         file.bundled_path = dir.join(&file.file_name);
@@ -209,7 +209,7 @@ fn is_structural_version_error(err: &MainYamlVersionError) -> bool {
 /// structurally-unusable cache copy cannot lock out a valid bundled
 /// file. Reuses [`try_candidate`] so the schema-compat gate and the
 /// rejection-reason formatting stay identical to the primary loader.
-async fn load_main_yaml_from_bundled_only(
+pub(super) async fn load_main_yaml_from_bundled_only(
     file: &ShippableFile,
 ) -> Result<LoadedShippable, YamlLoadError> {
     match try_candidate(

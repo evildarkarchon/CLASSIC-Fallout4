@@ -3,7 +3,8 @@
 use crate::diagnostic::{CrashLogScanLaunchDiagnostic, SavedGameSpecificValue};
 use crate::error::CrashLogScanLaunchError;
 use crate::overrides::{CrashLogScanLaunchOverrides, MaxConcurrency};
-use classic_config_core::resolve_registry_version_info;
+use classic_config_core::resolve_game_executable_name;
+use classic_path_core::normalize_game_executable_path;
 use classic_scangame_core::resolve_xse_log_for_scan;
 use classic_scanlog_core::scan_run::contract::{Configuration, Options, Request};
 use classic_scanlog_core::{
@@ -14,7 +15,7 @@ use classic_shared_core::GameId;
 use classic_user_settings_core::{
     CrashLogScanSettings, GameSetupSettings, GameVersionSelection, UserSettings,
 };
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// Which Crash Logs a launch scans.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -329,10 +330,10 @@ fn setup_context(
 ) -> Result<CrashLogScanSetupContext, CrashLogScanLaunchError> {
     let game_root = saved_path(saved.game_root);
     let docs_root = saved_path(saved.documents_root);
-    let game_exe_path = game_executable(
-        saved_path(saved.game_executable),
+    let game_exe_path = normalize_game_executable_path(
+        saved_path(saved.game_executable).as_deref(),
         game_root.as_deref(),
-        &executable_name(configuration),
+        &resolve_game_executable_name(configuration.game, &configuration.game_version),
     );
     let xse_log_path = resolve_xse_log_for_scan(
         installation_root.join("CLASSIC Data"),
@@ -355,60 +356,4 @@ fn saved_path(value: Option<&str>) -> Option<PathBuf> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-}
-
-/// Returns the game executable fact, by the rule the GUI applied before launch moved here.
-///
-/// A saved executable is kept only when it exists directly inside the game folder;
-/// otherwise the selected version's executable under the game folder applies. Without a
-/// game folder the saved executable, if any, passes through unchanged.
-fn game_executable(
-    saved: Option<PathBuf>,
-    game_root: Option<&Path>,
-    executable_name: &str,
-) -> Option<PathBuf> {
-    let Some(game_root) = game_root else {
-        return saved;
-    };
-    if let Some(saved) = saved
-        && saved.exists()
-        && saved
-            .parent()
-            .is_some_and(|parent| same_folder(parent, game_root))
-    {
-        return Some(saved);
-    }
-    Some(game_root.join(executable_name))
-}
-
-/// Compares two folders case-insensitively and separator-agnostically, ignoring `.`
-/// components and trailing separators, as the GUI's cleaned-path comparison did.
-fn same_folder(left: &Path, right: &Path) -> bool {
-    fn parts(path: &Path) -> Vec<String> {
-        path.components()
-            .filter(|component| !matches!(component, Component::CurDir))
-            .map(|component| component.as_os_str().to_string_lossy().to_lowercase())
-            .collect()
-    }
-    parts(left) == parts(right)
-}
-
-/// Returns the selected version's executable file name, `<docs_name>.exe` from its
-/// Version Registry entry, defaulting to `Fallout4.exe` like the GUI did.
-///
-/// The Fallout 4 registry root is used for every game, as the GUI did. The one addition is
-/// Fallout 4 VR on `auto`: its version is VR, so it names `Fallout4VR.exe` rather than the
-/// flat-screen default the GUI's `auto` lookup fell back to.
-fn executable_name(configuration: &Configuration) -> String {
-    let selected_version = if configuration.game == GameId::Fallout4VR
-        && configuration.game_version == GameVersionSelection::Auto.as_str()
-    {
-        GameVersionSelection::Vr.as_str()
-    } else {
-        configuration.game_version.as_str()
-    };
-    resolve_registry_version_info("Fallout4", selected_version).map_or_else(
-        || "Fallout4.exe".to_string(),
-        |info| format!("{}.exe", info.docs_name),
-    )
 }

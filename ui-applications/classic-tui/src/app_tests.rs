@@ -8,7 +8,8 @@ use classic_scanlog_core::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRunStatus,
     ScanProgressPhase,
 };
-use std::path::PathBuf;
+use classic_shared_core::get_runtime;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Opens a filesystem-backed TUI against one canonical User Settings document.
@@ -1131,4 +1132,127 @@ fn update_result_err_formats_failure_and_clears_last_notification() {
         "err branch should surface the underlying message"
     );
     assert_eq!(app.last_update_notification, None);
+}
+
+#[test]
+fn open_backups_folder_creates_game_backups_dir_when_game_root_is_valid() {
+    static OPENED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    fn record(path: &Path) -> Result<(), String> {
+        *OPENED.lock().unwrap() = Some(path.to_path_buf());
+        Ok(())
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let install_root = temp.path().join("CLASSIC");
+    let game_root = temp.path().join("Fallout4");
+    std::fs::create_dir_all(&install_root).unwrap();
+    std::fs::create_dir_all(&game_root).unwrap();
+
+    let game_root_yaml = game_root.to_string_lossy().replace('\\', "/");
+    std::fs::write(
+        install_root.join("CLASSIC Settings.yaml"),
+        format!(
+            "schema_version: \"1.0\"\nCLASSIC_Settings:\n  Game Folder Path: '{game_root_yaml}'\n"
+        ),
+    )
+    .unwrap();
+
+    *OPENED.lock().unwrap() = None;
+    let mut app = App::new_with_settings_root(&install_root, None);
+    app.set_folder_opener(record);
+
+    app.open_backups_folder();
+
+    let expected = game_root.join("CLASSIC_Backups");
+    assert!(
+        expected.is_dir(),
+        "game CLASSIC_Backups should be created on demand"
+    );
+    assert_eq!(OPENED.lock().unwrap().as_deref(), Some(expected.as_path()));
+    assert_eq!(app.scan_status, "Opened CLASSIC backups folder");
+}
+
+#[test]
+fn open_backups_folder_falls_back_to_existing_installation_backup_without_creating_classic_backups()
+{
+    static OPENED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    fn record(path: &Path) -> Result<(), String> {
+        *OPENED.lock().unwrap() = Some(path.to_path_buf());
+        Ok(())
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let install_root = temp.path().join("CLASSIC");
+    let existing_backup = install_root.join("CLASSIC Backup");
+    std::fs::create_dir_all(&existing_backup).unwrap();
+
+    *OPENED.lock().unwrap() = None;
+    let mut app = App::new_with_settings_root(&install_root, None);
+    app.set_folder_opener(record);
+
+    app.open_backups_folder();
+
+    assert_eq!(
+        OPENED.lock().unwrap().as_deref(),
+        Some(existing_backup.as_path())
+    );
+    assert!(
+        !install_root.join("CLASSIC_Backups").exists(),
+        "must never create <Installation Root>/CLASSIC_Backups"
+    );
+}
+
+#[test]
+fn open_backups_folder_prompts_when_game_root_missing_and_no_install_backup_exists() {
+    static OPENED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    fn record(path: &Path) -> Result<(), String> {
+        *OPENED.lock().unwrap() = Some(path.to_path_buf());
+        Ok(())
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let install_root = temp.path().join("CLASSIC");
+    std::fs::create_dir_all(&install_root).unwrap();
+
+    *OPENED.lock().unwrap() = None;
+    let mut app = App::new_with_settings_root(&install_root, None);
+    app.set_folder_opener(record);
+
+    app.open_backups_folder();
+
+    assert_eq!(*OPENED.lock().unwrap(), None);
+    assert!(app.scan_status.contains("Game Folder"));
+    assert!(
+        !install_root.join("CLASSIC_Backups").exists(),
+        "must never create <Installation Root>/CLASSIC_Backups"
+    );
+}
+
+#[test]
+fn open_help_overlay_loads_help_popup_main_from_installed_yaml_data() {
+    let temp = tempfile::tempdir().unwrap();
+    let databases = temp.path().join("CLASSIC Data").join("databases");
+    std::fs::create_dir_all(&databases).unwrap();
+    std::fs::write(
+        databases.join("CLASSIC Main.yaml"),
+        "schema_version: \"2.0\"\nCLASSIC_Interface:\n  help_popup_main: |\n    HELP BODY FROM CORE\n",
+    )
+    .unwrap();
+
+    let mut app = App::new_with_settings_root(temp.path(), None);
+    app.open_help_overlay();
+    assert_eq!(app.active_overlay, Some(Overlay::Help));
+
+    let message = get_runtime()
+        .block_on(async { tokio::time::timeout(Duration::from_secs(5), app.async_rx.recv()).await })
+        .expect("help popup load should complete promptly")
+        .expect("help popup channel should deliver a message");
+    app.handle_async_message(message);
+
+    let loaded = app
+        .help_popup_main
+        .as_deref()
+        .expect("help_popup_main should be populated from Installed YAML Data");
+    assert!(!loaded.trim().is_empty());
+    assert!(app.help_overlay_text().contains(loaded));
 }

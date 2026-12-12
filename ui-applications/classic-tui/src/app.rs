@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use classic_config_core::load_help_popup_main_with_bundled_dir;
 use classic_resource_core::BackupType;
 use classic_scan_launch::{
     CrashLogScanIntent, CrashLogScanLaunchError, CrashLogScanLaunchOverrides,
@@ -22,6 +23,7 @@ use classic_user_settings_core::{
     UserSettings, UserSettingsCommitOutcome, UserSettingsUpdate, UserSettingsUpdatePreview,
     import_legacy_tui_state, migrate_if_required,
 };
+use classic_web_core::CURATED_ARTICLES;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
 use ratatui::layout::Rect;
@@ -40,7 +42,7 @@ use crate::scan_run::{
 use crate::state::{
     InstallationRootNotFound, legacy_tui_state_file_path, locate_installation_root,
 };
-use crate::tabs::articles_tab::{ARTICLE_LINKS, ArticlesClickAreas};
+use crate::tabs::articles_tab::ArticlesClickAreas;
 use crate::tabs::backup_tab::BackupClickAreas;
 use crate::tabs::main_tab::{MainClickAreas, MainFocus};
 use crate::tabs::results_tab::ResultsClickAreas;
@@ -104,6 +106,14 @@ fn open_url_default(url: &str) -> Result<(), String> {
 }
 
 fn open_url_noop(_url: &str) -> Result<(), String> {
+    Ok(())
+}
+
+fn open_folder_default(path: &Path) -> Result<(), String> {
+    open::that(path).map_err(|error| error.to_string())
+}
+
+fn open_folder_noop(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
@@ -348,9 +358,11 @@ pub enum AsyncMessage {
     BackupStatuses([bool; 4]),
     BackupComplete(String),
     BackupError(String),
+    HelpPopupLoaded(Option<String>),
 }
 
 pub type UrlOpener = fn(&str) -> Result<(), String>;
+pub type FolderOpener = fn(&Path) -> Result<(), String>;
 pub type ClipboardWriter = fn(&str) -> Result<(), String>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -385,6 +397,10 @@ pub struct App {
     /// instead of by sixty call sites remembering to clear a flag.
     scan_status_severity: Option<(String, DisplaySeverity)>,
     pub scan_summary_scroll: u16,
+    /// Scroll offset for the Help overlay when `help_popup_main` spans multiple lines.
+    pub help_scroll: u16,
+    /// Cached `CLASSIC_Interface.help_popup_main` text loaded from Installed YAML Data.
+    pub help_popup_main: Option<String>,
     /// Scroll offset for the recovery overlay, so long diagnostics stay reachable on any terminal.
     pub local_ignore_recovery_scroll: u16,
     pub status_clear_at: Option<Instant>,
@@ -420,6 +436,7 @@ pub struct App {
     pub pending_local_ignore_recovery: Option<PendingLocalIgnoreRecovery>,
 
     pub url_opener: UrlOpener,
+    pub folder_opener: FolderOpener,
     pub clipboard_writer: ClipboardWriter,
 }
 
@@ -459,6 +476,7 @@ impl App {
             settings,
             true,
             open_url_default,
+            open_folder_default,
             write_clipboard_default,
         )
     }
@@ -471,6 +489,7 @@ impl App {
             UserSettings::published_defaults(),
             false,
             open_url_noop,
+            open_folder_noop,
             write_clipboard_noop,
         )
     }
@@ -482,6 +501,7 @@ impl App {
         settings: UserSettings,
         settings_persistence_enabled: bool,
         url_opener: UrlOpener,
+        folder_opener: FolderOpener,
         clipboard_writer: ClipboardWriter,
     ) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
@@ -519,6 +539,8 @@ impl App {
             // The startup status is this frontend's own, so it carries no core severity.
             scan_status_severity: None,
             scan_summary_scroll: 0,
+            help_scroll: 0,
+            help_popup_main: None,
             local_ignore_recovery_scroll: 0,
             status_clear_at: None,
             update_checking: false,
@@ -541,6 +563,7 @@ impl App {
             last_scan_launch_diagnostics: Vec::new(),
             pending_local_ignore_recovery: None,
             url_opener,
+            folder_opener,
             clipboard_writer,
         };
 
@@ -685,6 +708,11 @@ impl App {
                 self.scan_status = message;
                 self.status_clear_at =
                     Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
+            }
+            AsyncMessage::HelpPopupLoaded(text) => {
+                if text.is_some() {
+                    self.help_popup_main = text;
+                }
             }
         }
     }
@@ -1216,8 +1244,41 @@ impl App {
         self.url_opener = opener;
     }
 
+    pub fn set_folder_opener(&mut self, opener: FolderOpener) {
+        self.folder_opener = opener;
+    }
+
     pub fn set_clipboard_writer(&mut self, writer: ClipboardWriter) {
         self.clipboard_writer = writer;
+    }
+
+    /// Opens the Help overlay and loads `CLASSIC_Interface.help_popup_main` from
+    /// Installed YAML Data on the shared runtime if not yet cached.
+    pub fn open_help_overlay(&mut self) {
+        self.help_scroll = 0;
+        self.active_overlay = Some(Overlay::Help);
+        if self.help_popup_main.is_some() || self.classic_root.as_os_str().is_empty() {
+            return;
+        }
+        let bundled_dir = self.classic_root.join("CLASSIC Data").join("databases");
+        let tx = self.async_tx.clone();
+        get_runtime().spawn(async move {
+            let text = load_help_popup_main_with_bundled_dir(Some(&bundled_dir))
+                .await
+                .ok();
+            let _ = tx.send(AsyncMessage::HelpPopupLoaded(text));
+        });
+    }
+
+    /// Returns the Help overlay body combining Installed YAML Data help prose and TUI shortcuts.
+    pub fn help_overlay_text(&self) -> String {
+        let shortcuts = "F5: Crash Scan | F6: Game Scan | F7: Papyrus | F8: Last Scan\n\
+                         Ctrl+O: Settings | 1-4: Switch Tabs | Q: Quit\n\
+                         Tab/Shift+Tab: Focus navigation | Up/Down: Scroll | Esc: Close";
+        match self.help_popup_main.as_deref() {
+            Some(content) => format!("{content}\n\n{shortcuts}"),
+            None => shortcuts.to_string(),
+        }
     }
 
     pub fn articles_move_left(&mut self) {
@@ -1253,7 +1314,7 @@ impl App {
     }
 
     pub fn select_article(&mut self, index: usize) {
-        self.articles_selected = index.min(ARTICLE_LINKS.len().saturating_sub(1));
+        self.articles_selected = index.min(CURATED_ARTICLES.len().saturating_sub(1));
     }
 
     pub fn staging_validation_state(&self) -> PathValidationState {
@@ -1364,13 +1425,13 @@ impl App {
     }
 
     fn open_article(&mut self, index: usize) {
-        if let Some(article) = ARTICLE_LINKS.get(index) {
+        if let Some(article) = CURATED_ARTICLES.get(index) {
             match (self.url_opener)(article.url) {
                 Ok(()) => {
-                    self.scan_status = format!("Opened {}", article.label);
+                    self.scan_status = format!("Opened {}", article.title);
                 }
                 Err(error) => {
-                    self.scan_status = format!("Failed to open {}: {error}", article.label);
+                    self.scan_status = format!("Failed to open {}: {error}", article.title);
                 }
             }
             self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));

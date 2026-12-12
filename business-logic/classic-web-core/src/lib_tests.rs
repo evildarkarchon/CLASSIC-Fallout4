@@ -449,3 +449,57 @@ fn test_mod_site_all_variants_covered() {
         assert!(!site.name().is_empty());
     }
 }
+
+#[test]
+fn test_curated_articles_exposes_nine_valid_https_entries_in_canonical_order() {
+    use std::collections::HashSet;
+
+    let articles = curated_articles();
+    assert_eq!(articles.len(), 9);
+    assert_eq!(articles, &CURATED_ARTICLES);
+
+    let expected = [
+        (
+            "BUFFOUT 4 INSTALLATION",
+            "https://www.nexusmods.com/fallout4/articles/3115",
+        ),
+        (
+            "FALLOUT 4 SETUP TIPS",
+            "https://www.nexusmods.com/fallout4/articles/4141",
+        ),
+        (
+            "IMPORTANT PATCHES LIST",
+            "https://www.nexusmods.com/fallout4/articles/3769",
+        ),
+        (
+            "BUFFOUT 4 NEXUS",
+            "https://www.nexusmods.com/fallout4/mods/47359",
+        ),
+        (
+            "CLASSIC NEXUS",
+            "https://www.nexusmods.com/fallout4/mods/56255",
+        ),
+        (
+            "CLASSIC GITHUB",
+            "https://github.com/evildarkarchon/CLASSIC-Fallout4",
+        ),
+        (
+            "DDS TEXTURE SCANNER",
+            "https://www.nexusmods.com/fallout4/mods/71588",
+        ),
+        ("BETHINI PIE", "https://www.nexusmods.com/site/mods/631"),
+        ("WRYE BASH", "https://www.nexusmods.com/fallout4/mods/20032"),
+    ];
+
+    let mut urls = HashSet::new();
+    for (actual, (expected_title, expected_url)) in articles.iter().zip(expected.iter()) {
+        assert_eq!(actual.title, *expected_title);
+        assert_eq!(actual.url, *expected_url);
+        let parsed = validate_url(actual.url).expect("curated article URL must be valid");
+        assert_eq!(parsed.scheme(), "https");
+        assert!(
+            urls.insert(actual.url),
+            "curated article URLs must be unique"
+        );
+    }
+}
