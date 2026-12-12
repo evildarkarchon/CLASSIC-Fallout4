@@ -269,6 +269,34 @@ fn checked_in_mirror_is_fresh_and_covers_every_canonical_known_setting() {
             &["UI", "tui", "sort_ascending"][..],
             ExpectedDefault::Bool(false),
         ),
+        (
+            &["UI", "iced", "main_window", "maximized"][..],
+            ExpectedDefault::Bool(false),
+        ),
+        (
+            &["UI", "iced", "main_window", "width"][..],
+            ExpectedDefault::Integer(1_120),
+        ),
+        (
+            &["UI", "iced", "main_window", "height"][..],
+            ExpectedDefault::Integer(740),
+        ),
+        (
+            &["UI", "iced", "papyrus_window", "width"][..],
+            ExpectedDefault::Integer(420),
+        ),
+        (
+            &["UI", "iced", "papyrus_window", "height"][..],
+            ExpectedDefault::Integer(360),
+        ),
+        (
+            &["UI", "iced", "results_zoom_percent"][..],
+            ExpectedDefault::Integer(100),
+        ),
+        (
+            &["UI", "iced", "results_list_width_percent"][..],
+            ExpectedDefault::Integer(30),
+        ),
     ];
     for (path, default) in expected {
         assert_default(&document, path, default);

@@ -54,6 +54,19 @@
       "active_tab": 0,
       "results_panel_width": 30,
       "sort_ascending": false
+    },
+    "iced": {
+      "main_window": {
+        "maximized": false,
+        "width": 1120,
+        "height": 740
+      },
+      "papyrus_window": {
+        "width": 420,
+        "height": 360
+      },
+      "results_zoom_percent": 100,
+      "results_list_width_percent": 30
     }
   }
 }

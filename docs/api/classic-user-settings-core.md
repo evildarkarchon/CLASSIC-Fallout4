@@ -177,14 +177,20 @@ The published `Documents Folder Path`, `MODS Folder Path`, and `SCAN Custom Path
 | `UI.window_geometry.articles_tab` | positive `u32` width/height, boolean maximized | `550 x 350`, not maximized |
 | `UI.window_geometry.results_tab` | positive `u32` width/height, boolean maximized | `750 x 450`, not maximized |
 | `UI.tui` | active tab `0..=3`, `u16` Results-panel width, boolean ascending sort | `0`, `30`, `false` |
+| `UI.iced.main_window` | boolean maximized, positive `u32` width/height | not maximized, `1120 x 740` |
+| `UI.iced.papyrus_window` | positive `u32` width/height | `420 x 360` |
+| `UI.iced.results_zoom_percent` | `u16` in `80..=200` | `100` |
+| `UI.iced.results_list_width_percent` | `u8` in `20..=60` | `30` |
 
-Every leaf has a matching `*_origin()` accessor. A missing leaf uses `PreferenceOrigin::Default`; an invalid leaf uses the documented value with `DegradedFallback` while valid sibling leaves remain available. A malformed, unreadable, older-incompatible, or future-major document exposes the same presentation-safe values with `DegradedFallback` provenance. The Results-panel width deliberately accepts the full `u16` range, including zero, so the canonical representation can import the legacy TUI document without inventing a new widget constraint; a frontend may still clamp it while rendering.
+Every leaf has a matching `*_origin()` accessor (`FrontendState::iced()` returns `&IcedRememberedState`, exposing `main_window() -> &WindowGeometry`, `papyrus_window() -> &IcedWindowSize`, `results_zoom_percent()`, and `results_list_width_percent()`). A missing leaf uses `PreferenceOrigin::Default`; an invalid leaf uses the documented value with `DegradedFallback` while valid sibling leaves remain available. A malformed, unreadable, older-incompatible, or future-major document exposes the same presentation-safe values with `DegradedFallback` provenance. `UI.iced` is an additive sibling namespace inside `schema_version: "1.0"`, so existing `1.0` documents stay `Current` without migration churn and Qt/`classic-tui` commits preserve `UI.iced` losslessly via `original_bytes()`. No `(x, y)` window coordinates are persisted; `classic-iced` clamps restored dimensions to its own layout minimums. The Results-panel width in `UI.tui` deliberately accepts the full `u16` range, including zero, so the canonical representation can import the legacy TUI document without inventing a new widget constraint; a frontend may still clamp it while rendering.
 
 `UI.preferences.auto_switch_after_scan` is canonical. The live GUI-era `CLASSIC_Settings.Auto Switch After Scan` label remains readable as a compatibility alias so the existing settings-dialog writer continues to affect later reads. When both booleans are valid and conflict, the canonical value wins and `canonical_alias_conflict_auto_switch_after_scan` is reported. The legacy flat `auto_switch_to_results` and `auto_refresh_interval_ms` fields are also projected for a later explicit migration.
 
 Opening User Settings never probes or imports the retired TUI platform-config `state.json`; `UI.tui` is its canonical shared destination. `import_legacy_tui_state(classic_root, legacy_state_path)` is the explicit import seam available to every maintained interface. It validates the three known JSON leaves, retains and rereads a byte-exact content-addressed source backup under `CLASSIC Backup/User Settings/TUI State Imports/`, retains the exact existing settings base when present, then bootstraps or commits one all-or-nothing `UI.tui` transition. Migration-required and untrusted User Settings bases remain unchanged, conflicts never overwrite newer bytes, and the legacy source is left dormant in place. Unknown legacy JSON is retained in the exact backup. The applied receipt reports both backup paths and supports conflict-safe explicit restore to either the exact prior document or the prior missing state; all backups remain retained. Unknown `UI` namespaces and unknown entries within `preferences`, `window_geometry`, individual tab mappings, and `tui` remain in `original_bytes()` unchanged. Invalid known nodes are likewise retained rather than repaired during open.
 
 The maintained Qt geometry path consumes the revision-cohesive GUI snapshot. `MainWindow::saveTabGeometry(...)` records an accepted frontend-state transition through a typed `GuiWindow` update, and `restoreTabGeometry(...)` reads the same snapshot without reopening or interpreting raw keys. `UserSettings::commit_frontend_geometry_transition(...)` owns the one explicit reopen/re-preview retry for a stale automatic geometry save; the thin `GuiUserSettings::commitFrontendTransition(...)` wrapper refreshes the caller's snapshot after success. Rejection or a second conflict is surfaced in GUI status instead of overwriting a newer revision.
+
+`UserSettings::commit_iced_state_transition(classic_root, expected_revision, update)` mirrors that replay-safe seam for `classic-iced`. It accepts only updates that carry at least one `UI.iced.*` field and zero non-`UI.iced` fields (rejecting mixed or empty requests with `iced_transition_disallows_non_iced_fields` or `iced_transition_requires_iced_fields` before touching disk), retries at most once on concurrent conflict, never auto-bootstraps a `Missing` document, and preserves `CLASSIC_Settings.*`, `UI.preferences.*`, `UI.window_geometry.*`, `UI.tui.*`, and unknown entries losslessly. Because `UI.iced` is Rust-only under the consumer-driven bridge rule, it is not exposed on the CXX bridge.
 
 ## User Settings Migration Plan
 
@@ -244,9 +250,22 @@ It opens the document and acts only when `commit_eligibility()` is `RequiresMigr
 
 Frontends log non-applied outcomes rather than surfacing them: the GUI status bar and TUI status line are reserved for scan progress. `UserSettings::open` and ordinary commits still never migrate.
 
+## Silent startup bootstrap
+
+`bootstrap_if_missing(classic_root) -> AutomaticBootstrapOutcome` is the interactive frontend entry point for creating a missing canonical `CLASSIC Settings.yaml` at startup without prompting (ADR-0014). Interactive Rust frontends (`classic-tui` and `classic-iced`) call it once right after `migrate_if_required(classic_root)` and before their first `UserSettings::open`. Read-only CLI commands do not call it, and `UserSettings::open` remains strictly read-only.
+
+It acts only when `UserSettings::open` reports `Revision::Missing`, publishing `preview_bootstrap(UserSettingsUpdate::default())` through the cross-process locked Durable Publication seam. Existing canonical, legacy-location, migration-required, malformed, incompatible, and unreadable files are never overwritten. Outcomes:
+
+- `NotRequired`: a canonical or legacy User Settings document already existed, so nothing was written
+- `Bootstrapped { revision }`: a complete schema `1.0` document was durably published from the Rust-owned published-default registry
+- `Conflict { expected_revision, actual_revision }`: another process created the document concurrently; nothing was overwritten, and callers proceed to `UserSettings::open`
+- `Failed(UserSettingsCommitError)`: locking, serialization, or publication failed (for example on a read-only Installation Root); callers log the failure and continue with in-memory published defaults
+
+Interactive frontends log `Conflict` and `Failed` outcomes via `tracing` without blocking startup or writing status-line text, and keep their defensive `Missing`-on-Save `preview_bootstrap` fallback for sessions whose Installation Root could not be written at startup. `bootstrap_if_missing` is Rust-only; no CXX bridge export is added until a C++ frontend consumes it.
+
 ## User Settings Update preview
 
-`UserSettingsUpdate` is an explicit request builder covering Update Check, Update Source, Auto Switch After Scan, typed `GuiWindow` geometry transitions, one complete TUI remembered-state transition, and every field in `CrashLogScanSettings` and `GameSetupSettings`. `UserSettings::preview_update(update)` performs no I/O and returns exactly one of:
+`UserSettingsUpdate` is an explicit request builder covering Update Check, Update Source, Auto Switch After Scan, typed `GuiWindow` geometry transitions, one complete TUI remembered-state transition, composable `UI.iced` presentation-state transitions (`with_iced_main_window`, `with_iced_papyrus_window`, `with_iced_results_zoom_percent`, `with_iced_results_list_width_percent`), and every field in `CrashLogScanSettings` and `GameSetupSettings`. `UserSettings::preview_update(update)` performs no I/O and returns exactly one of:
 
 - `UserSettingsUpdatePreview::Accepted(AcceptedUserSettingsUpdate)` when every requested field is valid
 - `UserSettingsUpdatePreview::Rejected(Vec<UpdateDiagnostic>)` when the base snapshot is not commit-eligible or any requested field is invalid
@@ -273,7 +292,7 @@ Durable Publication always reports whether the published namespace entry reached
 
 Operational failures return `UserSettingsCommitError { code, message }`. Stable publication codes are `commit_lock_open_failed`, `commit_lock_failed`, `commit_source_unavailable`, `commit_parse_failed`, `commit_patch_failed`, `commit_serialize_failed`, `commit_temp_create_failed`, `commit_temp_write_failed`, `commit_temp_flush_failed`, `commit_temp_sync_failed`, `commit_replace_failed`, and `commit_temp_cleanup_failed`.
 
-Preview-specific rejection codes include `invalid_enum_update_source`, `invalid_enum_game_version`, `invalid_range_gui_geometry_width`, `invalid_range_gui_geometry_height`, the `invalid_path_*` codes for every optional setup path, `invalid_value_formid_databases`, `invalid_path_unsolved_logs_destination`, `invalid_path_custom_scan_input`, `invalid_range_max_concurrent_scans`, `update_base_requires_bootstrap`, `bootstrap_base_not_missing`, and `update_base_not_commit_eligible`. The CXX bridge also returns `invalid_enum_gui_window` when a caller supplies an unknown stable tab token.
+Preview-specific rejection codes include `invalid_enum_update_source`, `invalid_enum_game_version`, `invalid_range_gui_geometry_width`, `invalid_range_gui_geometry_height`, `invalid_range_iced_main_window_width`, `invalid_range_iced_main_window_height`, `invalid_range_iced_papyrus_window_width`, `invalid_range_iced_papyrus_window_height`, `invalid_range_iced_results_zoom_percent`, `invalid_range_iced_results_list_width_percent`, `iced_transition_disallows_non_iced_fields`, `iced_transition_requires_iced_fields`, the `invalid_path_*` codes for every optional setup path, `invalid_value_formid_databases`, `invalid_path_unsolved_logs_destination`, `invalid_path_custom_scan_input`, `invalid_range_max_concurrent_scans`, `update_base_requires_bootstrap`, `bootstrap_base_not_missing`, and `update_base_not_commit_eligible`. The CXX bridge also returns `invalid_enum_gui_window` when a caller supplies an unknown stable tab token.
 
 Stable diagnostic codes currently include:
 
@@ -318,6 +337,15 @@ Stable diagnostic codes currently include:
 - `invalid_type_tui_active_tab` / `invalid_range_tui_active_tab`
 - `invalid_type_tui_results_panel_width` / `invalid_range_tui_results_panel_width`
 - `invalid_type_tui_sort_ascending`
+- `invalid_type_iced_remembered_state`
+- `invalid_type_iced_main_window` / `invalid_type_iced_papyrus_window`
+- `invalid_type_iced_main_window_maximized`
+- `invalid_type_iced_main_window_width` / `invalid_range_iced_main_window_width`
+- `invalid_type_iced_main_window_height` / `invalid_range_iced_main_window_height`
+- `invalid_type_iced_papyrus_window_width` / `invalid_range_iced_papyrus_window_width`
+- `invalid_type_iced_papyrus_window_height` / `invalid_range_iced_papyrus_window_height`
+- `invalid_type_iced_results_zoom_percent` / `invalid_range_iced_results_zoom_percent`
+- `invalid_type_iced_results_list_width_percent` / `invalid_range_iced_results_list_width_percent`
 - `malformed_document`
 - `unreadable_document`
 - `invalid_schema_version`
@@ -335,7 +363,7 @@ The native CLI scan path opens `CrashLogScanSettingsDto` and `GameSetupSettingsD
 
 The destination-setting scan action uses the CXX preview/commit seam and reopens the typed snapshot after a successful commit. Every native CLI command that resolves an Installation Root first applies the silent startup migration, printing diagnostics to stderr only when it cannot run. The native CLI YAML Data and app-update checks both open Update Preferences and honor its safety-adjusted policy; disabled/degraded reads preserve their established exit behavior while diagnostics remain actionable. The GUI Game Setup path opens the typed group without writing, silently applies a required migration before its first open (logging, never presenting, a migration that cannot run), offers explicit bootstrap, runs intake from that group, and commits all caller-accepted detected and manual paths as one revision-anchored update. A successful startup-path commit immediately refreshes the cohesive GUI snapshot consumed by same-session scans. Staging and custom-scan actions select only the path changed by that user action and commit against the displayed GUI revision. GUI geometry read/write uses the cohesive typed GUI snapshot and update bridge.
 
-The native TUI opens that same revision-cohesive store directly. Crash Log Scan and Game Setup facts, path inputs, backup roots, result discovery/refresh policy, automatic Results switching, and remembered presentation state all come from the typed groups. The TUI applies the silent startup migration before its first open and logs, rather than reports, a migration that cannot run; the Settings overlay then explains that the document stays read-only. Path and presentation saves use explicit all-or-nothing updates and reopen after success; degraded reads, invalid values, import failures, and revision conflicts use the existing status/Settings-overlay conventions. `state.json` is never a runtime store after the cutover and is read only by the explicit verified import action. No maintained frontend constructs or persists first-party User Settings through generic YAML operations.
+The native TUI opens that same revision-cohesive store directly. Crash Log Scan and Game Setup facts, path inputs, backup roots, result discovery/refresh policy, automatic Results switching, and remembered presentation state all come from the typed groups. The TUI applies silent startup migration and silent startup bootstrap (ADR-0014) before its first open and logs, rather than reports, any migration or bootstrap outcome that cannot run; the Settings overlay explains read-only migration/untrusted states, while explicit saves retain a defensive `Missing`-on-Save `preview_bootstrap` fallback for unwritable roots. Path and presentation saves use explicit all-or-nothing updates and reopen after success; degraded reads, invalid values, import failures, and revision conflicts use the existing status/Settings-overlay conventions. `state.json` is never a runtime store after the cutover and is read only by the explicit verified import action. No maintained frontend constructs or persists first-party User Settings through generic YAML operations.
 
 ## Validation
 

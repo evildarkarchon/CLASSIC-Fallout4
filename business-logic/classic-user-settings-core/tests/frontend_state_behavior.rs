@@ -279,6 +279,17 @@ fn missing_and_untrusted_documents_expose_distinct_frontend_origins() {
             .width_origin(),
         PreferenceOrigin::Default
     );
+    assert_eq!(
+        missing.frontend_state().iced().main_window().width_origin(),
+        PreferenceOrigin::Default
+    );
+    assert_eq!(
+        missing
+            .frontend_state()
+            .iced()
+            .results_zoom_percent_origin(),
+        PreferenceOrigin::Default
+    );
 
     let malformed_root = tempfile::tempdir().expect("create malformed CLASSIC root");
     let malformed_source =
@@ -307,6 +318,36 @@ fn missing_and_untrusted_documents_expose_distinct_frontend_origins() {
     );
     assert_eq!(
         malformed.frontend_state().tui().active_tab_origin(),
+        PreferenceOrigin::DegradedFallback
+    );
+    assert_eq!(
+        malformed
+            .frontend_state()
+            .iced()
+            .main_window()
+            .width_origin(),
+        PreferenceOrigin::DegradedFallback
+    );
+    assert_eq!(
+        malformed
+            .frontend_state()
+            .iced()
+            .papyrus_window()
+            .height_origin(),
+        PreferenceOrigin::DegradedFallback
+    );
+    assert_eq!(
+        malformed
+            .frontend_state()
+            .iced()
+            .results_zoom_percent_origin(),
+        PreferenceOrigin::DegradedFallback
+    );
+    assert_eq!(
+        malformed
+            .frontend_state()
+            .iced()
+            .results_list_width_percent_origin(),
         PreferenceOrigin::DegradedFallback
     );
     assert_eq!(
@@ -370,5 +411,284 @@ UI:
     assert_eq!(
         fs::read(settings_path).expect("reread User Settings"),
         source
+    );
+}
+
+/// Projects valid `UI.iced` values and leaves absent `UI.iced` on existing `1.0` documents as defaults.
+#[test]
+fn iced_state_projects_valid_values_and_defaults_cleanly_on_schema_1_0() {
+    let absent_root = tempfile::tempdir().expect("create absent UI.iced CLASSIC root");
+    let absent_source = fs::read(fixture_path("gui_geometry.yaml")).expect("read geometry fixture");
+    fs::write(
+        absent_root.path().join("CLASSIC Settings.yaml"),
+        &absent_source,
+    )
+    .expect("write geometry fixture");
+
+    let absent = UserSettings::open(absent_root.path());
+    assert_eq!(
+        absent.classification(),
+        classic_user_settings_core::DocumentClassification::Current
+    );
+    assert_eq!(
+        absent.commit_eligibility(),
+        classic_user_settings_core::CommitEligibility::Eligible
+    );
+    assert!(absent.diagnostics().is_empty());
+    let default_iced = absent.frontend_state().iced();
+    assert!(!default_iced.main_window().maximized());
+    assert_eq!(default_iced.main_window().width(), 1_120);
+    assert_eq!(default_iced.main_window().height(), 740);
+    assert_eq!(default_iced.papyrus_window().width(), 420);
+    assert_eq!(default_iced.papyrus_window().height(), 360);
+    assert_eq!(default_iced.results_zoom_percent(), 100);
+    assert_eq!(default_iced.results_list_width_percent(), 30);
+    assert_eq!(
+        default_iced.main_window().maximized_origin(),
+        PreferenceOrigin::Default
+    );
+    assert_eq!(
+        default_iced.main_window().width_origin(),
+        PreferenceOrigin::Default
+    );
+    assert_eq!(
+        default_iced.main_window().height_origin(),
+        PreferenceOrigin::Default
+    );
+    assert_eq!(
+        default_iced.papyrus_window().width_origin(),
+        PreferenceOrigin::Default
+    );
+    assert_eq!(
+        default_iced.papyrus_window().height_origin(),
+        PreferenceOrigin::Default
+    );
+    assert_eq!(
+        default_iced.results_zoom_percent_origin(),
+        PreferenceOrigin::Default
+    );
+    assert_eq!(
+        default_iced.results_list_width_percent_origin(),
+        PreferenceOrigin::Default
+    );
+
+    let custom_root = tempfile::tempdir().expect("create custom UI.iced CLASSIC root");
+    let custom_path = custom_root.path().join("CLASSIC Settings.yaml");
+    let custom_source = br#"schema_version: "1.0"
+UI:
+  iced:
+    main_window:
+      maximized: true
+      width: 1440
+      height: 900
+      future_main_flag: kept
+    papyrus_window:
+      width: 500
+      height: 410
+    results_zoom_percent: 115
+    results_list_width_percent: 45
+    future_iced_knob: retained
+"#;
+    fs::write(&custom_path, custom_source).expect("write custom UI.iced fixture");
+
+    let custom = UserSettings::open(custom_root.path());
+    assert!(custom.diagnostics().is_empty());
+    let iced = custom.frontend_state().iced();
+    assert!(iced.main_window().maximized());
+    assert_eq!(iced.main_window().width(), 1_440);
+    assert_eq!(iced.main_window().height(), 900);
+    assert_eq!(iced.papyrus_window().width(), 500);
+    assert_eq!(iced.papyrus_window().height(), 410);
+    assert_eq!(iced.results_zoom_percent(), 115);
+    assert_eq!(iced.results_list_width_percent(), 45);
+    assert_eq!(
+        iced.main_window().maximized_origin(),
+        PreferenceOrigin::Document
+    );
+    assert_eq!(
+        iced.main_window().width_origin(),
+        PreferenceOrigin::Document
+    );
+    assert_eq!(
+        iced.main_window().height_origin(),
+        PreferenceOrigin::Document
+    );
+    assert_eq!(
+        iced.papyrus_window().width_origin(),
+        PreferenceOrigin::Document
+    );
+    assert_eq!(
+        iced.papyrus_window().height_origin(),
+        PreferenceOrigin::Document
+    );
+    assert_eq!(
+        iced.results_zoom_percent_origin(),
+        PreferenceOrigin::Document
+    );
+    assert_eq!(
+        iced.results_list_width_percent_origin(),
+        PreferenceOrigin::Document
+    );
+    assert_eq!(custom.original_bytes(), Some(custom_source.as_slice()));
+}
+
+/// Isolates invalid `UI.iced` groups and leaves per-leaf while keeping valid siblings and raw bytes.
+#[test]
+fn invalid_iced_groups_and_leaves_isolate_per_leaf_without_rewriting() {
+    let leaf_root = tempfile::tempdir().expect("create invalid UI.iced leaves root");
+    let leaf_path = leaf_root.path().join("CLASSIC Settings.yaml");
+    let leaf_source = br#"schema_version: "1.0"
+UI:
+  iced:
+    main_window:
+      maximized: "yes"
+      width: 0
+      height: 820
+    papyrus_window:
+      width: "wide"
+      height: -5
+    results_zoom_percent: 250
+    results_list_width_percent: 10
+"#;
+    fs::write(&leaf_path, leaf_source).expect("write invalid UI.iced leaves fixture");
+
+    let settings = UserSettings::open(leaf_root.path());
+    let iced = settings.frontend_state().iced();
+    assert!(!iced.main_window().maximized());
+    assert_eq!(
+        iced.main_window().maximized_origin(),
+        PreferenceOrigin::DegradedFallback
+    );
+    assert_eq!(iced.main_window().width(), 1_120);
+    assert_eq!(
+        iced.main_window().width_origin(),
+        PreferenceOrigin::DegradedFallback
+    );
+    // Valid sibling survives per-leaf fault isolation.
+    assert_eq!(iced.main_window().height(), 820);
+    assert_eq!(
+        iced.main_window().height_origin(),
+        PreferenceOrigin::Document
+    );
+    assert_eq!(iced.papyrus_window().width(), 420);
+    assert_eq!(
+        iced.papyrus_window().width_origin(),
+        PreferenceOrigin::DegradedFallback
+    );
+    assert_eq!(iced.papyrus_window().height(), 360);
+    assert_eq!(
+        iced.papyrus_window().height_origin(),
+        PreferenceOrigin::DegradedFallback
+    );
+    assert_eq!(iced.results_zoom_percent(), 100);
+    assert_eq!(
+        iced.results_zoom_percent_origin(),
+        PreferenceOrigin::DegradedFallback
+    );
+    assert_eq!(iced.results_list_width_percent(), 30);
+    assert_eq!(
+        iced.results_list_width_percent_origin(),
+        PreferenceOrigin::DegradedFallback
+    );
+    assert_eq!(
+        settings
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code())
+            .collect::<Vec<_>>(),
+        vec![
+            "invalid_range_iced_main_window_width",
+            "invalid_type_iced_main_window_maximized",
+            "invalid_type_iced_papyrus_window_width",
+            "invalid_range_iced_papyrus_window_height",
+            "invalid_range_iced_results_zoom_percent",
+            "invalid_range_iced_results_list_width_percent",
+        ]
+    );
+    assert_eq!(settings.original_bytes(), Some(leaf_source.as_slice()));
+    assert_eq!(fs::read(&leaf_path).unwrap(), leaf_source);
+
+    // Invalid sub-mappings isolate from valid siblings.
+    let submap_root = tempfile::tempdir().expect("create invalid UI.iced sub-mapping root");
+    let submap_source = br#"schema_version: "1.0"
+UI:
+  iced:
+    main_window: compact
+    papyrus_window: []
+    results_zoom_percent: 120
+    results_list_width_percent: 40
+"#;
+    fs::write(
+        submap_root.path().join("CLASSIC Settings.yaml"),
+        submap_source,
+    )
+    .expect("write invalid UI.iced sub-mapping fixture");
+
+    let submap = UserSettings::open(submap_root.path());
+    let submap_iced = submap.frontend_state().iced();
+    assert_eq!(
+        submap_iced.main_window().width_origin(),
+        PreferenceOrigin::DegradedFallback
+    );
+    assert_eq!(
+        submap_iced.papyrus_window().width_origin(),
+        PreferenceOrigin::DegradedFallback
+    );
+    assert_eq!(submap_iced.results_zoom_percent(), 120);
+    assert_eq!(
+        submap_iced.results_zoom_percent_origin(),
+        PreferenceOrigin::Document
+    );
+    assert_eq!(submap_iced.results_list_width_percent(), 40);
+    assert_eq!(
+        submap_iced.results_list_width_percent_origin(),
+        PreferenceOrigin::Document
+    );
+    assert_eq!(
+        submap
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code())
+            .collect::<Vec<_>>(),
+        vec![
+            "invalid_type_iced_main_window",
+            "invalid_type_iced_papyrus_window",
+        ]
+    );
+
+    // Invalid `UI.iced` namespace isolates from `UI.tui` and `UI.preferences`.
+    let group_root = tempfile::tempdir().expect("create invalid UI.iced namespace root");
+    let group_source = br#"schema_version: "1.0"
+UI:
+  tui:
+    active_tab: 2
+  iced: "broken"
+"#;
+    fs::write(
+        group_root.path().join("CLASSIC Settings.yaml"),
+        group_source,
+    )
+    .expect("write invalid UI.iced namespace fixture");
+
+    let grouped = UserSettings::open(group_root.path());
+    assert_eq!(grouped.frontend_state().tui().active_tab(), 2);
+    assert_eq!(
+        grouped.frontend_state().tui().active_tab_origin(),
+        PreferenceOrigin::Document
+    );
+    assert_eq!(
+        grouped
+            .frontend_state()
+            .iced()
+            .results_zoom_percent_origin(),
+        PreferenceOrigin::DegradedFallback
+    );
+    assert_eq!(
+        grouped
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code())
+            .collect::<Vec<_>>(),
+        vec!["invalid_type_iced_remembered_state"]
     );
 }

@@ -808,6 +808,7 @@ fn user_settings_update_field_dto(
         | CoreUserSettingsUpdateField::AutoSwitchAfterScan(value)
         | CoreUserSettingsUpdateField::WindowMaximized(_, value)
         | CoreUserSettingsUpdateField::TuiSortAscending(value)
+        | CoreUserSettingsUpdateField::IcedMainWindowMaximized(value)
         | CoreUserSettingsUpdateField::FcxMode(value)
         | CoreUserSettingsUpdateField::SimplifyLogs(value)
         | CoreUserSettingsUpdateField::ShowStatistics(value)
@@ -843,13 +844,19 @@ fn user_settings_update_field_dto(
         ),
         CoreUserSettingsUpdateField::MaxConcurrentScans(value)
         | CoreUserSettingsUpdateField::WindowWidth(_, value)
-        | CoreUserSettingsUpdateField::WindowHeight(_, value) => {
+        | CoreUserSettingsUpdateField::WindowHeight(_, value)
+        | CoreUserSettingsUpdateField::IcedMainWindowWidth(value)
+        | CoreUserSettingsUpdateField::IcedMainWindowHeight(value)
+        | CoreUserSettingsUpdateField::IcedPapyrusWindowWidth(value)
+        | CoreUserSettingsUpdateField::IcedPapyrusWindowHeight(value) => {
             ("u32", false, false, String::new(), *value)
         }
-        CoreUserSettingsUpdateField::TuiActiveTab(value) => {
+        CoreUserSettingsUpdateField::TuiActiveTab(value)
+        | CoreUserSettingsUpdateField::IcedResultsListWidthPercent(value) => {
             ("u32", false, false, String::new(), u32::from(*value))
         }
-        CoreUserSettingsUpdateField::TuiResultsPanelWidth(value) => {
+        CoreUserSettingsUpdateField::TuiResultsPanelWidth(value)
+        | CoreUserSettingsUpdateField::IcedResultsZoomPercent(value) => {
             ("u32", false, false, String::new(), u32::from(*value))
         }
     };

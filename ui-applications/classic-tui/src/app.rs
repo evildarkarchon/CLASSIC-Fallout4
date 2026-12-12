@@ -22,9 +22,10 @@ use classic_scanlog_core::validate_custom_scan_folder;
 use classic_shared_core::get_runtime;
 use classic_update_core::{AppNotificationDisplayContent, NotificationStatus};
 use classic_user_settings_core::{
-    AutomaticMigrationOutcome, CommitEligibility, LegacyTuiStateImportOutcome, Revision,
-    UserSettings, UserSettingsCommitOutcome, UserSettingsUpdate, UserSettingsUpdatePreview,
-    import_legacy_tui_state, migrate_if_required,
+    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, CommitEligibility,
+    LegacyTuiStateImportOutcome, Revision, UserSettings, UserSettingsCommitOutcome,
+    UserSettingsUpdate, UserSettingsUpdatePreview, bootstrap_if_missing, import_legacy_tui_state,
+    migrate_if_required,
 };
 use classic_web_core::CURATED_ARTICLES;
 use ratatui::Terminal;
@@ -468,15 +469,17 @@ impl App {
     /// Opens the TUI against an explicit CLASSIC root and optional legacy import source.
     ///
     /// This constructor is the filesystem seam used by focused tests and embedders. A required
-    /// User Settings migration is applied silently before the first open; a failed migration is
-    /// only logged, and leaves the document read-only until a later start succeeds. The legacy
-    /// path is never read automatically; it is retained only for an explicit Settings action.
+    /// User Settings migration and, when absent, silent startup bootstrap (ADR-0014) are applied
+    /// silently before the first open; failures are only logged so startup is never blocked. The
+    /// legacy path is never read automatically; it is retained only for an explicit Settings
+    /// action.
     pub fn new_with_settings_root(
         classic_root: impl Into<PathBuf>,
         legacy_tui_state_path: Option<PathBuf>,
     ) -> Self {
         let classic_root = classic_root.into();
         log_automatic_migration_failure(&migrate_if_required(&classic_root));
+        log_automatic_bootstrap_failure(&bootstrap_if_missing(&classic_root));
         let settings = UserSettings::open(&classic_root);
         Self::from_settings(
             classic_root,
@@ -966,8 +969,9 @@ impl App {
 
     /// Validates and commits one explicit all-or-nothing update to the shared settings store.
     ///
-    /// Missing settings are bootstrapped only because the caller invoked a concrete save action;
-    /// migration-required and untrusted snapshots remain read-only until the user resolves them.
+    /// Retains the defensive `Missing`-on-Save `preview_bootstrap` fallback in case silent startup
+    /// bootstrap could not write (for example on a read-only root that later became writable);
+    /// migration-required and untrusted snapshots remain read-only until resolved.
     fn commit_settings_update(&mut self, update: UserSettingsUpdate) -> Result<(), String> {
         if !self.settings_persistence_enabled {
             return Ok(());
@@ -1518,6 +1522,23 @@ fn log_automatic_migration_failure(outcome: &AutomaticMigrationOutcome) {
         ),
         AutomaticMigrationOutcome::Failed(error) => {
             tracing::warn!("User Settings migration failed: {error}");
+        }
+    }
+}
+
+/// Logs why silent startup bootstrap did not create User Settings; success and no-op stay silent.
+///
+/// Bootstrap outcomes never reach the status line: it is reserved for scan progress, and on an
+/// unwritable Installation Root the TUI continues with in-memory published defaults (ADR-0014).
+fn log_automatic_bootstrap_failure(outcome: &AutomaticBootstrapOutcome) {
+    match outcome {
+        AutomaticBootstrapOutcome::NotRequired | AutomaticBootstrapOutcome::Bootstrapped { .. } => {
+        }
+        AutomaticBootstrapOutcome::Conflict { .. } => tracing::warn!(
+            "User Settings was created in another process during startup bootstrap; opening the latest document"
+        ),
+        AutomaticBootstrapOutcome::Failed(error) => {
+            tracing::warn!("User Settings startup bootstrap failed: {error}");
         }
     }
 }

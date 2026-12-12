@@ -171,14 +171,75 @@ formid_databases:
 }
 
 #[test]
+fn startup_silently_bootstraps_missing_settings_while_open_stays_read_only() {
+    let root = tempfile::tempdir().unwrap();
+    let settings_path = root.path().join("CLASSIC Settings.yaml");
+
+    let read_only = classic_user_settings_core::UserSettings::open(root.path());
+    assert_eq!(
+        read_only.classification(),
+        classic_user_settings_core::DocumentClassification::Missing
+    );
+    assert!(
+        !settings_path.exists(),
+        "UserSettings::open on a missing document must remain strictly read-only"
+    );
+
+    let mut app = App::new_with_settings_root(root.path(), None);
+    assert!(
+        settings_path.exists(),
+        "TUI startup must silently bootstrap a missing settings document (ADR-0014)"
+    );
+    assert_eq!(
+        app.settings.classification(),
+        classic_user_settings_core::DocumentClassification::Current
+    );
+    assert_eq!(
+        app.settings.commit_eligibility(),
+        classic_user_settings_core::CommitEligibility::Eligible
+    );
+    assert_eq!(app.scan_status, "Ready");
+
+    let mods = root.path().join("bootstrap-mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let mods_text = mods.to_string_lossy().into_owned();
+    app.staging_mods_input.set_value(mods_text.clone());
+
+    app.save_paths_from_inputs()
+        .expect("explicit save should update the silently bootstrapped settings document");
+
+    assert_eq!(
+        app.settings.game_setup_settings().mods_root(),
+        Some(mods_text.as_str())
+    );
+    let reopened = classic_user_settings_core::UserSettings::open(root.path());
+    assert_eq!(
+        reopened.game_setup_settings().mods_root(),
+        Some(mods_text.as_str())
+    );
+}
+
+#[test]
 fn explicit_save_bootstraps_missing_settings_without_creating_file_on_read() {
     let root = tempfile::tempdir().unwrap();
     let settings_path = root.path().join("CLASSIC Settings.yaml");
 
-    let mut app = App::new_with_settings_root(root.path(), None);
+    // Simulate a session whose snapshot stayed `Missing` (for example after startup bootstrap
+    // failed on an unwritable root that later became writable) to verify the defensive
+    // `Missing`-on-Save `preview_bootstrap` fallback stays intact.
+    let read_only = classic_user_settings_core::UserSettings::open(root.path());
     assert!(
         !settings_path.exists(),
         "opening User Settings on a missing document must not create the file on read"
+    );
+    let mut app = App::from_settings(
+        root.path().to_path_buf(),
+        None,
+        read_only,
+        true,
+        super::open_url_noop,
+        super::open_folder_noop,
+        super::write_clipboard_noop,
     );
 
     let mods = root.path().join("bootstrap-mods");
@@ -199,6 +260,25 @@ fn explicit_save_bootstraps_missing_settings_without_creating_file_on_read() {
         reopened.game_setup_settings().mods_root(),
         Some(mods_text.as_str())
     );
+}
+
+#[test]
+fn startup_continues_with_in_memory_defaults_when_bootstrap_cannot_write() {
+    let root = tempfile::tempdir().unwrap();
+    let missing_root = root.path().join("nonexistent-unwritable-root");
+
+    let app = App::new_with_settings_root(&missing_root, None);
+
+    assert_eq!(
+        app.settings.classification(),
+        classic_user_settings_core::DocumentClassification::Missing
+    );
+    assert_eq!(
+        app.settings.revision(),
+        &classic_user_settings_core::Revision::Missing
+    );
+    assert_eq!(app.scan_status, "Ready");
+    assert!(!missing_root.exists());
 }
 
 #[test]

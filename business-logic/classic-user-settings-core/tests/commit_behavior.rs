@@ -452,3 +452,156 @@ fn bootstrap_commit_applies_requested_fields_but_loses_to_a_concurrent_creator()
     ));
     assert_eq!(std::fs::read(&path).unwrap(), external.as_bytes());
 }
+
+#[test]
+fn iced_state_transition_replays_once_and_preserves_other_namespaces_losslessly() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("CLASSIC Settings.yaml");
+    std::fs::write(
+        &path,
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "CLASSIC_Settings:\n",
+            "  Update Check: true\n",
+            "UI:\n",
+            "  preferences:\n",
+            "    auto_switch_after_scan: false\n",
+            "  window_geometry:\n",
+            "    main_tab:\n",
+            "      maximized: false\n",
+            "      width: 705\n",
+            "      height: 641\n",
+            "  tui:\n",
+            "    active_tab: 2\n",
+            "    results_panel_width: 42\n",
+            "    sort_ascending: true\n",
+            "  iced:\n",
+            "    papyrus_window:\n",
+            "      width: 480\n",
+            "      height: 390\n",
+            "  community_frontend:\n",
+            "    theme: amber\n",
+        ),
+    )
+    .unwrap();
+    let displayed = UserSettings::open(root.path());
+    // Simulate a concurrent settings edit that advances the on-disk revision before close.
+    let newer = accepted_update(&displayed, false);
+    assert!(matches!(
+        newer.commit(root.path()).unwrap(),
+        UserSettingsCommitOutcome::Committed { .. }
+    ));
+
+    let outcome = UserSettings::commit_iced_state_transition(
+        root.path(),
+        displayed.revision(),
+        UserSettingsUpdate::new()
+            .with_iced_main_window(true, 1_440, 900)
+            .with_iced_results_zoom_percent(120)
+            .with_iced_results_list_width_percent(35),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        outcome,
+        UserSettingsFrontendTransitionOutcome::Committed { .. }
+    ));
+    let current = UserSettings::open(root.path());
+    // Concurrent edit and all sibling namespaces survive losslessly.
+    assert!(!current.update_preferences().update_check());
+    assert!(
+        !current
+            .frontend_state()
+            .preferences()
+            .auto_switch_after_scan()
+    );
+    let qt_main = current.frontend_state().window_geometry().main_tab();
+    assert_eq!((qt_main.width(), qt_main.height()), (705, 641));
+    assert_eq!(current.frontend_state().tui().active_tab(), 2);
+    assert_eq!(current.frontend_state().tui().results_panel_width(), 42);
+    assert!(current.frontend_state().tui().sort_ascending());
+
+    let iced = current.frontend_state().iced();
+    assert!(iced.main_window().maximized());
+    assert_eq!(iced.main_window().width(), 1_440);
+    assert_eq!(iced.main_window().height(), 900);
+    // Untouched `papyrus_window` stays intact.
+    assert_eq!(iced.papyrus_window().width(), 480);
+    assert_eq!(iced.papyrus_window().height(), 390);
+    assert_eq!(iced.results_zoom_percent(), 120);
+    assert_eq!(iced.results_list_width_percent(), 35);
+
+    let raw = parsed_document(&path);
+    assert_eq!(
+        raw["UI"]["community_frontend"]["theme"],
+        Yaml::String("amber".to_string())
+    );
+}
+
+#[test]
+fn iced_state_transition_rejects_non_iced_empty_and_missing_documents_without_writing() {
+    let root = tempfile::tempdir().unwrap();
+    let path = install_fixture(root.path(), "canonical_current_nested.yaml");
+    let before = std::fs::read(&path).unwrap();
+    let settings = UserSettings::open(root.path());
+
+    // Mixed `UI.iced` + `CLASSIC_Settings` update is rejected before touching disk.
+    let mixed = UserSettings::commit_iced_state_transition(
+        root.path(),
+        settings.revision(),
+        UserSettingsUpdate::new()
+            .with_iced_results_zoom_percent(110)
+            .with_update_check(false),
+    )
+    .unwrap();
+    let UserSettingsFrontendTransitionOutcome::Rejected { diagnostics } = mixed else {
+        panic!("non-UI.iced fields must be rejected by commit_iced_state_transition");
+    };
+    assert_eq!(
+        diagnostics[0].code(),
+        "iced_transition_disallows_non_iced_fields"
+    );
+
+    // Non-`UI.iced` frontend update (`UI.window_geometry` / `UI.tui` / `UI.preferences`) is also rejected.
+    let qt_only = UserSettings::commit_iced_state_transition(
+        root.path(),
+        settings.revision(),
+        UserSettingsUpdate::new().with_window_geometry(GuiWindow::Main, false, 800, 600),
+    )
+    .unwrap();
+    assert!(matches!(
+        qt_only,
+        UserSettingsFrontendTransitionOutcome::Rejected { ref diagnostics }
+            if diagnostics[0].code() == "iced_transition_disallows_non_iced_fields"
+    ));
+
+    // Empty update is rejected without rewriting disk.
+    let empty = UserSettings::commit_iced_state_transition(
+        root.path(),
+        settings.revision(),
+        UserSettingsUpdate::new(),
+    )
+    .unwrap();
+    assert!(matches!(
+        empty,
+        UserSettingsFrontendTransitionOutcome::Rejected { ref diagnostics }
+            if diagnostics[0].code() == "iced_transition_requires_iced_fields"
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    // Missing document is never auto-bootstrapped by `commit_iced_state_transition`.
+    let missing_root = tempfile::tempdir().unwrap();
+    let missing = UserSettings::open(missing_root.path());
+    let missing_outcome = UserSettings::commit_iced_state_transition(
+        missing_root.path(),
+        missing.revision(),
+        UserSettingsUpdate::new().with_iced_papyrus_window(460, 380),
+    )
+    .unwrap();
+    assert!(matches!(
+        missing_outcome,
+        UserSettingsFrontendTransitionOutcome::Rejected { ref diagnostics }
+            if diagnostics[0].code() == "update_base_requires_bootstrap"
+    ));
+    assert!(!missing_root.path().join("CLASSIC Settings.yaml").exists());
+}

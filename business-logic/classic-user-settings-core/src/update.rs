@@ -1,3 +1,7 @@
+use crate::frontend_state::{
+    ICED_RESULTS_LIST_WIDTH_PERCENT_MAX, ICED_RESULTS_LIST_WIDTH_PERCENT_MIN,
+    ICED_RESULTS_ZOOM_PERCENT_MAX, ICED_RESULTS_ZOOM_PERCENT_MIN,
+};
 use crate::game_setup_settings::parse_managed_game;
 use crate::preference::is_absolute_user_path;
 use crate::scan_settings::{formid_databases_key, valid_formid_databases};
@@ -19,6 +23,21 @@ struct PendingTuiRememberedState {
     active_tab: i64,
     results_panel_width: i64,
     sort_ascending: bool,
+}
+
+/// Raw remembered `classic-iced` main-window geometry retained until preview validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingIcedMainWindow {
+    maximized: bool,
+    width: u32,
+    height: u32,
+}
+
+/// Raw remembered `classic-iced` detached Papyrus Monitor dimensions retained until preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingIcedPapyrusWindow {
+    width: u32,
+    height: u32,
 }
 
 /// Raw game-aware FormID database save retained until preview validates the game and rows.
@@ -47,6 +66,10 @@ pub struct UserSettingsUpdate {
     auto_switch_after_scan: Option<bool>,
     window_geometry: BTreeMap<GuiWindow, PendingWindowGeometry>,
     tui_remembered_state: Option<PendingTuiRememberedState>,
+    iced_main_window: Option<PendingIcedMainWindow>,
+    iced_papyrus_window: Option<PendingIcedPapyrusWindow>,
+    iced_results_zoom_percent: Option<u16>,
+    iced_results_list_width_percent: Option<u8>,
     managed_game: Option<String>,
     game_version_selection: Option<String>,
     game_root: Option<Option<String>>,
@@ -129,6 +152,108 @@ impl UserSettingsUpdate {
             sort_ascending,
         });
         self
+    }
+
+    /// Requests the remembered main-window geometry under `UI.iced.main_window`.
+    ///
+    /// Width and height must be positive (`> 0`) at preview time.
+    pub fn with_iced_main_window(mut self, maximized: bool, width: u32, height: u32) -> Self {
+        self.iced_main_window = Some(PendingIcedMainWindow {
+            maximized,
+            width,
+            height,
+        });
+        self
+    }
+
+    /// Requests the remembered detached Papyrus Monitor dimensions under `UI.iced.papyrus_window`.
+    ///
+    /// Width and height must be positive (`> 0`) at preview time.
+    pub fn with_iced_papyrus_window(mut self, width: u32, height: u32) -> Self {
+        self.iced_papyrus_window = Some(PendingIcedPapyrusWindow { width, height });
+        self
+    }
+
+    /// Requests the remembered Results Markdown viewer zoom percentage under
+    /// `UI.iced.results_zoom_percent` (`80..=200`).
+    pub fn with_iced_results_zoom_percent(mut self, zoom_percent: u16) -> Self {
+        self.iced_results_zoom_percent = Some(zoom_percent);
+        self
+    }
+
+    /// Requests the remembered Results list-pane width percentage under
+    /// `UI.iced.results_list_width_percent` (`20..=60`).
+    pub fn with_iced_results_list_width_percent(mut self, width_percent: u8) -> Self {
+        self.iced_results_list_width_percent = Some(width_percent);
+        self
+    }
+
+    /// Returns whether this update requests at least one field under `UI.iced`.
+    pub(crate) fn has_iced_fields(&self) -> bool {
+        self.iced_main_window.is_some()
+            || self.iced_papyrus_window.is_some()
+            || self.iced_results_zoom_percent.is_some()
+            || self.iced_results_list_width_percent.is_some()
+    }
+
+    /// Returns whether this update requests any field outside `UI.iced`.
+    ///
+    /// Uses exhaustive field destructuring so any newly added non-`UI.iced` update field is
+    /// classified at compile time and cannot bypass `commit_iced_state_transition`'s scope guard.
+    pub(crate) fn has_non_iced_fields(&self) -> bool {
+        let Self {
+            update_check,
+            update_source,
+            auto_switch_after_scan,
+            window_geometry,
+            tui_remembered_state,
+            iced_main_window: _,
+            iced_papyrus_window: _,
+            iced_results_zoom_percent: _,
+            iced_results_list_width_percent: _,
+            managed_game,
+            game_version_selection,
+            game_root,
+            game_executable,
+            documents_root,
+            ini_folder,
+            mods_folder,
+            papyrus_log_path,
+            fcx_mode,
+            simplify_logs,
+            show_statistics,
+            formid_value_lookup,
+            formid_databases,
+            formid_databases_for_game,
+            move_unsolved_logs,
+            unsolved_logs_destination,
+            custom_scan_input,
+            max_concurrent_scans,
+        } = self;
+
+        update_check.is_some()
+            || update_source.is_some()
+            || auto_switch_after_scan.is_some()
+            || !window_geometry.is_empty()
+            || tui_remembered_state.is_some()
+            || managed_game.is_some()
+            || game_version_selection.is_some()
+            || game_root.is_some()
+            || game_executable.is_some()
+            || documents_root.is_some()
+            || ini_folder.is_some()
+            || mods_folder.is_some()
+            || papyrus_log_path.is_some()
+            || fcx_mode.is_some()
+            || simplify_logs.is_some()
+            || show_statistics.is_some()
+            || formid_value_lookup.is_some()
+            || formid_databases.is_some()
+            || formid_databases_for_game.is_some()
+            || move_unsolved_logs.is_some()
+            || unsolved_logs_destination.is_some()
+            || custom_scan_input.is_some()
+            || max_concurrent_scans.is_some()
     }
 
     /// Requests a new managed game.
@@ -341,6 +466,20 @@ pub enum UserSettingsUpdateField {
     TuiResultsPanelWidth(u16),
     /// `UI.tui.sort_ascending`.
     TuiSortAscending(bool),
+    /// `UI.iced.main_window.maximized`.
+    IcedMainWindowMaximized(bool),
+    /// `UI.iced.main_window.width`.
+    IcedMainWindowWidth(u32),
+    /// `UI.iced.main_window.height`.
+    IcedMainWindowHeight(u32),
+    /// `UI.iced.papyrus_window.width`.
+    IcedPapyrusWindowWidth(u32),
+    /// `UI.iced.papyrus_window.height`.
+    IcedPapyrusWindowHeight(u32),
+    /// `UI.iced.results_zoom_percent`.
+    IcedResultsZoomPercent(u16),
+    /// `UI.iced.results_list_width_percent`.
+    IcedResultsListWidthPercent(u8),
     /// `CLASSIC_Settings.Managed Game`.
     ManagedGame(GameId),
     /// `CLASSIC_Settings.Game Version`.
@@ -400,6 +539,13 @@ impl UserSettingsUpdateField {
             Self::TuiActiveTab(_) => metadata_paths(TUI_ACTIVE_TAB),
             Self::TuiResultsPanelWidth(_) => metadata_paths(TUI_RESULTS_PANEL_WIDTH),
             Self::TuiSortAscending(_) => metadata_paths(TUI_SORT_ASCENDING),
+            Self::IcedMainWindowMaximized(_) => metadata_paths(ICED_MAIN_WINDOW_MAXIMIZED),
+            Self::IcedMainWindowWidth(_) => metadata_paths(ICED_MAIN_WINDOW_WIDTH),
+            Self::IcedMainWindowHeight(_) => metadata_paths(ICED_MAIN_WINDOW_HEIGHT),
+            Self::IcedPapyrusWindowWidth(_) => metadata_paths(ICED_PAPYRUS_WINDOW_WIDTH),
+            Self::IcedPapyrusWindowHeight(_) => metadata_paths(ICED_PAPYRUS_WINDOW_HEIGHT),
+            Self::IcedResultsZoomPercent(_) => metadata_paths(ICED_RESULTS_ZOOM_PERCENT),
+            Self::IcedResultsListWidthPercent(_) => metadata_paths(ICED_RESULTS_LIST_WIDTH_PERCENT),
             Self::ManagedGame(_) => metadata_paths(MANAGED_GAME),
             Self::GameVersionSelection(_) => metadata_paths(GAME_VERSION),
             Self::GameRoot(_) => metadata_paths(GAME_FOLDER_PATH),
@@ -449,7 +595,7 @@ impl UpdateDiagnostic {
     }
 
     /// Creates a preview-level diagnostic not attributable to one requested field.
-    fn for_preview(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn for_preview(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             field_path: None,
             code,
@@ -641,6 +787,85 @@ impl UserSettings {
                     UserSettingsUpdateField::TuiResultsPanelWidth(results_panel_width),
                     UserSettingsUpdateField::TuiSortAscending(state.sort_ascending),
                 ]);
+            }
+        }
+        if let Some(window) = update.iced_main_window {
+            let validated_width = validate_window_dimension(
+                i64::from(window.width),
+                ICED_MAIN_WINDOW_WIDTH.pointer_path,
+                "invalid_range_iced_main_window_width",
+                "Iced main window width must be greater than zero",
+                &mut diagnostics,
+            );
+            let validated_height = validate_window_dimension(
+                i64::from(window.height),
+                ICED_MAIN_WINDOW_HEIGHT.pointer_path,
+                "invalid_range_iced_main_window_height",
+                "Iced main window height must be greater than zero",
+                &mut diagnostics,
+            );
+            if let (Some(width), Some(height)) = (validated_width, validated_height) {
+                fields.extend([
+                    UserSettingsUpdateField::IcedMainWindowMaximized(window.maximized),
+                    UserSettingsUpdateField::IcedMainWindowWidth(width),
+                    UserSettingsUpdateField::IcedMainWindowHeight(height),
+                ]);
+            }
+        }
+        if let Some(window) = update.iced_papyrus_window {
+            let validated_width = validate_window_dimension(
+                i64::from(window.width),
+                ICED_PAPYRUS_WINDOW_WIDTH.pointer_path,
+                "invalid_range_iced_papyrus_window_width",
+                "Iced Papyrus window width must be greater than zero",
+                &mut diagnostics,
+            );
+            let validated_height = validate_window_dimension(
+                i64::from(window.height),
+                ICED_PAPYRUS_WINDOW_HEIGHT.pointer_path,
+                "invalid_range_iced_papyrus_window_height",
+                "Iced Papyrus window height must be greater than zero",
+                &mut diagnostics,
+            );
+            if let (Some(width), Some(height)) = (validated_width, validated_height) {
+                fields.extend([
+                    UserSettingsUpdateField::IcedPapyrusWindowWidth(width),
+                    UserSettingsUpdateField::IcedPapyrusWindowHeight(height),
+                ]);
+            }
+        }
+        if let Some(zoom_percent) = update.iced_results_zoom_percent {
+            if (ICED_RESULTS_ZOOM_PERCENT_MIN..=ICED_RESULTS_ZOOM_PERCENT_MAX)
+                .contains(&zoom_percent)
+            {
+                fields.push(UserSettingsUpdateField::IcedResultsZoomPercent(
+                    zoom_percent,
+                ));
+            } else {
+                diagnostics.push(UpdateDiagnostic::for_field(
+                    ICED_RESULTS_ZOOM_PERCENT.pointer_path,
+                    "invalid_range_iced_results_zoom_percent",
+                    format!(
+                        "Iced Results zoom percent must be between {ICED_RESULTS_ZOOM_PERCENT_MIN} and {ICED_RESULTS_ZOOM_PERCENT_MAX}"
+                    ),
+                ));
+            }
+        }
+        if let Some(width_percent) = update.iced_results_list_width_percent {
+            if (ICED_RESULTS_LIST_WIDTH_PERCENT_MIN..=ICED_RESULTS_LIST_WIDTH_PERCENT_MAX)
+                .contains(&width_percent)
+            {
+                fields.push(UserSettingsUpdateField::IcedResultsListWidthPercent(
+                    width_percent,
+                ));
+            } else {
+                diagnostics.push(UpdateDiagnostic::for_field(
+                    ICED_RESULTS_LIST_WIDTH_PERCENT.pointer_path,
+                    "invalid_range_iced_results_list_width_percent",
+                    format!(
+                        "Iced Results list width percent must be between {ICED_RESULTS_LIST_WIDTH_PERCENT_MIN} and {ICED_RESULTS_LIST_WIDTH_PERCENT_MAX}"
+                    ),
+                ));
             }
         }
         if let Some(value) = update.managed_game {
@@ -903,10 +1128,13 @@ fn valid_optional_absolute_path(path: Option<&str>) -> bool {
 use crate::default_settings::{
     ARTICLES_TAB_HEIGHT, ARTICLES_TAB_MAXIMIZED, ARTICLES_TAB_WIDTH, AUTO_SWITCH_AFTER_SCAN,
     BACKUPS_TAB_HEIGHT, BACKUPS_TAB_MAXIMIZED, BACKUPS_TAB_WIDTH, DOCUMENTS_FOLDER_PATH, FCX_MODE,
-    FORMID_DATABASES, GAME_EXE_PATH, GAME_FOLDER_PATH, GAME_VERSION, INI_FOLDER_PATH,
-    MAIN_TAB_HEIGHT, MAIN_TAB_MAXIMIZED, MAIN_TAB_WIDTH, MANAGED_GAME, MAX_CONCURRENT_SCANS,
-    MODS_FOLDER_PATH, MOVE_UNSOLVED_LOGS, PAPYRUS_LOG_PATH, RESULTS_TAB_HEIGHT,
-    RESULTS_TAB_MAXIMIZED, RESULTS_TAB_WIDTH, SCAN_CUSTOM_PATH, SHOW_FORMID_VALUES,
-    SHOW_STATISTICS, SIMPLIFY_LOGS, SettingMetadata, TUI_ACTIVE_TAB, TUI_RESULTS_PANEL_WIDTH,
-    TUI_SORT_ASCENDING, UNSOLVED_LOGS_DESTINATION, UPDATE_CHECK, UPDATE_SOURCE,
+    FORMID_DATABASES, GAME_EXE_PATH, GAME_FOLDER_PATH, GAME_VERSION, ICED_MAIN_WINDOW_HEIGHT,
+    ICED_MAIN_WINDOW_MAXIMIZED, ICED_MAIN_WINDOW_WIDTH, ICED_PAPYRUS_WINDOW_HEIGHT,
+    ICED_PAPYRUS_WINDOW_WIDTH, ICED_RESULTS_LIST_WIDTH_PERCENT, ICED_RESULTS_ZOOM_PERCENT,
+    INI_FOLDER_PATH, MAIN_TAB_HEIGHT, MAIN_TAB_MAXIMIZED, MAIN_TAB_WIDTH, MANAGED_GAME,
+    MAX_CONCURRENT_SCANS, MODS_FOLDER_PATH, MOVE_UNSOLVED_LOGS, PAPYRUS_LOG_PATH,
+    RESULTS_TAB_HEIGHT, RESULTS_TAB_MAXIMIZED, RESULTS_TAB_WIDTH, SCAN_CUSTOM_PATH,
+    SHOW_FORMID_VALUES, SHOW_STATISTICS, SIMPLIFY_LOGS, SettingMetadata, TUI_ACTIVE_TAB,
+    TUI_RESULTS_PANEL_WIDTH, TUI_SORT_ASCENDING, UNSOLVED_LOGS_DESTINATION, UPDATE_CHECK,
+    UPDATE_SOURCE,
 };

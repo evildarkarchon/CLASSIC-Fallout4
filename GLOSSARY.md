@@ -121,6 +121,10 @@ _Avoid_: migration write, settings cleanup
 The required User Settings Migration Plan that every frontend applies, without asking or reporting anything, before it first opens User Settings. It runs only when the document requires migration, retains the same verified backup as any applied plan, and leaves the document read-only (with its cause logged) when it cannot run. Optional canonicalization of an already-current document is never applied this way.
 _Avoid_: auto-repair, migration prompt, settings upgrade dialog
 
+**Silent Startup Bootstrap**:
+The first-run creation of a missing User Settings document from published defaults that an interactive frontend performs, without asking or reporting anything, after Silent Startup Migration and before it first opens User Settings. It runs only when no User Settings document exists, never overwrites an existing, legacy, or degraded document, and leaves the session running on in-memory published defaults (with its cause logged) when it cannot write. Read-only opens and non-interactive reads never perform it.
+_Avoid_: auto-create on read, first-run settings prompt, settings bootstrap modal
+
 **User Settings Migration Receipt**:
 The opaque result of explicitly applying a caller-approved User Settings Migration Plan. It attests the source and destination endpoints, the reopened migrated revision, and a retained byte-exact backup that Durable Publication published and reread before the migration itself was published.
 _Avoid_: backup path string, mutable restore request, migration result DTO

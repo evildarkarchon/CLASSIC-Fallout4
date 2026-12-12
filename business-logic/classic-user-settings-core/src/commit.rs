@@ -111,17 +111,60 @@ impl UserSettings {
         let classic_root = classic_root.as_ref();
         let update =
             UserSettingsUpdate::new().with_window_geometry(window, maximized, width, height);
-        let first =
-            commit_frontend_transition_attempt(classic_root, expected_revision, update.clone())?;
-        let UserSettingsFrontendTransitionOutcome::Conflict {
-            actual_revision, ..
-        } = first
-        else {
-            return Ok(first);
-        };
-
-        commit_frontend_transition_attempt(classic_root, &actual_revision, update)
+        commit_frontend_transition_with_single_retry(classic_root, expected_revision, update)
     }
+
+    /// Publishes one accepted `UI.iced.*`-only transition with at most one conflict replay.
+    ///
+    /// Rejects any update containing fields outside `UI.iced.*` (or containing no `UI.iced.*`
+    /// fields at all) before touching disk. Patches only the requested `UI.iced.*` leaves,
+    /// preserves `CLASSIC_Settings.*`, `UI.preferences.*`, `UI.window_geometry.*`, `UI.tui.*`,
+    /// and unknown entries losslessly, and never auto-bootstraps a missing document.
+    pub fn commit_iced_state_transition(
+        classic_root: impl AsRef<Path>,
+        expected_revision: &Revision,
+        update: UserSettingsUpdate,
+    ) -> Result<UserSettingsFrontendTransitionOutcome, UserSettingsCommitError> {
+        if update.has_non_iced_fields() {
+            return Ok(UserSettingsFrontendTransitionOutcome::Rejected {
+                diagnostics: vec![UpdateDiagnostic::for_preview(
+                    "iced_transition_disallows_non_iced_fields",
+                    "Iced state transitions may only update fields under UI.iced",
+                )],
+            });
+        }
+        if !update.has_iced_fields() {
+            return Ok(UserSettingsFrontendTransitionOutcome::Rejected {
+                diagnostics: vec![UpdateDiagnostic::for_preview(
+                    "iced_transition_requires_iced_fields",
+                    "Iced state transitions must specify at least one field under UI.iced",
+                )],
+            });
+        }
+        commit_frontend_transition_with_single_retry(
+            classic_root.as_ref(),
+            expected_revision,
+            update,
+        )
+    }
+}
+
+/// Runs one replay-safe frontend transition with at most one reopen/re-preview conflict retry.
+fn commit_frontend_transition_with_single_retry(
+    classic_root: &Path,
+    expected_revision: &Revision,
+    update: UserSettingsUpdate,
+) -> Result<UserSettingsFrontendTransitionOutcome, UserSettingsCommitError> {
+    let first =
+        commit_frontend_transition_attempt(classic_root, expected_revision, update.clone())?;
+    let UserSettingsFrontendTransitionOutcome::Conflict {
+        actual_revision, ..
+    } = first
+    else {
+        return Ok(first);
+    };
+
+    commit_frontend_transition_attempt(classic_root, &actual_revision, update)
 }
 
 /// Reopens, validates, and publishes one geometry transition against one expected revision.
@@ -344,6 +387,7 @@ fn field_yaml_value(field: &UserSettingsUpdateField) -> Yaml {
         | UserSettingsUpdateField::AutoSwitchAfterScan(value)
         | UserSettingsUpdateField::WindowMaximized(_, value)
         | UserSettingsUpdateField::TuiSortAscending(value)
+        | UserSettingsUpdateField::IcedMainWindowMaximized(value)
         | UserSettingsUpdateField::FcxMode(value)
         | UserSettingsUpdateField::SimplifyLogs(value)
         | UserSettingsUpdateField::ShowStatistics(value)
@@ -377,9 +421,21 @@ fn field_yaml_value(field: &UserSettingsUpdateField) -> Yaml {
         ),
         UserSettingsUpdateField::MaxConcurrentScans(value)
         | UserSettingsUpdateField::WindowWidth(_, value)
-        | UserSettingsUpdateField::WindowHeight(_, value) => Yaml::Integer(i64::from(*value)),
-        UserSettingsUpdateField::TuiActiveTab(value) => Yaml::Integer(i64::from(*value)),
-        UserSettingsUpdateField::TuiResultsPanelWidth(value) => Yaml::Integer(i64::from(*value)),
+        | UserSettingsUpdateField::WindowHeight(_, value)
+        | UserSettingsUpdateField::IcedMainWindowWidth(value)
+        | UserSettingsUpdateField::IcedMainWindowHeight(value)
+        | UserSettingsUpdateField::IcedPapyrusWindowWidth(value)
+        | UserSettingsUpdateField::IcedPapyrusWindowHeight(value) => {
+            Yaml::Integer(i64::from(*value))
+        }
+        UserSettingsUpdateField::TuiActiveTab(value)
+        | UserSettingsUpdateField::IcedResultsListWidthPercent(value) => {
+            Yaml::Integer(i64::from(*value))
+        }
+        UserSettingsUpdateField::TuiResultsPanelWidth(value)
+        | UserSettingsUpdateField::IcedResultsZoomPercent(value) => {
+            Yaml::Integer(i64::from(*value))
+        }
     }
 }
 
