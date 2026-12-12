@@ -44,12 +44,12 @@ tracing-subscriber = { workspace = true, features = ["fmt"] }
 directories = { workspace = true }
 pulldown-cmark = { workspace = true }
 
-open = "5"
-arboard = "3"
+open = { workspace = true }
+arboard = { workspace = true }
 color-eyre = "0.6"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-rfd = "0.15"
+rfd = { workspace = true }
 
 [dev-dependencies]
 classic-vocabulary = { path = "../../foundation/classic-vocabulary" }

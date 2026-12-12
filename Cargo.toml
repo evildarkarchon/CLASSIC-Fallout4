@@ -30,6 +30,7 @@ members = [
   "business-logic/classic-version-registry-core",
   # UI Applications
   "ui-applications/classic-tui",
+  "ui-applications/classic-iced",
   # C++ Bindings (CXX FFI adapters)
   "cpp-bindings/classic-cpp-bridge",
   # Repository tooling (`cargo xtask <command>`); links no product crate.
@@ -123,7 +124,13 @@ env_logger = "0.11.12"
 log = "0.4.35"
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
+tracing-log = "0.2"
 tracing-subscriber = "0.3.23"
+
+# Desktop / Frontend integrations
+arboard = "3.7"
+open = "5.4"
+rfd = "0.18"
 
 # C++ FFI (CXX)
 cxx = "1.0.205"
