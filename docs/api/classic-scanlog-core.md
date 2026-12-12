@@ -531,8 +531,35 @@ Root re-exports, both from the `simplified_logs` module:
   folder path; touches no filesystem.
 - `is_inside_simplified_logs(installation_root, path) -> bool` - compares
   canonical paths, so case, `..`, and junction differences do not hide the
-  folder; `false` when either path does not exist. The TUI uses it to reject
-  such a Custom Scan Folder in settings.
+  folder; `false` when either path does not exist. `validate_custom_scan_folder`
+  calls it to reject Custom Scan Folders inside `Simplified Logs`.
+
+## Autoscan Report Discovery And Reading
+
+The `report_discovery` module owns listing generated `*-AUTOSCAN.md` reports across one or more
+directories, extracting structured filename timestamps, and reading report files with encoding
+detection via `classic-file-io-core`.
+
+Root re-exports: `AUTOSCAN_REPORT_SUFFIX` (`-AUTOSCAN.md`), `ReportFilenameTimestamp`,
+`DiscoveredReport`, `is_autoscan_report_filename`, `parse_report_filename_timestamp`,
+`discover_reports`, `read_report_file`, and `read_report_file_sync`.
+
+- `is_autoscan_report_filename(filename) -> bool` — matches non-empty stems ending with
+  `-AUTOSCAN.md` (ASCII case-insensitive); rejects arbitrary `.md` files and directories.
+- `parse_report_filename_timestamp(filename) -> Option<ReportFilenameTimestamp>` — parses
+  calendar-validated dates and optional times with `-`, `_`, or `.` separators (supporting
+  `crash-YYYY-MM-DD-HH-MM-SS-AUTOSCAN.md`, `GameFiles-YYYY-MM-DD-HH-MM-SS-AUTOSCAN.md`, legacy
+  `GameFiles-YYYY-MM-DD_HH-MM-SS-AUTOSCAN.md`, and `YYYY-MM-DD` date-only fallback). `Display`
+  renders `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DD`.
+- `discover_reports(directories) -> Vec<DiscoveredReport>` — scans each directory
+  non-recursively, skips missing or unreadable directories, filters strictly on regular
+  `*-AUTOSCAN.md` files, deduplicates across directories using canonicalized path identity, and
+  sorts newest-first by `modified` time tie-broken by `filename` descending.
+- `read_report_file(path).await` / `read_report_file_sync(path)` — reads report text with
+  encoding detection via `classic-file-io-core` (UTF-8 including BOM, Windows-1252 fallback).
+
+`classic-cpp-bridge` (`classic::files::discover_report_files` and `read_report_file`) and
+`classic-tui` delegate to this module directly.
 
 ## Custom-Scan Folder Policy
 
@@ -540,21 +567,27 @@ The `custom_scan` module owns which folders a user may configure as the
 custom-scan folder (an extra, additive Crash Log discovery root). It moved here
 from `classic-path-core` (#254 follow-up); path core keeps only Game and
 Documents path behavior and has no re-export. Scanlog depends on path core (path
-core depends only on shared core), so the graph stays acyclic.
+core depends only on shared core), so the graph stays acyclic, and scanlog keeps
+zero normal dependency on `classic-user-settings-core`.
 
-Root re-exports: `is_restricted_path`, `validate_custom_scan_path`, and
-`validate_settings_paths`. The fallible functions return
-`classic_path_core::ValidationResult<()>`: they kept path core's typed
-`ValidationError`, so the variants, messages, and CXX bridge error projections
-are unchanged.
+Root re-exports: `CustomScanFolderError`, `validate_custom_scan_folder`,
+`is_restricted_path`, `validate_custom_scan_path`, and
+`validate_settings_paths`.
 
+- `validate_custom_scan_folder(installation_root, path) -> Result<(), CustomScanFolderError>` —
+  canonical frontend input and Settings-save boundary validator returning a typed
+  `CustomScanFolderError` variant (`NotAbsolute`, `NotFound`, `NotADirectory`,
+  `InsideCrashLogs`, `InsideSimplifiedLogs`, `RestrictedPath`). Compares canonical paths for
+  `Crash Logs` and `Simplified Logs` containment so forward/back slashes, casing, `..`, and
+  Windows junctions cannot bypass the guard. Launch-time ADR-0009 semantics in
+  `classic-scan-launch` and `classic-cli` remain unchanged.
 - `is_restricted_path(path) -> bool` - heuristic, case-insensitive substring
   checks against `windows`, `program files`, `program files (x86)`,
   `programdata`, `system32`, `syswow64`, and `appdata`; roots and very shallow
   paths (`parent().is_none()` or component count `<= 2`) are also restricted.
   It is string matching, not a canonicalized allow/deny policy.
-- `validate_custom_scan_path(path)` - `ValidationError::PathError(..)` when the
-  path is missing or not a directory, otherwise
+- `validate_custom_scan_path(path)` - returns `classic_path_core::ValidationResult<()>`:
+  `ValidationError::PathError(..)` when the path is missing or not a directory, otherwise
   `ValidationError::RestrictedPath(path)` (`Path is restricted for custom scans: <path>`)
   when `is_restricted_path` rejects it.
 - `validate_settings_paths(game_path, docs_path, custom_scan_path, game_exe)` -
@@ -564,9 +597,9 @@ are unchanged.
   the first `ValidationError`.
 
 These helpers are synchronous and touch the filesystem. The Crash Log Scan Run
-does not call them; frontends (the TUI settings flow) and the CXX
-`classic::path::check_restricted_path` export delegate to them with unchanged
-names.
+does not call them; `classic-tui` uses `validate_custom_scan_folder`, and the CXX
+`classic::path::check_restricted_path` export delegates to `is_restricted_path` with
+unchanged names.
 
 ---
 

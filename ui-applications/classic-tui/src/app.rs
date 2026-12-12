@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use classic_config_core::load_help_popup_main_with_bundled_dir;
 use classic_resource_core::BackupType;
@@ -10,12 +10,15 @@ use classic_scan_launch::{
 use classic_scan_presentation::{
     DisplaySeverity, PendingRecoveryWithPrompt, ScanProgressTracker, take_pending_recovery,
 };
+use classic_scangame_core::{
+    GameSetupIntake, WrittenGameSetupReport, resolve_xse_log_for_scan, write_game_setup_report,
+};
 use classic_scanlog_core::scan_run::contract::{
     self as scan_run_contract, Cancellation, Event as ScanRunEvent, InfrastructureError,
     LocalIgnoreRecoveryDecision, ObserverDeliveryFailure, ObserverFailurePolicy, ResumeError,
     RunResult, SettledRunResult,
 };
-use classic_scanlog_core::{is_inside_simplified_logs, validate_custom_scan_path};
+use classic_scanlog_core::validate_custom_scan_folder;
 use classic_shared_core::get_runtime;
 use classic_update_core::NotificationStatus;
 use classic_user_settings_core::{
@@ -206,6 +209,7 @@ pub struct ReportEntry {
     pub timestamp: String,
     pub size_label: String,
     pub size_bytes: u64,
+    pub modified: Option<SystemTime>,
     pub modified_unix_ms: u128,
 }
 
@@ -217,6 +221,7 @@ impl ReportEntry {
             timestamp,
             size_label,
             size_bytes: 0,
+            modified: None,
             modified_unix_ms: 0,
         }
     }
@@ -229,6 +234,7 @@ impl ReportEntry {
             timestamp: String::new(),
             size_label: "1.0 KB".to_string(),
             size_bytes: 0,
+            modified: None,
             modified_unix_ms: 0,
         }
     }
@@ -359,6 +365,7 @@ pub enum AsyncMessage {
     BackupComplete(String),
     BackupError(String),
     HelpPopupLoaded(Option<String>),
+    GameFilesScanFinished(Result<WrittenGameSetupReport, String>),
 }
 
 pub type UrlOpener = fn(&str) -> Result<(), String>;
@@ -714,6 +721,51 @@ impl App {
                     self.help_popup_main = text;
                 }
             }
+            AsyncMessage::GameFilesScanFinished(outcome) => {
+                self.scan_in_progress = false;
+                match outcome {
+                    Ok(written) => {
+                        self.reset_scan_progress(100.0);
+                        self.scan_status = if written.requires_attention {
+                            format!(
+                                "Game files scan completed: {} checks (issues found) — {}",
+                                written.total_checks, written.filename
+                            )
+                        } else {
+                            format!(
+                                "Game files scan completed: {} checks — {}",
+                                written.total_checks, written.filename
+                            )
+                        };
+                        self.status_clear_at =
+                            Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
+                        self.refresh_results_reports_with_status(false);
+                        if let Some((pos, _)) = self
+                            .results
+                            .filtered_indices
+                            .iter()
+                            .enumerate()
+                            .find(|(_, idx)| self.results.reports[**idx].path == written.path)
+                        {
+                            self.results_select_filtered_index(pos);
+                        }
+                        if self
+                            .settings
+                            .frontend_state()
+                            .preferences()
+                            .auto_switch_after_scan()
+                        {
+                            self.set_active_tab(TabIndex::Results);
+                        }
+                    }
+                    Err(error) => {
+                        self.reset_scan_progress(0.0);
+                        self.scan_status = format!("Game files scan failed: {error}");
+                        self.status_clear_at =
+                            Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
+                    }
+                }
+            }
         }
     }
 
@@ -925,16 +977,8 @@ impl App {
             return Ok(None);
         }
         let custom_path = PathBuf::from(custom);
-        validate_custom_scan_path(&custom_path).map_err(|err| err.to_string())?;
-
-        if self.is_inside_crash_logs(&custom_path) {
-            return Err("Custom Scan Folder cannot be inside Crash Logs".to_string());
-        }
-        // The scan run skips this folder anyway (its copies would be rescanned as new
-        // Crash Logs); rejecting it here tells the user instead of scanning nothing.
-        if is_inside_simplified_logs(&self.classic_root, &custom_path) {
-            return Err("Custom Scan Folder cannot be inside Simplified Logs".to_string());
-        }
+        validate_custom_scan_folder(&self.classic_root, &custom_path)
+            .map_err(|err| err.to_string())?;
         Ok(Some(custom_path))
     }
 
@@ -1174,14 +1218,58 @@ impl App {
         });
     }
 
+    /// Runs Game Setup Intake and writes its canonical `GameFiles-*-AUTOSCAN.md` report into
+    /// `<Installation Root>/Crash Logs` on the shared Rust runtime.
     pub fn start_game_files_scan(&mut self) {
         if self.scan_in_progress {
             self.scan_status = "A scan is already in progress".to_string();
             return;
         }
+        if self.classic_root.as_os_str().is_empty() {
+            self.scan_status =
+                "Game files scan failed: Installation Root is unavailable".to_string();
+            self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
+            return;
+        }
 
-        self.scan_status = "Game files scan integration pending".to_string();
-        self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
+        let game_setup = self.settings.game_setup_settings();
+        let mut intake = GameSetupIntake::from_user_settings(game_setup);
+        let classic_root = self.classic_root.clone();
+        let yaml_dir_data = classic_root.join("CLASSIC Data");
+        let managed_game = game_setup.managed_game();
+        let selected_version = game_setup.game_version_selection().as_str().to_string();
+        let docs_root = game_setup.documents_root().map(PathBuf::from);
+
+        self.scan_in_progress = true;
+        self.reset_scan_progress(-1.0);
+        self.scan_status = "Scanning game files...".to_string();
+        self.status_clear_at = None;
+
+        let tx = self.async_tx.clone();
+        get_runtime().spawn(async move {
+            let outcome = async move {
+                let intake_result = tokio::task::spawn_blocking(move || {
+                    if let Ok(Some(xse_log)) = resolve_xse_log_for_scan(
+                        &yaml_dir_data,
+                        managed_game.as_str(),
+                        &selected_version,
+                        docs_root.as_deref(),
+                    ) {
+                        intake = intake.with_xse_log_path(xse_log);
+                    }
+                    intake.run()
+                })
+                .await
+                .map_err(|error| format!("Game files scan task failed: {error}"))?;
+
+                write_game_setup_report(&classic_root, &intake_result)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            .await;
+
+            let _ = tx.send(AsyncMessage::GameFilesScanFinished(outcome));
+        });
     }
 
     pub fn toggle_papyrus(&mut self) {
@@ -1337,10 +1425,7 @@ impl App {
         }
 
         let path = Path::new(trimmed);
-        if validate_custom_scan_path(path).is_err()
-            || self.is_inside_crash_logs(path)
-            || is_inside_simplified_logs(&self.classic_root, path)
-        {
+        if validate_custom_scan_folder(&self.classic_root, path).is_err() {
             PathValidationState::Invalid
         } else {
             PathValidationState::Valid
@@ -1362,15 +1447,6 @@ impl App {
             self.results.sort_ascending,
         );
         self.commit_settings_update(update)
-    }
-
-    fn is_inside_crash_logs(&self, custom_path: &Path) -> bool {
-        let crash_logs = self.classic_root.join("Crash Logs");
-
-        let custom = normalize_path(&self.classic_root, custom_path);
-        let crash = normalize_path(&self.classic_root, &crash_logs);
-
-        custom == crash || custom.starts_with(&crash)
     }
 
     /// Sets the status row from a core-rendered presentation, keeping its severity beside it.
@@ -1486,17 +1562,6 @@ fn format_update_diagnostics(
         || "User Settings update was rejected".to_string(),
         |diagnostic| format!("User Settings update rejected: {}", diagnostic.message()),
     )
-}
-
-/// Resolves a possibly relative path against the App's canonical CLASSIC root.
-fn normalize_path(classic_root: &Path, path: &Path) -> PathBuf {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        classic_root.join(path)
-    };
-
-    absolute.canonicalize().unwrap_or(absolute)
 }
 
 #[cfg(test)]

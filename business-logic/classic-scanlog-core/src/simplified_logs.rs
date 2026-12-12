@@ -59,17 +59,27 @@ pub(crate) fn canonical_simplified_logs_directory(installation_root: &Path) -> O
         .ok()
 }
 
+/// Returns whether `path` is `<installation_root>/<child>` or sits inside it.
+///
+/// Both paths are canonicalized before comparison so letter case, forward/back slashes,
+/// `..` segments, and junctions on Windows cannot disguise containment. A missing
+/// directory or path returns `false`.
+#[must_use]
+pub(crate) fn is_inside_child_dir(installation_root: &Path, child: &str, path: &Path) -> bool {
+    let Ok(directory) = installation_root.join(child).canonicalize() else {
+        return false;
+    };
+    path.canonicalize()
+        .is_ok_and(|canonical| canonical.starts_with(&directory))
+}
+
 /// Returns whether `path` is the installation's `Simplified Logs` folder or inside it.
 ///
 /// Both paths are canonicalized before comparison. A folder or path that does not
 /// exist returns `false`: a missing folder holds no copies that could be scanned.
 #[must_use]
 pub fn is_inside_simplified_logs(installation_root: &Path, path: &Path) -> bool {
-    let Some(directory) = canonical_simplified_logs_directory(installation_root) else {
-        return false;
-    };
-    path.canonicalize()
-        .is_ok_and(|path| path.starts_with(&directory))
+    is_inside_child_dir(installation_root, SIMPLIFIED_LOGS_DIRECTORY_NAME, path)
 }
 
 /// Writes the Simplified Logs copy of `crash_log` into `directory` and returns its path.

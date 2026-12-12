@@ -10,6 +10,7 @@
 use crate::runtime_support::block_on_result;
 use classic_file_io_core::FileIOCore;
 use classic_resource_core::backup::{BackupManager, BackupType};
+use classic_scanlog_core::{discover_reports, read_report_file as core_read_report_file};
 use std::path::{Path, PathBuf};
 
 /// Opaque wrapper around BackupManager.
@@ -70,42 +71,20 @@ fn write_file_string(path: &str, content: &str) -> Result<(), String> {
 
 /// Discover AUTOSCAN report files in a directory.
 ///
-/// Scans the given directory (non-recursively) for files matching
-/// `*-AUTOSCAN.md` and returns their full paths sorted by modification
-/// time (newest first).
+/// Delegates to [`classic_scanlog_core::discover_reports`]: scans the given
+/// directory (non-recursively) for regular files matching `*-AUTOSCAN.md`
+/// (case-insensitive) and returns their full paths sorted newest-first by
+/// modification time, tie-broken by filename descending.
 fn discover_report_files(directory: &str) -> Vec<String> {
-    let dir = Path::new(directory);
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-
-    let mut files: Vec<(std::time::SystemTime, String)> = entries
-        .filter_map(|e| e.ok())
-        .filter(|e| {
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            name.ends_with("-AUTOSCAN.md")
-        })
-        .filter_map(|e| {
-            let path = e.path();
-            let metadata = e.metadata().ok()?;
-            if !metadata.is_file() {
-                return None;
-            }
-            let modified = metadata.modified().ok()?;
-            Some((modified, path.to_string_lossy().to_string()))
-        })
-        .collect();
-
-    // Sort newest first
-    files.sort_by_key(|b| std::cmp::Reverse(b.0));
-    files.into_iter().map(|(_, path)| path).collect()
+    discover_reports([Path::new(directory)])
+        .into_iter()
+        .map(|report| report.path.to_string_lossy().into_owned())
+        .collect()
 }
 
-/// Read a report file with encoding detection (UTF-8, replacing invalid bytes).
+/// Read a report file with encoding detection via [`classic_scanlog_core::read_report_file`].
 fn read_report_file(path: &str) -> Result<String, String> {
-    let io = FileIOCore::new("utf-8", "replace", 4, 8);
-    block_on_result(io.read_file(Path::new(path)))
+    block_on_result(core_read_report_file(Path::new(path)))
 }
 
 #[cxx::bridge(namespace = "classic::files")]

@@ -53,7 +53,8 @@ This crate exposes public modules directly and also re-exports most contributor-
 ### Orchestration modules
 
 - `orchestrator` - top-level async game/mod scan runner
-- `game_setup_intake` - setup-time path, version, registry, executable, documents, and XSE intake diagnostics
+- `game_setup_intake` - setup-time path, version, registry, executable, documents, and XSE intake diagnostics (strictly read-only)
+- `game_setup_report` - Game Files scan attention predicate, `# Game Files Scan Report` Markdown assembly, canonical hyphenated `GameFiles-YYYY-MM-DD-HH-MM-SS-AUTOSCAN.md` naming, and `<Installation Root>/Crash Logs` writing via `classic-file-io-core`
 - `crashgen_orchestrator` - crashgen config-path resolution, plugin detection, and report packaging
 - `game_report` - text report builders for loose-file and BA2 scan results
 - `xse_folder` - XSE Folder resolution from an installation's Game Local document (config facts composed with XSE derivation)
@@ -87,6 +88,7 @@ agree.
 - `detect_config_issues(game_path, game_name)`
 - `CrashgenCheckOrchestrator`, `CrashgenReport`
 - `GameSetupIntake`, `GameSetupIntakeResult`, `GameSetupCheck`, `GameSetupPathUpdate`, `GameSetupPathUpdateKind`, `GameSetupIntakeStatus`, `GameSetupCheckState`, `GameSetupCheckKind`, `GameSetupRequiredAction`, `IssueSeverity`, `game_setup_needs_path_detection()`
+- `WrittenGameSetupReport`, `GameSetupReportError`, `requires_attention()`, `game_setup_report_filename()`, `assemble_game_setup_report_markdown()`, `write_game_setup_report()`, `write_game_setup_report_at()`
 - `GameIntegrityChecker`, `IntegrityConfig`
 - `XseChecker`, `GameVersion`, `ValidationResult`
 - `resolve_xse_folder_for_scan()`
@@ -308,6 +310,28 @@ Behavior worth knowing:
 - failed setup diagnostics are typed checks; the top-level status is `ActionRequired` only when user input is missing.
 - documents-folder state is mapped from `classic-path-core`'s structured `DocumentsCheckState`, not rendered message text.
 - the module covers setup-only diagnostics, not ENB, crashgen TOML, Wrye, BA2, loose-file, or mod INI scans.
+
+## Game Files Scan Report (`game_setup_report`)
+
+Kept in its own module so `src/game_setup_intake.rs` stays strictly read-only
+(`tests/game_setup_intake_read_only.rs` continues passing unchanged).
+
+Important items (all re-exported at crate root):
+
+- `requires_attention(&GameSetupIntakeResult) -> bool` (also available as
+  `GameSetupIntakeResult::requires_attention(&self)`) — returns `true` when
+  `has_errors() || status != GameSetupIntakeStatus::Ready || !actions.is_empty()`
+- `game_setup_report_filename(timestamp: DateTime<Local>) -> String` — formats canonical
+  hyphenated `GameFiles-YYYY-MM-DD-HH-MM-SS-AUTOSCAN.md`
+- `assemble_game_setup_report_markdown(result, timestamp) -> String` — assembles the
+  `# Game Files Scan Report` Markdown header (`**Date**`, `**Checks**`, `**Status**`:
+  `Issues Found` or `All Clear`) followed by `---` and `result.rendered_report`
+- `write_game_setup_report(installation_root, result).await` /
+  `write_game_setup_report_at(installation_root, result, timestamp).await` — ensures
+  `<installation_root>/Crash Logs` exists, writes the report via `classic-file-io-core`, and
+  returns `Result<WrittenGameSetupReport, GameSetupReportError>`
+
+`classic-tui` uses this module for its Game Files scan workflow.
 
 ## XSE Folder from the Game Local document
 

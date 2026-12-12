@@ -931,6 +931,7 @@ dependencies = [
  "anyhow",
  "ba2",
  "chardetng",
+ "chrono",
  "classic-config-core",
  "classic-file-io-core",
  "classic-path-core",

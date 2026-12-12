@@ -20,8 +20,9 @@ pub struct RenderedMarkdown {
 
 pub fn render_markdown(markdown: &str) -> RenderedMarkdown {
     let mut state = MarkdownRenderState::default();
+    let normalized = classic_scan_presentation::normalize_report_content(markdown);
 
-    let parser = Parser::new_ext(markdown, Options::all());
+    let parser = Parser::new_ext(&normalized, Options::all());
     for event in parser {
         match event {
             Event::Start(Tag::Heading { level, .. }) => {

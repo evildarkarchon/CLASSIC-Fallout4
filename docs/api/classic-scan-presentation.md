@@ -89,6 +89,7 @@ pub fn render_local_ignore_recovery(
 ) -> RecoveryPrompt;
 pub fn render_launch_diagnostics(diagnostics: &[CrashLogScanLaunchDiagnostic]) -> Vec<DisplayLine>;
 pub fn render_launch_diagnostic(diagnostic: &CrashLogScanLaunchDiagnostic) -> DisplayLine;
+pub fn normalize_report_content(source: &str) -> String;
 
 pub struct ScanProgressTracker { /* ... */ }
 
@@ -157,6 +158,24 @@ warning dialogs receive clickable `Path` segments.
 progress observer delivery fails: `ObserverFailurePolicy::CancelRun` states that safe cancellation
 was requested, and `ObserverFailurePolicy::ContinueRun` states that the run continued without
 further progress updates.
+
+### Autoscan Report Markdown normalization
+
+`normalize_report_content(source: &str) -> String` is a pure-`std` preprocessing step (zero
+additional crate dependencies) for already-generated CLASSIC Autoscan Report Markdown before
+feeding it to a CommonMark parser (such as `pulldown-cmark` in `classic-cpp-bridge` and
+`classic-tui`, or future Iced Markdown viewers):
+
+- Converts indented `-----` (or 3+ `-` with optional trailing whitespace) into unindented
+  thematic breaks so CommonMark does not parse them as indented code blocks.
+- Strips decorative `* text *` banner framing while preserving real bullet lists (`* Item`) and
+  sub-items (`* - subitem *`) without panicking on empty `* *`.
+- Inserts a blank line between a dash thematic break (`---`, `-----`, or 3+ `-`) and an
+  immediately following `# `, `## `, or `### ` heading.
+
+This preserves [ADR-0005](../adr/0005-semantic-autoscan-report-contributions.md): private
+Autoscan Report Assembly stays inside `classic-scanlog-core`, and Qt-specific HTML/CSS rendering
+(`markdown_to_html`) stays inside `classic-cpp-bridge`.
 
 ### Launch diagnostics
 
@@ -463,7 +482,7 @@ cargo test -p classic-scan-presentation
 ```
 
 Rust unit tests live in sibling `*_tests.rs` modules (`src/lib_tests.rs`, `src/recovery_tests.rs`,
-and `src/progress_tests.rs`), declared from their parent files with
+`src/progress_tests.rs`, and `src/report_markdown_tests.rs`), declared from their parent files with
 `#[cfg(test)] #[path = "<name>_tests.rs"] mod tests;`.
 
 Wording is pinned once, here. Per-frontend golden suites are deliberately not used: they would assert

@@ -30,6 +30,7 @@ pub mod crashgen_orchestrator; // CrashgenCheckOrchestrator (G-07) - IMPLEMENTED
 pub mod error;
 pub mod game_report; // ScanReportBuilder + ScanValidators (G-09/G-10) - IMPLEMENTED
 pub mod game_setup_intake;
+pub mod game_setup_report;
 pub mod mod_ini; // ModIniScanner orchestrator (G-04) - IMPLEMENTED
 pub mod orchestrator; // GameScanOrchestrator (G-01/G-02) - IMPLEMENTED
 pub mod wrye; // WryeBashParser (G-05) - IMPLEMENTED
@@ -50,6 +51,11 @@ pub use game_setup_intake::{
     GameSetupIntakeResult, GameSetupIntakeStatus, GameSetupPathUpdate, GameSetupPathUpdateKind,
     GameSetupRequiredAction, GameSetupResolvedPaths, GameSetupVersionFacts,
     game_setup_needs_path_detection, normalize_game_setup_version_selection,
+};
+pub use game_setup_report::{
+    GameSetupReportError, WrittenGameSetupReport, assemble_game_setup_report_markdown,
+    game_setup_report_filename, requires_attention, write_game_setup_report,
+    write_game_setup_report_at,
 };
 pub use ini::{ConfigIssue, IniError, IniValidator, IssueSeverity};
 pub use integrity::{

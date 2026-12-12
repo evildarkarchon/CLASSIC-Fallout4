@@ -325,11 +325,18 @@ fn legacy_state_is_imported_only_by_the_explicit_settings_action() {
 #[test]
 fn crash_logs_nesting_check_handles_forward_slash_absolute_paths() {
     let root = tempfile::tempdir().unwrap();
-    let app = App::new_with_settings_root(root.path(), None);
+    let nested = root.path().join("Crash Logs").join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    let mut app = App::new_with_settings_root(root.path(), None);
     let forward_slash_base = root.path().to_string_lossy().replace('\\', "/");
-    let custom_path = PathBuf::from(format!("{forward_slash_base}/Crash Logs/nested"));
+    app.custom_scan_input
+        .set_value(format!("{forward_slash_base}/Crash Logs/nested"));
 
-    assert!(app.is_inside_crash_logs(&custom_path));
+    assert_eq!(app.custom_validation_state(), PathValidationState::Invalid);
+    assert_eq!(
+        app.validated_custom_scan_input(),
+        Err("Custom Scan Folder cannot be inside Crash Logs".to_string())
+    );
 }
 
 #[test]
@@ -342,7 +349,18 @@ fn path_validation_and_result_discovery_use_the_apps_canonical_root() {
     .unwrap();
     let nested = root.path().join("Crash Logs").join("nested");
     std::fs::create_dir_all(&nested).unwrap();
-    std::fs::write(root.path().join("Crash Logs").join("report.md"), "# Report").unwrap();
+    std::fs::write(
+        root.path()
+            .join("Crash Logs")
+            .join("crash-2025-01-01-AUTOSCAN.md"),
+        "# Report",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("Crash Logs").join("notes.md"),
+        "# Arbitrary markdown must be ignored",
+    )
+    .unwrap();
     let mut app = App::new_with_settings_root(root.path(), None);
     app.custom_scan_input
         .set_value(nested.to_string_lossy().to_string());
@@ -350,6 +368,10 @@ fn path_validation_and_result_discovery_use_the_apps_canonical_root() {
     assert_eq!(app.custom_validation_state(), PathValidationState::Invalid);
     app.refresh_results_reports();
     assert_eq!(app.results.reports.len(), 1);
+    assert_eq!(
+        app.results.reports[0].filename,
+        "crash-2025-01-01-AUTOSCAN.md"
+    );
 }
 
 #[test]
@@ -980,8 +1002,8 @@ fn results_refresh_preserves_selected_path_when_still_present() {
         .as_nanos();
     let dir = std::env::temp_dir().join(format!("classic-tui-results-preserve-{unique}"));
     std::fs::create_dir_all(&dir).expect("create temp dir");
-    let file_a = dir.join("preserve-a.md");
-    let file_b = dir.join("preserve-b.md");
+    let file_a = dir.join("preserve-a-AUTOSCAN.md");
+    let file_b = dir.join("preserve-b-AUTOSCAN.md");
     std::fs::write(&file_a, "# A").expect("write a");
     std::fs::write(&file_b, "# B").expect("write b");
 
@@ -1009,7 +1031,7 @@ fn results_refresh_preserves_selected_path_when_still_present() {
         .clone()
         .expect("path selected");
 
-    let file_c = dir.join("preserve-c.md");
+    let file_c = dir.join("preserve-c-AUTOSCAN.md");
     std::fs::write(&file_c, "# C").expect("write c");
     app.refresh_results_reports_with_status(false);
 
@@ -1024,7 +1046,7 @@ fn poll_results_refreshes_when_snapshot_changes() {
         .as_nanos();
     let dir = std::env::temp_dir().join(format!("classic-tui-results-poll-{unique}"));
     std::fs::create_dir_all(&dir).expect("create temp dir");
-    std::fs::write(dir.join("poll-a.md"), "# A").expect("write a");
+    std::fs::write(dir.join("poll-a-AUTOSCAN.md"), "# A").expect("write a");
 
     let canonical_dir = dir.to_string_lossy().replace('\\', "/");
     let settings = format!(
@@ -1036,7 +1058,7 @@ fn poll_results_refreshes_when_snapshot_changes() {
     app.refresh_results_reports_with_status(false);
     let before = app.results.filtered_indices.len();
 
-    std::fs::write(dir.join("poll-b.md"), "# B").expect("write b");
+    std::fs::write(dir.join("poll-b-AUTOSCAN.md"), "# B").expect("write b");
     app.results.last_poll_at = Some(Instant::now() - Duration::from_secs(3));
     app.poll_results_if_due();
 
@@ -1255,4 +1277,62 @@ fn open_help_overlay_loads_help_popup_main_from_installed_yaml_data() {
         .expect("help_popup_main should be populated from Installed YAML Data");
     assert!(!loaded.trim().is_empty());
     assert!(app.help_overlay_text().contains(loaded));
+}
+
+#[test]
+fn results_loads_windows_1252_report_with_encoding_detection() {
+    let root = tempfile::tempdir().unwrap();
+    let crash_logs = root.path().join("Crash Logs");
+    std::fs::create_dir_all(&crash_logs).unwrap();
+    std::fs::write(
+        crash_logs.join("crash-2025-05-01-12-00-00-AUTOSCAN.md"),
+        b"# Report \x97 caf\xe9",
+    )
+    .unwrap();
+
+    let mut app = App::new_with_settings_root(root.path(), None);
+    app.refresh_results_reports();
+
+    assert_eq!(app.results.reports.len(), 1);
+    assert_eq!(app.results.reports[0].timestamp, "2025-05-01 12:00:00");
+    assert_eq!(app.results.selected_report_content, "# Report — café");
+}
+
+#[test]
+fn start_game_files_scan_writes_report_and_discovers_it_in_results() {
+    let (root, mut app) = app_with_settings_yaml(
+        "schema_version: \"1.0\"\nUI:\n  preferences:\n    auto_switch_after_scan: false\n",
+    );
+
+    app.start_game_files_scan();
+    assert!(app.scan_in_progress);
+
+    let message = get_runtime()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), app.async_rx.recv()).await
+        })
+        .expect("game files scan should finish promptly")
+        .expect("game files scan channel should deliver a result");
+    app.handle_async_message(message);
+
+    assert!(!app.scan_in_progress);
+    assert!(
+        app.scan_status.starts_with("Game files scan completed:"),
+        "unexpected status: {}",
+        app.scan_status
+    );
+    assert_eq!(app.results.reports.len(), 1);
+    let report = &app.results.reports[0];
+    assert!(report.filename.starts_with("GameFiles-"));
+    assert!(report.filename.ends_with("-AUTOSCAN.md"));
+    assert!(
+        !report.timestamp.is_empty(),
+        "canonical hyphenated GameFiles filename must parse a timestamp"
+    );
+    assert!(report.path.starts_with(root.path().join("Crash Logs")));
+    assert!(
+        app.results
+            .selected_report_content
+            .starts_with("# Game Files Scan Report\n\n")
+    );
 }

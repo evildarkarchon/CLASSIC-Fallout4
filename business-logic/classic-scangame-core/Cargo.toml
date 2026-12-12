@@ -30,6 +30,7 @@ futures = { workspace = true }
 # File operations
 walkdir = { workspace = true }
 ddsfile = { workspace = true }
+chrono = "0.4"
 
 # Configuration file processing
 sha2 = { workspace = true }
