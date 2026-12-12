@@ -7,11 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use classic_scanlog_core::report_discovery::DiscoveredReport;
-use classic_user_settings_core::{
-    CommitEligibility, DocumentClassification, Revision, UserSettings,
-};
+use classic_user_settings_core::UserSettings;
 use iced::widget::markdown;
 
+use crate::state::shell::is_iced_state_persist_eligible;
 use crate::widgets::split_pane::clamp_split_percent;
 
 /// Minimum Results Markdown zoom percentage (`80%`).
@@ -85,15 +84,48 @@ pub fn format_file_size(bytes: u64) -> String {
 }
 
 /// Formats the timestamp shown for a [`DiscoveredReport`] in the left list and right header.
+///
+/// Prefers the structured filename timestamp when present, falling back to a formatted UTC
+/// timestamp derived from `report.modified` (or `"Unknown date"` if neither is available).
 #[must_use]
 pub fn format_report_timestamp(report: &DiscoveredReport) -> String {
     if let Some(ts) = report.timestamp {
         return ts.to_string();
     }
-    if report.modified.is_some() {
-        return "Modified timestamp".to_string();
+    if let Some(modified) = report.modified {
+        return format_system_time_utc(modified);
     }
     "Unknown date".to_string()
+}
+
+/// Formats a [`SystemTime`] as `YYYY-MM-DD HH:MM:SS UTC` using pure-`std` Gregorian calendar math.
+#[must_use]
+pub fn format_system_time_utc(time: SystemTime) -> String {
+    let Ok(duration) = time.duration_since(SystemTime::UNIX_EPOCH) else {
+        return "Unknown date".to_string();
+    };
+    let total_secs = duration.as_secs();
+    let days = (total_secs / 86_400) as i64;
+    let secs_of_day = total_secs % 86_400;
+    let hour = secs_of_day / 3600;
+    let minute = (secs_of_day % 3600) / 60;
+    let second = secs_of_day % 60;
+
+    // Howard Hinnant's civil-from-days algorithm (proleptic Gregorian calendar, UTC).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
 }
 
 /// Finds the end byte offset of the next blank-line-delimited Markdown chunk starting at `start`
@@ -395,7 +427,7 @@ impl ResultsState {
     /// Returns `Some(zoom_percent)` if `UI.iced.results_zoom_percent` should be persisted on close.
     #[must_use]
     pub fn changed_zoom_for_persist(&self, settings: &UserSettings) -> Option<u16> {
-        if !iced_persist_eligible(settings) {
+        if !is_iced_state_persist_eligible(settings) {
             return None;
         }
         (self.zoom_percent != self.persisted_zoom_percent).then_some(self.zoom_percent)
@@ -405,7 +437,7 @@ impl ResultsState {
     /// on close.
     #[must_use]
     pub fn changed_list_width_for_persist(&self, settings: &UserSettings) -> Option<u8> {
-        if !iced_persist_eligible(settings) {
+        if !is_iced_state_persist_eligible(settings) {
             return None;
         }
         (self.list_width_percent != self.persisted_list_width_percent)
@@ -449,14 +481,59 @@ impl ResultsState {
         self.discovery_generation
     }
 
+    /// Returns whether every path in `paths` is already present in `self.reports`.
+    #[must_use]
+    pub fn contains_all_reports(&self, paths: &[PathBuf]) -> bool {
+        !paths.is_empty()
+            && paths.iter().all(|target| {
+                let key = normalized_path_key(target);
+                self.reports
+                    .iter()
+                    .any(|report| normalized_path_key(&report.path) == key)
+            })
+    }
+
+    /// Marks the currently selected report as read when the user enters the `Results` workspace.
+    pub fn mark_selected_read(&mut self) -> bool {
+        let Some(selected) = self.selected_path.clone() else {
+            return false;
+        };
+        self.mark_report_read(&selected)
+    }
+
     /// Selects `path`, marks it as read, advances `load_generation`, transitions the viewer to
     /// `Loading`, and returns `(path, load_generation)` for `Effect::LoadReport`.
     pub fn select_and_begin_load(&mut self, path: PathBuf) -> (PathBuf, u64) {
-        self.mark_report_read(&path);
+        self.begin_load_internal(path, true)
+    }
+
+    fn begin_load_internal(&mut self, path: PathBuf, mark_read: bool) -> (PathBuf, u64) {
+        if mark_read {
+            self.mark_report_read(&path);
+        }
         self.selected_path = Some(path.clone());
         self.load_generation = self.load_generation.wrapping_add(1);
         self.viewer = ReportViewerState::Loading { path: path.clone() };
         (path, self.load_generation)
+    }
+
+    fn clear_selection_to_empty(&mut self) {
+        self.selected_path = None;
+        self.load_generation = self.load_generation.wrapping_add(1);
+        self.viewer = ReportViewerState::Empty;
+    }
+
+    fn cache_signature_and_load(
+        &mut self,
+        path: PathBuf,
+        current_sigs: &HashMap<String, ReportFileSignature>,
+        mark_read: bool,
+    ) -> (PathBuf, u64) {
+        let key = normalized_path_key(&path);
+        if let Some(sig) = current_sigs.get(&key).copied() {
+            self.loaded_signatures.insert(key, sig);
+        }
+        self.begin_load_internal(path, mark_read)
     }
 
     /// Selects the newest unread `NEW` report currently in `reports` (or newest report overall
@@ -551,11 +628,7 @@ impl ResultsState {
                 .map(|r| r.path.clone())
             {
                 self.pending_select_newest_new = false;
-                if let Some(sig) = current_sigs.get(&normalized_path_key(&target)).copied() {
-                    self.loaded_signatures
-                        .insert(normalized_path_key(&target), sig);
-                }
-                return Some(self.select_and_begin_load(target));
+                return Some(self.cache_signature_and_load(target, &current_sigs, true));
             }
             self.pending_select_newest_new = false;
         }
@@ -576,39 +649,32 @@ impl ResultsState {
                     self.mark_report_read(&current_path);
                 }
                 if needs_load {
-                    self.loaded_signatures.insert(sel_key, new_sig);
-                    return Some(self.select_and_begin_load(current_path));
+                    // Only mark as read when the user is actively viewing Results; background
+                    // reloads of an overwritten report while off Results must preserve its NEW badge.
+                    return Some(self.cache_signature_and_load(
+                        current_path,
+                        &current_sigs,
+                        is_results_active,
+                    ));
                 }
                 return None;
             }
 
             // Selected report disappeared on disk: fall back to newest remaining report or empty.
             if let Some(first) = self.reports.first().map(|r| r.path.clone()) {
-                let first_key = normalized_path_key(&first);
-                if let Some(sig) = current_sigs.get(&first_key).copied() {
-                    self.loaded_signatures.insert(first_key, sig);
-                }
                 if is_results_active {
-                    return Some(self.select_and_begin_load(first));
+                    return Some(self.cache_signature_and_load(first, &current_sigs, true));
                 }
-                self.selected_path = None;
-                self.load_generation = self.load_generation.wrapping_add(1);
-                self.viewer = ReportViewerState::Empty;
+                self.clear_selection_to_empty();
                 return None;
             }
 
-            self.selected_path = None;
-            self.load_generation = self.load_generation.wrapping_add(1);
-            self.viewer = ReportViewerState::Empty;
+            self.clear_selection_to_empty();
             return None;
         }
 
         if is_results_active && let Some(first) = self.reports.first().map(|r| r.path.clone()) {
-            let first_key = normalized_path_key(&first);
-            if let Some(sig) = current_sigs.get(&first_key).copied() {
-                self.loaded_signatures.insert(first_key, sig);
-            }
-            return Some(self.select_and_begin_load(first));
+            return Some(self.cache_signature_and_load(first, &current_sigs, true));
         }
 
         None
@@ -730,9 +796,7 @@ impl ResultsState {
         }
 
         if self.reports.is_empty() {
-            self.selected_path = None;
-            self.load_generation = self.load_generation.wrapping_add(1);
-            self.viewer = ReportViewerState::Empty;
+            self.clear_selection_to_empty();
             return None;
         }
 
@@ -742,15 +806,6 @@ impl ResultsState {
         let adjacent_path = self.reports[adjacent_idx].path.clone();
         Some(self.select_and_begin_load(adjacent_path))
     }
-}
-
-fn iced_persist_eligible(settings: &UserSettings) -> bool {
-    settings.commit_eligibility() == CommitEligibility::Eligible
-        && settings.classification() != DocumentClassification::Missing
-        && !matches!(
-            settings.revision(),
-            Revision::Missing | Revision::Unavailable
-        )
 }
 
 #[cfg(test)]

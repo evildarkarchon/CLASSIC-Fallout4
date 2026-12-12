@@ -284,3 +284,65 @@ fn handle_report_deleted_selects_adjacent_report_or_empty_state() {
     assert!(state.selected_path.is_none());
     assert!(matches!(state.viewer, ReportViewerState::Empty));
 }
+
+#[test]
+fn format_report_timestamp_formats_system_time_fallback_when_filename_lacks_date() {
+    let dir = PathBuf::from("Crash Logs");
+    // 2026-01-01 00:00:00 UTC = 1_767_225_600 seconds since Unix epoch.
+    let no_date_report = sample_report(&dir, "custom-AUTOSCAN.md", 512, 1_767_225_600);
+    assert!(no_date_report.timestamp.is_none());
+    assert_eq!(
+        format_report_timestamp(&no_date_report),
+        "2026-01-01 00:00:00 UTC"
+    );
+
+    let dated_report = sample_report(&dir, "crash-2026-03-15-08-30-45-AUTOSCAN.md", 512, 0);
+    assert_eq!(
+        format_report_timestamp(&dated_report),
+        "2026-03-15 08:30:45"
+    );
+}
+
+#[test]
+fn overwritten_selected_new_report_stays_unread_while_off_results_until_viewed() {
+    let temp = TempDir::new().expect("temp dir");
+    let dir = temp.path().join("Crash Logs");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let report_v1 = sample_report(&dir, "crash-2026-01-01-10-00-00-AUTOSCAN.md", 100, 100);
+    let settings = UserSettings::published_defaults();
+    let mut state = ResultsState::from_settings(&settings);
+
+    // User initially views report_v1 on Results.
+    let _ = state.apply_discovered_reports(
+        1,
+        std::slice::from_ref(&dir),
+        vec![report_v1.clone()],
+        true,
+    );
+    assert_eq!(state.selected_path.as_ref(), Some(&report_v1.path));
+    assert_eq!(state.unread_count(), 0);
+
+    // User switches away to Scan and re-scans, overwriting the same report file.
+    state.record_session_generated_reports(std::slice::from_ref(&report_v1.path));
+    assert_eq!(state.unread_count(), 1);
+
+    let report_v2 = sample_report(&dir, "crash-2026-01-01-10-00-00-AUTOSCAN.md", 250, 200);
+    let reload = state.apply_discovered_reports(
+        2,
+        std::slice::from_ref(&dir),
+        vec![report_v2.clone()],
+        false,
+    );
+    assert!(reload.is_some(), "signature change should trigger reload");
+    assert!(
+        state.is_report_new(&report_v2.path),
+        "overwritten report must stay NEW while user is off Results"
+    );
+    assert_eq!(state.unread_count(), 1);
+
+    // Once the user navigates back to Results, mark_selected_read clears its NEW badge.
+    assert!(state.mark_selected_read());
+    assert!(!state.is_report_new(&report_v2.path));
+    assert_eq!(state.unread_count(), 0);
+}

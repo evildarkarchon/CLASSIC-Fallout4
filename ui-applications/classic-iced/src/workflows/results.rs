@@ -59,22 +59,19 @@ pub fn collect_report_directories(
 
     push_unique(classic_root.join("Crash Logs"));
 
-    let session_trimmed = session_custom_scan_input.trim();
-    if !session_trimmed.is_empty() {
-        let path = PathBuf::from(session_trimmed);
-        if path.is_absolute() && path.is_dir() {
-            push_unique(path);
-        }
-    }
-
-    if let Some(saved_custom) = settings.crash_log_scan_settings().custom_scan_input() {
-        let trimmed = saved_custom.trim();
+    let mut push_if_existing_abs_dir = |raw: &str| {
+        let trimmed = raw.trim();
         if !trimmed.is_empty() {
             let path = PathBuf::from(trimmed);
             if path.is_absolute() && path.is_dir() {
                 push_unique(path);
             }
         }
+    };
+
+    push_if_existing_abs_dir(session_custom_scan_input);
+    if let Some(saved_custom) = settings.crash_log_scan_settings().custom_scan_input() {
+        push_if_existing_abs_dir(saved_custom);
     }
 
     for extra in extra_dirs {

@@ -728,3 +728,79 @@ fn results_link_clicks_filter_schemes_and_surface_parent_fallback_notice() {
             .is_some_and(|n| n.message.contains("opened parent folder"))
     );
 }
+
+#[test]
+fn open_results_from_summary_selects_newly_discovered_report_even_when_older_new_report_exists() {
+    let (temp, mut app) = app_with_bootstrapped_settings();
+    let dir = temp.path().join("Crash Logs");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let older_new = classic_scanlog_core::report_discovery::DiscoveredReport {
+        filename: "crash-2026-01-01-10-00-00-AUTOSCAN.md".to_string(),
+        path: dir.join("crash-2026-01-01-10-00-00-AUTOSCAN.md"),
+        timestamp: classic_scanlog_core::report_discovery::parse_report_filename_timestamp(
+            "crash-2026-01-01-10-00-00-AUTOSCAN.md",
+        ),
+        size_bytes: 120,
+        modified: Some(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(100)),
+    };
+    let latest_new = classic_scanlog_core::report_discovery::DiscoveredReport {
+        filename: "crash-2026-01-02-12-00-00-AUTOSCAN.md".to_string(),
+        path: dir.join("crash-2026-01-02-12-00-00-AUTOSCAN.md"),
+        timestamp: classic_scanlog_core::report_discovery::parse_report_filename_timestamp(
+            "crash-2026-01-02-12-00-00-AUTOSCAN.md",
+        ),
+        size_bytes: 240,
+        modified: Some(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(200)),
+    };
+
+    // Seed empty dir, then add older_new while on Scan so an older unread NEW report exists.
+    app.reduce(Message::ResultsDiscovered {
+        generation: 1,
+        scanned_dirs: vec![dir.clone()],
+        reports: Vec::new(),
+    });
+    app.reduce(Message::ResultsDiscovered {
+        generation: 2,
+        scanned_dirs: vec![dir.clone()],
+        reports: vec![older_new.clone()],
+    });
+    assert_eq!(app.shell.session_new_reports_count, 1);
+
+    // Latest scan produces latest_new, but its discovery has not returned yet when user clicks Open Results.
+    app.results
+        .record_session_generated_reports(std::slice::from_ref(&latest_new.path));
+    app.scan.latest_report_paths = vec![latest_new.path.clone()];
+    app.shell.session_new_reports_count = app.results.unread_count();
+    assert_eq!(app.shell.session_new_reports_count, 2);
+
+    let open_effects = app.reduce(Message::OpenResultsFromSummary);
+    assert_eq!(app.shell.active_workspace, Workspace::Results);
+    let disc_gen = open_effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::DiscoverReports { generation, .. } => Some(*generation),
+            _ => None,
+        })
+        .expect("OpenResultsFromSummary should dispatch DiscoverReports");
+    assert_ne!(
+        app.results.selected_path.as_ref(),
+        Some(&older_new.path),
+        "must not prematurely select older unread report before latest discovery returns"
+    );
+
+    // When discovery arrives with newest-first [latest_new, older_new], latest_new is selected & marked read.
+    let load_effects = app.reduce(Message::ResultsDiscovered {
+        generation: disc_gen,
+        scanned_dirs: vec![dir],
+        reports: vec![latest_new.clone(), older_new.clone()],
+    });
+    assert_eq!(app.results.selected_path.as_ref(), Some(&latest_new.path));
+    assert!(!app.results.is_report_new(&latest_new.path));
+    assert!(app.results.is_report_new(&older_new.path));
+    assert_eq!(app.shell.session_new_reports_count, 1);
+    assert!(load_effects.iter().any(|e| matches!(
+        e,
+        Effect::LoadReport { path, .. } if path == &latest_new.path
+    )));
+}

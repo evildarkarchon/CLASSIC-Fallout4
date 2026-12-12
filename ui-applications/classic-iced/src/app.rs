@@ -369,13 +369,17 @@ impl App {
                     self.scan.clear_hover();
                 }
                 self.shell.active_workspace = workspace;
-                if workspace == Workspace::Results
-                    && self.results.selected_path.is_none()
-                    && let Some((path, generation)) =
-                        self.results.select_newest_session_report(true)
-                {
-                    self.shell.session_new_reports_count = self.results.unread_count();
-                    return vec![Effect::LoadReport { path, generation }];
+                if workspace == Workspace::Results {
+                    if self.results.selected_path.is_none()
+                        && let Some((path, generation)) =
+                            self.results.select_newest_session_report(true)
+                    {
+                        self.shell.session_new_reports_count = self.results.unread_count();
+                        return vec![Effect::LoadReport { path, generation }];
+                    }
+                    if self.results.mark_selected_read() {
+                        self.shell.session_new_reports_count = self.results.unread_count();
+                    }
                 }
                 Vec::new()
             }
@@ -551,7 +555,15 @@ impl App {
                 }
                 self.results.request_select_newest_new();
                 let mut effects = Vec::new();
-                if let Some((path, generation)) = self.results.select_newest_session_report(false) {
+                // Only select immediately if the latest scan's reports are already in the list;
+                // otherwise keep `pending_select_newest_new` armed so the refreshed discovery batch
+                // selects the truly newest session-new report instead of an older unread one.
+                if self
+                    .results
+                    .contains_all_reports(&self.scan.latest_report_paths)
+                    && let Some((path, generation)) =
+                        self.results.select_newest_session_report(false)
+                {
                     self.shell.session_new_reports_count = self.results.unread_count();
                     effects.push(Effect::LoadReport { path, generation });
                 }
@@ -792,7 +804,7 @@ impl App {
                 };
                 match kind {
                     DecisionKind::CancelActiveWorkAndExit => self.begin_shutdown_drain(),
-                    DecisionKind::DeleteReport { path, .. } => vec![Effect::DeleteReport { path }],
+                    DecisionKind::DeleteReport { path } => vec![Effect::DeleteReport { path }],
                 }
             }
 
@@ -921,10 +933,7 @@ impl App {
                             .unwrap_or_else(|| path.display().to_string())
                     });
                 self.open_modal(ActiveModal::Decision {
-                    kind: DecisionKind::DeleteReport {
-                        path,
-                        filename: filename.clone(),
-                    },
+                    kind: DecisionKind::DeleteReport { path },
                     title: "Delete Autoscan Report?".to_string(),
                     body: format!("Permanently delete \"{filename}\"? This cannot be undone."),
                     confirm_label: "Delete Permanently".to_string(),
@@ -1009,38 +1018,33 @@ impl App {
                 Vec::new()
             }
             Message::ShortcutResultsFocusSearch => {
-                if self.active_modal.is_some() || self.shell.active_workspace != Workspace::Results
-                {
+                if !self.results_shortcuts_enabled() {
                     return Vec::new();
                 }
                 vec![Effect::FocusResultsSearch]
             }
             Message::ShortcutResultsRefresh => {
-                if self.active_modal.is_some() || self.shell.active_workspace != Workspace::Results
-                {
+                if !self.results_shortcuts_enabled() {
                     return Vec::new();
                 }
                 vec![self.discover_reports_effect()]
             }
             Message::ShortcutResultsZoomIn => {
-                if self.active_modal.is_some() || self.shell.active_workspace != Workspace::Results
-                {
+                if !self.results_shortcuts_enabled() {
                     return Vec::new();
                 }
                 self.results.zoom_in();
                 Vec::new()
             }
             Message::ShortcutResultsZoomOut => {
-                if self.active_modal.is_some() || self.shell.active_workspace != Workspace::Results
-                {
+                if !self.results_shortcuts_enabled() {
                     return Vec::new();
                 }
                 self.results.zoom_out();
                 Vec::new()
             }
             Message::ShortcutResultsZoomReset => {
-                if self.active_modal.is_some() || self.shell.active_workspace != Workspace::Results
-                {
+                if !self.results_shortcuts_enabled() {
                     return Vec::new();
                 }
                 self.results.zoom_reset();
@@ -1557,6 +1561,10 @@ impl App {
     fn open_modal(&mut self, modal: ActiveModal) {
         self.scan.clear_hover();
         self.active_modal = Some(modal);
+    }
+
+    fn results_shortcuts_enabled(&self) -> bool {
+        self.active_modal.is_none() && self.shell.active_workspace == Workspace::Results
     }
 
     fn discover_reports_effect(&mut self) -> Effect {

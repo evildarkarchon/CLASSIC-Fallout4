@@ -51,8 +51,8 @@ fn results_workspace_renders_list_search_filter_new_badge_mark_as_read_and_markd
     let (temp, mut app) = new_bootstrapped_app();
     let crash_logs = temp.path().join("Crash Logs");
 
-    let older_md = "# Older Crash Report\n\nEverything looked calm.\n";
-    let newer_md = "# Newer Crash Report\n\nSuspect plugin: `BrokenMod.esp`\n\n```ini\nbEnableLogging=1\n```\n";
+    let older_md = "# Older Autoscan Report\n\nEverything looked calm.\n";
+    let newer_md = "# Newer Autoscan Report\n\nSuspect plugin: `BrokenMod.esp`\n\n```ini\nbEnableLogging=1\n```\n";
 
     let older = make_report(
         &crash_logs,
@@ -328,7 +328,7 @@ fn results_zoom_controls_open_folder_and_delete_modal_lifecycle() {
     assert!(matches!(
         &app.active_modal,
         Some(ActiveModal::Decision {
-            kind: DecisionKind::DeleteReport { path, .. },
+            kind: DecisionKind::DeleteReport { path },
             ..
         }) if path == &r1.path
     ));

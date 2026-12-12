@@ -41,7 +41,7 @@ pub enum DecisionKind {
     /// is active.
     CancelActiveWorkAndExit,
     /// Permanent deletion confirmation for the active Autoscan Report in the `Results` workspace.
-    DeleteReport { path: PathBuf, filename: String },
+    DeleteReport { path: PathBuf },
 }
 
 /// Cloneable Display Content state for the blocking `Local Ignore Recovery Decision` modal.
