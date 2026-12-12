@@ -82,7 +82,7 @@ fn discover_reports_filters_deduplicates_and_sorts_newest_first_with_filename_ti
 
     // Non-matching entries that must be excluded
     let arbitrary_md = dir_a.path().join("notes.md");
-    let raw_log = dir_a.path().join("crash-2025-01-03.log");
+    let crash_log = dir_a.path().join("crash-2025-01-03.log");
     let fake_dir = dir_a.path().join("directory-AUTOSCAN.md");
     let nested_dir = dir_a.path().join("nested");
 
@@ -90,7 +90,7 @@ fn discover_reports_filters_deduplicates_and_sorts_newest_first_with_filename_ti
     fs::write(&tied_a, "tied a report").unwrap();
     fs::write(&tied_b, "tied b report").unwrap();
     fs::write(&arbitrary_md, "# Not an autoscan report").unwrap();
-    fs::write(&raw_log, "raw crash log").unwrap();
+    fs::write(&crash_log, "crash log").unwrap();
     fs::create_dir(&fake_dir).unwrap();
     fs::create_dir(&nested_dir).unwrap();
     fs::write(

@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use classic_config_core::load_help_popup_main_with_bundled_dir;
 use classic_resource_core::BackupType;
@@ -209,6 +209,7 @@ pub struct ReportEntry {
     pub timestamp: String,
     pub size_label: String,
     pub size_bytes: u64,
+    pub modified: Option<SystemTime>,
     pub modified_unix_ms: u128,
 }
 
@@ -220,6 +221,7 @@ impl ReportEntry {
             timestamp,
             size_label,
             size_bytes: 0,
+            modified: None,
             modified_unix_ms: 0,
         }
     }
@@ -232,6 +234,7 @@ impl ReportEntry {
             timestamp: String::new(),
             size_label: "1.0 KB".to_string(),
             size_bytes: 0,
+            modified: None,
             modified_unix_ms: 0,
         }
     }

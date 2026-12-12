@@ -531,8 +531,8 @@ Root re-exports, both from the `simplified_logs` module:
   folder path; touches no filesystem.
 - `is_inside_simplified_logs(installation_root, path) -> bool` - compares
   canonical paths, so case, `..`, and junction differences do not hide the
-  folder; `false` when either path does not exist. The TUI uses it to reject
-  such a Custom Scan Folder in settings.
+  folder; `false` when either path does not exist. `validate_custom_scan_folder`
+  calls it to reject Custom Scan Folders inside `Simplified Logs`.
 
 ## Autoscan Report Discovery And Reading
 

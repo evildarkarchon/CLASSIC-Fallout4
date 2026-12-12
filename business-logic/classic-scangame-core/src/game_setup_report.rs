@@ -92,26 +92,20 @@ pub fn assemble_game_setup_report_markdown(
     let date = timestamp.format("%Y-%m-%dT%H:%M:%S");
     let body = result.rendered_report.trim_end_matches(['\r', '\n']);
 
-    if body.is_empty() {
-        format!(
-            "# Game Files Scan Report\n\n\
-             **Date**: {date}\n\
-             **Checks**: {}\n\
-             **Status**: {status_label}\n\n\
-             ---\n",
-            result.total_checks(),
-        )
-    } else {
-        format!(
-            "# Game Files Scan Report\n\n\
-             **Date**: {date}\n\
-             **Checks**: {}\n\
-             **Status**: {status_label}\n\n\
-             ---\n\n\
-             {body}\n",
-            result.total_checks(),
-        )
+    let mut report = format!(
+        "# Game Files Scan Report\n\n\
+         **Date**: {date}\n\
+         **Checks**: {}\n\
+         **Status**: {status_label}\n\n\
+         ---\n",
+        result.total_checks(),
+    );
+    if !body.is_empty() {
+        report.push('\n');
+        report.push_str(body);
+        report.push('\n');
     }
+    report
 }
 
 /// Assembles and writes a Game Files scan report into `<installation_root>/Crash Logs` using

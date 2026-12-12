@@ -105,13 +105,13 @@ impl App {
             let right_entry = &self.results.reports[*right];
             if self.results.sort_ascending {
                 left_entry
-                    .modified_unix_ms
-                    .cmp(&right_entry.modified_unix_ms)
+                    .modified
+                    .cmp(&right_entry.modified)
                     .then_with(|| left_entry.filename.cmp(&right_entry.filename))
             } else {
                 right_entry
-                    .modified_unix_ms
-                    .cmp(&left_entry.modified_unix_ms)
+                    .modified
+                    .cmp(&left_entry.modified)
                     .then_with(|| right_entry.filename.cmp(&left_entry.filename))
             }
         });
@@ -507,6 +507,7 @@ fn discover_result_reports(classic_root: &Path, custom_scan: Option<PathBuf>) ->
             let mut report =
                 ReportEntry::new(discovered.filename, discovered.path, timestamp, size_label);
             report.size_bytes = discovered.size_bytes;
+            report.modified = discovered.modified;
             report.modified_unix_ms = modified_unix_ms;
             report
         })

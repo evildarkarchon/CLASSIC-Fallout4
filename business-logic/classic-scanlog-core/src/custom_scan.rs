@@ -13,7 +13,7 @@
 //! `RestrictedPath` and its message — so every binding error projection stays
 //! the same.
 
-use crate::simplified_logs::is_inside_simplified_logs;
+use crate::simplified_logs::{is_inside_child_dir, is_inside_simplified_logs};
 use classic_path_core::{ValidationError, ValidationResult, validate_game_and_documents_paths};
 use classic_shared_core::path_core::validate_is_directory;
 use std::path::Path;
@@ -64,7 +64,7 @@ pub fn validate_custom_scan_folder(
     if !path.is_dir() {
         return Err(CustomScanFolderError::NotADirectory);
     }
-    if is_inside_crash_logs(installation_root, path) {
+    if is_inside_child_dir(installation_root, "Crash Logs", path) {
         return Err(CustomScanFolderError::InsideCrashLogs);
     }
     if is_inside_simplified_logs(installation_root, path) {
@@ -74,18 +74,6 @@ pub fn validate_custom_scan_folder(
         return Err(CustomScanFolderError::RestrictedPath);
     }
     Ok(())
-}
-
-/// Returns whether `path` is `<installation_root>/Crash Logs` or sits inside it.
-///
-/// Both paths are canonicalized before comparison so letter case, forward/back slashes,
-/// `..` segments, and junctions on Windows cannot disguise containment.
-fn is_inside_crash_logs(installation_root: &Path, path: &Path) -> bool {
-    let Ok(canonical_crash_logs) = installation_root.join("Crash Logs").canonicalize() else {
-        return false;
-    };
-    path.canonicalize()
-        .is_ok_and(|canonical| canonical.starts_with(&canonical_crash_logs))
 }
 
 /// Check if a path is restricted for custom scans.

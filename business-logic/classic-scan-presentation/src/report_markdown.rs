@@ -20,15 +20,10 @@ pub fn normalize_report_content(source: &str) -> String {
     for line in source.lines() {
         let trimmed = line.trim();
 
-        // Convert indented ----- to regular thematic break.
-        // In CommonMark, 4+ space indent makes it an indented code block.
-        if trimmed == "-----" && line.starts_with(' ') {
-            lines.push("-----".to_string());
-            continue;
-        }
-
-        // Also handle indented ----- with trailing whitespace (e.g. "    -----  ")
-        if trimmed.chars().all(|c| c == '-') && trimmed.len() >= 3 && line.starts_with(' ') {
+        // Convert indented dash thematic breaks (e.g. "    -----" or "    -----  ")
+        // to regular unindented breaks. In CommonMark, 4+ space indent makes it an
+        // indented code block.
+        if is_dash_thematic_break(trimmed) && line.starts_with(' ') {
             lines.push(trimmed.to_string());
             continue;
         }
@@ -64,11 +59,7 @@ pub fn normalize_report_content(source: &str) -> String {
     for (i, line) in lines.iter().enumerate() {
         result.push(line.clone());
 
-        let trimmed = line.trim();
-        let is_thematic_break = trimmed == "---"
-            || trimmed == "-----"
-            || (trimmed.chars().all(|c| c == '-') && trimmed.len() >= 3);
-        if is_thematic_break && i + 1 < lines.len() {
+        if is_dash_thematic_break(line.trim()) && i + 1 < lines.len() {
             let next_trimmed = lines[i + 1].trim();
             if next_trimmed.starts_with("### ")
                 || next_trimmed.starts_with("## ")
@@ -80,6 +71,11 @@ pub fn normalize_report_content(source: &str) -> String {
     }
 
     result.join("\n")
+}
+
+/// Returns whether a trimmed line consists solely of three or more `-` characters.
+fn is_dash_thematic_break(trimmed: &str) -> bool {
+    trimmed.len() >= 3 && trimmed.bytes().all(|byte| byte == b'-')
 }
 
 #[cfg(test)]

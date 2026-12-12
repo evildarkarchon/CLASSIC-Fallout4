@@ -75,21 +75,21 @@ pub fn parse_report_filename_timestamp(filename: &str) -> Option<ReportFilenameT
     let parts: Vec<&str> = filename.split(['-', '_', '.']).collect();
 
     for i in 0..parts.len() {
-        let Some(year) = parse_fixed_u16(parts[i], 4) else {
+        let Some(year) = parse_fixed_digits::<u16>(parts[i], 4) else {
             continue;
         };
         if !(1900..=2100).contains(&year) || i + 2 >= parts.len() {
             continue;
         }
 
-        let Some(month) = parse_fixed_u8(parts[i + 1], 2) else {
+        let Some(month) = parse_fixed_digits::<u8>(parts[i + 1], 2) else {
             continue;
         };
         if !(1..=12).contains(&month) {
             continue;
         }
 
-        let Some(day) = parse_fixed_u8(parts[i + 2], 2) else {
+        let Some(day) = parse_fixed_digits::<u8>(parts[i + 2], 2) else {
             continue;
         };
         if day == 0 || day > days_in_month(year, month) {
@@ -98,9 +98,9 @@ pub fn parse_report_filename_timestamp(filename: &str) -> Option<ReportFilenameT
 
         let time = if i + 5 < parts.len() {
             match (
-                parse_fixed_u8(parts[i + 3], 2),
-                parse_fixed_u8(parts[i + 4], 2),
-                parse_fixed_u8(parts[i + 5], 2),
+                parse_fixed_digits::<u8>(parts[i + 3], 2),
+                parse_fixed_digits::<u8>(parts[i + 4], 2),
+                parse_fixed_digits::<u8>(parts[i + 5], 2),
             ) {
                 (Some(hour), Some(minute), Some(second))
                     if hour < 24 && minute < 60 && second < 60 =>
@@ -225,15 +225,7 @@ fn dedup_key(path: &Path) -> String {
     }
 }
 
-fn parse_fixed_u16(token: &str, width: usize) -> Option<u16> {
-    if token.len() == width && token.bytes().all(|b| b.is_ascii_digit()) {
-        token.parse().ok()
-    } else {
-        None
-    }
-}
-
-fn parse_fixed_u8(token: &str, width: usize) -> Option<u8> {
+fn parse_fixed_digits<T: std::str::FromStr>(token: &str, width: usize) -> Option<T> {
     if token.len() == width && token.bytes().all(|b| b.is_ascii_digit()) {
         token.parse().ok()
     } else {
