@@ -35,6 +35,7 @@ classic-resource-core = { path = "../../business-logic/classic-resource-core" }
 classic-path-core = { path = "../../business-logic/classic-path-core" }
 classic-scangame-core = { path = "../../business-logic/classic-scangame-core" }
 classic-update-core = { path = "../../business-logic/classic-update-core" }
+classic-web-core = { path = "../../business-logic/classic-web-core" }
 
 tokio = { workspace = true }
 tracing = { workspace = true }

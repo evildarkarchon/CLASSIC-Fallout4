@@ -64,7 +64,7 @@ The resource-discovery API lives at the crate root in `src/lib.rs`. The public `
 ## Root-level re-exports
 
 - `DDSAnalyzer`, `DDSIssue`, `GameTarget` from `dds` (see [Game-Target DDS Rules](#game-target-dds-rules-dds))
-- `backup::{BackupInfo, BackupManager, BackupType}` and `game_files::{FileOperation, FileOperationResult, GameFilesManager}` (#250)
+- `backup::{BackupInfo, BackupManager, BackupType, OpenBackupsDir, resolve_open_backups_dir}` and `game_files::{FileOperation, FileOperationResult, GameFilesManager}` (#250)
 - `VersionBackupManager`, `XseVersion`, `VersionBackupError`, `VersionBackupResult<T>` from the private `version_backup` module (see [Version-labelled backup](#version-labelled-backup))
 
 The former `PathError` / `PathResult` re-exports from `classic-path-core` ended in #245: the generic path error is owned by `classic_shared_core::path_core`, which callers import directly. `ResourceError::PathError` wraps that shared-core type, and the crate's native result alias is `ResourceResult<T>`.
@@ -282,7 +282,14 @@ Typed backup workflow for known modding-related file groups.
 - `BackupType` variants: `XSE`, `ReShade`, `Vulkan`, `ENB`
 - `BackupType::display_name()`, `file_patterns()`, `backup_dir_name()`, `all()`
 - `BackupInfo` - `backup_type`, `backup_dir`, `created_at`, `file_count`, `exists`
+- `BackupManager::default_backup_dir(game_root)` - returns `<game_root>/CLASSIC_Backups` (`GAME_BACKUPS_DIR_NAME`)
 - `BackupManager::new(game_root, backup_base)`
+- `BackupManager::backup_base()` - returns the configured backup base directory (`&Path`)
+- `OpenBackupsDir::{GameBackups(PathBuf), InstallationBackups(PathBuf)}` with `path()`, `into_path()`, and `should_create_if_missing()`
+- `resolve_open_backups_dir(game_root, installation_root) -> Option<OpenBackupsDir>` - read-only target resolution for "Open Backups" frontend actions:
+  - when a valid `game_root` directory is configured, resolves to `OpenBackupsDir::GameBackups(<game_root>/CLASSIC_Backups)` (which the frontend may create on demand when opening)
+  - when `game_root` is unset or not an existing directory, falls back to `OpenBackupsDir::InstallationBackups(<Installation Root>/CLASSIC Backup)` (`INSTALLATION_BACKUPS_DIR_NAME`) only if that directory already exists
+  - otherwise returns `None` so the frontend prompts to configure the Game Folder (never creating `<Installation Root>/CLASSIC_Backups`)
 - `backup_exists(type) -> Result<bool, FileIOError>`
 - `get_backup_info(type) -> Result<BackupInfo, FileIOError>`
 - `create_backup(type) -> Result<BackupInfo, FileIOError>`

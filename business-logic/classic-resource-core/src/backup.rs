@@ -91,6 +91,78 @@ pub struct BackupInfo {
     pub exists: bool,
 }
 
+/// Default directory name for game-target backups under `<game_root>`.
+pub const GAME_BACKUPS_DIR_NAME: &str = "CLASSIC_Backups";
+
+/// Directory name for installation-level backups under `<Installation Root>`.
+pub const INSTALLATION_BACKUPS_DIR_NAME: &str = "CLASSIC Backup";
+
+/// Target directory resolved for an "Open Backups" frontend action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenBackupsDir {
+    /// Game-target backups directory (`<game_root>/CLASSIC_Backups`).
+    ///
+    /// May not exist yet and should be created on demand when opened.
+    GameBackups(PathBuf),
+    /// Existing installation-level backup directory (`<Installation Root>/CLASSIC Backup`),
+    /// returned only when no valid `game_root` is configured and the directory already exists.
+    InstallationBackups(PathBuf),
+}
+
+impl OpenBackupsDir {
+    /// Return the resolved directory path.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::GameBackups(path) | Self::InstallationBackups(path) => path,
+        }
+    }
+
+    /// Consume the target and return the resolved directory path.
+    #[must_use]
+    pub fn into_path(self) -> PathBuf {
+        match self {
+            Self::GameBackups(path) | Self::InstallationBackups(path) => path,
+        }
+    }
+
+    /// Report whether the caller should create the directory on demand before opening it.
+    #[must_use]
+    pub const fn should_create_if_missing(&self) -> bool {
+        matches!(self, Self::GameBackups(_))
+    }
+}
+
+/// Resolve which backups folder an "Open Backups" frontend action should open.
+///
+/// - When a valid `game_root` directory is configured, resolves to
+///   `OpenBackupsDir::GameBackups(<game_root>/CLASSIC_Backups)` (which the
+///   frontend may create on demand when opening).
+/// - When `game_root` is unset or does not exist as a directory, falls back to
+///   `OpenBackupsDir::InstallationBackups(<Installation Root>/CLASSIC Backup)`
+///   only if that directory already exists.
+/// - Otherwise returns `None` so the frontend prompts to configure the Game
+///   Folder (never creating `<Installation Root>/CLASSIC_Backups`).
+///
+/// This function is read-only and never creates directories.
+#[must_use]
+pub fn resolve_open_backups_dir(
+    game_root: Option<&Path>,
+    installation_root: Option<&Path>,
+) -> Option<OpenBackupsDir> {
+    if let Some(root) = game_root.filter(|path| !path.as_os_str().is_empty() && path.is_dir()) {
+        return Some(OpenBackupsDir::GameBackups(
+            BackupManager::default_backup_dir(root),
+        ));
+    }
+
+    let install_root = installation_root.filter(|path| !path.as_os_str().is_empty())?;
+    let fallback = install_root.join(INSTALLATION_BACKUPS_DIR_NAME);
+    fallback
+        .is_dir()
+        .then_some(OpenBackupsDir::InstallationBackups(fallback))
+}
+
 /// Backup manager for game files
 pub struct BackupManager {
     /// Game root directory
@@ -100,17 +172,29 @@ pub struct BackupManager {
 }
 
 impl BackupManager {
+    /// Return the default game-target backup directory (`<game_root>/CLASSIC_Backups`).
+    #[must_use]
+    pub fn default_backup_dir(game_root: &Path) -> PathBuf {
+        game_root.join(GAME_BACKUPS_DIR_NAME)
+    }
+
     /// Create a new backup manager
     ///
     /// # Arguments
     /// * `game_root` - Root directory of the game
     /// * `backup_base` - Optional custom backup directory (defaults to game_root/CLASSIC_Backups)
     pub fn new(game_root: PathBuf, backup_base: Option<PathBuf>) -> Self {
-        let backup_base = backup_base.unwrap_or_else(|| game_root.join("CLASSIC_Backups"));
+        let backup_base = backup_base.unwrap_or_else(|| Self::default_backup_dir(&game_root));
         Self {
             game_root,
             backup_base,
         }
+    }
+
+    /// Return the configured backup base directory.
+    #[must_use]
+    pub fn backup_base(&self) -> &Path {
+        &self.backup_base
     }
 
     /// Get the backup directory for a specific backup type

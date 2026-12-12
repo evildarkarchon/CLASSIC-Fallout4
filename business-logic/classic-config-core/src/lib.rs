@@ -71,8 +71,10 @@ pub use installed_yaml_data::{
 // `installed_yaml_data`'s policy. The compliance suite's `forbiddenExports`
 // audit asserts those names never reappear on this surface.
 pub use shippable::{
-    CandidateRejection, MainYamlVersionError, YamlLoadError, load_main_yaml_version,
-    load_main_yaml_version_with_bundled_dir, load_main_yaml_version_with_env,
+    CandidateRejection, MainYamlHelpError, MainYamlVersionError, YamlLoadError,
+    load_help_popup_main, load_help_popup_main_with_bundled_dir, load_help_popup_main_with_env,
+    load_main_yaml_version, load_main_yaml_version_with_bundled_dir,
+    load_main_yaml_version_with_env,
 };
 // Per-user YAML cache location: where YAML Data updates are installed and
 // where Installed YAML Data selection looks for update candidates.
@@ -82,7 +84,8 @@ pub use yaml_cache::{
 pub use yamldata::{
     ConfigError, CoreModEntry, CoreModExclude, CrashgenEntryRaw, ModConflictEntry,
     ModSolutionCriteria, ModSolutionEntry, SuspectErrorRule, SuspectStackCountRule,
-    SuspectStackRule, YamlDataCore, format_registry_game_version, resolve_registry_version_info,
+    SuspectStackRule, YamlDataCore, format_registry_game_version, resolve_game_executable_name,
+    resolve_registry_version_info,
 };
 
 // Re-export get_runtime from classic-shared-core for convenience

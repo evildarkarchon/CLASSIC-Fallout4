@@ -38,10 +38,11 @@ only the Installation Root's normal locations. Every launch rule from ADR-0009 i
 classic-scan-launch ──► classic-scanlog-core          (owns the request)
                     ├─► classic-user-settings-core     (owns the saved values and FormID rows)
                     ├─► classic-scangame-core          (owns the one XSE log lookup, #283)
-                    └─► classic-config-core            (Version Registry entry naming the game executable)
+                    ├─► classic-config-core            (resolves game executable name via Version Registry)
+                    └─► classic-path-core              (normalizes saved executable against game root)
 ```
 
-Scangame and config already sit below scanlog core, so the FCX edges add no
+Scangame, config, and path already sit below scanlog core, so the FCX edges add no
 cycle.
 
 The edges are one-way. `classic-scanlog-core` keeps User Settings as a dev-dependency only: the
@@ -130,13 +131,14 @@ CXX bridge projection, which keeps the bridge in lockstep with the Rust contract
   carries its Crash Log Scan Setup Context for a Standard and a Targeted intent alike:
   - the saved game folder and documents folder, trimmed; blank means none. These are the values
     left after the game-differs rule, so a non-managed game has none;
-  - the game executable, by the rule the GUI applied before launch moved into Rust: a saved
-    executable is kept only when it exists directly inside the game folder (compared
-    case-insensitively); otherwise the selected version's `<docs_name>.exe` from its Version
-    Registry entry under the game folder applies (`Fallout4.exe` when no entry resolves); with no
-    game folder the saved executable passes through. The one difference from the GUI is an
-    intentional deviation: Fallout 4 VR with game version `auto` derives `Fallout4VR.exe` (the VR
-    entry), where the GUI's previous `auto` lookup fell back to the flat-screen `Fallout4.exe`;
+  - the game executable, via `classic_path_core::normalize_game_executable_path` and
+    `classic_config_core::resolve_game_executable_name`: a saved executable is kept only when it
+    is an existing file (`is_file()`) directly inside the game folder (matched by canonicalization
+    with case-insensitive, separator-agnostic lexical fallback); otherwise the selected version's
+    `<docs_name>.exe` from its Version Registry entry under the game folder applies (falling back
+    to `GameId::exe_name()` when no entry resolves); with no game folder the saved executable
+    passes through unchanged. Fallout 4 VR with game version `auto` resolves `Fallout4VR.exe`
+    rather than falling back to the flat-screen `Fallout4.exe`;
   - the XSE log, from `classic_scangame_core::resolve_xse_log_for_scan` under
     `<Installation Root>/CLASSIC Data` with the scanned game, the selected version and the saved
     documents folder, so Fallout 4 VR gets its own `f4sevr.log`.

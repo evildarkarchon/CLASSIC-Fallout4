@@ -183,3 +183,102 @@ fn test_find_via_xse_log_integration() {
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), game_dir);
 }
+
+#[test]
+fn normalize_game_executable_path_returns_saved_exe_unchanged_without_game_root() {
+    let missing = PathBuf::from("C:/Missing/Fallout4Custom.exe");
+    assert_eq!(
+        normalize_game_executable_path(Some(&missing), None, "Fallout4.exe"),
+        Some(missing)
+    );
+    assert_eq!(
+        normalize_game_executable_path(None, None, "Fallout4.exe"),
+        None
+    );
+}
+
+#[test]
+fn normalize_game_executable_path_keeps_existing_file_directly_under_game_root() {
+    let temp = TempDir::new().unwrap();
+    let game_root = temp.path().join("Fallout4");
+    fs::create_dir_all(&game_root).unwrap();
+    let custom_exe = game_root.join("Fallout4Launcher.exe");
+    fs::write(&custom_exe, b"exe").unwrap();
+
+    assert_eq!(
+        normalize_game_executable_path(Some(&custom_exe), Some(&game_root), "Fallout4.exe"),
+        Some(custom_exe)
+    );
+}
+
+#[test]
+fn normalize_game_executable_path_rejects_directory_matching_exe_name() {
+    let temp = TempDir::new().unwrap();
+    let game_root = temp.path().join("Fallout4");
+    let fake_exe_dir = game_root.join("Fallout4Custom.exe");
+    fs::create_dir_all(&fake_exe_dir).unwrap();
+
+    assert_eq!(
+        normalize_game_executable_path(Some(&fake_exe_dir), Some(&game_root), "Fallout4.exe"),
+        Some(game_root.join("Fallout4.exe"))
+    );
+}
+
+#[test]
+fn normalize_game_executable_path_replaces_missing_or_outside_exe_with_fallback() {
+    let temp = TempDir::new().unwrap();
+    let game_root = temp.path().join("Fallout4");
+    let nested_dir = game_root.join("Data");
+    let other_dir = temp.path().join("OtherGame");
+    fs::create_dir_all(&nested_dir).unwrap();
+    fs::create_dir_all(&other_dir).unwrap();
+
+    let missing_exe = game_root.join("Fallout4Custom.exe");
+    let nested_exe = nested_dir.join("Fallout4.exe");
+    let outside_exe = other_dir.join("Fallout4.exe");
+    fs::write(&nested_exe, b"nested").unwrap();
+    fs::write(&outside_exe, b"outside").unwrap();
+
+    let expected = Some(game_root.join("Fallout4VR.exe"));
+    assert_eq!(
+        normalize_game_executable_path(None, Some(&game_root), "Fallout4VR.exe"),
+        expected
+    );
+    assert_eq!(
+        normalize_game_executable_path(Some(&missing_exe), Some(&game_root), "Fallout4VR.exe"),
+        expected
+    );
+    assert_eq!(
+        normalize_game_executable_path(Some(&nested_exe), Some(&game_root), "Fallout4VR.exe"),
+        expected
+    );
+    assert_eq!(
+        normalize_game_executable_path(Some(&outside_exe), Some(&game_root), "Fallout4VR.exe"),
+        expected
+    );
+}
+
+#[test]
+fn normalize_game_executable_path_matches_parent_via_canonical_and_lexical_normalization() {
+    let temp = TempDir::new().unwrap();
+    let game_root = temp.path().join("Fallout4");
+    let sub_dir = game_root.join("Data");
+    fs::create_dir_all(&sub_dir).unwrap();
+    let custom_exe = game_root.join("Fallout4Custom.exe");
+    fs::write(&custom_exe, b"exe").unwrap();
+
+    // Parent path with `..` and `.` components resolves to the same directory via canonicalization.
+    let dotted_root = game_root.join("Data").join("..").join(".");
+    assert_eq!(
+        normalize_game_executable_path(Some(&custom_exe), Some(&dotted_root), "Fallout4.exe"),
+        Some(custom_exe.clone())
+    );
+
+    // Case-insensitive parent comparison (lexical fallback when case differs or path strings differ).
+    let upper_root_str = game_root.to_string_lossy().to_uppercase();
+    let upper_root = PathBuf::from(upper_root_str);
+    assert_eq!(
+        normalize_game_executable_path(Some(&custom_exe), Some(&upper_root), "Fallout4.exe"),
+        Some(custom_exe)
+    );
+}

@@ -1161,3 +1161,55 @@ fn test_config_error_io_error_display() {
     let display = format!("{}", err);
     assert!(display.contains("Failed to read config"));
 }
+
+#[test]
+fn resolve_game_executable_name_handles_fallout4_vr_auto_and_explicit_modes() {
+    use classic_shared_core::GameId;
+
+    assert_eq!(
+        resolve_game_executable_name(GameId::Fallout4VR, "auto"),
+        "Fallout4VR.exe"
+    );
+    assert_eq!(
+        resolve_game_executable_name(GameId::Fallout4VR, ""),
+        "Fallout4VR.exe"
+    );
+    assert_eq!(
+        resolve_game_executable_name(GameId::Fallout4VR, "VR"),
+        "Fallout4VR.exe"
+    );
+    assert_eq!(
+        resolve_game_executable_name(GameId::Fallout4VR, "Original"),
+        "Fallout4.exe"
+    );
+
+    assert_eq!(
+        resolve_game_executable_name(GameId::Fallout4, "auto"),
+        "Fallout4.exe"
+    );
+    assert_eq!(
+        resolve_game_executable_name(GameId::Fallout4, "Original"),
+        "Fallout4.exe"
+    );
+    assert_eq!(
+        resolve_game_executable_name(GameId::Fallout4, "NextGen"),
+        "Fallout4.exe"
+    );
+    assert_eq!(
+        resolve_game_executable_name(GameId::Fallout4, "AnniversaryEdition"),
+        "Fallout4.exe"
+    );
+    assert_eq!(
+        resolve_game_executable_name(GameId::Fallout4, "VR"),
+        "Fallout4VR.exe"
+    );
+
+    assert_eq!(
+        resolve_game_executable_name(GameId::Skyrim, "auto"),
+        "SkyrimSE.exe"
+    );
+    assert_eq!(
+        resolve_game_executable_name(GameId::Starfield, "auto"),
+        "Starfield.exe"
+    );
+}

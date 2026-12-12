@@ -8,6 +8,17 @@ use classic_scanlog_core::scan_run::contract::LocalIgnoreRecoveryDecision;
 use crate::app::{App, Overlay, TabIndex};
 use crate::tabs::main_tab::MainFocus;
 
+fn apply_overlay_scroll(scroll: &mut u16, code: KeyCode) {
+    match code {
+        KeyCode::Up => *scroll = scroll.saturating_sub(1),
+        KeyCode::Down => *scroll = scroll.saturating_add(1),
+        KeyCode::PageUp => *scroll = scroll.saturating_sub(10),
+        KeyCode::PageDown => *scroll = scroll.saturating_add(10),
+        KeyCode::Home => *scroll = 0,
+        _ => {}
+    }
+}
+
 impl App {
     pub fn handle_event(&mut self, event: Event) {
         match event {
@@ -68,41 +79,21 @@ impl App {
                     }
                     // Diagnostics sit below the choices and can outrun the overlay height, so they
                     // stay reachable without ever moving a decision out of view.
-                    KeyCode::Up => {
-                        self.local_ignore_recovery_scroll =
-                            self.local_ignore_recovery_scroll.saturating_sub(1);
+                    other => {
+                        apply_overlay_scroll(&mut self.local_ignore_recovery_scroll, other);
                     }
-                    KeyCode::Down => {
-                        self.local_ignore_recovery_scroll =
-                            self.local_ignore_recovery_scroll.saturating_add(1);
+                },
+                Overlay::Help => match key.code {
+                    KeyCode::Esc | KeyCode::Enter => self.close_overlay(),
+                    other => {
+                        apply_overlay_scroll(&mut self.help_scroll, other);
                     }
-                    KeyCode::PageUp => {
-                        self.local_ignore_recovery_scroll =
-                            self.local_ignore_recovery_scroll.saturating_sub(10);
-                    }
-                    KeyCode::PageDown => {
-                        self.local_ignore_recovery_scroll =
-                            self.local_ignore_recovery_scroll.saturating_add(10);
-                    }
-                    KeyCode::Home => self.local_ignore_recovery_scroll = 0,
-                    _ => {}
                 },
                 Overlay::ScanSummary => match key.code {
                     KeyCode::Esc | KeyCode::Enter => self.close_overlay(),
-                    KeyCode::Up => {
-                        self.scan_summary_scroll = self.scan_summary_scroll.saturating_sub(1);
+                    other => {
+                        apply_overlay_scroll(&mut self.scan_summary_scroll, other);
                     }
-                    KeyCode::Down => {
-                        self.scan_summary_scroll = self.scan_summary_scroll.saturating_add(1);
-                    }
-                    KeyCode::PageUp => {
-                        self.scan_summary_scroll = self.scan_summary_scroll.saturating_sub(10);
-                    }
-                    KeyCode::PageDown => {
-                        self.scan_summary_scroll = self.scan_summary_scroll.saturating_add(10);
-                    }
-                    KeyCode::Home => self.scan_summary_scroll = 0,
-                    _ => {}
                 },
                 _ => match key.code {
                     KeyCode::Esc | KeyCode::Enter => self.close_overlay(),
@@ -119,7 +110,7 @@ impl App {
 
         match key.code {
             KeyCode::F(1) => {
-                self.active_overlay = Some(Overlay::Help);
+                self.open_help_overlay();
                 return;
             }
             KeyCode::F(5) => {
@@ -280,7 +271,7 @@ impl App {
         }
         if self.click_areas.main.help.contains(position) {
             self.main_focus = MainFocus::Help;
-            self.active_overlay = Some(Overlay::Help);
+            self.open_help_overlay();
             return;
         }
         if self.click_areas.main.settings.contains(position) {
@@ -564,7 +555,7 @@ impl App {
             MainFocus::ScanCrash => self.start_or_cancel_crash_scan(),
             MainFocus::ScanGame => self.start_game_files_scan(),
             MainFocus::About => self.active_overlay = Some(Overlay::About),
-            MainFocus::Help => self.active_overlay = Some(Overlay::Help),
+            MainFocus::Help => self.open_help_overlay(),
             MainFocus::Settings => self.active_overlay = Some(Overlay::Settings),
             MainFocus::OpenLogs => self.open_crash_logs_folder(),
             MainFocus::CheckUpdates => self.check_updates(),

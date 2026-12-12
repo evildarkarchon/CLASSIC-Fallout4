@@ -901,6 +901,7 @@ name = "classic-scan-launch"
 version = "9.1.0"
 dependencies = [
  "classic-config-core",
+ "classic-path-core",
  "classic-scangame-core",
  "classic-scanlog-core",
  "classic-shared-core",
@@ -1054,6 +1055,7 @@ dependencies = [
  "classic-update-core",
  "classic-user-settings-core",
  "classic-vocabulary",
+ "classic-web-core",
  "color-eyre",
  "crossterm 0.28.1",
  "directories",

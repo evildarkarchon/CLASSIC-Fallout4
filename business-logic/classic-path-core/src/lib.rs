@@ -79,7 +79,7 @@ pub use docs_path::DocsPathFinder;
 pub use error::{
     DocsPathError, DocsPathResult, GamePathError, GamePathResult, ValidationError, ValidationResult,
 };
-pub use game_path::{GamePathFinder, parse_xse_log};
+pub use game_path::{GamePathFinder, normalize_game_executable_path, parse_xse_log};
 pub use ini_parser::IniFile;
 pub use notification_cache::{
     ensure_notification_cache_dir, ensure_notification_cache_dir_with_env, notification_cache_dir,

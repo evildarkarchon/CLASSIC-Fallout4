@@ -13,6 +13,7 @@
 
 use crate::CrashgenSettingsRules;
 use crate::crashgen_registry_yaml::parse_crashgen_registry;
+use classic_shared_core::GameId;
 use classic_shared_core::yaml::YamlOperations;
 use classic_shared_core::yaml::{SettingsError, merge_yaml_documents, parse_yaml_content};
 use classic_version_registry_core::{
@@ -783,6 +784,33 @@ pub fn resolve_registry_version_info(
                 && main_root_matches_registry_info(main_root_name, info)
         })
         .map(|info| (*info).clone())
+}
+
+/// Resolve the expected executable file name for a `(game_id, selected_version)` pair.
+///
+/// Queries [`resolve_registry_version_info`] when the Version Registry carries a matching
+/// entry (returning `<docs_name>.exe`), and falls back to [`GameId::exe_name`] otherwise.
+///
+/// For [`GameId::Fallout4VR`] with an automatic or unspecified selection (such as `"auto"`
+/// or blank input), selects the VR registry entry so `Fallout4VR.exe` is returned instead
+/// of falling back to `Fallout4.exe`.
+#[must_use]
+pub fn resolve_game_executable_name(game_id: GameId, selected_version: &str) -> String {
+    let registry_root = match game_id {
+        GameId::Fallout4 | GameId::Fallout4VR => "Fallout4",
+        other => other.as_str(),
+    };
+    let effective_version =
+        if game_id == GameId::Fallout4VR && selected_short_name(selected_version).is_none() {
+            "VR"
+        } else {
+            selected_version
+        };
+
+    resolve_registry_version_info(registry_root, effective_version)
+        .filter(|info| !info.docs_name.trim().is_empty())
+        .map(|info| format!("{}.exe", info.docs_name.trim()))
+        .unwrap_or_else(|| game_id.exe_name().to_string())
 }
 
 /// Format registry `GameVersion` using legacy 3-part style when build is 0.

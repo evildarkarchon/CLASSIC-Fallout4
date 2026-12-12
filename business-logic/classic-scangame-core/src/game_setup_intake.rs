@@ -7,8 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
+use classic_config_core::resolve_game_executable_name;
 use classic_file_io_core::FileHasher;
-use classic_path_core::{DocsPathFinder, GamePathFinder};
+use classic_path_core::{DocsPathFinder, GamePathFinder, normalize_game_executable_path};
 use classic_shared_core::GameId;
 use classic_shared_core::version::{extract_pe_version, parse_version};
 use classic_user_settings_core::GameSetupSettings;
@@ -501,14 +502,14 @@ impl GameSetupIntake {
 
         let selected = normalize_game_setup_version_selection(&self.selected_game_version);
         let game_root = resolve_game_root(self, &selected, &mut checks, &mut actions);
-        let auto_detection_exe_path =
-            configured_game_exe_for_root(self.game_exe_path.as_deref(), game_root.as_deref())
-                .map(Path::to_path_buf)
-                .or_else(|| {
-                    game_root
-                        .as_ref()
-                        .map(|root| root.join(selected_version_exe_name(self.game_id, &selected)))
-                });
+        let auto_detection_exe_path = game_root.as_deref().and_then(|root| {
+            let fallback_exe_name = resolve_game_executable_name(self.game_id, &selected);
+            normalize_game_executable_path(
+                self.game_exe_path.as_deref(),
+                Some(root),
+                &fallback_exe_name,
+            )
+        });
         let version_context = resolve_version_context_with_registry(
             self,
             auto_detection_exe_path.as_deref(),
@@ -845,23 +846,12 @@ fn resolve_game_exe_path(
     game_root: Option<&Path>,
     info: Option<&VersionInfo>,
 ) -> Option<PathBuf> {
-    configured_game_exe_for_root(intake.game_exe_path.as_deref(), game_root)
-        .map(Path::to_path_buf)
-        .or_else(|| game_root.map(|root| root.join(version_info_exe_name(intake.game_id, info))))
-}
-
-/// Accept a configured executable only when it is a file directly under the resolved root.
-fn configured_game_exe_for_root<'a>(
-    game_exe_path: Option<&'a Path>,
-    game_root: Option<&Path>,
-) -> Option<&'a Path> {
-    let exe_path = game_exe_path?;
-    let game_root = game_root?;
-    (exe_path.is_file()
-        && exe_path
-            .parent()
-            .is_some_and(|parent| paths_refer_to_same_location(parent, game_root)))
-    .then_some(exe_path)
+    let root = game_root?;
+    normalize_game_executable_path(
+        intake.game_exe_path.as_deref(),
+        Some(root),
+        version_info_exe_name(intake.game_id, info),
+    )
 }
 
 fn resolve_game_root(
@@ -1617,11 +1607,6 @@ fn game_id_for_selected_version(game_id: GameId, selected_version: &str) -> Game
         }
         _ => game_id,
     }
-}
-
-/// Return the executable name to use before registry metadata has been resolved.
-fn selected_version_exe_name(game_id: GameId, selected_version: &str) -> &'static str {
-    game_id_for_selected_version(game_id, selected_version).exe_name()
 }
 
 /// Return the game identity implied by resolved Version Registry metadata.

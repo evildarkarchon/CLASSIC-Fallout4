@@ -100,3 +100,88 @@ async fn test_remove_backup() {
     manager.remove_backup(BackupType::XSE).await.unwrap();
     assert!(!manager.backup_exists(BackupType::XSE).await.unwrap());
 }
+
+#[test]
+fn test_default_backup_dir_and_backup_base_accessor() {
+    let temp_dir = tempdir().unwrap();
+    let game_root = temp_dir.path().join("Fallout4");
+    let expected_default = game_root.join("CLASSIC_Backups");
+
+    assert_eq!(
+        BackupManager::default_backup_dir(&game_root),
+        expected_default
+    );
+
+    let default_mgr = BackupManager::new(game_root.clone(), None);
+    assert_eq!(default_mgr.backup_base(), expected_default.as_path());
+
+    let custom_base = temp_dir.path().join("CustomBackups");
+    let custom_mgr = BackupManager::new(game_root, Some(custom_base.clone()));
+    assert_eq!(custom_mgr.backup_base(), custom_base.as_path());
+}
+
+#[test]
+fn test_resolve_open_backups_dir_uses_game_backups_when_game_root_is_valid() {
+    let temp = tempdir().unwrap();
+    let game_root = temp.path().join("Fallout4");
+    let install_root = temp.path().join("CLASSIC");
+    std::fs::create_dir_all(&game_root).unwrap();
+    std::fs::create_dir_all(install_root.join("CLASSIC Backup")).unwrap();
+
+    let resolved = resolve_open_backups_dir(Some(&game_root), Some(&install_root))
+        .expect("valid game_root should resolve to CLASSIC_Backups");
+
+    assert_eq!(
+        resolved,
+        OpenBackupsDir::GameBackups(game_root.join("CLASSIC_Backups"))
+    );
+    assert_eq!(resolved.path(), game_root.join("CLASSIC_Backups").as_path());
+    assert!(resolved.should_create_if_missing());
+    // Resolution itself is read-only and does not create the folder on disk.
+    assert!(!game_root.join("CLASSIC_Backups").exists());
+}
+
+#[test]
+fn test_resolve_open_backups_dir_falls_back_to_existing_installation_backup_when_game_root_missing()
+{
+    let temp = tempdir().unwrap();
+    let missing_game_root = temp.path().join("MissingGame");
+    let install_root = temp.path().join("CLASSIC");
+    let install_backup = install_root.join("CLASSIC Backup");
+    std::fs::create_dir_all(&install_backup).unwrap();
+
+    for game_root in [None, Some(missing_game_root.as_path()), Some(Path::new(""))] {
+        let resolved = resolve_open_backups_dir(game_root, Some(&install_root))
+            .expect("existing <Installation Root>/CLASSIC Backup should be returned");
+        assert_eq!(
+            resolved,
+            OpenBackupsDir::InstallationBackups(install_backup.clone())
+        );
+        assert_eq!(resolved.path(), install_backup.as_path());
+        assert!(!resolved.should_create_if_missing());
+    }
+    assert!(!install_root.join("CLASSIC_Backups").exists());
+}
+
+#[test]
+fn test_resolve_open_backups_dir_returns_none_when_game_root_unset_and_install_backup_absent() {
+    let temp = tempdir().unwrap();
+    let install_root = temp.path().join("CLASSIC");
+    let missing_game_root = temp.path().join("MissingGame");
+    let file_game_root = temp.path().join("not_a_dir.txt");
+    std::fs::create_dir_all(&install_root).unwrap();
+    std::fs::write(&file_game_root, b"not a directory").unwrap();
+
+    assert_eq!(resolve_open_backups_dir(None, Some(&install_root)), None);
+    assert_eq!(
+        resolve_open_backups_dir(Some(&missing_game_root), Some(&install_root)),
+        None
+    );
+    assert_eq!(
+        resolve_open_backups_dir(Some(&file_game_root), Some(&install_root)),
+        None
+    );
+    assert_eq!(resolve_open_backups_dir(None, None), None);
+    assert!(!install_root.join("CLASSIC_Backups").exists());
+    assert!(!install_root.join("CLASSIC Backup").exists());
+}

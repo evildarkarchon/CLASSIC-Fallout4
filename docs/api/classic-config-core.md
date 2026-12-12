@@ -89,6 +89,7 @@ Bulk YAML dataset loader for scanlog/business logic.
 - `CrashgenEntryRaw` - raw per-crashgen registry entry extracted from merged game YAML
 - `ConfigError` - typed errors for bulk YAML loading/parsing
 - `resolve_registry_version_info()` - version-registry lookup helper against the process-global Version Registry snapshot
+- `resolve_game_executable_name()` - resolves the expected executable filename for `(GameId, selected_version)`, mapping `(GameId::Fallout4VR, "auto")` to `Fallout4VR.exe` and falling back to `GameId::exe_name()`
 - `format_registry_game_version()` - formatting helper for registry versions
 
 ### `explicit_yaml_data`
@@ -1019,9 +1020,9 @@ under a policy config core does not own. Only two things escape:
 
 - `YamlLoadError` and `CandidateRejection` — diagnostics. They describe what
   selection rejected and cannot select anything themselves.
-- the `load_main_yaml_version*` family below — a typed, policy-free operation
-  that builds its own file identity and applies `client_schemas::MAIN_YAML`
-  internally.
+- the `load_main_yaml_version*` and `load_help_popup_main*` families below —
+  typed, policy-free operations that build their own `CLASSIC Main.yaml` file
+  identity and apply `client_schemas::MAIN_YAML` internally.
 
 `cargo xtask scan-run-contract`'s `forbiddenExports` audit asserts the private
 names never reappear on the crate's public surface.
@@ -1077,3 +1078,46 @@ and its `MainYamlVersionDto`) was removed in the consumer-driven bridge trim
 (#308) because no frontend called it; the GUI and CLI bake their version at
 configure time instead (see `classic-gui/src/main.cpp`). Rust callers receive
 the typed `MainYamlVersionError` directly.
+
+## Schema-gated `CLASSIC_Interface.help_popup_main` reader
+
+Alongside `load_main_yaml_version*`, the `shippable` module exports a typed,
+cache-aware, schema-gated reader for `CLASSIC_Interface.help_popup_main` that
+honors Installed YAML Data precedence (updated cache → bundled) and applies
+`client_schemas::MAIN_YAML`:
+
+- `load_help_popup_main()` — production default using the relative bundled path.
+- `load_help_popup_main_with_bundled_dir(bundled_dir: Option<&Path>)` — frontend
+  variant accepting `<Installation Root>/CLASSIC Data/databases`. When a
+  schema-compatible cache copy is structurally missing, empty, or non-string for
+  `CLASSIC_Interface.help_popup_main`, it logs a warning, preserves the cache
+  file on disk, and retries the bundled copy.
+- `load_help_popup_main_with_env(bundled_dir, env)` — test/tooling seam for
+  injecting cache-directory environment lookups.
+
+Error type: `MainYamlHelpError` (`#[non_exhaustive]`):
+
+- `Load(YamlLoadError)` — underlying shippable-loader / schema-gate failure.
+- `HelpKeyMissing { source_path }` — `CLASSIC_Interface` or `help_popup_main` is
+  absent or `null`.
+- `HelpEmpty { source_path }` — `help_popup_main` is empty or whitespace-only.
+- `HelpNotString { source_path }` — `CLASSIC_Interface` is not a mapping or
+  `help_popup_main` is not a YAML string.
+
+## Version-aware game executable name resolution
+
+`resolve_game_executable_name(game_id: GameId, selected_version: &str) -> String`
+lives next to `resolve_registry_version_info` in `yamldata` and is re-exported at
+the crate root:
+
+- For `GameId::Fallout4VR` with an automatic or unspecified selection (such as
+  `"auto"` or blank input), resolves against the VR Version Registry entry so
+  `Fallout4VR.exe` is returned rather than falling back to `Fallout4.exe`.
+- For explicit Fallout 4 modes (`"Original"`, `"NextGen"`, `"AnniversaryEdition"`,
+  `"VR"` and aliases), resolves `<docs_name>.exe` from the Version Registry.
+- When no Version Registry entry matches (e.g., `GameId::Skyrim` or
+  `GameId::Starfield`), falls back to `game_id.exe_name()`.
+
+Shared by `classic-scan-launch`, `classic-scangame-core`, and `classic-cpp-bridge`
+(`classic::path::resolve_fallout4_exe_name` delegates internally with no CXX
+signature change).

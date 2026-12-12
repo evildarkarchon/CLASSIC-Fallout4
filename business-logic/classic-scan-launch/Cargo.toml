@@ -26,6 +26,7 @@ classic-shared-core = { path = "../../foundation/classic-shared-core" }
 # executable. Both already sit below scanlog core, so these edges add no cycle.
 classic-scangame-core = { path = "../classic-scangame-core" }
 classic-config-core = { path = "../classic-config-core" }
+classic-path-core = { path = "../classic-path-core" }
 # Frozen tokens and Display Labels for this crate's own diagnostic and error kinds,
 # so the three bindings project them instead of each keeping a table.
 classic-vocabulary = { path = "../../foundation/classic-vocabulary" }

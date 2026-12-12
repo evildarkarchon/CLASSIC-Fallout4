@@ -1,7 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use classic_resource_core::{BackupManager, BackupType};
+use classic_resource_core::{BackupManager, BackupType, resolve_open_backups_dir};
 use classic_shared_core::get_runtime;
 
 use super::{App, AsyncMessage, BACKUP_TYPES, Overlay, STATUS_CLEAR_SECONDS};
@@ -72,14 +72,29 @@ impl App {
     }
 
     pub fn open_backups_folder(&mut self) {
-        let folder = self.game_root_for_backup().join("CLASSIC_Backups");
-        if let Err(error) = std::fs::create_dir_all(&folder) {
+        let configured_game_root = self
+            .settings
+            .game_setup_settings()
+            .game_root()
+            .map(Path::new);
+        let Some(target) = resolve_open_backups_dir(configured_game_root, Some(&self.classic_root))
+        else {
+            self.scan_status =
+                "Game folder is not configured. Configure the Game Folder in Settings first."
+                    .to_string();
+            self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
+            return;
+        };
+
+        if target.should_create_if_missing()
+            && let Err(error) = std::fs::create_dir_all(target.path())
+        {
             self.scan_status = format!("Failed to prepare backups folder: {error}");
             self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
             return;
         }
 
-        match open::that(folder) {
+        match (self.folder_opener)(target.path()) {
             Ok(_) => {
                 self.scan_status = "Opened CLASSIC backups folder".to_string();
                 self.status_clear_at =

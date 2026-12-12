@@ -1,54 +1,10 @@
+use classic_web_core::CURATED_ARTICLES;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use crate::theme;
-
-#[derive(Clone, Copy)]
-pub struct ArticleLink {
-    pub label: &'static str,
-    pub url: &'static str,
-}
-
-pub const ARTICLE_LINKS: [ArticleLink; 9] = [
-    ArticleLink {
-        label: "BUFFOUT 4 INSTALLATION",
-        url: "https://www.nexusmods.com/fallout4/articles/3115",
-    },
-    ArticleLink {
-        label: "FALLOUT 4 SETUP TIPS",
-        url: "https://www.nexusmods.com/fallout4/articles/4141",
-    },
-    ArticleLink {
-        label: "IMPORTANT PATCHES LIST",
-        url: "https://www.nexusmods.com/fallout4/articles/3769",
-    },
-    ArticleLink {
-        label: "BUFFOUT 4 NEXUS",
-        url: "https://www.nexusmods.com/fallout4/mods/47359",
-    },
-    ArticleLink {
-        label: "CLASSIC NEXUS",
-        url: "https://www.nexusmods.com/fallout4/mods/56255",
-    },
-    ArticleLink {
-        label: "CLASSIC GITHUB",
-        url: "https://github.com/evildarkarchon/CLASSIC-Fallout4",
-    },
-    ArticleLink {
-        label: "DDS TEXTURE SCANNER",
-        url: "https://www.nexusmods.com/fallout4/mods/71588",
-    },
-    ArticleLink {
-        label: "BETHINI PIE",
-        url: "https://www.nexusmods.com/site/mods/631",
-    },
-    ArticleLink {
-        label: "WRYE BASH",
-        url: "https://www.nexusmods.com/fallout4/mods/20032",
-    },
-];
 
 #[derive(Default)]
 pub struct ArticlesClickAreas {
@@ -111,7 +67,7 @@ pub fn render_articles_tab(
         let cells = [cell0, cell1, cell2];
         for (col, cell) in cells.iter().enumerate() {
             let index = row * 3 + col;
-            let article = ARTICLE_LINKS[index];
+            let article = CURATED_ARTICLES[index];
             let selected = data.selected == index;
 
             let border_color = if selected {
@@ -120,7 +76,7 @@ pub fn render_articles_tab(
                 theme::BORDER_DEFAULT
             };
 
-            let widget = Paragraph::new(split_label(article.label))
+            let widget = Paragraph::new(split_label(article.title))
                 .style(Style::default().fg(theme::TEXT_PRIMARY))
                 .centered()
                 .block(

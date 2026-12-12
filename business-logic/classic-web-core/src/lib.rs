@@ -379,6 +379,65 @@ pub fn build_url_with_query(base: &str, params: &[(&str, &str)]) -> WebResult<St
     Ok(url.to_string())
 }
 
+// ============================================================================
+// Curated Articles
+// ============================================================================
+
+/// One curated Fallout 4 modding or support resource link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CuratedArticle {
+    /// Short display title for the resource link.
+    pub title: &'static str,
+    /// Validated HTTPS URL for the resource.
+    pub url: &'static str,
+}
+
+/// Curated Fallout 4 modding and support resource links in canonical 3x3 row-major order.
+pub const CURATED_ARTICLES: [CuratedArticle; 9] = [
+    CuratedArticle {
+        title: "BUFFOUT 4 INSTALLATION",
+        url: "https://www.nexusmods.com/fallout4/articles/3115",
+    },
+    CuratedArticle {
+        title: "FALLOUT 4 SETUP TIPS",
+        url: "https://www.nexusmods.com/fallout4/articles/4141",
+    },
+    CuratedArticle {
+        title: "IMPORTANT PATCHES LIST",
+        url: "https://www.nexusmods.com/fallout4/articles/3769",
+    },
+    CuratedArticle {
+        title: "BUFFOUT 4 NEXUS",
+        url: "https://www.nexusmods.com/fallout4/mods/47359",
+    },
+    CuratedArticle {
+        title: "CLASSIC NEXUS",
+        url: "https://www.nexusmods.com/fallout4/mods/56255",
+    },
+    CuratedArticle {
+        title: "CLASSIC GITHUB",
+        url: "https://github.com/evildarkarchon/CLASSIC-Fallout4",
+    },
+    CuratedArticle {
+        title: "DDS TEXTURE SCANNER",
+        url: "https://www.nexusmods.com/fallout4/mods/71588",
+    },
+    CuratedArticle {
+        title: "BETHINI PIE",
+        url: "https://www.nexusmods.com/site/mods/631",
+    },
+    CuratedArticle {
+        title: "WRYE BASH",
+        url: "https://www.nexusmods.com/fallout4/mods/20032",
+    },
+];
+
+/// Return the curated Fallout 4 modding and support articles in canonical order.
+#[must_use]
+pub const fn curated_articles() -> &'static [CuratedArticle; 9] {
+    &CURATED_ARTICLES
+}
+
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
