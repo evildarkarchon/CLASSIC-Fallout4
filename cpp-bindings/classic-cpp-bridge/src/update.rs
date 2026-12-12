@@ -22,10 +22,11 @@ use classic_update_core::yaml_update::{
     apply_yaml_data_update_with_decision, check_yaml_data_update, rollback_yaml_data_update,
 };
 use classic_update_core::{
-    ApprovedUpdate, Classification, FileInstallOutcome, GithubClient, NotificationStatus,
-    RollbackOutcome, UpdateCheckConfig, UpdateError, YamlManifestFile, YamlUpdateStatus,
+    ApprovedUpdate, FileInstallOutcome, GithubClient, NotificationStatus, RollbackOutcome,
+    UpdateCheckConfig, UpdateError, YamlManifestFile, YamlUpdateStatus,
     check_app_notification as core_check_app_notification,
 };
+use classic_vocabulary::Vocabulary;
 
 // ---------------------------------------------------------------------------
 // YAML-update bridge (yaml-update-delivery)
@@ -259,23 +260,9 @@ fn install_outcome_to_dto(outcome: &FileInstallOutcome) -> ffi::YamlUpdateFileOu
 // `display_title` / `display_body` / `display_cta_url` with empty strings
 // where the source was `None`).
 
-/// Discriminator string values in [`ffi::NotificationStatusDto::classification`].
-const CLASSIFICATION_UP_TO_DATE: &str = "up_to_date";
-const CLASSIFICATION_UPDATE_AVAILABLE: &str = "update_available";
-const CLASSIFICATION_DEPRECATED: &str = "deprecated_client";
-const CLASSIFICATION_UNKNOWN: &str = "unknown";
-const CLASSIFICATION_NOT_PUBLISHED: &str = "not_published";
+/// Error discriminator in [`ffi::NotificationStatusDto::classification`];
+/// non-error classifications come directly from [`Vocabulary::as_str`].
 const CLASSIFICATION_ERROR: &str = "error";
-
-fn classification_label(c: Classification) -> &'static str {
-    match c {
-        Classification::UpToDate => CLASSIFICATION_UP_TO_DATE,
-        Classification::UpdateAvailable => CLASSIFICATION_UPDATE_AVAILABLE,
-        Classification::DeprecatedClient => CLASSIFICATION_DEPRECATED,
-        Classification::Unknown => CLASSIFICATION_UNKNOWN,
-        Classification::NotPublished => CLASSIFICATION_NOT_PUBLISHED,
-    }
-}
 
 fn notification_status_to_dto(status: &NotificationStatus) -> ffi::NotificationStatusDto {
     let (display_title, display_body, display_cta_url) = match status.display.as_ref() {
@@ -287,7 +274,7 @@ fn notification_status_to_dto(status: &NotificationStatus) -> ffi::NotificationS
         None => (String::new(), String::new(), String::new()),
     };
     ffi::NotificationStatusDto {
-        classification: classification_label(status.classification).to_string(),
+        classification: status.classification.as_str().to_string(),
         latest_version: status.latest_version.clone(),
         published_at: status.published_at.clone(),
         min_supported_version: status.min_supported_version.clone().unwrap_or_default(),

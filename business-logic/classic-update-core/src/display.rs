@@ -133,6 +133,9 @@ pub fn describe_app_notification(status: &NotificationStatus) -> AppNotification
                 ),
             };
             let mut detail_lines = vec![guidance];
+            if let Some(title) = display_title {
+                detail_lines.push(title.to_string());
+            }
             if let Some(body) = display_body {
                 detail_lines.push(body.to_string());
             }
@@ -375,7 +378,7 @@ pub fn describe_yaml_update_status(status: &YamlUpdateStatus) -> YamlCheckDispla
             let headline = format!(
                 "{} available in release {}.",
                 counted(
-                    compatible.len(),
+                    compatible.len() as u64,
                     "compatible YAML Data file",
                     "compatible YAML Data files"
                 ),
@@ -385,7 +388,11 @@ pub fn describe_yaml_update_status(status: &YamlUpdateStatus) -> YamlCheckDispla
                 format!(
                     "Release {} also includes {} that this CLASSIC build cannot install. Upgrade CLASSIC to consume the newer YAML Data.",
                     manifest.release_tag,
-                    counted(incompatible.len(), "incompatible file", "incompatible files")
+                    counted(
+                        incompatible.len() as u64,
+                        "incompatible file",
+                        "incompatible files"
+                    )
                 )
             });
             let can_apply = !compatible.is_empty();
@@ -430,7 +437,11 @@ pub fn describe_yaml_update_status(status: &YamlUpdateStatus) -> YamlCheckDispla
                     headline: format!(
                         "Installed YAML Data is current for this CLASSIC build, but release {} advertises {}.",
                         manifest.release_tag,
-                        counted(incompatible.len(), "incompatible file", "incompatible files")
+                        counted(
+                            incompatible.len() as u64,
+                            "incompatible file",
+                            "incompatible files"
+                        )
                     ),
                     detail_lines: Vec::new(),
                     release_tag: Some(manifest.release_tag.clone()),
@@ -504,7 +515,7 @@ pub fn describe_yaml_apply_confirmation(approved: &ApprovedUpdate) -> YamlOperat
         summary: format!(
             "Download and install {} from release {}?",
             counted(
-                approved.file_names.len(),
+                approved.file_names.len() as u64,
                 "approved YAML Data file",
                 "approved YAML Data files"
             ),
@@ -562,14 +573,14 @@ pub fn describe_yaml_apply_report(report: &YamlUpdateReport) -> YamlApplyDisplay
             UpdateDisplaySeverity::Success,
             format!(
                 "Installed {}. Previous copies are retained for rollback.",
-                counted(installed, "YAML Data file", "YAML Data files")
+                counted(installed as u64, "YAML Data file", "YAML Data files")
             ),
         ),
         (installed, failed) if installed > 0 && failed > 0 => (
             UpdateDisplaySeverity::Warning,
             format!(
                 "Installed {}; {failed} failed.",
-                counted(installed, "YAML Data file", "YAML Data files")
+                counted(installed as u64, "YAML Data file", "YAML Data files")
             ),
         ),
         (0, failed) if failed > 0 => (
@@ -702,28 +713,28 @@ pub fn describe_yaml_rollback_outcomes(
             UpdateDisplaySeverity::Success,
             format!(
                 "Rolled back {}.",
-                counted(restored, "YAML Data file", "YAML Data files")
+                counted(restored as u64, "YAML Data file", "YAML Data files")
             ),
         ),
         (restored, skipped, 0) if restored > 0 && skipped > 0 => (
             UpdateDisplaySeverity::Success,
             format!(
                 "Rolled back {}; {skipped} had no previous version.",
-                counted(restored, "YAML Data file", "YAML Data files")
+                counted(restored as u64, "YAML Data file", "YAML Data files")
             ),
         ),
         (restored, _, failures) if restored > 0 && failures > 0 => (
             UpdateDisplaySeverity::Warning,
             format!(
                 "Rolled back {}; {failures} failed.",
-                counted(restored, "YAML Data file", "YAML Data files")
+                counted(restored as u64, "YAML Data file", "YAML Data files")
             ),
         ),
         (0, _, failures) if failures > 0 => (
             UpdateDisplaySeverity::Failure,
             format!(
                 "YAML Data rollback failed for {}.",
-                counted(failures, "file", "files")
+                counted(failures as u64, "file", "files")
             ),
         ),
         (0, skipped, 0) if skipped > 0 => (
@@ -751,7 +762,7 @@ fn summarize_compatible_file(file: &YamlManifestFile) -> YamlCompatibleFileSumma
         "{} (schema {}, {})",
         file.name,
         file.schema_version,
-        counted_u64(file.size_bytes, "byte", "bytes")
+        counted(file.size_bytes, "byte", "bytes")
     );
     YamlCompatibleFileSummary {
         name: file.name.clone(),
@@ -772,12 +783,7 @@ fn summarize_incompatible_file(rejected: &RejectedManifestFile) -> YamlIncompati
     }
 }
 
-fn counted(value: usize, singular: &'static str, plural: &'static str) -> String {
-    let noun = if value == 1 { singular } else { plural };
-    format!("{value} {noun}")
-}
-
-fn counted_u64(value: u64, singular: &'static str, plural: &'static str) -> String {
+fn counted(value: u64, singular: &'static str, plural: &'static str) -> String {
     let noun = if value == 1 { singular } else { plural };
     format!("{value} {noun}")
 }

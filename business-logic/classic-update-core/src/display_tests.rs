@@ -109,6 +109,7 @@ fn app_notification_deprecated_client_is_warning_with_upgrade_guidance_and_cta()
         content.detail_lines,
         vec![
             "This CLASSIC build is below the minimum supported version (v9.0.0). Upgrade to v9.2.0 to continue receiving support.",
+            "Legacy builds retired",
             "Please upgrade to keep YAML compatibility.",
         ]
     );

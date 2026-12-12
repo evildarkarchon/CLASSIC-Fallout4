@@ -1198,20 +1198,27 @@ fn update_result_deprecated_client_adopts_core_display_content_and_cta_fallback(
         display.label,
         Classification::DeprecatedClient.display_label()
     );
+    assert_eq!(
+        display.detail_lines,
+        vec![
+            "This CLASSIC build is below the minimum supported version (v9.0.0). Upgrade to v9.2.0 to continue receiving support.",
+            "Upgrade required",
+            "Old builds are no longer supported.",
+        ]
+    );
     assert_eq!(display.cta_url.as_deref(), Some(DEFAULT_RELEASES_URL));
-    assert_eq!(app.update_cta_url(), DEFAULT_RELEASES_URL);
 }
 
 #[test]
-fn update_cta_url_preserves_valid_https_and_falls_back_when_absent() {
+fn update_result_display_preserves_valid_https_cta_and_omits_cta_when_not_actionable() {
     use classic_update_core::{
         AppNotificationDisplay, Classification, DEFAULT_RELEASES_URL, NotificationStatus,
     };
 
     let mut app = App::new_for_testing();
-    assert_eq!(app.update_cta_url(), DEFAULT_RELEASES_URL);
+    assert!(app.last_update_display.is_none());
 
-    let status = NotificationStatus {
+    let available = NotificationStatus {
         classification: Classification::UpdateAvailable,
         latest_version: "9.2.0".to_string(),
         published_at: "2026-05-01T12:00:00Z".to_string(),
@@ -1223,10 +1230,44 @@ fn update_cta_url_preserves_valid_https_and_falls_back_when_absent() {
         }),
         parse_error: None,
     };
-    app.handle_async_message(AsyncMessage::UpdateResult(Ok(status)));
+    app.handle_async_message(AsyncMessage::UpdateResult(Ok(available)));
     assert_eq!(
-        app.update_cta_url(),
-        "https://example.invalid/releases/v9.2.0"
+        app.last_update_display
+            .as_ref()
+            .and_then(|display| display.cta_url.as_deref()),
+        Some("https://example.invalid/releases/v9.2.0")
+    );
+
+    let fallback = NotificationStatus {
+        classification: Classification::UpdateAvailable,
+        latest_version: "9.2.0".to_string(),
+        published_at: "2026-05-01T12:00:00Z".to_string(),
+        min_supported_version: None,
+        display: None,
+        parse_error: None,
+    };
+    app.handle_async_message(AsyncMessage::UpdateResult(Ok(fallback)));
+    assert_eq!(
+        app.last_update_display
+            .as_ref()
+            .and_then(|display| display.cta_url.as_deref()),
+        Some(DEFAULT_RELEASES_URL)
+    );
+
+    let up_to_date = NotificationStatus {
+        classification: Classification::UpToDate,
+        latest_version: "9.2.0".to_string(),
+        published_at: "2026-05-01T12:00:00Z".to_string(),
+        min_supported_version: None,
+        display: None,
+        parse_error: None,
+    };
+    app.handle_async_message(AsyncMessage::UpdateResult(Ok(up_to_date)));
+    assert_eq!(
+        app.last_update_display
+            .as_ref()
+            .and_then(|display| display.cta_url.as_deref()),
+        None
     );
 }
 

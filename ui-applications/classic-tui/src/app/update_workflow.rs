@@ -4,7 +4,7 @@ use classic_scan_presentation::DisplaySeverity;
 use classic_shared_core::get_runtime;
 use classic_update_core::{
     NotificationStatus, UpdateDisplaySeverity, check_app_notification, describe_app_notification,
-    describe_app_notification_error_message, resolve_cta_url,
+    describe_app_notification_error_message,
 };
 
 use super::{App, AsyncMessage, STATUS_CLEAR_SECONDS};
@@ -40,19 +40,6 @@ impl App {
                     .map_err(|error| error.to_string());
             let _ = tx.send(AsyncMessage::UpdateResult(payload));
         });
-    }
-
-    /// Resolves the validated HTTPS call-to-action URL for the most recent
-    /// app-update notification, falling back to the canonical GitHub
-    /// `releases/latest` page when absent or non-HTTPS.
-    #[must_use]
-    pub fn update_cta_url(&self) -> String {
-        let candidate = self
-            .last_update_notification
-            .as_ref()
-            .and_then(|status| status.display.as_ref())
-            .and_then(|display| display.cta_url.as_deref());
-        resolve_cta_url(candidate)
     }
 
     pub(super) fn apply_update_result(&mut self, result: Result<NotificationStatus, String>) {
