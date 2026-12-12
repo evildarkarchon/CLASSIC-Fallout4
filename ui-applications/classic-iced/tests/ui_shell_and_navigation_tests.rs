@@ -10,7 +10,7 @@ use classic_iced::app::{App, Effect};
 use classic_iced::message::Message;
 use classic_iced::startup::CLASSIC_APP_VERSION;
 use classic_iced::state::modals::{ActiveModal, HelpModalContent};
-use classic_iced::state::shell::Workspace;
+use classic_iced::state::shell::{MainWindowGeometry, Workspace};
 use classic_user_settings_core::{UserSettings, bootstrap_if_missing};
 use iced::{Event, Point, mouse};
 use tempfile::TempDir;
@@ -221,7 +221,7 @@ fn close_time_ui_iced_effect_emission_and_noop_skip() {
         vec![Effect::Exit]
     );
 
-    // Case 2: Changed geometry emits PersistIcedMainWindow then Exit
+    // Case 2: Changed geometry emits PersistIcedState then Exit
     app.shell.shutting_down = false;
     assert_eq!(
         app.reduce(Message::CloseGeometryCollected {
@@ -229,12 +229,16 @@ fn close_time_ui_iced_effect_emission_and_noop_skip() {
             width: 1440,
             height: 900,
         }),
-        vec![Effect::PersistIcedMainWindow {
+        vec![Effect::PersistIcedState {
             classic_root: app.classic_root.clone(),
             revision: app.settings.revision().clone(),
-            maximized: true,
-            width: initial.width,
-            height: initial.height,
+            main_window: Some(MainWindowGeometry {
+                maximized: true,
+                width: initial.width,
+                height: initial.height,
+            }),
+            results_zoom_percent: None,
+            results_list_width_percent: None,
         }]
     );
     assert_eq!(

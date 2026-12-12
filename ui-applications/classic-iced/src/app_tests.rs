@@ -97,7 +97,7 @@ fn close_emits_persist_effect_only_when_geometry_changed_and_eligible() {
     });
     assert_eq!(effects, vec![Effect::Exit]);
 
-    // Reset shutdown flag and simulate resized geometry -> emits PersistIcedMainWindow, then Exit.
+    // Reset shutdown flag and simulate resized geometry -> emits PersistIcedState, then Exit.
     app.shell.shutting_down = false;
     let effects = app.reduce(Message::CloseGeometryCollected {
         maximized: false,
@@ -106,12 +106,16 @@ fn close_emits_persist_effect_only_when_geometry_changed_and_eligible() {
     });
     assert_eq!(
         effects,
-        vec![Effect::PersistIcedMainWindow {
+        vec![Effect::PersistIcedState {
             classic_root: app.classic_root.clone(),
             revision: app.settings.revision().clone(),
-            maximized: false,
-            width: 1360,
-            height: 840,
+            main_window: Some(MainWindowGeometry {
+                maximized: false,
+                width: 1360,
+                height: 840,
+            }),
+            results_zoom_percent: None,
+            results_list_width_percent: None,
         }]
     );
 
@@ -487,4 +491,240 @@ fn shutting_down_drains_crash_log_scan_and_game_files_scan_before_exiting() {
         "simulated finish".to_string()
     )));
     assert_eq!(after_game_files, vec![Effect::CollectCloseGeometry(id2)]);
+}
+
+#[test]
+fn results_watcher_pauses_during_active_scans_and_resumes_afterward() {
+    let (_temp, mut app) = app_with_bootstrapped_settings();
+    assert!(!app.results_watcher_paused());
+
+    // Idle watcher notification triggers discovery.
+    let effects = app.reduce(Message::ResultsDirectoryChanged);
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::DiscoverReports { .. }]
+    ));
+
+    // Starting a Crash Log Scan Run pauses the watcher and suppresses notifications.
+    let _ = app.reduce(Message::StartCrashLogScan);
+    assert!(app.results_watcher_paused());
+    assert!(app.reduce(Message::ResultsDirectoryChanged).is_empty());
+
+    // Completing the scan resumes the watcher.
+    let terminal = scan_workflow::CrashLogScanTerminal {
+        status: classic_scanlog_core::scan_run::contract::CrashLogScanRunStatus::NoCrashLogsFound,
+        total: 0,
+        succeeded: 0,
+        failed: 0,
+        unsolved: 0,
+        cancelled: 0,
+        terminal_percent: 100.0,
+        report_paths: Vec::new(),
+        lines: Vec::new(),
+        is_clean_completed: false,
+    };
+    let _ = app.reduce(Message::CrashLogScanStream(
+        scan_workflow::CrashLogScanStreamEvent::Completed(terminal),
+    ));
+    assert!(!app.results_watcher_paused());
+    assert!(matches!(
+        app.reduce(Message::ResultsDirectoryChanged).as_slice(),
+        [Effect::DiscoverReports { .. }]
+    ));
+
+    // Game Files scan also pauses the watcher until completion.
+    let _ = app.reduce(Message::StartGameFilesScan);
+    assert!(app.results_watcher_paused());
+    let _ = app.reduce(Message::GameFilesScanFinished(Err("done".to_string())));
+    assert!(!app.results_watcher_paused());
+}
+
+#[test]
+fn results_zoom_and_split_width_persist_only_on_close_never_on_tick() {
+    let (_temp, mut app) = app_with_bootstrapped_settings();
+
+    // Drag ticks and zoom steps emit zero disk persistence effects.
+    assert!(app.reduce(Message::ResultsSplitResized(42)).is_empty());
+    assert!(app.reduce(Message::ResultsZoomIn).is_empty());
+    assert!(app.reduce(Message::ResultsZoomIn).is_empty());
+    assert_eq!(app.results.list_width_percent, 42);
+    assert_eq!(app.results.zoom_percent, 120);
+
+    // Close with unchanged window geometry still persists the changed Results UI.iced leaves.
+    let initial = app.shell.persisted_main_window;
+    let close_effects = app.reduce(Message::CloseGeometryCollected {
+        maximized: initial.maximized,
+        width: initial.width,
+        height: initial.height,
+    });
+    assert_eq!(
+        close_effects,
+        vec![Effect::PersistIcedState {
+            classic_root: app.classic_root.clone(),
+            revision: app.settings.revision().clone(),
+            main_window: None,
+            results_zoom_percent: Some(120),
+            results_list_width_percent: Some(42),
+        }]
+    );
+}
+
+#[test]
+fn results_shortcuts_respect_workspace_modal_and_numpad_keys() {
+    let (_temp, mut app) = app_with_bootstrapped_settings();
+    let window_id = app.main_window_id().unwrap();
+
+    // Shortcuts ignored while on Scan workspace.
+    assert!(app.reduce(Message::ShortcutResultsFocusSearch).is_empty());
+    assert!(app.reduce(Message::ShortcutResultsRefresh).is_empty());
+    app.reduce(Message::ShortcutResultsZoomIn);
+    assert_eq!(app.results.zoom_percent, 100);
+
+    // Navigate to Results: shortcuts work.
+    app.reduce(Message::NavigateTo(Workspace::Results));
+    assert_eq!(
+        app.reduce(Message::ShortcutResultsFocusSearch),
+        vec![Effect::FocusResultsSearch]
+    );
+    assert!(matches!(
+        app.reduce(Message::ShortcutResultsRefresh).as_slice(),
+        [Effect::DiscoverReports { .. }]
+    ));
+    app.reduce(Message::ShortcutResultsZoomIn);
+    assert_eq!(app.results.zoom_percent, 110);
+    app.reduce(Message::ShortcutResultsZoomOut);
+    assert_eq!(app.results.zoom_percent, 100);
+    app.reduce(Message::ShortcutResultsZoomIn);
+    app.reduce(Message::ShortcutResultsZoomReset);
+    assert_eq!(app.results.zoom_percent, 100);
+
+    // Modal suppresses all Results workspace shortcuts.
+    app.reduce(Message::OpenAbout);
+    assert!(app.reduce(Message::ShortcutResultsFocusSearch).is_empty());
+    assert!(app.reduce(Message::ShortcutResultsRefresh).is_empty());
+    app.reduce(Message::ShortcutResultsZoomIn);
+    assert_eq!(app.results.zoom_percent, 100);
+
+    // Verify input event translator handles Ctrl+F, F5, and main + numpad zoom keys.
+    let key_event = |key: Key, physical_key: Physical, modifiers: keyboard::Modifiers| {
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key,
+            location: keyboard::Location::Standard,
+            modifiers,
+            text: None,
+            repeat: false,
+        })
+    };
+
+    assert!(matches!(
+        handle_window_and_input_event(
+            key_event(
+                Key::Character("f".into()),
+                Physical::Code(Code::KeyF),
+                keyboard::Modifiers::COMMAND
+            ),
+            event::Status::Ignored,
+            window_id,
+        ),
+        Some(Message::ShortcutResultsFocusSearch)
+    ));
+    assert!(matches!(
+        handle_window_and_input_event(
+            key_event(
+                Key::Named(Named::F5),
+                Physical::Code(Code::F5),
+                keyboard::Modifiers::empty()
+            ),
+            event::Status::Ignored,
+            window_id,
+        ),
+        Some(Message::ShortcutResultsRefresh)
+    ));
+    assert!(matches!(
+        handle_window_and_input_event(
+            key_event(
+                Key::Character("+".into()),
+                Physical::Code(Code::NumpadAdd),
+                keyboard::Modifiers::COMMAND
+            ),
+            event::Status::Ignored,
+            window_id,
+        ),
+        Some(Message::ShortcutResultsZoomIn)
+    ));
+    assert!(matches!(
+        handle_window_and_input_event(
+            key_event(
+                Key::Character("-".into()),
+                Physical::Code(Code::NumpadSubtract),
+                keyboard::Modifiers::COMMAND
+            ),
+            event::Status::Ignored,
+            window_id,
+        ),
+        Some(Message::ShortcutResultsZoomOut)
+    ));
+    assert!(matches!(
+        handle_window_and_input_event(
+            key_event(
+                Key::Character("0".into()),
+                Physical::Code(Code::Numpad0),
+                keyboard::Modifiers::COMMAND
+            ),
+            event::Status::Ignored,
+            window_id,
+        ),
+        Some(Message::ShortcutResultsZoomReset)
+    ));
+}
+
+#[test]
+fn results_link_clicks_filter_schemes_and_surface_parent_fallback_notice() {
+    let (_temp, mut app) = app_with_bootstrapped_settings();
+
+    // Valid https: opens external URL.
+    assert_eq!(
+        app.reduce(Message::ResultsLinkClicked(
+            "https://www.nexusmods.com/fallout4".to_string()
+        )),
+        vec![Effect::OpenExternalUrl(
+            "https://www.nexusmods.com/fallout4".to_string()
+        )]
+    );
+
+    // Valid file: dispatches OpenFileLink.
+    let file_effects = app.reduce(Message::ResultsLinkClicked(
+        "file:///C:/Logs/crash.log".to_string(),
+    ));
+    assert!(matches!(file_effects.as_slice(), [Effect::OpenFileLink(_)]));
+
+    // Rejected scheme never opens anything and sets inline warning notice.
+    let bad_effects = app.reduce(Message::ResultsLinkClicked(
+        "javascript:alert(1)".to_string(),
+    ));
+    assert!(matches!(
+        bad_effects.as_slice(),
+        [Effect::ScheduleResultsNoticeClear { .. }]
+    ));
+    assert!(app.results.notice.as_ref().is_some_and(|n| n.is_warning));
+
+    // Missing file: target parent-folder fallback surfaces inline notice.
+    let fallback_effects = app.reduce(Message::ResultsFileLinkOpened(Ok(
+        results_workflow::FileOpenOutcome::OpenedParentFallback {
+            missing_target: PathBuf::from(r"C:\Logs\deleted.log"),
+            opened_parent: PathBuf::from(r"C:\Logs"),
+        },
+    )));
+    assert!(matches!(
+        fallback_effects.as_slice(),
+        [Effect::ScheduleResultsNoticeClear { .. }]
+    ));
+    assert!(
+        app.results
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.message.contains("opened parent folder"))
+    );
 }

@@ -610,6 +610,56 @@ pub fn scan_progress_bar(_theme: &Theme) -> progress_bar::Style {
     }
 }
 
+/// Selectable Results report list row button style.
+pub fn results_list_item_button(
+    selected: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let (bg, border_color) = if selected {
+            (
+                Some(Background::Color(palette::BG_SELECTED)),
+                palette::ACCENT_PRIMARY_BORDER,
+            )
+        } else {
+            match status {
+                button::Status::Hovered | button::Status::Pressed => (
+                    Some(Background::Color(palette::BG_HOVER)),
+                    palette::BORDER_STRONG,
+                ),
+                button::Status::Disabled | button::Status::Active => (
+                    Some(Background::Color(palette::BG_INPUT)),
+                    palette::BORDER_SUBTLE,
+                ),
+            }
+        };
+
+        button::Style {
+            background: bg,
+            text_color: palette::TEXT_PRIMARY,
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: radius::MD.into(),
+            },
+            ..Default::default()
+        }
+    }
+}
+
+/// Danger-tinted inline notice banner (used for clipboard lock failures and Results errors).
+pub fn danger_notice_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(palette::SEVERITY_DANGER_BG)),
+        text_color: Some(palette::SEVERITY_DANGER),
+        border: Border {
+            color: palette::SEVERITY_DANGER_BORDER,
+            width: 1.0,
+            radius: radius::SM.into(),
+        },
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 #[path = "theme_tests.rs"]
 mod tests;

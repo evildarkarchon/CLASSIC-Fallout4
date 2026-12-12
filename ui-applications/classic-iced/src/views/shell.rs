@@ -12,15 +12,17 @@ use iced::{Alignment, Element, Length};
 
 use crate::message::Message;
 use crate::startup::CLASSIC_APP_VERSION;
+use crate::state::results::ResultsState;
 use crate::state::scan::ScanState;
 use crate::state::shell::{ShellState, Workspace};
 use crate::theme::{self, layout, palette};
-use crate::views::scan as scan_view;
+use crate::views::{results as results_view, scan as scan_view};
 
 /// Renders the complete persistent desktop shell (without modal overlays).
 pub fn view_shell<'a>(
     shell: &'a ShellState,
     scan: &'a ScanState,
+    results: &'a ResultsState,
     settings: &'a UserSettings,
     logo_handle: Option<&'a image::Handle>,
 ) -> Element<'a, Message> {
@@ -37,6 +39,7 @@ pub fn view_shell<'a>(
 
     let workspace_body: Element<'a, Message> = match shell.active_workspace {
         Workspace::Scan => scan_view::view_scan_workspace(shell, scan, settings),
+        Workspace::Results => results_view::view_results_workspace(shell, results),
         other => view_workspace_placeholder(other),
     };
 
