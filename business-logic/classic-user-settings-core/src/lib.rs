@@ -3,6 +3,7 @@
 //! The crate opens User Settings relative to an explicit CLASSIC root and
 //! returns typed preference groups without changing the source document.
 
+mod automatic_bootstrap;
 mod automatic_migration;
 mod commit;
 mod default_settings;
@@ -16,6 +17,7 @@ mod preference;
 mod scan_settings;
 mod update;
 
+pub use automatic_bootstrap::{AutomaticBootstrapOutcome, bootstrap_if_missing};
 pub use automatic_migration::{AutomaticMigrationOutcome, migrate_if_required};
 pub use commit::{
     UserSettingsCommitError, UserSettingsCommitOutcome, UserSettingsFrontendTransitionOutcome,
@@ -25,7 +27,8 @@ pub use document::{
     SettingsSource, SourceLocation, UpdatePreferences, UpdateSource, UserSettings,
 };
 pub use frontend_state::{
-    FrontendPreferences, FrontendState, GuiWindowGeometry, TuiRememberedState, WindowGeometry,
+    FrontendPreferences, FrontendState, GuiWindowGeometry, IcedRememberedState, IcedWindowSize,
+    TuiRememberedState, WindowGeometry,
 };
 pub use game_setup_settings::GameSetupSettings;
 pub use legacy_tui_state_import::{

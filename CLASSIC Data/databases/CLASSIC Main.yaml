@@ -150,6 +150,33 @@ CLASSIC_Info:
         # Remember whether TUI Results are sorted in ascending order.
         sort_ascending: false
 
+      iced:
+
+        main_window:
+
+          # Remember whether the classic-iced main window was maximized.
+          maximized: false
+
+          # Remember the classic-iced main window's normal-state width in pixels.
+          width: 1120
+
+          # Remember the classic-iced main window's normal-state height in pixels.
+          height: 740
+
+        papyrus_window:
+
+          # Remember the detached Papyrus Monitor window's width in pixels.
+          width: 420
+
+          # Remember the detached Papyrus Monitor window's height in pixels.
+          height: 360
+
+        # Remember the Results Markdown viewer zoom percentage (80 to 200).
+        results_zoom_percent: 100
+
+        # Remember the Results list-pane width percentage (20 to 60).
+        results_list_width_percent: 30
+
   default_localyaml: |
     Game_Info:
       Root_Folder_Game:

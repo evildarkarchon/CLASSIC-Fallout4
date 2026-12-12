@@ -345,6 +345,55 @@ setting!(
     ["Remember whether TUI Results are sorted in ascending order."],
     true
 );
+setting!(
+    ICED_MAIN_WINDOW_MAXIMIZED,
+    ["UI", "iced", "main_window", "maximized"],
+    PublishedDefault::Bool(false),
+    ["Remember whether the classic-iced main window was maximized."],
+    true
+);
+setting!(
+    ICED_MAIN_WINDOW_WIDTH,
+    ["UI", "iced", "main_window", "width"],
+    PublishedDefault::Integer(1_120),
+    ["Remember the classic-iced main window's normal-state width in pixels."],
+    true
+);
+setting!(
+    ICED_MAIN_WINDOW_HEIGHT,
+    ["UI", "iced", "main_window", "height"],
+    PublishedDefault::Integer(740),
+    ["Remember the classic-iced main window's normal-state height in pixels."],
+    true
+);
+setting!(
+    ICED_PAPYRUS_WINDOW_WIDTH,
+    ["UI", "iced", "papyrus_window", "width"],
+    PublishedDefault::Integer(420),
+    ["Remember the detached Papyrus Monitor window's width in pixels."],
+    true
+);
+setting!(
+    ICED_PAPYRUS_WINDOW_HEIGHT,
+    ["UI", "iced", "papyrus_window", "height"],
+    PublishedDefault::Integer(360),
+    ["Remember the detached Papyrus Monitor window's height in pixels."],
+    true
+);
+setting!(
+    ICED_RESULTS_ZOOM_PERCENT,
+    ["UI", "iced", "results_zoom_percent"],
+    PublishedDefault::Integer(100),
+    ["Remember the Results Markdown viewer zoom percentage (80 to 200)."],
+    true
+);
+setting!(
+    ICED_RESULTS_LIST_WIDTH_PERCENT,
+    ["UI", "iced", "results_list_width_percent"],
+    PublishedDefault::Integer(30),
+    ["Remember the Results list-pane width percentage (20 to 60)."],
+    true
+);
 
 macro_rules! integer_default {
     ($setting:expr) => {
@@ -412,6 +461,13 @@ pub(crate) const MIRROR_SETTINGS: &[SettingMetadata] = &[
     TUI_ACTIVE_TAB,
     TUI_RESULTS_PANEL_WIDTH,
     TUI_SORT_ASCENDING,
+    ICED_MAIN_WINDOW_MAXIMIZED,
+    ICED_MAIN_WINDOW_WIDTH,
+    ICED_MAIN_WINDOW_HEIGHT,
+    ICED_PAPYRUS_WINDOW_WIDTH,
+    ICED_PAPYRUS_WINDOW_HEIGHT,
+    ICED_RESULTS_ZOOM_PERCENT,
+    ICED_RESULTS_LIST_WIDTH_PERCENT,
 ];
 
 /// Builds the complete current User Settings document from the Rust-owned default registry.

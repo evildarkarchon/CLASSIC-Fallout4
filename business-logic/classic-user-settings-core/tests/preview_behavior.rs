@@ -513,3 +513,103 @@ fn preview_rejects_the_complete_tui_transition_when_numeric_values_are_invalid()
         ]
     );
 }
+
+#[test]
+fn preview_carries_composable_iced_state_updates_without_persisting() {
+    let root = tempfile::tempdir().unwrap();
+    let path = install_fixture(root.path(), "canonical_current_nested.yaml");
+    let bytes_before = std::fs::read(&path).unwrap();
+    let settings = UserSettings::open(root.path());
+
+    let preview = settings.preview_update(
+        UserSettingsUpdate::new()
+            .with_iced_main_window(true, 1_440, 900)
+            .with_iced_papyrus_window(500, 410)
+            .with_iced_results_zoom_percent(115)
+            .with_iced_results_list_width_percent(42),
+    );
+
+    let UserSettingsUpdatePreview::Accepted(accepted) = preview else {
+        panic!("valid UI.iced update should be accepted");
+    };
+    assert_eq!(
+        accepted
+            .fields()
+            .iter()
+            .map(UserSettingsUpdateField::canonical_path)
+            .collect::<Vec<_>>(),
+        vec![
+            "/UI/iced/main_window/maximized",
+            "/UI/iced/main_window/width",
+            "/UI/iced/main_window/height",
+            "/UI/iced/papyrus_window/width",
+            "/UI/iced/papyrus_window/height",
+            "/UI/iced/results_zoom_percent",
+            "/UI/iced/results_list_width_percent",
+        ]
+    );
+    assert_eq!(
+        accepted.fields(),
+        &[
+            UserSettingsUpdateField::IcedMainWindowMaximized(true),
+            UserSettingsUpdateField::IcedMainWindowWidth(1_440),
+            UserSettingsUpdateField::IcedMainWindowHeight(900),
+            UserSettingsUpdateField::IcedPapyrusWindowWidth(500),
+            UserSettingsUpdateField::IcedPapyrusWindowHeight(410),
+            UserSettingsUpdateField::IcedResultsZoomPercent(115),
+            UserSettingsUpdateField::IcedResultsListWidthPercent(42),
+        ]
+    );
+    assert_eq!(std::fs::read(path).unwrap(), bytes_before);
+}
+
+#[test]
+fn preview_rejects_out_of_range_iced_fields_in_one_pass() {
+    let root = tempfile::tempdir().unwrap();
+    install_fixture(root.path(), "canonical_current_nested.yaml");
+    let settings = UserSettings::open(root.path());
+
+    let preview = settings.preview_update(
+        UserSettingsUpdate::new()
+            .with_iced_main_window(false, 0, 0)
+            .with_iced_papyrus_window(0, 0)
+            .with_iced_results_zoom_percent(79)
+            .with_iced_results_list_width_percent(61),
+    );
+
+    let UserSettingsUpdatePreview::Rejected(diagnostics) = preview else {
+        panic!("out-of-range UI.iced values must reject the complete update");
+    };
+    assert_eq!(
+        diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.field_path(), diagnostic.code()))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                Some("/UI/iced/main_window/width"),
+                "invalid_range_iced_main_window_width",
+            ),
+            (
+                Some("/UI/iced/main_window/height"),
+                "invalid_range_iced_main_window_height",
+            ),
+            (
+                Some("/UI/iced/papyrus_window/width"),
+                "invalid_range_iced_papyrus_window_width",
+            ),
+            (
+                Some("/UI/iced/papyrus_window/height"),
+                "invalid_range_iced_papyrus_window_height",
+            ),
+            (
+                Some("/UI/iced/results_zoom_percent"),
+                "invalid_range_iced_results_zoom_percent",
+            ),
+            (
+                Some("/UI/iced/results_list_width_percent"),
+                "invalid_range_iced_results_list_width_percent",
+            ),
+        ]
+    );
+}

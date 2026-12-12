@@ -1,11 +1,18 @@
 use crate::default_settings::{
     ARTICLES_TAB_DEFAULT, ARTICLES_TAB_HEIGHT, ARTICLES_TAB_MAXIMIZED, ARTICLES_TAB_WIDTH,
     AUTO_REFRESH_INTERVAL_MS, AUTO_SWITCH_AFTER_SCAN, BACKUPS_TAB_DEFAULT, BACKUPS_TAB_HEIGHT,
-    BACKUPS_TAB_MAXIMIZED, BACKUPS_TAB_WIDTH, MAIN_TAB_DEFAULT, MAIN_TAB_HEIGHT,
+    BACKUPS_TAB_MAXIMIZED, BACKUPS_TAB_WIDTH, ICED_MAIN_WINDOW_HEIGHT, ICED_MAIN_WINDOW_MAXIMIZED,
+    ICED_MAIN_WINDOW_WIDTH, ICED_PAPYRUS_WINDOW_HEIGHT, ICED_PAPYRUS_WINDOW_WIDTH,
+    ICED_RESULTS_LIST_WIDTH_PERCENT, ICED_RESULTS_ZOOM_PERCENT, MAIN_TAB_DEFAULT, MAIN_TAB_HEIGHT,
     MAIN_TAB_MAXIMIZED, MAIN_TAB_WIDTH, MANAGED_GAME, RESULTS_TAB_DEFAULT, RESULTS_TAB_HEIGHT,
     RESULTS_TAB_MAXIMIZED, RESULTS_TAB_WIDTH, SettingMetadata, TUI_ACTIVE_TAB,
     TUI_RESULTS_PANEL_WIDTH, TUI_SORT_ASCENDING,
 };
+
+pub(crate) const ICED_RESULTS_ZOOM_PERCENT_MIN: u16 = 80;
+pub(crate) const ICED_RESULTS_ZOOM_PERCENT_MAX: u16 = 200;
+pub(crate) const ICED_RESULTS_LIST_WIDTH_PERCENT_MIN: u8 = 20;
+pub(crate) const ICED_RESULTS_LIST_WIDTH_PERCENT_MAX: u8 = 60;
 use crate::document::{Diagnostic, PreferenceOrigin};
 use crate::preference::Preference;
 use classic_shared_core::yaml::Yaml;
@@ -16,6 +23,7 @@ pub struct FrontendState {
     preferences: FrontendPreferences,
     window_geometry: GuiWindowGeometry,
     tui: TuiRememberedState,
+    iced: IcedRememberedState,
 }
 
 impl FrontendState {
@@ -67,11 +75,21 @@ impl FrontendState {
         );
         let tui = TuiRememberedState::from_nested_group(tui_group, &mut diagnostics);
 
+        let iced_path = dotted_prefix(ICED_RESULTS_ZOOM_PERCENT, 2);
+        let iced_group = ui.child_group(
+            ICED_RESULTS_ZOOM_PERCENT.path[1],
+            &iced_path,
+            "invalid_type_iced_remembered_state",
+            &mut diagnostics,
+        );
+        let iced = IcedRememberedState::from_nested_group(iced_group, &mut diagnostics);
+
         (
             Self {
                 preferences,
                 window_geometry,
                 tui,
+                iced,
             },
             diagnostics,
         )
@@ -104,6 +122,7 @@ impl FrontendState {
                 preferences,
                 window_geometry: GuiWindowGeometry::with_origin(PreferenceOrigin::Default),
                 tui: TuiRememberedState::with_origin(PreferenceOrigin::Default),
+                iced: IcedRememberedState::with_origin(PreferenceOrigin::Default),
             },
             diagnostics,
         )
@@ -125,6 +144,7 @@ impl FrontendState {
             preferences: FrontendPreferences::with_origin(origin),
             window_geometry: GuiWindowGeometry::with_origin(origin),
             tui: TuiRememberedState::with_origin(origin),
+            iced: IcedRememberedState::with_origin(origin),
         }
     }
 
@@ -141,6 +161,11 @@ impl FrontendState {
     /// Returns the canonical namespace reserved for remembered TUI state.
     pub fn tui(&self) -> &TuiRememberedState {
         &self.tui
+    }
+
+    /// Returns the canonical sibling namespace reserved for remembered `classic-iced` state.
+    pub fn iced(&self) -> &IcedRememberedState {
+        &self.iced
     }
 }
 
@@ -332,8 +357,34 @@ pub struct WindowGeometry {
     height: Preference<u32>,
 }
 
+/// Diagnostic codes emitted when projecting one `WindowGeometry` mapping.
+#[derive(Clone, Copy)]
+struct WindowGeometryDiagnosticCodes {
+    invalid_type_width: &'static str,
+    invalid_range_width: &'static str,
+    invalid_type_height: &'static str,
+    invalid_range_height: &'static str,
+    invalid_type_maximized: &'static str,
+}
+
+const GUI_WINDOW_GEOMETRY_CODES: WindowGeometryDiagnosticCodes = WindowGeometryDiagnosticCodes {
+    invalid_type_width: "invalid_type_gui_geometry_width",
+    invalid_range_width: "invalid_range_gui_geometry_width",
+    invalid_type_height: "invalid_type_gui_geometry_height",
+    invalid_range_height: "invalid_range_gui_geometry_height",
+    invalid_type_maximized: "invalid_type_gui_geometry_maximized",
+};
+
+const ICED_MAIN_WINDOW_CODES: WindowGeometryDiagnosticCodes = WindowGeometryDiagnosticCodes {
+    invalid_type_width: "invalid_type_iced_main_window_width",
+    invalid_range_width: "invalid_range_iced_main_window_width",
+    invalid_type_height: "invalid_type_iced_main_window_height",
+    invalid_range_height: "invalid_range_iced_main_window_height",
+    invalid_type_maximized: "invalid_type_iced_main_window_maximized",
+};
+
 impl WindowGeometry {
-    /// Projects one named tab while retaining valid siblings when a leaf is invalid.
+    /// Projects one named GUI tab while retaining valid siblings when a leaf is invalid.
     fn from_group(
         group: KnownGroup<'_>,
         maximized_setting: SettingMetadata,
@@ -341,13 +392,32 @@ impl WindowGeometry {
         height_setting: SettingMetadata,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Self {
+        Self::from_group_with_codes(
+            group,
+            maximized_setting,
+            width_setting,
+            height_setting,
+            GUI_WINDOW_GEOMETRY_CODES,
+            diagnostics,
+        )
+    }
+
+    /// Projects one maximized/size window mapping using namespace-specific diagnostic codes.
+    fn from_group_with_codes(
+        group: KnownGroup<'_>,
+        maximized_setting: SettingMetadata,
+        width_setting: SettingMetadata,
+        height_setting: SettingMetadata,
+        codes: WindowGeometryDiagnosticCodes,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Self {
         let missing_origin = group.missing_origin();
         let width = positive_u32_preference(
             group.child(width_setting.label()),
             width_setting.default().as_integer() as u32,
             missing_origin,
-            "invalid_type_gui_geometry_width",
-            "invalid_range_gui_geometry_width",
+            codes.invalid_type_width,
+            codes.invalid_range_width,
             width_setting.dotted_path,
             diagnostics,
         );
@@ -355,8 +425,8 @@ impl WindowGeometry {
             group.child(height_setting.label()),
             height_setting.default().as_integer() as u32,
             missing_origin,
-            "invalid_type_gui_geometry_height",
-            "invalid_range_gui_geometry_height",
+            codes.invalid_type_height,
+            codes.invalid_range_height,
             height_setting.dotted_path,
             diagnostics,
         );
@@ -364,7 +434,7 @@ impl WindowGeometry {
             group.child(maximized_setting.label()),
             maximized_setting.default().as_bool(),
             missing_origin,
-            "invalid_type_gui_geometry_maximized",
+            codes.invalid_type_maximized,
             format!("{} must be a boolean", maximized_setting.dotted_path),
             diagnostics,
         );
@@ -502,6 +572,199 @@ impl TuiRememberedState {
     /// Returns how the sort direction was obtained.
     pub fn sort_ascending_origin(&self) -> PreferenceOrigin {
         self.sort_ascending.origin
+    }
+}
+
+/// Widget-independent remembered dimensions for a secondary `classic-iced` window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IcedWindowSize {
+    width: Preference<u32>,
+    height: Preference<u32>,
+}
+
+impl IcedWindowSize {
+    /// Projects one width/height mapping while retaining valid siblings when a leaf is invalid.
+    fn from_group(
+        group: KnownGroup<'_>,
+        width_setting: SettingMetadata,
+        height_setting: SettingMetadata,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Self {
+        let missing_origin = group.missing_origin();
+        let width = positive_u32_preference(
+            group.child(width_setting.label()),
+            width_setting.default().as_integer() as u32,
+            missing_origin,
+            "invalid_type_iced_papyrus_window_width",
+            "invalid_range_iced_papyrus_window_width",
+            width_setting.dotted_path,
+            diagnostics,
+        );
+        let height = positive_u32_preference(
+            group.child(height_setting.label()),
+            height_setting.default().as_integer() as u32,
+            missing_origin,
+            "invalid_type_iced_papyrus_window_height",
+            "invalid_range_iced_papyrus_window_height",
+            height_setting.dotted_path,
+            diagnostics,
+        );
+        Self { width, height }
+    }
+
+    /// Builds one secondary window size from its published dimensions.
+    fn with_origin(default_size: (u32, u32), origin: PreferenceOrigin) -> Self {
+        Self {
+            width: Preference::new(default_size.0, origin),
+            height: Preference::new(default_size.1, origin),
+        }
+    }
+
+    /// Returns the remembered width in pixels.
+    pub fn width(&self) -> u32 {
+        self.width.value
+    }
+
+    /// Returns how the remembered width was obtained.
+    pub fn width_origin(&self) -> PreferenceOrigin {
+        self.width.origin
+    }
+
+    /// Returns the remembered height in pixels.
+    pub fn height(&self) -> u32 {
+        self.height.value
+    }
+
+    /// Returns how the remembered height was obtained.
+    pub fn height_origin(&self) -> PreferenceOrigin {
+        self.height.origin
+    }
+}
+
+/// Remembered `classic-iced` presentation state under the canonical `UI.iced` namespace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IcedRememberedState {
+    main_window: WindowGeometry,
+    papyrus_window: IcedWindowSize,
+    results_zoom_percent: Preference<u16>,
+    results_list_width_percent: Preference<u8>,
+}
+
+impl IcedRememberedState {
+    /// Projects the canonical `UI.iced` namespace with per-leaf fault isolation.
+    fn from_nested_group(group: KnownGroup<'_>, diagnostics: &mut Vec<Diagnostic>) -> Self {
+        let missing_origin = group.missing_origin();
+        let main_window = WindowGeometry::from_group_with_codes(
+            group.child_group(
+                ICED_MAIN_WINDOW_WIDTH.path[2],
+                &dotted_prefix(ICED_MAIN_WINDOW_WIDTH, 3),
+                "invalid_type_iced_main_window",
+                diagnostics,
+            ),
+            ICED_MAIN_WINDOW_MAXIMIZED,
+            ICED_MAIN_WINDOW_WIDTH,
+            ICED_MAIN_WINDOW_HEIGHT,
+            ICED_MAIN_WINDOW_CODES,
+            diagnostics,
+        );
+        let papyrus_window = IcedWindowSize::from_group(
+            group.child_group(
+                ICED_PAPYRUS_WINDOW_WIDTH.path[2],
+                &dotted_prefix(ICED_PAPYRUS_WINDOW_WIDTH, 3),
+                "invalid_type_iced_papyrus_window",
+                diagnostics,
+            ),
+            ICED_PAPYRUS_WINDOW_WIDTH,
+            ICED_PAPYRUS_WINDOW_HEIGHT,
+            diagnostics,
+        );
+        let results_zoom_percent = ranged_u16_preference(
+            group.child(ICED_RESULTS_ZOOM_PERCENT.label()),
+            ICED_RESULTS_ZOOM_PERCENT.default().as_integer() as u16,
+            ICED_RESULTS_ZOOM_PERCENT_MIN,
+            ICED_RESULTS_ZOOM_PERCENT_MAX,
+            missing_origin,
+            "invalid_type_iced_results_zoom_percent",
+            "invalid_range_iced_results_zoom_percent",
+            ICED_RESULTS_ZOOM_PERCENT.dotted_path,
+            diagnostics,
+        );
+        let results_list_width_percent = ranged_u8_preference(
+            group.child(ICED_RESULTS_LIST_WIDTH_PERCENT.label()),
+            ICED_RESULTS_LIST_WIDTH_PERCENT.default().as_integer() as u8,
+            ICED_RESULTS_LIST_WIDTH_PERCENT_MIN,
+            ICED_RESULTS_LIST_WIDTH_PERCENT_MAX,
+            missing_origin,
+            "invalid_type_iced_results_list_width_percent",
+            "invalid_range_iced_results_list_width_percent",
+            ICED_RESULTS_LIST_WIDTH_PERCENT.dotted_path,
+            diagnostics,
+        );
+        Self {
+            main_window,
+            papyrus_window,
+            results_zoom_percent,
+            results_list_width_percent,
+        }
+    }
+
+    /// Builds the `UI.iced` namespace with its published defaults.
+    fn with_origin(origin: PreferenceOrigin) -> Self {
+        Self {
+            main_window: WindowGeometry::with_origin(
+                ICED_MAIN_WINDOW_MAXIMIZED,
+                (
+                    ICED_MAIN_WINDOW_WIDTH.default().as_integer() as u32,
+                    ICED_MAIN_WINDOW_HEIGHT.default().as_integer() as u32,
+                ),
+                origin,
+            ),
+            papyrus_window: IcedWindowSize::with_origin(
+                (
+                    ICED_PAPYRUS_WINDOW_WIDTH.default().as_integer() as u32,
+                    ICED_PAPYRUS_WINDOW_HEIGHT.default().as_integer() as u32,
+                ),
+                origin,
+            ),
+            results_zoom_percent: Preference::new(
+                ICED_RESULTS_ZOOM_PERCENT.default().as_integer() as u16,
+                origin,
+            ),
+            results_list_width_percent: Preference::new(
+                ICED_RESULTS_LIST_WIDTH_PERCENT.default().as_integer() as u8,
+                origin,
+            ),
+        }
+    }
+
+    /// Returns the remembered main-window geometry.
+    pub fn main_window(&self) -> &WindowGeometry {
+        &self.main_window
+    }
+
+    /// Returns the remembered detached Papyrus Monitor window dimensions.
+    pub fn papyrus_window(&self) -> &IcedWindowSize {
+        &self.papyrus_window
+    }
+
+    /// Returns the remembered Results Markdown viewer zoom percentage (`80..=200`).
+    pub fn results_zoom_percent(&self) -> u16 {
+        self.results_zoom_percent.value
+    }
+
+    /// Returns how the Results zoom percentage was obtained.
+    pub fn results_zoom_percent_origin(&self) -> PreferenceOrigin {
+        self.results_zoom_percent.origin
+    }
+
+    /// Returns the remembered Results list-pane width percentage (`20..=60`).
+    pub fn results_list_width_percent(&self) -> u8 {
+        self.results_list_width_percent.value
+    }
+
+    /// Returns how the Results list-pane width percentage was obtained.
+    pub fn results_list_width_percent_origin(&self) -> PreferenceOrigin {
+        self.results_list_width_percent.origin
     }
 }
 
@@ -730,11 +993,12 @@ fn positive_u32_preference(
     }
 }
 
-/// Projects one bounded unsigned 8-bit integer leaf.
+/// Projects one bounded unsigned 8-bit integer leaf (`minimum..=maximum`).
 #[allow(clippy::too_many_arguments)]
-fn bounded_u8_preference(
+fn ranged_u8_preference(
     node: Option<&Yaml>,
     default: u8,
+    minimum: u8,
     maximum: u8,
     missing_origin: PreferenceOrigin,
     invalid_type_code: &'static str,
@@ -744,11 +1008,13 @@ fn bounded_u8_preference(
 ) -> Preference<u8> {
     match node {
         Some(Yaml::Integer(value)) => match u8::try_from(*value) {
-            Ok(value) if value <= maximum => Preference::new(value, PreferenceOrigin::Document),
+            Ok(value) if (minimum..=maximum).contains(&value) => {
+                Preference::new(value, PreferenceOrigin::Document)
+            }
             _ => {
                 diagnostics.push(Diagnostic::new(
                     invalid_range_code,
-                    format!("{path} must be between 0 and {maximum}"),
+                    format!("{path} must be between {minimum} and {maximum}"),
                 ));
                 Preference::new(default, PreferenceOrigin::DegradedFallback)
             }
@@ -762,6 +1028,68 @@ fn bounded_u8_preference(
             Preference::new(default, PreferenceOrigin::DegradedFallback)
         }
     }
+}
+
+/// Projects one bounded unsigned 16-bit integer leaf (`minimum..=maximum`).
+#[allow(clippy::too_many_arguments)]
+fn ranged_u16_preference(
+    node: Option<&Yaml>,
+    default: u16,
+    minimum: u16,
+    maximum: u16,
+    missing_origin: PreferenceOrigin,
+    invalid_type_code: &'static str,
+    invalid_range_code: &'static str,
+    path: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Preference<u16> {
+    match node {
+        Some(Yaml::Integer(value)) => match u16::try_from(*value) {
+            Ok(value) if (minimum..=maximum).contains(&value) => {
+                Preference::new(value, PreferenceOrigin::Document)
+            }
+            _ => {
+                diagnostics.push(Diagnostic::new(
+                    invalid_range_code,
+                    format!("{path} must be between {minimum} and {maximum}"),
+                ));
+                Preference::new(default, PreferenceOrigin::DegradedFallback)
+            }
+        },
+        None => Preference::new(default, missing_origin),
+        Some(_) => {
+            diagnostics.push(Diagnostic::new(
+                invalid_type_code,
+                format!("{path} must be an integer"),
+            ));
+            Preference::new(default, PreferenceOrigin::DegradedFallback)
+        }
+    }
+}
+
+/// Projects one bounded unsigned 8-bit integer leaf.
+#[allow(clippy::too_many_arguments)]
+fn bounded_u8_preference(
+    node: Option<&Yaml>,
+    default: u8,
+    maximum: u8,
+    missing_origin: PreferenceOrigin,
+    invalid_type_code: &'static str,
+    invalid_range_code: &'static str,
+    path: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Preference<u8> {
+    ranged_u8_preference(
+        node,
+        default,
+        0,
+        maximum,
+        missing_origin,
+        invalid_type_code,
+        invalid_range_code,
+        path,
+        diagnostics,
+    )
 }
 
 /// Projects one unsigned 16-bit integer leaf, retaining zero for legacy import parity.
