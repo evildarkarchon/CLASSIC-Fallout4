@@ -132,6 +132,14 @@ Six enums covering Game Setup Intake and FCX configuration issues, adopted so se
 | `GameSetupPathUpdateKind` | Two variants (`GameRoot` -> `game_root` / `game folder`, `DocsRoot` -> `docs_root` / `documents folder`). Replaces raw string path update kinds on `GameSetupPathUpdate` and `CrashLogScanSetupPathUpdate`, while `classic::scangame` continues to project `.as_str()` byte-identically. |
 | `IssueSeverity` | Three variants (`error`, `warning`, `info`). Display Labels equal their tokens (`error`, `warning`, `info`), matching ordinary lowercase prose for configuration issues; scan-run `ConfigIssue::severity` now carries this enum directly. |
 
+### From [`classic-update-core`](classic-update-core.md)
+
+One enum covering payload-free App Update Notification outcomes, adopted so frontends (`classic-tui`, and future `classic-iced`) render classification labels and structured update Display Content without maintaining local naming tables.
+
+| Enum | Notes |
+| --- | --- |
+| `Classification` | Five variants (`up_to_date`, `update_available`, `deprecated_client`, `unknown`, `not_published`) matching the frozen serde wire format and CXX bridge discriminators. Display Labels: `Up to date`, `Update available`, `Client deprecated`, `Unknown status`, `Not published`. Exposes `Classification::display_label()` as a forwarding convenience wrapper around `Vocabulary::label()`. Audited by `ui-applications/classic-tui/tests/shared_runtime_audit.rs`. |
+
 ## Testing
 
 Expected values are derived from the core wherever the thing under test is a projection of the core. A test that restated the vocabulary would be another copy that can drift, and would pass just as happily against a bridge projection that had already diverged. The one legitimate restatement is in the owning crate, where the literal token strings *are* the specification of the frozen identifiers.

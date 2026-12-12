@@ -121,10 +121,7 @@ fn notification_dto_unknown_carries_parse_error() {
 
 #[test]
 fn notification_dto_not_published_uses_dedicated_classification_and_no_error() {
-    assert_eq!(
-        classification_label(Classification::NotPublished),
-        "not_published"
-    );
+    assert_eq!(Classification::NotPublished.as_str(), "not_published");
 
     let status = NotificationStatus {
         classification: Classification::NotPublished,

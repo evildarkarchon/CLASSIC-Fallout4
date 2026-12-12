@@ -1080,6 +1080,7 @@ dependencies = [
  "classic-file-io-core",
  "classic-path-core",
  "classic-shared-core",
+ "classic-vocabulary",
  "dotenvy",
  "futures",
  "log",

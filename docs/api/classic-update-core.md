@@ -39,7 +39,7 @@ Those concerns live in callers, the CXX bridge, or other crates such as [`classi
 
 ## Module And API Map
 
-This crate exposes four public modules plus a small root-level convenience surface.
+This crate exposes six public modules plus a small root-level convenience surface.
 
 ## Root-level API
 
@@ -47,7 +47,8 @@ This crate exposes four public modules plus a small root-level convenience surfa
 - `Result<T>` - `std::result::Result<T, UpdateError>` re-export
 - `UpdateError` - crate-wide error enum re-export
 - `GithubClient`, `GithubRelease`, `GithubAsset` - GitHub API types re-exported from `github`
-- `AppNotificationDisplay`, `AppNotificationManifest`, `Classification`, `NotificationStatus`, `check_app_notification`, `check_app_notification_with`, `classify`, `fetch_app_notification_manifest`, `fetch_via_releases_fallback`, `build_app_notification_pages_url` - app-update notification surface re-exported from `notification`
+- `AppNotificationDisplay`, `AppNotificationManifest`, `Classification`, `DEFAULT_RELEASES_URL`, `NotificationStatus`, `check_app_notification`, `check_app_notification_with`, `check_app_notification_with_env`, `classify`, `fetch_app_notification_manifest`, `fetch_via_releases_fallback`, `build_app_notification_pages_url`, `resolve_cta_url` - app-update notification surface re-exported from `notification`
+- `UpdateDisplaySeverity`, `AppNotificationDisplayContent`, `YamlCompatibleFileSummary`, `YamlIncompatibleFileSummary`, `YamlCheckDisplayContent`, `YamlOperationConfirmation`, `YamlApplyDisplayContent`, `YamlRollbackFailureSummary`, `YamlRollbackDisplayContent`, and `describe_*` helpers - structured Display Content surface re-exported from `display`
 - `YamlManifest`, `YamlManifestFile`, `YamlUpdateStatus`, `YamlUpdateReport`, `ApprovedUpdate`, and lower-level generic `check_yaml_update`, `apply_yaml_update_with_decision`, `rollback_yaml_update` - YAML Data compatibility surface re-exported from `yaml_update`; first-party helpers live on the public `yaml_update` module
 
 ## Public modules
@@ -71,7 +72,9 @@ Payload-free app-update notification channel: fetches a published JSON manifest 
 
 - `AppNotificationManifest` - decoded manifest DTO (`manifest_version`, `release_tag`, `latest_version`, `published_at`, optional `min_supported_version`, optional `display`)
 - `AppNotificationDisplay` - optional display payload (`title`, `body`, `cta_url`)
-- `Classification` - discriminated outcome (`UpToDate`, `UpdateAvailable`, `DeprecatedClient`, `Unknown`, `NotPublished`)
+- `Classification` - discriminated outcome (`UpToDate`, `UpdateAvailable`, `DeprecatedClient`, `Unknown`, `NotPublished`); implements [`classic_vocabulary::Vocabulary`](classic-vocabulary.md) (frozen snake_case tokens + human-facing Display Labels) and exposes `Classification::display_label()` as a forwarding convenience wrapper around `Vocabulary::label()`
+- `DEFAULT_RELEASES_URL` - canonical `https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/latest` CTA fallback URL
+- `resolve_cta_url(candidate: Option<&str>) -> String` - validates an optional CTA URL with `url::Url::parse`, accepts only `https://` URLs with a non-empty host, and falls back to `DEFAULT_RELEASES_URL` when absent, empty, malformed, or non-HTTPS
 - `NotificationStatus` - classification + echoed manifest fields
 - `check_app_notification(owner, repo, installed_version)` - orchestrator; Pages-first with Releases fallback, returning `NotPublished` when no manifest exists on either channel
 - `check_app_notification_with(client, pages_url, cache_dir, installed)` - testable form that takes a caller-built `GithubClient` and explicit cache dir
@@ -84,9 +87,36 @@ Error variants for notification failures live on `UpdateError` as `NotificationF
 
 Contributor note:
 
-- there are no public traits in this crate today
+- `Classification` implements `classic_vocabulary::Vocabulary`; no new crate-local traits are defined here
 - the `notification` module is implemented in [`src/notification.rs`](../../business-logic/classic-update-core/src/notification.rs); the shared Pages-first + ETag helper it uses lives in [`src/manifest_fetch.rs`](../../business-logic/classic-update-core/src/manifest_fetch.rs)
 - almost all legacy GitHub-API behavior lives in [`src/github.rs`](../../business-logic/classic-update-core/src/github.rs); the module header flags it as compat-only
+
+### `display`
+
+Structured, Rust-owned Display Content for both payload-free **App Update Notifications** and manual, user-reviewed **`YAML Data Update Channel`** operations (`Check` / `Apply` / `Rollback`). Kept inside `classic-update-core` so [`classic-scan-presentation`](classic-scan-presentation.md) remains strictly focused on Crash Log Scan Runs, and frontends (`classic-tui`, `classic-iced`) apply Display Layout without duplicating status prose or matching on `Classification` to build strings.
+
+- `UpdateDisplaySeverity` - neutral severity hint (`Info`, `Notice`, `Warning`, `Failure`, `Success`)
+- **App Update Notifications (strictly payload-free — never binary auto-download/auto-update):**
+  - `AppNotificationDisplayContent` - severity, optional `Classification`, Display Label, headline, detail lines, validated `https://` CTA URL (from `resolve_cta_url`, populated for actionable upgrade states `UpdateAvailable` and `DeprecatedClient`), and `is_actionable`
+  - `describe_app_notification(status: &NotificationStatus) -> AppNotificationDisplayContent`
+  - `describe_app_notification_error(error: &UpdateError) -> AppNotificationDisplayContent`
+  - `describe_app_notification_error_message(message: &str) -> AppNotificationDisplayContent`
+- **`YAML Data Update Channel` (`Check` / `Apply` / `Rollback`):**
+  - `YamlCheckDisplayContent`, `YamlCompatibleFileSummary`, `YamlIncompatibleFileSummary`:
+    - `describe_yaml_update_status(status: &YamlUpdateStatus) -> YamlCheckDisplayContent` (covers `Disabled`, `UpdateAvailable` with compatible/incompatible file summaries, `UpToDate` distinguishing clean sync from incompatible-file upgrade notices, and `Unknown`)
+    - `describe_yaml_update_check_error(error: &UpdateError) -> YamlCheckDisplayContent`
+    - `describe_yaml_update_check_error_message(message: &str) -> YamlCheckDisplayContent`
+  - `YamlOperationConfirmation`:
+    - `describe_yaml_apply_confirmation(approved: &ApprovedUpdate) -> YamlOperationConfirmation` (names `release_tag`, approved file count, rollback retention, and each approved file name)
+    - `describe_yaml_rollback_confirmation() -> YamlOperationConfirmation`
+  - `YamlApplyDisplayContent`:
+    - `describe_yaml_apply_report(report: &YamlUpdateReport) -> YamlApplyDisplayContent`
+    - `describe_yaml_apply_error(error: &UpdateError) -> YamlApplyDisplayContent` (distinguishes `UpdateCheckDisabled`, `DecisionStale`, `DecisionDigestStale`, and generic/transport failures with `requires_recheck`)
+    - `describe_yaml_apply_error_message(message: &str) -> YamlApplyDisplayContent`
+  - `YamlRollbackDisplayContent`, `YamlRollbackFailureSummary`:
+    - `describe_yaml_rollback_outcomes(outcomes: &[(String, Result<RollbackOutcome>)]) -> YamlRollbackDisplayContent` (summarizes per-file restored, no-previous-version, and failed outcomes)
+
+This module is pure Rust API only (zero CXX bridge exports).
 
 ### `yaml_update`
 

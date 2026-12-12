@@ -158,8 +158,12 @@ fn core_owned_phrases() -> Vec<String> {
 /// `IssueSeverity`) joined when #329 adopted `Vocabulary` on them and #330 moved FCX setup Display
 /// Content behind `classic-scan-presentation::render_setup_result`.
 ///
+/// `Classification` (from `classic-update-core`) joined in #370 when app-update notification
+/// Display Content moved into `classic-update-core` and TUI adopted `Classification::display_label()`
+/// alongside `describe_app_notification`.
+///
 /// The adopter that is *not* here is named in [`DEFERRED_ENUMS`] with its reason.
-const AUDITED_ENUMS: [&str; 16] = [
+const AUDITED_ENUMS: [&str; 17] = [
     "InstalledYamlDataProvenance",
     "LocalIgnoreRunState",
     "InstalledYamlDataRunDiagnosticKind",
@@ -176,6 +180,7 @@ const AUDITED_ENUMS: [&str; 16] = [
     "GameSetupRequiredAction",
     "GameSetupPathUpdateKind",
     "IssueSeverity",
+    "Classification",
 ];
 
 /// The Vocabulary adopter this frontend cannot be audited for yet, and why.
@@ -196,12 +201,13 @@ const AUDITED_ENUMS: [&str; 16] = [
 /// them both lists have to change together.
 const DEFERRED_ENUMS: [&str; 1] = ["LocalIgnoreRecoveryDecision"];
 
-/// The enums that adopted the Vocabulary naming contract across the scan-run and FCX setup waves.
+/// The enums that adopted the Vocabulary naming contract across the scan-run, FCX setup, and
+/// update-channel waves.
 ///
-/// Fixed at the ten this frontend was asked to account for, so that "audited or
+/// Fixed at the eleven this frontend was asked to account for, so that "audited or
 /// deferred" stays a claim about a known set rather than a tautology over
 /// whatever the two lists happen to contain.
-const NEWLY_ADOPTED_ENUMS: [&str; 10] = [
+const NEWLY_ADOPTED_ENUMS: [&str; 11] = [
     "CrashLogScanRunStatus",
     "ScanProgressPhase",
     "LocalIgnoreRecoveryDecision",
@@ -212,6 +218,7 @@ const NEWLY_ADOPTED_ENUMS: [&str; 10] = [
     "GameSetupRequiredAction",
     "GameSetupPathUpdateKind",
     "IssueSeverity",
+    "Classification",
 ];
 
 #[test]
@@ -831,6 +838,20 @@ fn setup_kind_label(kind: GameSetupCheckKind) -> &'static str {
     assert!(
         count_naming_tables(setup_table, "GameSetupCheckKind") > 0,
         "a local naming table on a newly adopted setup enum must be caught"
+    );
+
+    // Negative self-test covering `classic_update_core::Classification`.
+    let update_classification_table = r#"
+fn classification_text(c: Classification) -> &'static str {
+    match c {
+        Classification::UpToDate => "You are up to date",
+        Classification::UpdateAvailable => "Update available",
+    }
+}
+"#;
+    assert!(
+        count_naming_tables(update_classification_table, "Classification") > 0,
+        "a local naming table on classic_update_core::Classification must be caught"
     );
 }
 

@@ -6,7 +6,7 @@ This page describes the cross-crate app-update notification flow. Companion to [
 
 For per-crate APIs:
 
-- [`classic-update-core`](classic-update-core.md) — `notification` module (`AppNotificationManifest`, `Classification`, `NotificationStatus`, `check_app_notification`)
+- [`classic-update-core`](classic-update-core.md) — `notification` module (`AppNotificationManifest`, `Classification` + `Vocabulary`, `DEFAULT_RELEASES_URL`, `resolve_cta_url`, `NotificationStatus`, `check_app_notification`) and `display` module (`AppNotificationDisplayContent`, `describe_app_notification`, `describe_app_notification_error`)
 - [`classic-path-core`](classic-path-core.md) — `notification_cache_dir`, `ensure_notification_cache_dir`
 
 ---
@@ -74,13 +74,15 @@ Native CLI policy adds a read-only preflight before the network flow below. `--c
 
 Produced by `classic_update_core::notification::classify(installed, &manifest)`, except `NotPublished`, which is produced by the Pages/Releases fetch orchestrator when no manifest exists on either channel:
 
-| Classification | When | Caller SHOULD |
-| --- | --- | --- |
-| `UpToDate` | `installed >= latest_version` (covers CI pre-release builds "ahead of latest") | Report current; no user action needed. |
-| `UpdateAvailable` | `installed < latest_version` AND not deprecated | Surface display payload if present; optionally open `cta_url`. |
-| `DeprecatedClient` | `installed < min_supported_version` | Warn the user; recommend upgrade to `latest_version`. |
-| `Unknown` | Direct `classify` callers pass an installed version or manifest `latest_version` that fails SemVer parse. Public `check_app_notification()` validates those inputs first and raises typed errors instead of returning `Unknown` for them. | Surface `parse_error`; do NOT silently treat as `UpToDate`. |
-| `NotPublished` | Pages returned `404 Not Found` and the Releases fallback found no matching `app-notification-v*` release. Manifest fields and `parse_error` are empty/absent. A matching notification release missing `manifest.json` is a broken publish and remains an error. | Treat as a benign success, not `UpToDate` and not an error; silent/background checks should not interrupt the user. |
+| Classification | Vocabulary Token | Display Label | When | Caller SHOULD |
+| --- | --- | --- | --- | --- |
+| `UpToDate` | `up_to_date` | `Up to date` | `installed >= latest_version` (covers CI pre-release builds "ahead of latest") | Report current; no user action needed. |
+| `UpdateAvailable` | `update_available` | `Update available` | `installed < latest_version` AND not deprecated | Surface display payload if present; open `resolve_cta_url(cta_url)` if user chooses. |
+| `DeprecatedClient` | `deprecated_client` | `Client deprecated` | `installed < min_supported_version` | Warn the user; recommend upgrade to `latest_version` via `resolve_cta_url(cta_url)`. |
+| `Unknown` | `unknown` | `Unknown status` | Direct `classify` callers pass an installed version or manifest `latest_version` that fails SemVer parse. Public `check_app_notification()` validates those inputs first and raises typed errors instead of returning `Unknown` for them. | Surface `parse_error`; do NOT silently treat as `UpToDate`. |
+| `NotPublished` | `not_published` | `Not published` | Pages returned `404 Not Found` and the Releases fallback found no matching `app-notification-v*` release. Manifest fields and `parse_error` are empty/absent. A matching notification release missing `manifest.json` is a broken publish and remains an error. | Treat as a benign success, not `UpToDate` and not an error; silent/background checks should not interrupt the user. |
+
+`Classification` implements [`classic_vocabulary::Vocabulary`](classic-vocabulary.md) and exposes `Classification::display_label()`. Pure Rust frontends (`classic-tui`, and future `classic-iced`) render update outcomes via `classic_update_core::describe_app_notification` / `describe_app_notification_error*` and validate CTA links through `classic_update_core::resolve_cta_url` (which rejects any non-`https://` scheme and falls back to `DEFAULT_RELEASES_URL`) rather than writing local `Classification` naming tables or prose.
 
 ### Cache layout
 

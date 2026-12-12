@@ -53,6 +53,7 @@
 //!
 //! Always check for `UpdateError::RateLimitExceeded` and handle appropriately.
 
+pub mod display;
 pub mod endpoints;
 pub mod error;
 pub mod github;
@@ -61,14 +62,25 @@ pub mod notification;
 pub mod yaml_update;
 
 // Re-export key types for convenience
+pub use display::{
+    AppNotificationDisplayContent, UpdateDisplaySeverity, YamlApplyDisplayContent,
+    YamlCheckDisplayContent, YamlCompatibleFileSummary, YamlIncompatibleFileSummary,
+    YamlOperationConfirmation, YamlRollbackDisplayContent, YamlRollbackFailureSummary,
+    describe_app_notification, describe_app_notification_error,
+    describe_app_notification_error_message, describe_yaml_apply_confirmation,
+    describe_yaml_apply_error, describe_yaml_apply_error_message, describe_yaml_apply_report,
+    describe_yaml_rollback_confirmation, describe_yaml_rollback_outcomes,
+    describe_yaml_update_check_error, describe_yaml_update_check_error_message,
+    describe_yaml_update_status,
+};
 pub use endpoints::{UpdateEndpointConfig, check_app_notification_configured};
 pub use error::{Result, UpdateError};
 pub use github::{GithubAsset, GithubClient, GithubRelease};
 pub use notification::{
-    AppNotificationDisplay, AppNotificationManifest, Classification, NotificationStatus,
-    build_app_notification_pages_url, check_app_notification, check_app_notification_with,
-    check_app_notification_with_env, classify, fetch_app_notification_manifest,
-    fetch_via_releases_fallback,
+    AppNotificationDisplay, AppNotificationManifest, Classification, DEFAULT_RELEASES_URL,
+    NotificationStatus, build_app_notification_pages_url, check_app_notification,
+    check_app_notification_with, check_app_notification_with_env, classify,
+    fetch_app_notification_manifest, fetch_via_releases_fallback, resolve_cta_url,
 };
 pub use yaml_update::{
     ApprovedUpdate, CACHED_MANIFEST_FILENAME, ClientSchemaEntry, ClientSchemaSet, ETAG_FILENAME,
