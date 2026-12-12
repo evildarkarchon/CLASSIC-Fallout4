@@ -8,6 +8,17 @@ use classic_scanlog_core::scan_run::contract::LocalIgnoreRecoveryDecision;
 use crate::app::{App, Overlay, TabIndex};
 use crate::tabs::main_tab::MainFocus;
 
+fn apply_overlay_scroll(scroll: &mut u16, code: KeyCode) {
+    match code {
+        KeyCode::Up => *scroll = scroll.saturating_sub(1),
+        KeyCode::Down => *scroll = scroll.saturating_add(1),
+        KeyCode::PageUp => *scroll = scroll.saturating_sub(10),
+        KeyCode::PageDown => *scroll = scroll.saturating_add(10),
+        KeyCode::Home => *scroll = 0,
+        _ => {}
+    }
+}
+
 impl App {
     pub fn handle_event(&mut self, event: Event) {
         match event {
@@ -68,58 +79,21 @@ impl App {
                     }
                     // Diagnostics sit below the choices and can outrun the overlay height, so they
                     // stay reachable without ever moving a decision out of view.
-                    KeyCode::Up => {
-                        self.local_ignore_recovery_scroll =
-                            self.local_ignore_recovery_scroll.saturating_sub(1);
+                    other => {
+                        apply_overlay_scroll(&mut self.local_ignore_recovery_scroll, other);
                     }
-                    KeyCode::Down => {
-                        self.local_ignore_recovery_scroll =
-                            self.local_ignore_recovery_scroll.saturating_add(1);
-                    }
-                    KeyCode::PageUp => {
-                        self.local_ignore_recovery_scroll =
-                            self.local_ignore_recovery_scroll.saturating_sub(10);
-                    }
-                    KeyCode::PageDown => {
-                        self.local_ignore_recovery_scroll =
-                            self.local_ignore_recovery_scroll.saturating_add(10);
-                    }
-                    KeyCode::Home => self.local_ignore_recovery_scroll = 0,
-                    _ => {}
                 },
                 Overlay::Help => match key.code {
                     KeyCode::Esc | KeyCode::Enter => self.close_overlay(),
-                    KeyCode::Up => {
-                        self.help_scroll = self.help_scroll.saturating_sub(1);
+                    other => {
+                        apply_overlay_scroll(&mut self.help_scroll, other);
                     }
-                    KeyCode::Down => {
-                        self.help_scroll = self.help_scroll.saturating_add(1);
-                    }
-                    KeyCode::PageUp => {
-                        self.help_scroll = self.help_scroll.saturating_sub(10);
-                    }
-                    KeyCode::PageDown => {
-                        self.help_scroll = self.help_scroll.saturating_add(10);
-                    }
-                    KeyCode::Home => self.help_scroll = 0,
-                    _ => {}
                 },
                 Overlay::ScanSummary => match key.code {
                     KeyCode::Esc | KeyCode::Enter => self.close_overlay(),
-                    KeyCode::Up => {
-                        self.scan_summary_scroll = self.scan_summary_scroll.saturating_sub(1);
+                    other => {
+                        apply_overlay_scroll(&mut self.scan_summary_scroll, other);
                     }
-                    KeyCode::Down => {
-                        self.scan_summary_scroll = self.scan_summary_scroll.saturating_add(1);
-                    }
-                    KeyCode::PageUp => {
-                        self.scan_summary_scroll = self.scan_summary_scroll.saturating_sub(10);
-                    }
-                    KeyCode::PageDown => {
-                        self.scan_summary_scroll = self.scan_summary_scroll.saturating_add(10);
-                    }
-                    KeyCode::Home => self.scan_summary_scroll = 0,
-                    _ => {}
                 },
                 _ => match key.code {
                     KeyCode::Esc | KeyCode::Enter => self.close_overlay(),

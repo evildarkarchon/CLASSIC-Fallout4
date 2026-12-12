@@ -1,14 +1,15 @@
 //! `CLASSIC Main.yaml` help popup text extraction on top of the shippable loader.
 
 use super::loader::{
-    LoadSource, LoadedShippable, ShippableFile, YamlLoadError, load_shippable_yaml,
-    load_shippable_yaml_with_env,
+    LoadSource, LoadedShippable, YamlLoadError, load_shippable_yaml, load_shippable_yaml_with_env,
 };
-use super::main_version::{load_main_yaml_from_bundled_only, main_yaml_file_with_bundled_dir};
+use super::main_version::{
+    MainYamlStringLookup, lookup_main_yaml_string, main_yaml_file_with_bundled_dir,
+    resolve_main_yaml_with_bundled_fallback,
+};
 use crate::client_schemas;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
-use yaml_rust2::Yaml;
 
 /// Errors from [`load_help_popup_main`] / [`load_help_popup_main_with_bundled_dir`].
 ///
@@ -76,7 +77,14 @@ pub async fn load_help_popup_main_with_bundled_dir(
 ) -> Result<String, MainYamlHelpError> {
     let file = main_yaml_file_with_bundled_dir(bundled_dir);
     let loaded = load_shippable_yaml(file.clone(), &client_schemas::MAIN_YAML).await?;
-    resolve_help_popup_main_with_bundled_fallback(loaded, &file).await
+    resolve_main_yaml_with_bundled_fallback(
+        loaded,
+        &file,
+        "CLASSIC_Interface.help_popup_main",
+        extract_help_popup_main,
+        is_structural_help_error,
+    )
+    .await
 }
 
 /// Env-injectable variant used by tests and tooling to redirect cache-dir
@@ -91,34 +99,14 @@ where
     let file = main_yaml_file_with_bundled_dir(bundled_dir);
     let loaded =
         load_shippable_yaml_with_env(file.clone(), &client_schemas::MAIN_YAML, env).await?;
-    resolve_help_popup_main_with_bundled_fallback(loaded, &file).await
-}
-
-async fn resolve_help_popup_main_with_bundled_fallback(
-    loaded: LoadedShippable,
-    file: &ShippableFile,
-) -> Result<String, MainYamlHelpError> {
-    let cache_sourced = matches!(loaded.source, LoadSource::Cache(_));
-    match extract_help_popup_main(&loaded) {
-        Ok(help_text) => Ok(help_text),
-        Err(err) if cache_sourced && is_structural_help_error(&err) => {
-            let cache_path = match &loaded.source {
-                LoadSource::Cache(path) => path.display().to_string(),
-                LoadSource::Bundled(_) => {
-                    unreachable!("cache_sourced guard guarantees LoadSource::Cache on this branch")
-                }
-            };
-            log::warn!(
-                "cache copy `{}` is schema-compatible but structurally unusable \
-                 for `CLASSIC_Interface.help_popup_main`: {}; retrying bundled candidate",
-                cache_path,
-                err,
-            );
-            let bundled_only = load_main_yaml_from_bundled_only(file).await?;
-            extract_help_popup_main(&bundled_only)
-        }
-        Err(err) => Err(err),
-    }
+    resolve_main_yaml_with_bundled_fallback(
+        loaded,
+        &file,
+        "CLASSIC_Interface.help_popup_main",
+        extract_help_popup_main,
+        is_structural_help_error,
+    )
+    .await
 }
 
 fn is_structural_help_error(err: &MainYamlHelpError) -> bool {
@@ -135,34 +123,12 @@ fn extract_help_popup_main(loaded: &LoadedShippable) -> Result<String, MainYamlH
         LoadSource::Cache(path) | LoadSource::Bundled(path) => path.clone(),
     };
 
-    let Some(root) = loaded.yaml.as_hash() else {
-        return Err(MainYamlHelpError::HelpKeyMissing { source_path });
-    };
-
-    let Some(classic_interface) = root
-        .iter()
-        .find_map(|(k, v)| (k.as_str() == Some("CLASSIC_Interface")).then_some(v))
-    else {
-        return Err(MainYamlHelpError::HelpKeyMissing { source_path });
-    };
-
-    let Yaml::Hash(classic_interface_map) = classic_interface else {
-        return Err(MainYamlHelpError::HelpNotString { source_path });
-    };
-
-    let Some(help_node) = classic_interface_map
-        .iter()
-        .find_map(|(k, v)| (k.as_str() == Some("help_popup_main")).then_some(v))
-    else {
-        return Err(MainYamlHelpError::HelpKeyMissing { source_path });
-    };
-
-    let raw = match help_node {
-        Yaml::String(text) => text.as_str(),
-        Yaml::Null | Yaml::BadValue => {
+    let raw = match lookup_main_yaml_string(loaded, "CLASSIC_Interface", "help_popup_main") {
+        MainYamlStringLookup::Found(text) => text,
+        MainYamlStringLookup::Missing => {
             return Err(MainYamlHelpError::HelpKeyMissing { source_path });
         }
-        _ => {
+        MainYamlStringLookup::NotString => {
             return Err(MainYamlHelpError::HelpNotString { source_path });
         }
     };

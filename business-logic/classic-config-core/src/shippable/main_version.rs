@@ -162,31 +162,85 @@ pub(super) fn main_yaml_file_with_bundled_dir(bundled_dir: Option<&Path>) -> Shi
     file
 }
 
+pub(super) async fn resolve_main_yaml_with_bundled_fallback<T, E, Extract, IsStructural>(
+    loaded: LoadedShippable,
+    file: &ShippableFile,
+    key_label: &str,
+    extract: Extract,
+    is_structural: IsStructural,
+) -> Result<T, E>
+where
+    E: From<YamlLoadError> + std::fmt::Display,
+    Extract: Fn(&LoadedShippable) -> Result<T, E>,
+    IsStructural: Fn(&E) -> bool,
+{
+    match (extract(&loaded), &loaded.source) {
+        (Ok(value), _) => Ok(value),
+        (Err(err), LoadSource::Cache(cache_path)) if is_structural(&err) => {
+            log::warn!(
+                "cache copy `{}` is schema-compatible but structurally unusable \
+                 for `{}`: {}; retrying bundled candidate",
+                cache_path.display(),
+                key_label,
+                err,
+            );
+            let bundled_only = load_main_yaml_from_bundled_only(file).await?;
+            extract(&bundled_only)
+        }
+        (Err(err), _) => Err(err),
+    }
+}
+
+pub(super) enum MainYamlStringLookup<'a> {
+    Found(&'a str),
+    Missing,
+    NotString,
+}
+
+pub(super) fn lookup_main_yaml_string<'a>(
+    loaded: &'a LoadedShippable,
+    section: &str,
+    key: &str,
+) -> MainYamlStringLookup<'a> {
+    let Some(root) = loaded.yaml.as_hash() else {
+        return MainYamlStringLookup::Missing;
+    };
+    let Some(section_value) = root
+        .iter()
+        .find_map(|(k, v)| (k.as_str() == Some(section)).then_some(v))
+    else {
+        return MainYamlStringLookup::Missing;
+    };
+    let Yaml::Hash(section_map) = section_value else {
+        return MainYamlStringLookup::NotString;
+    };
+    let Some(value_node) = section_map
+        .iter()
+        .find_map(|(k, v)| (k.as_str() == Some(key)).then_some(v))
+    else {
+        return MainYamlStringLookup::Missing;
+    };
+    match value_node {
+        Yaml::String(text) => MainYamlStringLookup::Found(text.as_str()),
+        // Treat explicit nulls as "missing", matching how the rest of this
+        // crate folds `null` into the absent case.
+        Yaml::Null | Yaml::BadValue => MainYamlStringLookup::Missing,
+        _ => MainYamlStringLookup::NotString,
+    }
+}
+
 async fn resolve_main_yaml_version_with_bundled_fallback(
     loaded: LoadedShippable,
     file: &ShippableFile,
 ) -> Result<String, MainYamlVersionError> {
-    let cache_sourced = matches!(loaded.source, LoadSource::Cache(_));
-    match extract_main_yaml_version(&loaded) {
-        Ok(version) => Ok(version),
-        Err(err) if cache_sourced && is_structural_version_error(&err) => {
-            let cache_path = match &loaded.source {
-                LoadSource::Cache(p) => p.display().to_string(),
-                LoadSource::Bundled(_) => {
-                    unreachable!("cache_sourced guard guarantees LoadSource::Cache on this branch")
-                }
-            };
-            log::warn!(
-                "cache copy `{}` is schema-compatible but structurally unusable \
-                 for `CLASSIC_Info.version`: {}; retrying bundled candidate",
-                cache_path,
-                err,
-            );
-            let bundled_only = load_main_yaml_from_bundled_only(file).await?;
-            extract_main_yaml_version(&bundled_only)
-        }
-        Err(err) => Err(err),
-    }
+    resolve_main_yaml_with_bundled_fallback(
+        loaded,
+        file,
+        "CLASSIC_Info.version",
+        extract_main_yaml_version,
+        is_structural_version_error,
+    )
+    .await
 }
 
 fn is_structural_version_error(err: &MainYamlVersionError) -> bool {
@@ -242,45 +296,12 @@ fn extract_main_yaml_version(loaded: &LoadedShippable) -> Result<String, MainYam
         LoadSource::Cache(p) | LoadSource::Bundled(p) => p.clone(),
     };
 
-    let Some(root) = loaded.yaml.as_hash() else {
-        return Err(MainYamlVersionError::VersionKeyMissing { source_path });
-    };
-
-    let classic_info = match root
-        .iter()
-        .find_map(|(k, v)| (k.as_str() == Some("CLASSIC_Info")).then_some(v))
-    {
-        Some(value) => value,
-        None => {
+    let raw = match lookup_main_yaml_string(loaded, "CLASSIC_Info", "version") {
+        MainYamlStringLookup::Found(text) => text,
+        MainYamlStringLookup::Missing => {
             return Err(MainYamlVersionError::VersionKeyMissing { source_path });
         }
-    };
-
-    let classic_info_map = match classic_info {
-        Yaml::Hash(h) => h,
-        _ => {
-            return Err(MainYamlVersionError::VersionNotString { source_path });
-        }
-    };
-
-    let version_node = match classic_info_map
-        .iter()
-        .find_map(|(k, v)| (k.as_str() == Some("version")).then_some(v))
-    {
-        Some(value) => value,
-        None => {
-            return Err(MainYamlVersionError::VersionKeyMissing { source_path });
-        }
-    };
-
-    let raw = match version_node {
-        Yaml::String(s) => s.as_str(),
-        // Treat explicit nulls as "missing", matching how the rest of this
-        // crate folds `null` into the absent case.
-        Yaml::Null | Yaml::BadValue => {
-            return Err(MainYamlVersionError::VersionKeyMissing { source_path });
-        }
-        _ => {
+        MainYamlStringLookup::NotString => {
             return Err(MainYamlVersionError::VersionNotString { source_path });
         }
     };
