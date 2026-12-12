@@ -74,6 +74,14 @@ pub struct ClipboardFeedback {
     pub message: String,
 }
 
+/// Non-blocking shell notice shown briefly in the bottom bar (e.g. dropping files on a non-Scan
+/// workspace).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellNotice {
+    pub generation: u64,
+    pub message: String,
+}
+
 /// Top-level shell state owned by `App`.
 #[derive(Debug, Clone)]
 pub struct ShellState {
@@ -91,6 +99,8 @@ pub struct ShellState {
     pub bottom_status_text: String,
     pub clipboard_generation: u64,
     pub clipboard_feedback: Option<ClipboardFeedback>,
+    pub shell_notice_generation: u64,
+    pub shell_notice: Option<ShellNotice>,
 }
 
 impl ShellState {
@@ -115,6 +125,29 @@ impl ShellState {
             bottom_status_text: "Ready".to_string(),
             clipboard_generation: 0,
             clipboard_feedback: None,
+            shell_notice_generation: 0,
+            shell_notice: None,
+        }
+    }
+
+    /// Sets a brief non-blocking shell notice and returns its generation token for auto-clear.
+    pub fn set_shell_notice(&mut self, message: impl Into<String>) -> u64 {
+        self.shell_notice_generation = self.shell_notice_generation.wrapping_add(1);
+        self.shell_notice = Some(ShellNotice {
+            generation: self.shell_notice_generation,
+            message: message.into(),
+        });
+        self.shell_notice_generation
+    }
+
+    /// Clears the shell notice only when `generation` matches the active notice.
+    pub fn clear_shell_notice_if_current(&mut self, generation: u64) {
+        if self
+            .shell_notice
+            .as_ref()
+            .is_some_and(|notice| notice.generation == generation)
+        {
+            self.shell_notice = None;
         }
     }
 

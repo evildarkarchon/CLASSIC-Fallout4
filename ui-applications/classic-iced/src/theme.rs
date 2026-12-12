@@ -5,7 +5,7 @@
 
 use iced::font::{Family, Style as FontStyle, Weight};
 use iced::theme::Palette;
-use iced::widget::{button, container, rule};
+use iced::widget::{button, container, progress_bar, rule, text_input};
 use iced::{Background, Border, Color, Font, Shadow, Theme, Vector};
 
 /// Variant A — Command Workbench palette tokens.
@@ -482,6 +482,131 @@ pub fn pill_button(_theme: &Theme, status: button::Status) -> button::Style {
             radius: radius::SM.into(),
         },
         ..Default::default()
+    }
+}
+
+/// Primary hero card container with Pip-Boy phosphor green accent border (`Crash Log Scan Run`).
+pub fn accent_card_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(palette::BG_SURFACE)),
+        text_color: Some(palette::TEXT_PRIMARY),
+        border: Border {
+            color: palette::ACCENT_PRIMARY_BORDER,
+            width: 1.0,
+            radius: radius::LG.into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// Drop zone interior container (`#0F1319` idle; tinted phosphor green border/fill when hovered).
+pub fn drop_zone_container(hovered: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_theme| container::Style {
+        background: Some(Background::Color(if hovered {
+            palette::BG_SELECTED
+        } else {
+            palette::BG_INPUT
+        })),
+        text_color: Some(palette::TEXT_PRIMARY),
+        border: Border {
+            color: if hovered {
+                palette::ACCENT_PRIMARY
+            } else {
+                palette::BORDER_STRONG
+            },
+            width: if hovered { 2.0 } else { 1.0 },
+            radius: radius::MD.into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// Elevated staged file/folder chip inside the Targeted Crash Log Queue.
+pub fn file_chip_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(palette::BG_SURFACE_ELEVATED)),
+        text_color: Some(palette::TEXT_PRIMARY),
+        border: Border {
+            color: palette::BORDER_SUBTLE,
+            width: 1.0,
+            radius: radius::SM.into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// Non-blocking inline acknowledgement/notice strip (`accent` or `warn` tint).
+pub fn notice_strip_container(is_warning: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_theme| container::Style {
+        background: Some(Background::Color(if is_warning {
+            palette::SEVERITY_WARN_BG
+        } else {
+            palette::BG_SELECTED
+        })),
+        text_color: Some(if is_warning {
+            palette::SEVERITY_WARN
+        } else {
+            palette::ACCENT_PRIMARY
+        }),
+        border: Border {
+            color: if is_warning {
+                palette::SEVERITY_WARN_BORDER
+            } else {
+                palette::ACCENT_PRIMARY_BORDER
+            },
+            width: 1.0,
+            radius: radius::SM.into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// Command Workbench text input style with optional validation-error border override.
+pub fn workbench_text_input(
+    has_error: bool,
+) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    move |_theme, status| {
+        let border_color = if has_error {
+            palette::SEVERITY_DANGER
+        } else {
+            match status {
+                text_input::Status::Focused { .. } => palette::ACCENT_LINK,
+                text_input::Status::Hovered => palette::BORDER_STRONG,
+                text_input::Status::Disabled => palette::BORDER_SUBTLE,
+                text_input::Status::Active => palette::BORDER_STRONG,
+            }
+        };
+
+        let bg = match status {
+            text_input::Status::Disabled => palette::BG_SURFACE,
+            _ => palette::BG_INPUT,
+        };
+
+        text_input::Style {
+            background: Background::Color(bg),
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: radius::SM.into(),
+            },
+            icon: palette::TEXT_MUTED,
+            placeholder: palette::TEXT_MUTED,
+            value: palette::TEXT_PRIMARY,
+            selection: palette::rgba_hex(0x58A6FF, 0.30),
+        }
+    }
+}
+
+/// Command Workbench bottom progress bar style (Pip-Boy phosphor green fill over input track).
+pub fn scan_progress_bar(_theme: &Theme) -> progress_bar::Style {
+    progress_bar::Style {
+        background: Background::Color(palette::BG_INPUT),
+        bar: Background::Color(palette::ACCENT_PRIMARY),
+        border: Border {
+            color: palette::BORDER_SUBTLE,
+            width: 1.0,
+            radius: radius::SM.into(),
+        },
     }
 }
 

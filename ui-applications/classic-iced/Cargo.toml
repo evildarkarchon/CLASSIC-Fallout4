@@ -21,6 +21,11 @@ classic-shared-core = { path = "../../foundation/classic-shared-core" }
 classic-vocabulary = { path = "../../foundation/classic-vocabulary" }
 classic-config-core = { path = "../../business-logic/classic-config-core" }
 classic-user-settings-core = { path = "../../business-logic/classic-user-settings-core" }
+classic-scan-launch = { path = "../../business-logic/classic-scan-launch" }
+classic-scan-presentation = { path = "../../business-logic/classic-scan-presentation" }
+classic-scanlog-core = { path = "../../business-logic/classic-scanlog-core" }
+classic-scangame-core = { path = "../../business-logic/classic-scangame-core" }
+classic-xse-core = { path = "../../business-logic/classic-xse-core" }
 
 # Shared workspace dependencies
 arboard = { workspace = true }
