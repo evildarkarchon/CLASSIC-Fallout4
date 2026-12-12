@@ -1,10 +1,11 @@
 # Phrases about a Crash Log Scan Run that no frontend may write.
 #
 # This file is the deny-list behind the sentence-template detector carried by all
-# three frontend audits (the Python and Node audits retired with those bindings,
+# four frontend audits (the Python and Node audits retired with those bindings,
 # ADR-0013):
 #
 #   ui-applications/classic-tui/tests/shared_runtime_audit.rs
+#   ui-applications/classic-iced/tests/shared_runtime_audit.rs
 #   classic-cli/tests/test_display_label_audit.cpp
 #   classic-gui/tests/test_display_label_audit.cpp
 #

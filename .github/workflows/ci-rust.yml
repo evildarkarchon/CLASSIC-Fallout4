@@ -117,6 +117,7 @@ jobs:
     timeout-minutes: 120
     env:
       RUST_BACKTRACE: full
+      ICED_TEST_BACKEND: tiny-skia
     steps:
       - uses: actions/checkout@v6
 

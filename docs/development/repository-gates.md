@@ -23,6 +23,7 @@ succeeded in its lightweight `CI` (`ci-pass`) summary job.
 | App-notification source publishes cleanly | `cargo xtask app-notification validate --source "CLASSIC Data/app-notification.yaml"`, then `cargo xtask app-notification dry-run --workflow-tag app-notification-v0.0.0` | `ci-rust.yml`, job `xtask-linux` (`ubuntu-latest`), steps "Validate app-notification source" and "Dry-run app-notification publish" |
 | A valid cached Documents path wins over platform discovery | `cargo test -p classic-path-core --lib docs_path` | `ci-rust.yml`, job `test`, through `cargo test --workspace --release` (the two tests are Windows-only; the job runs on `windows-latest`) |
 | Frontends write no core-owned scan-run phrase or Display Label table (TUI) | `cargo test -p classic-tui --test shared_runtime_audit` | `ci-rust.yml`, job `test`, through `cargo test --workspace --release` |
+| Frontends write no core-owned scan-run phrase or Display Label table (Iced GUI) | `cargo test -p classic-iced --test shared_runtime_audit` | `ci-rust.yml`, job `test`, through `cargo test --workspace --release` |
 | Frontends write no core-owned scan-run phrase or Display Label table (CLI) | `classic-cli/build_cli.ps1 -Test` (the `[display-label][audit]` cases in `classic-cli-tests`) | `ci-cpp.yml`, job `cli-tests` (both compilers), step "Build and test CLI" |
 | Frontends write no core-owned scan-run phrase or Display Label table (GUI) | `classic-gui/build_gui.ps1 -Test -CTestName classic-gui-test-display-label-audit` | `ci-cpp.yml`, job `gui-tests` (both compilers), step "Build and test GUI" |
 
@@ -67,13 +68,16 @@ is guaranteed to have.
 The core-owned phrase audits keep Crash Log Scan Run prose and Display Labels
 with the Rust crates that own them. Each frontend has one source audit:
 `ui-applications/classic-tui/tests/shared_runtime_audit.rs`,
+`ui-applications/classic-iced/tests/shared_runtime_audit.rs`,
 `classic-cli/tests/test_display_label_audit.cpp` and
-`classic-gui/tests/test_display_label_audit.cpp`. All three read the one shared
+`classic-gui/tests/test_display_label_audit.cpp`. All four read the one shared
 deny-list, `business-logic/classic-scan-presentation/core-owned-phrases.txt`,
 and fail when a frontend source string literal contains a listed phrase, when a
 frontend turns an audited enum into its own naming table, or when the audit's
-declared source list falls behind the directory it covers. The TUI audit also
-pins the single shared Tokio runtime for TUI workflows.
+declared source list falls behind the directory it covers. The TUI and Iced GUI
+audits also pin the single shared Tokio runtime for their workflows (with the
+Iced audit additionally verifying `Cargo.toml` omits `iced/tokio` and
+`iced/thread-pool`).
 
 ## Tools that are not gates
 

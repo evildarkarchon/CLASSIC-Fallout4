@@ -1,0 +1,67 @@
+[package]
+name = "classic-iced"
+version = "9.1.0"
+edition = "2024"
+rust-version = "1.96.0"
+authors = ["CLASSIC Development Team"]
+description = "Pure-Rust Iced desktop GUI for CLASSIC"
+repository = "https://github.com/evildarkarchon/CLASSIC-Fallout4"
+
+[lib]
+name = "classic_iced"
+path = "src/lib.rs"
+
+[[bin]]
+name = "classic-iced"
+path = "src/main.rs"
+
+[dependencies]
+# Core workspace crates
+classic-shared-core = { path = "../../foundation/classic-shared-core" }
+classic-vocabulary = { path = "../../foundation/classic-vocabulary" }
+classic-config-core = { path = "../../business-logic/classic-config-core" }
+classic-user-settings-core = { path = "../../business-logic/classic-user-settings-core" }
+
+# Shared workspace dependencies
+arboard = { workspace = true }
+directories = { workspace = true }
+futures = { workspace = true }
+open = { workspace = true, features = ["shellexecute-on-windows"] }
+rfd = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-appender = { workspace = true }
+tracing-log = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+
+# Iced / GUI-only dependencies (kept crate-local by design)
+# Deliberately omits `tokio`, `smol`, `highlighter`, and any pass-through Cargo features so
+# `iced_futures` never compiles a second Tokio runtime. Note: `iced 0.14.0` (`src/lib.rs:487-497`)
+# emits a hard `compile_error!` on native targets unless one of `thread-pool`, `tokio`, or `smol`
+# is enabled; `thread-pool` adds zero new crates (uses workspace `futures`) and is never
+# instantiated because `src/main.rs` attaches `.executor::<SharedTokioExecutor>()` (audited by
+# `tests/shared_runtime_audit.rs`).
+iced = { version = "0.14.0", default-features = false, features = [
+    "wgpu",
+    "tiny-skia",
+    "crisp",
+    "web-colors",
+    "svg",
+    "markdown",
+    "image-without-codecs",
+    "advanced",
+    "thread-pool",
+] }
+ico = "0.5"
+notify-debouncer-mini = "0.8"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+iced_test = "0.14.0"
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
