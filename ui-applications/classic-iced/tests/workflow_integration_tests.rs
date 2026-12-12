@@ -20,6 +20,9 @@ use classic_iced::workflows::game_files::{
     build_game_setup_intake, commit_user_settings_update_blocking,
     run_game_files_scan_and_write_report,
 };
+use classic_iced::workflows::results::{
+    delete_report_blocking, discover_reports_blocking, load_and_normalize_report_blocking,
+};
 use classic_iced::workflows::scan::{
     CrashLogScanStreamEvent, run_crash_log_scan_stream, settle_pending_recovery_stream,
 };
@@ -551,4 +554,141 @@ fn game_files_scan_writes_autoscan_report_and_atomic_setup_path_commit_persists(
     );
     let on_disk = std::fs::read_to_string(&outcome.report.path).unwrap();
     assert!(on_disk.contains("# Game Files Scan Report"));
+}
+
+#[test]
+fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_workflow() {
+    let temp = TempDir::new().expect("temp dir");
+    let _ = bootstrap_if_missing(temp.path());
+
+    let crash_logs = temp.path().join("Crash Logs");
+    let custom_dir = temp.path().join("Custom Scan");
+    std::fs::create_dir_all(&crash_logs).unwrap();
+    std::fs::create_dir_all(&custom_dir).unwrap();
+
+    // Pre-existing report in Crash Logs + non-report Markdown file that must be ignored.
+    let old_report = crash_logs.join("crash-2026-01-01-09-00-00-AUTOSCAN.md");
+    std::fs::write(
+        &old_report,
+        "    -----\n### Existing Report\n* **OLD FINDING** *\n",
+    )
+    .unwrap();
+    std::fs::write(crash_logs.join("README.md"), "# Ignored non-autoscan file").unwrap();
+
+    let settings = UserSettings::open(temp.path());
+    let mut app = App::new_for_testing(temp.path().to_path_buf(), settings);
+
+    // 1. Initial discovery seeds baseline (pre-existing report is NOT NEW).
+    let dirs = vec![crash_logs.clone(), custom_dir.clone()];
+    let initial = discover_reports_blocking(&dirs);
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].filename, "crash-2026-01-01-09-00-00-AUTOSCAN.md");
+
+    app.reduce(Message::ResultsDiscovered {
+        generation: 1,
+        scanned_dirs: dirs.clone(),
+        reports: initial,
+    });
+    assert_eq!(app.shell.session_new_reports_count, 0);
+    assert!(!app.results.is_report_new(&old_report));
+
+    // 2. Write a new Windows-1252 Autoscan Report in custom_dir -> watcher/refresh marks it NEW.
+    let new_report = custom_dir.join("crash-2026-06-15-18-45-00-AUTOSCAN.md");
+    let mut w1252 = Vec::new();
+    w1252.extend_from_slice(b"    -----\n### New Report\n* **SUSPECTS DETECTED!** *\nModder");
+    w1252.push(0x92);
+    w1252.extend_from_slice(b"s note\n");
+    std::fs::write(&new_report, &w1252).unwrap();
+
+    let refreshed = discover_reports_blocking(&dirs);
+    assert_eq!(refreshed.len(), 2);
+
+    app.reduce(Message::ResultsDiscovered {
+        generation: 2,
+        scanned_dirs: dirs.clone(),
+        reports: refreshed,
+    });
+    assert_eq!(app.shell.session_new_reports_count, 1);
+    assert!(app.results.is_report_new(&new_report));
+
+    // 3. Selecting the new report marks it read, loads & normalizes it cleanly.
+    let select_effects = app.reduce(Message::ResultsSelectReport(new_report.clone()));
+    assert_eq!(app.shell.session_new_reports_count, 0);
+    assert!(!app.results.is_report_new(&new_report));
+
+    let load_gen = select_effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::LoadReport { path, generation } if path == &new_report => Some(*generation),
+            _ => None,
+        })
+        .expect("selecting report should emit LoadReport");
+
+    let normalized = load_and_normalize_report_blocking(&new_report)
+        .expect("Windows-1252 report should load and normalize");
+    assert!(normalized.contains("-----\n\n### New Report"));
+    assert!(normalized.contains("**SUSPECTS DETECTED!**"));
+    assert!(normalized.contains("Modder\u{2019}s note"));
+
+    app.reduce(Message::ResultsReportLoaded {
+        generation: load_gen,
+        path: new_report.clone(),
+        result: Ok(normalized.clone()),
+    });
+    assert_eq!(app.results.loaded_raw_markdown(), Some(normalized.as_str()));
+
+    // 4. Permanent Delete removes file on disk and selects adjacent remaining report.
+    delete_report_blocking(&new_report).expect("delete_report_blocking should remove file");
+    assert!(!new_report.exists());
+    app.reduce(Message::ResultsReportDeleted {
+        path: new_report,
+        result: Ok(()),
+    });
+    assert_eq!(app.results.selected_path.as_ref(), Some(&old_report));
+
+    // 5. Close-time UI.iced persistence saves results_zoom_percent and results_list_width_percent
+    //    and reloads cleanly on reopen without touching other settings.
+    app.reduce(Message::ResultsZoomIn);
+    app.reduce(Message::ResultsZoomIn);
+    app.reduce(Message::ResultsSplitResized(44));
+    let initial_geom = app.shell.persisted_main_window;
+    let close_effects = app.reduce(Message::CloseGeometryCollected {
+        maximized: initial_geom.maximized,
+        width: initial_geom.width,
+        height: initial_geom.height,
+    });
+    let (zoom, width) = close_effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::PersistIcedState {
+                results_zoom_percent: Some(z),
+                results_list_width_percent: Some(w),
+                ..
+            } => Some((z, w)),
+            _ => None,
+        })
+        .expect("CloseGeometryCollected should emit PersistIcedState for zoom & split width");
+
+    let outcome = UserSettings::commit_iced_state_transition(
+        temp.path(),
+        app.settings.revision(),
+        UserSettingsUpdate::new()
+            .with_iced_results_zoom_percent(zoom)
+            .with_iced_results_list_width_percent(width),
+    )
+    .expect("commit_iced_state_transition should succeed");
+    assert!(matches!(
+        outcome,
+        classic_user_settings_core::UserSettingsFrontendTransitionOutcome::Committed { .. }
+    ));
+
+    let reopened = UserSettings::open(temp.path());
+    assert_eq!(reopened.frontend_state().iced().results_zoom_percent(), 120);
+    assert_eq!(
+        reopened
+            .frontend_state()
+            .iced()
+            .results_list_width_percent(),
+        44
+    );
 }

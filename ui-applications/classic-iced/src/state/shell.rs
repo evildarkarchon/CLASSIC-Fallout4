@@ -14,6 +14,20 @@ pub const DEFAULT_MAIN_WINDOW_WIDTH: u32 = 1120;
 /// Default logical height for the main window.
 pub const DEFAULT_MAIN_WINDOW_HEIGHT: u32 = 740;
 
+/// Returns whether `UserSettings` is eligible for close-time `UI.iced` persistence.
+///
+/// Skips persistence when the document is non-eligible (`BlockedUntrusted`, `RequiresMigration`,
+/// `Missing`, or `Missing` / `Unavailable` revision).
+#[must_use]
+pub fn is_iced_state_persist_eligible(settings: &UserSettings) -> bool {
+    settings.commit_eligibility() == CommitEligibility::Eligible
+        && settings.classification() != DocumentClassification::Missing
+        && !matches!(
+            settings.revision(),
+            Revision::Missing | Revision::Unavailable
+        )
+}
+
 /// Primary workspace destinations hosted in the left navigation rail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Workspace {
@@ -201,16 +215,7 @@ impl ShellState {
         settings: &UserSettings,
         final_geometry: MainWindowGeometry,
     ) -> bool {
-        if settings.commit_eligibility() != CommitEligibility::Eligible {
-            return false;
-        }
-        if settings.classification() == DocumentClassification::Missing {
-            return false;
-        }
-        if matches!(
-            settings.revision(),
-            Revision::Missing | Revision::Unavailable
-        ) {
+        if !is_iced_state_persist_eligible(settings) {
             return false;
         }
         final_geometry != self.persisted_main_window

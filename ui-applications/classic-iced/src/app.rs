@@ -14,9 +14,12 @@ use classic_user_settings_core::{
     CommitEligibility, Revision, UserSettings, UserSettingsFrontendTransitionOutcome,
     UserSettingsUpdate,
 };
-use iced::keyboard::{self, Key, key::Named};
+use iced::keyboard::{
+    self, Key,
+    key::{Code, Named, Physical},
+};
 use iced::mouse;
-use iced::widget::{image, operation};
+use iced::widget::{Id, image, operation};
 use iced::{Element, Event, Size, Subscription, Task, Theme, event, window};
 
 use crate::assets;
@@ -26,14 +29,17 @@ use crate::state::modals::{
     ActiveModal, DecisionKind, GameSetupIntakeModalState, HelpModalContent,
     LocalIgnoreRecoveryModalData,
 };
+use crate::state::results::ResultsState;
 use crate::state::scan::{ActiveScanKind, ScanState, ScanSummaryData};
 use crate::state::shell::{
     MIN_MAIN_WINDOW_HEIGHT, MIN_MAIN_WINDOW_WIDTH, MainWindowGeometry, ShellState, Workspace,
 };
 use crate::theme;
-use crate::views::{modals, scan_presentation, shell};
+use crate::views::{modals, results as results_view, scan_presentation, shell};
 use crate::widgets::modal::modal_overlay;
-use crate::workflows::{desktop, game_files, scan as scan_workflow, timers};
+use crate::workflows::{
+    desktop, game_files, results as results_workflow, scan as scan_workflow, timers,
+};
 
 /// Duration `"Copied!"` feedback remains visible before auto-clearing.
 const CLIPBOARD_FEEDBACK_CLEAR_DELAY: Duration = Duration::from_millis(1500);
@@ -62,12 +68,12 @@ pub enum Effect {
     FocusMainWindow(window::Id),
     QueryWindowMaximized(window::Id),
     CollectCloseGeometry(window::Id),
-    PersistIcedMainWindow {
+    PersistIcedState {
         classic_root: PathBuf,
         revision: Revision,
-        maximized: bool,
-        width: u32,
-        height: u32,
+        main_window: Option<MainWindowGeometry>,
+        results_zoom_percent: Option<u16>,
+        results_list_width_percent: Option<u8>,
     },
     PersistScanLocation {
         field: ScanLocationField,
@@ -112,6 +118,25 @@ pub enum Effect {
     ScheduleShellNoticeClear {
         generation: u64,
     },
+    ScheduleResultsNoticeClear {
+        generation: u64,
+    },
+    DiscoverReports {
+        generation: u64,
+        dirs: Vec<PathBuf>,
+    },
+    LoadReport {
+        path: PathBuf,
+        generation: u64,
+    },
+    ScheduleMarkdownChunkTick {
+        generation: u64,
+    },
+    DeleteReport {
+        path: PathBuf,
+    },
+    OpenFileLink(PathBuf),
+    FocusResultsSearch,
     LoadHelpText {
         bundled_dir: PathBuf,
     },
@@ -137,6 +162,7 @@ pub struct App {
     pub settings: UserSettings,
     pub shell: ShellState,
     pub scan: ScanState,
+    pub results: ResultsState,
     pub active_modal: Option<ActiveModal>,
     pub cached_help_text: Option<String>,
     focus_pipe_name: Option<String>,
@@ -160,6 +186,7 @@ impl App {
     ) -> (Self, Task<Message>) {
         let shell_state = ShellState::from_settings(&settings);
         let scan_state = ScanState::from_settings(&settings);
+        let mut results_state = ResultsState::from_settings(&settings);
         let initial_window_settings = Self::build_main_window_settings(&shell_state);
 
         let (main_id, open_task) = window::open(initial_window_settings);
@@ -175,11 +202,28 @@ impl App {
                 Task::none()
             };
 
+        let initial_discovery_gen = results_state.next_discovery_generation();
+        let initial_dirs = results_workflow::collect_report_directories(
+            &classic_root,
+            &settings,
+            &scan_state.custom_scan_folder,
+            results_state.extra_report_dirs(),
+        );
+        let startup_discovery_task =
+            results_workflow::discover_reports_task(initial_dirs, move |scanned_dirs, reports| {
+                Message::ResultsDiscovered {
+                    generation: initial_discovery_gen,
+                    scanned_dirs,
+                    reports,
+                }
+            });
+
         let mut app = Self {
             classic_root,
             settings,
             shell: shell_state,
             scan: scan_state,
+            results: results_state,
             active_modal: None,
             cached_help_text: None,
             focus_pipe_name,
@@ -197,6 +241,7 @@ impl App {
             Task::batch([
                 open_task.map(Message::MainWindowOpened),
                 startup_intake_task,
+                startup_discovery_task,
             ]),
         )
     }
@@ -207,12 +252,14 @@ impl App {
         let mut shell_state = ShellState::from_settings(&settings);
         shell_state.main_window_id = Some(window::Id::unique());
         let scan_state = ScanState::from_settings(&settings);
+        let results_state = ResultsState::from_settings(&settings);
 
         Self {
             classic_root,
             settings,
             shell: shell_state,
             scan: scan_state,
+            results: results_state,
             active_modal: None,
             cached_help_text: None,
             focus_pipe_name: None,
@@ -223,6 +270,39 @@ impl App {
             saved_recovery_modal: None,
             launch_diagnostics_buffer: Vec::new(),
         }
+    }
+
+    /// Returns whether the Results directory watcher subscription is currently paused (true while
+    /// any scan, pending recovery, or shutdown drain is active).
+    #[must_use]
+    pub fn results_watcher_paused(&self) -> bool {
+        self.shell.is_scanning
+            || self.scan.active_scan.is_busy()
+            || self.pending_recovery.is_some()
+            || self.shell.shutting_down
+    }
+
+    /// Returns all directories currently scanned for Autoscan Reports.
+    #[must_use]
+    pub fn results_discovery_directories(&self) -> Vec<PathBuf> {
+        results_workflow::collect_report_directories(
+            &self.classic_root,
+            &self.settings,
+            &self.scan.custom_scan_folder,
+            self.results.extra_report_dirs(),
+        )
+    }
+
+    /// Returns existing directories currently watched by the Results `notify-debouncer-mini`
+    /// subscription.
+    #[must_use]
+    pub fn results_watched_directories(&self) -> Vec<PathBuf> {
+        results_workflow::collect_watchable_directories(
+            &self.classic_root,
+            &self.settings,
+            &self.scan.custom_scan_folder,
+            self.results.extra_report_dirs(),
+        )
     }
 
     /// Constructs Iced `window::Settings` for the main window from restored `UI.iced` state.
@@ -289,6 +369,18 @@ impl App {
                     self.scan.clear_hover();
                 }
                 self.shell.active_workspace = workspace;
+                if workspace == Workspace::Results {
+                    if self.results.selected_path.is_none()
+                        && let Some((path, generation)) =
+                            self.results.select_newest_session_report(true)
+                    {
+                        self.shell.session_new_reports_count = self.results.unread_count();
+                        return vec![Effect::LoadReport { path, generation }];
+                    }
+                    if self.results.mark_selected_read() {
+                        self.shell.session_new_reports_count = self.results.unread_count();
+                    }
+                }
                 Vec::new()
             }
             Message::TopStripGameClicked | Message::TopStripCheckUpdatesClicked => {
@@ -378,6 +470,7 @@ impl App {
                             ScanLocationField::CustomScanFolder => {
                                 self.scan.custom_scan_session_only = false;
                                 self.scan.custom_scan_error = None;
+                                return vec![self.discover_reports_effect()];
                             }
                         }
                     }
@@ -460,7 +553,22 @@ impl App {
                 if !self.shell.yaml_update_in_flight {
                     self.shell.active_workspace = Workspace::Results;
                 }
-                Vec::new()
+                self.results.request_select_newest_new();
+                let mut effects = Vec::new();
+                // Only select immediately if the latest scan's reports are already in the list;
+                // otherwise keep `pending_select_newest_new` armed so the refreshed discovery batch
+                // selects the truly newest session-new report instead of an older unread one.
+                if self
+                    .results
+                    .contains_all_reports(&self.scan.latest_report_paths)
+                    && let Some((path, generation)) =
+                        self.results.select_newest_session_report(false)
+                {
+                    self.shell.session_new_reports_count = self.results.unread_count();
+                    effects.push(Effect::LoadReport { path, generation });
+                }
+                effects.push(self.discover_reports_effect());
+                effects
             }
             Message::CrashLogScanStream(stream_event) => {
                 self.handle_scan_stream_event(stream_event)
@@ -696,7 +804,203 @@ impl App {
                 };
                 match kind {
                     DecisionKind::CancelActiveWorkAndExit => self.begin_shutdown_drain(),
+                    DecisionKind::DeleteReport { path } => vec![Effect::DeleteReport { path }],
                 }
+            }
+
+            // ------------------------------------------------------------------
+            // Results workspace
+            // ------------------------------------------------------------------
+            Message::ResultsSearchChanged(query) => {
+                self.results.search_query = query;
+                Vec::new()
+            }
+            Message::ResultsClearSearch => {
+                self.results.search_query.clear();
+                Vec::new()
+            }
+            Message::ResultsSelectReport(path) => {
+                let (path, generation) = self.results.select_and_begin_load(path);
+                self.shell.session_new_reports_count = self.results.unread_count();
+                vec![Effect::LoadReport { path, generation }]
+            }
+            Message::ResultsRefresh => vec![self.discover_reports_effect()],
+            Message::ResultsDirectoryChanged => {
+                if self.results_watcher_paused() {
+                    return Vec::new();
+                }
+                vec![self.discover_reports_effect()]
+            }
+            Message::ResultsDiscovered {
+                generation,
+                scanned_dirs,
+                reports,
+            } => {
+                let is_results_active = self.shell.active_workspace == Workspace::Results;
+                let load = self.results.apply_discovered_reports(
+                    generation,
+                    &scanned_dirs,
+                    reports,
+                    is_results_active,
+                );
+                self.shell.session_new_reports_count = self.results.unread_count();
+                load.map(|(path, load_gen)| {
+                    vec![Effect::LoadReport {
+                        path,
+                        generation: load_gen,
+                    }]
+                })
+                .unwrap_or_default()
+            }
+            Message::ResultsReportLoaded {
+                generation,
+                path,
+                result,
+            } => self
+                .results
+                .apply_report_loaded(generation, path, result)
+                .map(|chunk_gen| {
+                    vec![Effect::ScheduleMarkdownChunkTick {
+                        generation: chunk_gen,
+                    }]
+                })
+                .unwrap_or_default(),
+            Message::ResultsRenderChunkTick(generation) => self
+                .results
+                .advance_markdown_chunk(generation)
+                .map(|chunk_gen| {
+                    vec![Effect::ScheduleMarkdownChunkTick {
+                        generation: chunk_gen,
+                    }]
+                })
+                .unwrap_or_default(),
+            Message::ResultsSplitResized(percent) => {
+                self.results.set_list_width_percent(percent);
+                Vec::new()
+            }
+            Message::ResultsZoomIn => {
+                self.results.zoom_in();
+                Vec::new()
+            }
+            Message::ResultsZoomOut => {
+                self.results.zoom_out();
+                Vec::new()
+            }
+            Message::ResultsZoomReset => {
+                self.results.zoom_reset();
+                Vec::new()
+            }
+            Message::ResultsOpenFolder => {
+                if let Some(path) = self.results.selected_path.clone() {
+                    vec![Effect::RevealPath(path)]
+                } else {
+                    vec![Effect::OpenPath(self.classic_root.join("Crash Logs"))]
+                }
+            }
+            Message::ResultsCopyPath => {
+                let Some(path) = self.results.selected_path.as_ref() else {
+                    return Vec::new();
+                };
+                self.shell.clipboard_generation = self.shell.clipboard_generation.wrapping_add(1);
+                vec![Effect::WriteClipboard {
+                    label: "Path".to_string(),
+                    text: path.display().to_string(),
+                    generation: self.shell.clipboard_generation,
+                }]
+            }
+            Message::ResultsCopyAll => {
+                let Some(raw) = self.results.loaded_raw_markdown() else {
+                    return Vec::new();
+                };
+                self.shell.clipboard_generation = self.shell.clipboard_generation.wrapping_add(1);
+                vec![Effect::WriteClipboard {
+                    label: "Report".to_string(),
+                    text: raw.to_string(),
+                    generation: self.shell.clipboard_generation,
+                }]
+            }
+            Message::ResultsRequestDelete => {
+                let Some(path) = self.results.selected_path.clone() else {
+                    return Vec::new();
+                };
+                let filename = self
+                    .results
+                    .selected_report()
+                    .map(|report| report.filename.clone())
+                    .unwrap_or_else(|| {
+                        path.file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| path.display().to_string())
+                    });
+                self.open_modal(ActiveModal::Decision {
+                    kind: DecisionKind::DeleteReport { path },
+                    title: "Delete Autoscan Report?".to_string(),
+                    body: format!("Permanently delete \"{filename}\"? This cannot be undone."),
+                    confirm_label: "Delete Permanently".to_string(),
+                    cancel_label: "Cancel".to_string(),
+                });
+                Vec::new()
+            }
+            Message::ResultsReportDeleted { path, result } => match result {
+                Ok(()) => {
+                    let next_load = self.results.handle_report_deleted(&path);
+                    self.shell.session_new_reports_count = self.results.unread_count();
+                    let mut effects = Vec::new();
+                    if let Some((next_path, generation)) = next_load {
+                        effects.push(Effect::LoadReport {
+                            path: next_path,
+                            generation,
+                        });
+                    }
+                    effects.push(self.discover_reports_effect());
+                    effects
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "Failed to delete Autoscan Report");
+                    let generation = self.results.set_notice(err, true);
+                    vec![Effect::ScheduleResultsNoticeClear { generation }]
+                }
+            },
+            Message::ResultsLinkClicked(uri) => {
+                match results_workflow::classify_results_link(&uri) {
+                    Ok(results_workflow::ResultsLinkTarget::Https(url)) => {
+                        vec![Effect::OpenExternalUrl(url)]
+                    }
+                    Ok(results_workflow::ResultsLinkTarget::File(path)) => {
+                        vec![Effect::OpenFileLink(path)]
+                    }
+                    Err(warning) => {
+                        let generation = self.results.set_notice(warning, true);
+                        vec![Effect::ScheduleResultsNoticeClear { generation }]
+                    }
+                }
+            }
+            Message::ResultsFileLinkOpened(result) => match result {
+                Ok(results_workflow::FileOpenOutcome::OpenedTarget) => Vec::new(),
+                Ok(results_workflow::FileOpenOutcome::OpenedParentFallback {
+                    missing_target,
+                    opened_parent,
+                }) => {
+                    let target_name = missing_target
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| missing_target.display().to_string());
+                    let msg = format!(
+                        "Target \"{target_name}\" not found — opened parent folder: {}",
+                        opened_parent.display()
+                    );
+                    let generation = self.results.set_notice(msg, true);
+                    vec![Effect::ScheduleResultsNoticeClear { generation }]
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "Failed to open file: link");
+                    let generation = self.results.set_notice(err, true);
+                    vec![Effect::ScheduleResultsNoticeClear { generation }]
+                }
+            },
+            Message::ClearResultsNotice(generation) => {
+                self.results.clear_notice_if_current(generation);
+                Vec::new()
             }
 
             // ------------------------------------------------------------------
@@ -711,6 +1015,39 @@ impl App {
                 }
                 self.scan.clear_hover();
                 self.shell.active_workspace = Workspace::Settings;
+                Vec::new()
+            }
+            Message::ShortcutResultsFocusSearch => {
+                if !self.results_shortcuts_enabled() {
+                    return Vec::new();
+                }
+                vec![Effect::FocusResultsSearch]
+            }
+            Message::ShortcutResultsRefresh => {
+                if !self.results_shortcuts_enabled() {
+                    return Vec::new();
+                }
+                vec![self.discover_reports_effect()]
+            }
+            Message::ShortcutResultsZoomIn => {
+                if !self.results_shortcuts_enabled() {
+                    return Vec::new();
+                }
+                self.results.zoom_in();
+                Vec::new()
+            }
+            Message::ShortcutResultsZoomOut => {
+                if !self.results_shortcuts_enabled() {
+                    return Vec::new();
+                }
+                self.results.zoom_out();
+                Vec::new()
+            }
+            Message::ShortcutResultsZoomReset => {
+                if !self.results_shortcuts_enabled() {
+                    return Vec::new();
+                }
+                self.results.zoom_reset();
                 Vec::new()
             }
 
@@ -888,16 +1225,24 @@ impl App {
                 height,
             } => {
                 let final_geom = self.shell.resolve_close_geometry(maximized, width, height);
-                if self
+                let main_window = self
                     .shell
                     .should_persist_main_window(&self.settings, final_geom)
+                    .then_some(final_geom);
+                let results_zoom_percent = self.results.changed_zoom_for_persist(&self.settings);
+                let results_list_width_percent =
+                    self.results.changed_list_width_for_persist(&self.settings);
+
+                if main_window.is_some()
+                    || results_zoom_percent.is_some()
+                    || results_list_width_percent.is_some()
                 {
-                    vec![Effect::PersistIcedMainWindow {
+                    vec![Effect::PersistIcedState {
                         classic_root: self.classic_root.clone(),
                         revision: self.settings.revision().clone(),
-                        maximized: final_geom.maximized,
-                        width: final_geom.width,
-                        height: final_geom.height,
+                        main_window,
+                        results_zoom_percent,
+                        results_list_width_percent,
                     }]
                 } else {
                     vec![Effect::Exit]
@@ -931,17 +1276,29 @@ impl App {
                     height: size.height.round().max(0.0) as u32,
                 })
             }),
-            Effect::PersistIcedMainWindow {
+            Effect::PersistIcedState {
                 classic_root,
                 revision,
-                maximized,
-                width,
-                height,
+                main_window,
+                results_zoom_percent,
+                results_list_width_percent,
             } => Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || {
-                        let update = UserSettingsUpdate::new()
-                            .with_iced_main_window(maximized, width, height);
+                        let mut update = UserSettingsUpdate::new();
+                        if let Some(geom) = main_window {
+                            update = update.with_iced_main_window(
+                                geom.maximized,
+                                geom.width,
+                                geom.height,
+                            );
+                        }
+                        if let Some(zoom) = results_zoom_percent {
+                            update = update.with_iced_results_zoom_percent(zoom);
+                        }
+                        if let Some(list_width) = results_list_width_percent {
+                            update = update.with_iced_results_list_width_percent(list_width);
+                        }
                         match UserSettings::commit_iced_state_transition(
                             &classic_root,
                             &revision,
@@ -1075,6 +1432,50 @@ impl App {
                 NOTICE_AUTO_CLEAR_DELAY,
                 Message::ClearShellNotice(generation),
             ),
+            Effect::ScheduleResultsNoticeClear { generation } => timers::delay_task(
+                NOTICE_AUTO_CLEAR_DELAY,
+                Message::ClearResultsNotice(generation),
+            ),
+            Effect::DiscoverReports { generation, dirs } => {
+                results_workflow::discover_reports_task(dirs, move |scanned_dirs, reports| {
+                    Message::ResultsDiscovered {
+                        generation,
+                        scanned_dirs,
+                        reports,
+                    }
+                })
+            }
+            Effect::LoadReport { path, generation } => {
+                let path_clone = path.clone();
+                results_workflow::load_report_task(path, move |result| {
+                    Message::ResultsReportLoaded {
+                        generation,
+                        path: path_clone,
+                        result,
+                    }
+                })
+            }
+            Effect::ScheduleMarkdownChunkTick { generation } => {
+                results_workflow::schedule_markdown_chunk_tick(
+                    generation,
+                    Message::ResultsRenderChunkTick,
+                )
+            }
+            Effect::DeleteReport { path } => {
+                let path_clone = path.clone();
+                results_workflow::delete_report_task(path, move |result| {
+                    Message::ResultsReportDeleted {
+                        path: path_clone,
+                        result,
+                    }
+                })
+            }
+            Effect::OpenFileLink(path) => {
+                results_workflow::open_file_link_task(path, Message::ResultsFileLinkOpened)
+            }
+            Effect::FocusResultsSearch => {
+                operation::focus(Id::new(results_view::RESULTS_SEARCH_INPUT_ID))
+            }
             Effect::LoadHelpText { bundled_dir } => Task::perform(
                 async move {
                     classic_config_core::load_help_popup_main_with_bundled_dir(Some(&bundled_dir))
@@ -1119,12 +1520,17 @@ impl App {
     }
 
     /// Active runtime subscriptions (window events, drag-and-drop, keyboard shortcuts,
-    /// single-instance pipe).
+    /// Results filesystem watcher paused during active scans, and single-instance pipe).
     pub fn subscription(&self) -> Subscription<Message> {
+        let watcher_paused = self.results_watcher_paused();
+        let watched_dirs = self.results_watched_directories();
+
         Subscription::batch([
             window::resize_events().map(|(id, size)| Message::WindowResized(id, size)),
             window::close_requests().map(Message::WindowCloseRequested),
             event::listen_with(handle_window_and_input_event),
+            results_workflow::results_watcher_subscription(watched_dirs, watcher_paused)
+                .map(|()| Message::ResultsDirectoryChanged),
             single_instance::focus_signal_subscription(self.focus_pipe_name.clone())
                 .map(|()| Message::FocusMainWindow),
         ])
@@ -1135,6 +1541,7 @@ impl App {
         let base = shell::view_shell(
             &self.shell,
             &self.scan,
+            &self.results,
             &self.settings,
             self.logo_handle.as_ref(),
         );
@@ -1154,6 +1561,16 @@ impl App {
     fn open_modal(&mut self, modal: ActiveModal) {
         self.scan.clear_hover();
         self.active_modal = Some(modal);
+    }
+
+    fn results_shortcuts_enabled(&self) -> bool {
+        self.active_modal.is_none() && self.shell.active_workspace == Workspace::Results
+    }
+
+    fn discover_reports_effect(&mut self) -> Effect {
+        let generation = self.results.next_discovery_generation();
+        let dirs = self.results_discovery_directories();
+        Effect::DiscoverReports { generation, dirs }
     }
 
     fn finish_shutdown_now(&self) -> Vec<Effect> {
@@ -1476,7 +1893,9 @@ impl App {
                 let headline = scan_presentation::format_headline(&all_lines);
                 let has_reports = !terminal.report_paths.is_empty();
                 if has_reports {
-                    self.shell.session_new_reports_count += terminal.report_paths.len();
+                    self.results
+                        .record_session_generated_reports(&terminal.report_paths);
+                    self.shell.session_new_reports_count = self.results.unread_count();
                     self.scan.latest_report_paths = terminal.report_paths.clone();
                 }
 
@@ -1507,10 +1926,17 @@ impl App {
                         self.scan.clear_hover();
                         self.shell.active_workspace = Workspace::Results;
                     }
+                    if has_reports {
+                        self.results.request_select_newest_new();
+                        return vec![self.discover_reports_effect()];
+                    }
                     return Vec::new();
                 }
 
                 self.open_modal(ActiveModal::ScanSummary(summary));
+                if has_reports {
+                    return vec![self.discover_reports_effect()];
+                }
                 Vec::new()
             }
             scan_workflow::CrashLogScanStreamEvent::Failed { lines } => {
@@ -1601,7 +2027,9 @@ impl App {
 
         match result {
             Ok(outcome) => {
-                self.shell.session_new_reports_count += 1;
+                self.results
+                    .record_session_generated_reports(std::slice::from_ref(&outcome.report.path));
+                self.shell.session_new_reports_count = self.results.unread_count();
                 self.scan.latest_report_paths = vec![outcome.report.path.clone()];
 
                 let headline = if outcome.report.requires_attention {
@@ -1671,10 +2099,12 @@ impl App {
                         self.scan.clear_hover();
                         self.shell.active_workspace = Workspace::Results;
                     }
-                    return Vec::new();
+                    self.results.request_select_newest_new();
+                    return vec![self.discover_reports_effect()];
                 }
 
                 self.open_modal(ActiveModal::ScanSummary(summary));
+                return vec![self.discover_reports_effect()];
             }
             Err(err) => {
                 self.shell.bottom_status_text = err.clone();
@@ -1767,21 +2197,48 @@ fn handle_window_and_input_event(
         return None;
     }
 
-    let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
+    let Event::Keyboard(keyboard::Event::KeyPressed {
+        key,
+        physical_key,
+        modifiers,
+        ..
+    }) = event
+    else {
         return None;
     };
 
+    if modifiers.command() && !modifiers.alt() {
+        match (key.as_ref(), physical_key) {
+            (Key::Character(","), _) => return Some(Message::ShortcutOpenSettings),
+            (Key::Character(c), _) if c.eq_ignore_ascii_case("f") => {
+                return Some(Message::ShortcutResultsFocusSearch);
+            }
+            (Key::Character("=" | "+"), _)
+            | (_, Physical::Code(Code::Equal | Code::NumpadAdd | Code::NumpadEqual)) => {
+                return Some(Message::ShortcutResultsZoomIn);
+            }
+            (Key::Character("-" | "_"), _)
+            | (_, Physical::Code(Code::Minus | Code::NumpadSubtract)) => {
+                return Some(Message::ShortcutResultsZoomOut);
+            }
+            (Key::Character("0"), _) | (_, Physical::Code(Code::Digit0 | Code::Numpad0)) => {
+                return Some(Message::ShortcutResultsZoomReset);
+            }
+            _ => {}
+        }
+    }
+
     match key.as_ref() {
         Key::Named(Named::Escape) => Some(Message::ModalEscapePressed),
+        Key::Named(Named::F5) if !modifiers.command() && !modifiers.alt() && !modifiers.shift() => {
+            Some(Message::ShortcutResultsRefresh)
+        }
         Key::Named(Named::Tab) => {
             if modifiers.shift() {
                 Some(Message::FocusPreviousWidget)
             } else {
                 Some(Message::FocusNextWidget)
             }
-        }
-        Key::Character(",") if modifiers.command() && !modifiers.alt() => {
-            Some(Message::ShortcutOpenSettings)
         }
         _ => None,
     }

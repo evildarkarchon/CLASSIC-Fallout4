@@ -1,6 +1,6 @@
 //! Active blocking modal state and two-tier dismissal classification.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use classic_scan_presentation::RecoveryPrompt;
 use classic_scangame_core::{
@@ -40,6 +40,8 @@ pub enum DecisionKind {
     /// Confirmation when closing while a Crash Log Scan Run, pending recovery, or Game Files scan
     /// is active.
     CancelActiveWorkAndExit,
+    /// Permanent deletion confirmation for the active Autoscan Report in the `Results` workspace.
+    DeleteReport { path: PathBuf },
 }
 
 /// Cloneable Display Content state for the blocking `Local Ignore Recovery Decision` modal.

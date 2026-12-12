@@ -3,12 +3,14 @@
 use std::path::PathBuf;
 
 use classic_scangame_core::GameSetupIntakeResult;
+use classic_scanlog_core::report_discovery::DiscoveredReport;
 use classic_scanlog_core::scan_run::contract::LocalIgnoreRecoveryDecision;
 use classic_user_settings_core::UserSettings;
 use iced::{Size, window};
 
 use crate::state::shell::Workspace;
 use crate::workflows::game_files::GameFilesScanOutcome;
+use crate::workflows::results::FileOpenOutcome;
 use crate::workflows::scan::CrashLogScanStreamEvent;
 
 /// Which Scan Locations field triggered a persistence commit.
@@ -87,10 +89,48 @@ pub enum Message {
     ConfirmDecisionModal,
     CancelDecisionModal,
 
+    // Results workspace
+    ResultsSearchChanged(String),
+    ResultsClearSearch,
+    ResultsSelectReport(PathBuf),
+    ResultsRefresh,
+    ResultsDirectoryChanged,
+    ResultsDiscovered {
+        generation: u64,
+        scanned_dirs: Vec<PathBuf>,
+        reports: Vec<DiscoveredReport>,
+    },
+    ResultsReportLoaded {
+        generation: u64,
+        path: PathBuf,
+        result: Result<String, String>,
+    },
+    ResultsRenderChunkTick(u64),
+    ResultsSplitResized(u8),
+    ResultsZoomIn,
+    ResultsZoomOut,
+    ResultsZoomReset,
+    ResultsOpenFolder,
+    ResultsCopyPath,
+    ResultsCopyAll,
+    ResultsRequestDelete,
+    ResultsReportDeleted {
+        path: PathBuf,
+        result: Result<(), String>,
+    },
+    ResultsLinkClicked(String),
+    ResultsFileLinkOpened(Result<FileOpenOutcome, String>),
+    ClearResultsNotice(u64),
+
     // Focus traversal & global keyboard shortcuts
     FocusNextWidget,
     FocusPreviousWidget,
     ShortcutOpenSettings,
+    ShortcutResultsFocusSearch,
+    ShortcutResultsRefresh,
+    ShortcutResultsZoomIn,
+    ShortcutResultsZoomOut,
+    ShortcutResultsZoomReset,
 
     // Desktop actions (URLs, paths, Explorer reveal, clipboard)
     OpenExternalUrl(String),
