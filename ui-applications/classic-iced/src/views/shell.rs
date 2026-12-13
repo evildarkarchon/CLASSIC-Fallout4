@@ -1,8 +1,8 @@
 //! Variant A — Command Workbench persistent desktop shell chrome.
 //!
 //! Renders the 196 px left navigation rail, compact top context strip, conditional persistent
-//! amber `Degraded User Settings` banner, active workspace content area (`Scan` workbench live in
-//! PR 6; remaining workspaces in PRs 7–9), and dedicated bottom scan status/progress bar chrome.
+//! amber `Degraded User Settings` banner, active workspace content area (`Scan`, `Results`,
+//! `Backups`, `Articles`, `Settings`), and dedicated bottom scan status/progress bar chrome.
 
 use classic_update_core::AppNotificationDisplayContent;
 use classic_user_settings_core::{CommitEligibility, UserSettings};
@@ -13,21 +13,28 @@ use iced::{Alignment, Element, Length};
 
 use crate::message::Message;
 use crate::startup::CLASSIC_APP_VERSION;
+use crate::state::backups::BackupsState;
 use crate::state::results::ResultsState;
 use crate::state::scan::ScanState;
 use crate::state::settings::{AppUpdateState, SettingsState};
 use crate::state::shell::{ShellState, Workspace};
 use crate::theme::{self, layout, palette};
-use crate::views::{results as results_view, scan as scan_view, settings as settings_view};
+use crate::views::{
+    articles as articles_view, backups as backups_view, results as results_view, scan as scan_view,
+    settings as settings_view,
+};
 
 /// Renders the complete persistent desktop shell (without modal overlays).
+#[allow(clippy::too_many_arguments)]
 pub fn view_shell<'a>(
     shell: &'a ShellState,
     scan: &'a ScanState,
     results: &'a ResultsState,
+    backups: &'a BackupsState,
     settings_state: &'a SettingsState,
     settings: &'a UserSettings,
     scan_or_recovery_active: bool,
+    game_files_scan_active: bool,
     logo_handle: Option<&'a image::Handle>,
 ) -> Element<'a, Message> {
     let rail = view_navigation_rail(shell, logo_handle);
@@ -48,12 +55,15 @@ pub fn view_shell<'a>(
     let workspace_body: Element<'a, Message> = match shell.active_workspace {
         Workspace::Scan => scan_view::view_scan_workspace(shell, scan, settings),
         Workspace::Results => results_view::view_results_workspace(shell, results),
+        Workspace::Backups => {
+            backups_view::view_backups_workspace(backups, settings, game_files_scan_active)
+        }
+        Workspace::Articles => articles_view::view_articles_workspace(),
         Workspace::Settings => settings_view::view_settings_workspace(
             settings_state,
             settings,
             scan_or_recovery_active,
         ),
-        other => view_workspace_placeholder(other),
     };
 
     center_col = center_col.push(
@@ -452,50 +462,6 @@ fn view_degraded_settings_banner(settings: &UserSettings) -> Element<'_, Message
         .padding([8, 16])
         .style(theme::warn_banner_container)
         .into()
-}
-
-/// Placeholder workspace view for PR 5 (replaced with full workspaces in PRs 6–9).
-fn view_workspace_placeholder(workspace: Workspace) -> Element<'static, Message> {
-    let (heading, subtitle) = match workspace {
-        Workspace::Scan => (
-            "Scan Workbench",
-            "Crash Log Scan Run, Game Files Scan, and Targeted Crash Log Queue will land in PR 6.",
-        ),
-        Workspace::Results => (
-            "Results Viewer",
-            "Resizable Autoscan Report list, search filter, and Markdown viewer will land in PR 7.",
-        ),
-        Workspace::Backups => (
-            "Backups Manager",
-            "Script Extender (XSE), ReShade, Vulkan, and ENB backup cards will land in PR 8.",
-        ),
-        Workspace::Articles => (
-            "Curated Articles",
-            "Curated Fallout 4 modding guides and reference links will land in PR 8.",
-        ),
-        Workspace::Settings => (
-            "User Settings",
-            "General, Scanning, Paths, and Updates settings panels will land in PR 9.",
-        ),
-    };
-
-    container(
-        column![
-            text(heading)
-                .font(theme::INTER_BOLD)
-                .size(20)
-                .color(palette::TEXT_PRIMARY),
-            text(subtitle)
-                .font(theme::INTER)
-                .size(13)
-                .color(palette::TEXT_SECONDARY),
-        ]
-        .spacing(8),
-    )
-    .width(Length::Fill)
-    .padding(20)
-    .style(theme::surface_card_container)
-    .into()
 }
 
 /// Dedicated bottom scan status/progress bar chrome.

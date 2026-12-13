@@ -7,6 +7,7 @@ CLASSIC analyzes crash logs and game/mod setups for Bethesda titles (currently F
 As of the current codebase, CLASSIC is a **native C++ + Rust application**:
 
 - **GUI:** `classic-gui/` (Qt 6, C++)
+- **Rust Iced GUI:** `ui-applications/classic-iced/` (pure-Rust Iced desktop GUI)
 - **CLI:** `classic-cli/` (C++)
 - **Rust workspace shell:** repository root (`Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`)
 - **Shared/runtime crates:** `foundation/`
@@ -15,7 +16,7 @@ As of the current codebase, CLASSIC is a **native C++ + Rust application**:
 - **Rust TUI app:** `ui-applications/classic-tui/`
 - **Repository tooling:** `xtask/` (`cargo xtask <command>`)
 
-Rust owns typed, preservation-aware User Settings, including widget-independent frontend preferences, GUI geometry, and a canonical TUI remembered-state namespace. Game Setup Intake can be prepared from an already-opened typed settings group, while discovered paths remain caller-reviewed proposals and are never persisted by intake itself.
+Rust owns typed, preservation-aware User Settings, including widget-independent frontend preferences, GUI geometry, a canonical TUI remembered-state namespace (`UI.tui`), and an Iced desktop remembered-state namespace (`UI.iced`). Game Setup Intake can be prepared from an already-opened typed settings group, while discovered paths remain caller-reviewed proposals and are never persisted by intake itself.
 
 See the [Workspace Migration Matrix](docs/workspace-migration-matrix.md) for old-to-new command, path, and artifact translations.
 
@@ -116,6 +117,7 @@ git submodule update --init --recursive
 
 ```powershell
 cargo build --workspace
+$env:ICED_TEST_BACKEND = "tiny-skia"
 cargo test --workspace
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
@@ -173,6 +175,7 @@ The checks CI runs as direct steps are listed in [Repository gates](docs/develop
 - `business-logic/` — Rust business logic crates
 - `cpp-bindings/classic-cpp-bridge/` — C++ bridge into Rust
 - `ui-applications/classic-tui/` — Rust TUI app
+- `ui-applications/classic-iced/` — Rust Iced desktop GUI app
 - `xtask/` — Rust repository tooling, run as `cargo xtask <command>`
 - `CLASSIC Data/` — runtime data, databases, help, graphics
 

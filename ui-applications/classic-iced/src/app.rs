@@ -1,9 +1,10 @@
 //! Top-level MVU application state, pure `App::reduce -> Vec<Effect>`, thin `App::execute`,
 //! subscriptions, and multi-window view dispatch.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use classic_resource_core::{BackupType, OpenBackupsDir, resolve_open_backups_dir};
 use classic_scan_launch::{CrashLogScanIntent, CrashLogScanLaunchOverrides};
 use classic_scan_presentation::{
     DisplayLine, DisplaySegment, DisplaySeverity, PendingRecoveryWithPrompt, ScanProgressTracker,
@@ -28,9 +29,15 @@ use iced::{Element, Event, Size, Subscription, Task, Theme, event, window};
 use crate::assets;
 use crate::message::{Message, ScanLocationField};
 use crate::single_instance;
+use crate::state::backups::{
+    ActiveBackupOperation, BackupOperationKind, BackupsState, backup_target_title, valid_game_root,
+};
 use crate::state::modals::{
     ActiveModal, DecisionKind, GameSetupIntakeModalState, HelpModalContent,
     LocalIgnoreRecoveryModalData,
+};
+use crate::state::papyrus::{
+    MIN_PAPYRUS_WINDOW_HEIGHT, MIN_PAPYRUS_WINDOW_WIDTH, PapyrusState, PapyrusWindowSize,
 };
 use crate::state::results::ResultsState;
 use crate::state::scan::{ActiveScanKind, ScanState, ScanSummaryData};
@@ -42,11 +49,12 @@ use crate::state::shell::{
     MIN_MAIN_WINDOW_HEIGHT, MIN_MAIN_WINDOW_WIDTH, MainWindowGeometry, ShellState, Workspace,
 };
 use crate::theme;
-use crate::views::{modals, results as results_view, scan_presentation, shell};
+use crate::views::{modals, papyrus_window, results as results_view, scan_presentation, shell};
 use crate::widgets::modal::modal_overlay;
 use crate::workflows::{
-    desktop, game_files, results as results_workflow, scan as scan_workflow,
-    settings as settings_workflow, timers, updates as updates_workflow,
+    backups as backups_workflow, desktop, game_files, papyrus as papyrus_workflow,
+    results as results_workflow, scan as scan_workflow, settings as settings_workflow, timers,
+    updates as updates_workflow,
 };
 
 /// Duration `"Copied!"` feedback remains visible before auto-clearing.
@@ -86,15 +94,42 @@ pub enum SingleFilePickerTarget {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     FocusMainWindow(window::Id),
+    FocusPapyrusWindow(window::Id),
+    OpenPapyrusWindow {
+        width: u32,
+        height: u32,
+    },
+    CloseWindow(window::Id),
     QueryWindowMaximized(window::Id),
     CollectCloseGeometry(window::Id),
+    CollectAllCloseGeometry {
+        main_id: window::Id,
+        papyrus_id: window::Id,
+    },
+    CollectPapyrusCloseGeometry(window::Id),
     PersistIcedState {
         classic_root: PathBuf,
         revision: Revision,
         main_window: Option<MainWindowGeometry>,
+        papyrus_window: Option<PapyrusWindowSize>,
         results_zoom_percent: Option<u16>,
         results_list_width_percent: Option<u8>,
     },
+    PersistPapyrusWindowSize {
+        classic_root: PathBuf,
+        revision: Revision,
+        size: PapyrusWindowSize,
+    },
+    RefreshBackupStatuses {
+        game_root: PathBuf,
+        generation: u64,
+    },
+    RunBackupOperation {
+        game_root: PathBuf,
+        backup_type: BackupType,
+        kind: BackupOperationKind,
+    },
+    OpenBackupsDir(OpenBackupsDir),
     PersistScanLocation {
         field: ScanLocationField,
         classic_root: PathBuf,
@@ -218,6 +253,8 @@ pub struct App {
     pub shell: ShellState,
     pub scan: ScanState,
     pub results: ResultsState,
+    pub backups: BackupsState,
+    pub papyrus: PapyrusState,
     pub settings_state: SettingsState,
     pub active_modal: Option<ActiveModal>,
     pub cached_help_text: Option<String>,
@@ -243,6 +280,8 @@ impl App {
         let shell_state = ShellState::from_settings(&settings);
         let scan_state = ScanState::from_settings(&settings);
         let mut results_state = ResultsState::from_settings(&settings);
+        let backups_state = BackupsState::new();
+        let papyrus_state = PapyrusState::from_settings(&settings);
         let mut settings_state = SettingsState::from_settings(&settings);
         let initial_window_settings = Self::build_main_window_settings(&shell_state);
 
@@ -296,6 +335,8 @@ impl App {
             shell: shell_state,
             scan: scan_state,
             results: results_state,
+            backups: backups_state,
+            papyrus: papyrus_state,
             settings_state,
             active_modal: None,
             cached_help_text: None,
@@ -327,6 +368,8 @@ impl App {
         shell_state.main_window_id = Some(window::Id::unique());
         let scan_state = ScanState::from_settings(&settings);
         let results_state = ResultsState::from_settings(&settings);
+        let backups_state = BackupsState::new();
+        let papyrus_state = PapyrusState::from_settings(&settings);
         let settings_state = SettingsState::from_settings(&settings);
 
         Self {
@@ -335,6 +378,8 @@ impl App {
             shell: shell_state,
             scan: scan_state,
             results: results_state,
+            backups: backups_state,
+            papyrus: papyrus_state,
             settings_state,
             active_modal: None,
             cached_help_text: None,
@@ -352,6 +397,12 @@ impl App {
     #[must_use]
     pub fn is_scan_or_recovery_active(&self) -> bool {
         self.shell.is_scanning || self.scan.active_scan.is_busy() || self.pending_recovery.is_some()
+    }
+
+    /// Returns whether a synchronous `Game Files` scan is currently running.
+    #[must_use]
+    pub fn is_game_files_scan_active(&self) -> bool {
+        matches!(self.scan.active_scan, ActiveScanKind::GameFilesRunning)
     }
 
     /// Returns whether the Results directory watcher subscription is currently paused (true while
@@ -404,9 +455,30 @@ impl App {
         }
     }
 
+    /// Constructs Iced `window::Settings` for the detached `Papyrus Monitor` OS window.
+    pub fn build_papyrus_window_settings(size: PapyrusWindowSize) -> window::Settings {
+        let clamped = PapyrusWindowSize::clamped(size.width, size.height);
+        window::Settings {
+            size: Size::new(clamped.width as f32, clamped.height as f32),
+            min_size: Some(Size::new(
+                MIN_PAPYRUS_WINDOW_WIDTH as f32,
+                MIN_PAPYRUS_WINDOW_HEIGHT as f32,
+            )),
+            icon: assets::window_icon(),
+            exit_on_close_request: false,
+            resizable: true,
+            ..window::Settings::default()
+        }
+    }
+
     /// Returns the main window's Iced [`window::Id`].
     pub fn main_window_id(&self) -> Option<window::Id> {
         self.shell.main_window_id
+    }
+
+    /// Returns the detached `Papyrus Monitor` window's Iced [`window::Id`], when open.
+    pub fn papyrus_window_id(&self) -> Option<window::Id> {
+        self.papyrus.window_id
     }
 
     /// Returns the active [`Cancellation`] handle for tests inspecting synchronous cancellation.
@@ -426,8 +498,12 @@ impl App {
     }
 
     /// Returns the title for `window_id`.
-    pub fn title(&self, _window_id: window::Id) -> String {
-        format!("CLASSIC — {}", self.shell.active_workspace.label())
+    pub fn title(&self, window_id: window::Id) -> String {
+        if self.papyrus.window_id == Some(window_id) {
+            "CLASSIC — Papyrus Monitor".to_string()
+        } else {
+            format!("CLASSIC — {}", self.shell.active_workspace.label())
+        }
     }
 
     /// Returns the custom Variant A — Command Workbench theme.
@@ -439,6 +515,24 @@ impl App {
     pub fn reduce(&mut self, message: Message) -> Vec<Effect> {
         match message {
             Message::NavigateTo(workspace) => self.attempt_navigate(workspace),
+            Message::OpenSettingsPaths => {
+                if matches!(
+                    self.active_modal,
+                    Some(ActiveModal::BackupsFolderUnavailable)
+                ) {
+                    self.active_modal = None;
+                }
+                if self.shell.yaml_update_in_flight
+                    && self.shell.active_workspace != Workspace::Settings
+                {
+                    self.record_yaml_lock_notice(
+                        "Navigation is locked while a YAML Data update is in progress.",
+                    );
+                    return Vec::new();
+                }
+                self.settings_state.active_section = SettingsSection::Paths;
+                self.attempt_navigate(Workspace::Settings)
+            }
             Message::TopStripGameClicked => {
                 if self.shell.yaml_update_in_flight
                     && self.shell.active_workspace != Workspace::Settings
@@ -453,8 +547,18 @@ impl App {
             }
             Message::TopStripCheckUpdatesClicked => self.trigger_manual_app_update_check(),
             Message::TopStripPapyrusClicked => {
-                self.shell.papyrus_active = !self.shell.papyrus_active;
-                Vec::new()
+                if let Some(papyrus_id) = self.papyrus.window_id {
+                    return vec![Effect::FocusPapyrusWindow(papyrus_id)];
+                }
+                if self.papyrus.opening {
+                    return Vec::new();
+                }
+                let size = self.papyrus.begin_open(&self.settings);
+                self.shell.papyrus_active = true;
+                vec![Effect::OpenPapyrusWindow {
+                    width: size.width,
+                    height: size.height,
+                }]
             }
             Message::ClearShellNotice(generation) => {
                 self.shell.clear_shell_notice_if_current(generation);
@@ -758,13 +862,26 @@ impl App {
             Message::IntakeSetupPathsSaved(result) => {
                 match result {
                     Ok(reopened) => {
+                        let prev_game_root = self
+                            .settings
+                            .game_setup_settings()
+                            .game_root()
+                            .map(str::to_string);
+                        let next_game_root = reopened
+                            .game_setup_settings()
+                            .game_root()
+                            .map(str::to_string);
                         self.settings = reopened;
                         if !self.settings_state.is_dirty() {
                             self.settings_state.sync_from_settings(&self.settings);
                             self.sync_settings_dirty_flag();
                         }
+                        self.papyrus.sync_from_settings(&self.settings);
                         if matches!(self.active_modal, Some(ActiveModal::GameSetupIntake(_))) {
                             self.active_modal = None;
+                        }
+                        if prev_game_root != next_game_root {
+                            return self.refresh_backups_for_current_game_root();
                         }
                     }
                     Err(err) => {
@@ -896,6 +1013,15 @@ impl App {
                         self.begin_yaml_data_apply(approved)
                     }
                     DecisionKind::RollbackYamlDataUpdate => self.begin_yaml_data_rollback(),
+                    DecisionKind::OverwriteBackup { backup_type } => {
+                        self.begin_backup_operation(backup_type, BackupOperationKind::Create)
+                    }
+                    DecisionKind::RestoreBackup { backup_type } => {
+                        self.begin_backup_operation(backup_type, BackupOperationKind::Restore)
+                    }
+                    DecisionKind::RemoveBackup { backup_type } => {
+                        self.begin_backup_operation(backup_type, BackupOperationKind::Remove)
+                    }
                 }
             }
 
@@ -1444,6 +1570,15 @@ impl App {
                 self.settings_state.reloading = false;
                 match result {
                     Ok(reopened) => {
+                        let prev_game_root = self
+                            .settings
+                            .game_setup_settings()
+                            .game_root()
+                            .map(str::to_string);
+                        let next_game_root = reopened
+                            .game_setup_settings()
+                            .game_root()
+                            .map(str::to_string);
                         self.settings = reopened;
                         self.settings_state.sync_from_settings(&self.settings);
                         self.settings_state.commit_diagnostics.clear();
@@ -1451,6 +1586,10 @@ impl App {
                             Some("Reloaded latest settings from disk.".to_string());
                         self.sync_settings_dirty_flag();
                         self.sync_scan_locations_from_settings();
+                        self.papyrus.sync_from_settings(&self.settings);
+                        if prev_game_root != next_game_root {
+                            return self.refresh_backups_for_current_game_root();
+                        }
                     }
                     Err(err) => {
                         self.settings_state.save_error = Some(err);
@@ -1562,6 +1701,113 @@ impl App {
                 self.settings_state.yaml_updates.approved_update = None;
                 self.shell.bottom_status_text = display.headline.clone();
                 self.settings_state.yaml_updates.rollback_display = Some(display);
+                Vec::new()
+            }
+
+            // ------------------------------------------------------------------
+            // Backups workspace
+            // ------------------------------------------------------------------
+            Message::BackupsOpenFolder => {
+                let configured_game_root = self
+                    .settings
+                    .game_setup_settings()
+                    .game_root()
+                    .map(Path::new);
+                if let Some(target) =
+                    resolve_open_backups_dir(configured_game_root, Some(&self.classic_root))
+                {
+                    vec![Effect::OpenBackupsDir(target)]
+                } else {
+                    self.open_modal(ActiveModal::BackupsFolderUnavailable);
+                    Vec::new()
+                }
+            }
+            Message::BackupsRefreshed {
+                generation,
+                snapshots,
+            } => {
+                self.backups.apply_refresh(generation, snapshots);
+                Vec::new()
+            }
+            Message::BackupsRequestCreate(backup_type) => self.request_backup_create(backup_type),
+            Message::BackupsRequestRestore(backup_type) => self.request_backup_restore(backup_type),
+            Message::BackupsRequestRemove(backup_type) => self.request_backup_remove(backup_type),
+            Message::BackupsOperationFinished(outcome) => {
+                self.handle_backup_operation_finished(outcome)
+            }
+
+            // ------------------------------------------------------------------
+            // Detached Papyrus Monitor window
+            // ------------------------------------------------------------------
+            Message::PapyrusWindowOpened(id) => {
+                if self.papyrus.active && !self.shell.shutting_down {
+                    self.papyrus.on_window_opened(id);
+                    Vec::new()
+                } else {
+                    self.papyrus.opening = false;
+                    vec![Effect::CloseWindow(id)]
+                }
+            }
+            Message::PapyrusPollEvent(event) => {
+                self.papyrus.apply_poll_event(event);
+                Vec::new()
+            }
+            Message::PapyrusStopMonitoring => self.request_stop_papyrus_monitor(),
+            Message::PapyrusOpenSettingsPaths => {
+                let mut effects = Vec::new();
+                if self.shell.yaml_update_in_flight
+                    && self.shell.active_workspace != Workspace::Settings
+                {
+                    self.record_yaml_lock_notice(
+                        "Navigation is locked while a YAML Data update is in progress.",
+                    );
+                } else {
+                    self.settings_state.active_section = SettingsSection::Paths;
+                    effects.extend(self.attempt_navigate(Workspace::Settings));
+                }
+                if let Some(main_id) = self.shell.main_window_id {
+                    effects.push(Effect::FocusMainWindow(main_id));
+                }
+                effects
+            }
+            Message::PapyrusCloseGeometryCollected {
+                window_id,
+                width,
+                height,
+            } => {
+                self.papyrus.record_close_size(width, height);
+                if self.papyrus.window_id == Some(window_id) {
+                    self.papyrus.window_id = None;
+                }
+                let mut effects = vec![Effect::CloseWindow(window_id)];
+                if let Some(size) = self.papyrus.changed_size_for_persist(&self.settings) {
+                    effects.push(Effect::PersistPapyrusWindowSize {
+                        classic_root: self.classic_root.clone(),
+                        revision: self.settings.revision().clone(),
+                        size,
+                    });
+                }
+                effects
+            }
+            Message::PapyrusWindowSizePersisted { size, result } => {
+                match result {
+                    Ok(maybe_reopened) => {
+                        self.papyrus.mark_persisted(size);
+                        if let Some(reopened) = maybe_reopened {
+                            self.settings = reopened;
+                            if !self.settings_state.is_dirty() {
+                                self.settings_state.sync_from_settings(&self.settings);
+                                self.sync_settings_dirty_flag();
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            error = %err,
+                            "Failed to persist UI.iced.papyrus_window on Papyrus window close"
+                        );
+                    }
+                }
                 Vec::new()
             }
 
@@ -1697,6 +1943,9 @@ impl App {
                     self.shell.record_resized(size.width, size.height);
                     return vec![Effect::QueryWindowMaximized(id)];
                 }
+                if self.papyrus.window_id == Some(id) {
+                    self.papyrus.record_resized(size.width, size.height);
+                }
                 Vec::new()
             }
             Message::WindowMaximizedObserved(id, maximized) => {
@@ -1748,6 +1997,9 @@ impl App {
                 vec![Effect::ScheduleDropCoalesceFlush { generation }]
             }
             Message::WindowCloseRequested(id) => {
+                if self.papyrus.window_id == Some(id) {
+                    return self.request_stop_papyrus_monitor();
+                }
                 if self.shell.main_window_id != Some(id) {
                     return Vec::new();
                 }
@@ -1772,31 +2024,19 @@ impl App {
                 maximized,
                 width,
                 height,
-            } => {
-                let final_geom = self.shell.resolve_close_geometry(maximized, width, height);
-                let main_window = self
-                    .shell
-                    .should_persist_main_window(&self.settings, final_geom)
-                    .then_some(final_geom);
-                let results_zoom_percent = self.results.changed_zoom_for_persist(&self.settings);
-                let results_list_width_percent =
-                    self.results.changed_list_width_for_persist(&self.settings);
-
-                if main_window.is_some()
-                    || results_zoom_percent.is_some()
-                    || results_list_width_percent.is_some()
-                {
-                    vec![Effect::PersistIcedState {
-                        classic_root: self.classic_root.clone(),
-                        revision: self.settings.revision().clone(),
-                        main_window,
-                        results_zoom_percent,
-                        results_list_width_percent,
-                    }]
-                } else {
-                    vec![Effect::Exit]
-                }
-            }
+            } => self.collect_and_persist_close_state(maximized, width, height, None),
+            Message::CloseAllGeometryCollected {
+                maximized,
+                width,
+                height,
+                papyrus_width,
+                papyrus_height,
+            } => self.collect_and_persist_close_state(
+                maximized,
+                width,
+                height,
+                Some((papyrus_width, papyrus_height)),
+            ),
             Message::IcedStatePersisted(result) => {
                 if let Err(err) = result {
                     tracing::warn!(error = %err, "Failed to persist UI.iced window geometry on close");
@@ -1816,6 +2056,18 @@ impl App {
             Effect::FocusMainWindow(id) => {
                 Task::batch([window::minimize(id, false), window::gain_focus(id)])
             }
+            Effect::FocusPapyrusWindow(id) => {
+                Task::batch([window::minimize(id, false), window::gain_focus(id)])
+            }
+            Effect::OpenPapyrusWindow { width, height } => {
+                let (_id, open_task) =
+                    window::open(Self::build_papyrus_window_settings(PapyrusWindowSize {
+                        width,
+                        height,
+                    }));
+                open_task.map(Message::PapyrusWindowOpened)
+            }
+            Effect::CloseWindow(id) => window::close(id),
             Effect::QueryWindowMaximized(id) => window::is_maximized(id)
                 .map(move |maximized| Message::WindowMaximizedObserved(id, maximized)),
             Effect::CollectCloseGeometry(id) => window::is_maximized(id).then(move |maximized| {
@@ -1825,10 +2077,34 @@ impl App {
                     height: size.height.round().max(0.0) as u32,
                 })
             }),
+            Effect::CollectAllCloseGeometry {
+                main_id,
+                papyrus_id,
+            } => window::is_maximized(main_id).then(move |maximized| {
+                window::size(main_id).then(move |main_size| {
+                    window::size(papyrus_id).map(move |papyrus_size| {
+                        Message::CloseAllGeometryCollected {
+                            maximized,
+                            width: main_size.width.round().max(0.0) as u32,
+                            height: main_size.height.round().max(0.0) as u32,
+                            papyrus_width: papyrus_size.width.round().max(0.0) as u32,
+                            papyrus_height: papyrus_size.height.round().max(0.0) as u32,
+                        }
+                    })
+                })
+            }),
+            Effect::CollectPapyrusCloseGeometry(id) => {
+                window::size(id).map(move |size| Message::PapyrusCloseGeometryCollected {
+                    window_id: id,
+                    width: size.width.round().max(0.0) as u32,
+                    height: size.height.round().max(0.0) as u32,
+                })
+            }
             Effect::PersistIcedState {
                 classic_root,
                 revision,
                 main_window,
+                papyrus_window,
                 results_zoom_percent,
                 results_list_width_percent,
             } => Task::perform(
@@ -1841,6 +2117,9 @@ impl App {
                                 geom.width,
                                 geom.height,
                             );
+                        }
+                        if let Some(pw) = papyrus_window {
+                            update = update.with_iced_papyrus_window(pw.width, pw.height);
                         }
                         if let Some(zoom) = results_zoom_percent {
                             update = update.with_iced_results_zoom_percent(zoom);
@@ -1874,6 +2153,69 @@ impl App {
                 },
                 Message::IcedStatePersisted,
             ),
+            Effect::PersistPapyrusWindowSize {
+                classic_root,
+                revision,
+                size,
+            } => Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        let update =
+                            UserSettingsUpdate::new().with_iced_papyrus_window(size.width, size.height);
+                        match UserSettings::commit_iced_state_transition(
+                            &classic_root,
+                            &revision,
+                            update,
+                        ) {
+                            Ok(UserSettingsFrontendTransitionOutcome::Committed { .. }) => {
+                                Ok(Some(UserSettings::open(&classic_root)))
+                            }
+                            Ok(UserSettingsFrontendTransitionOutcome::Conflict { .. }) => Err(
+                                "Papyrus window geometry persistence skipped due to concurrent settings edit"
+                                    .to_string(),
+                            ),
+                            Ok(UserSettingsFrontendTransitionOutcome::Rejected { diagnostics }) => {
+                                let detail = diagnostics
+                                    .into_iter()
+                                    .map(|d| format!("[{}] {}", d.code(), d.message()))
+                                    .collect::<Vec<_>>()
+                                    .join("; ");
+                                Err(format!("Papyrus window geometry transition rejected: {detail}"))
+                            }
+                            Err(err) => Err(err.to_string()),
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|err| {
+                        Err(format!("Papyrus window persistence worker failed: {err}"))
+                    })
+                },
+                move |result| Message::PapyrusWindowSizePersisted { size, result },
+            ),
+            Effect::RefreshBackupStatuses {
+                game_root,
+                generation,
+            } => backups_workflow::refresh_backup_infos_task(
+                game_root,
+                generation,
+                |generation, snapshots| Message::BackupsRefreshed {
+                    generation,
+                    snapshots,
+                },
+            ),
+            Effect::RunBackupOperation {
+                game_root,
+                backup_type,
+                kind,
+            } => backups_workflow::run_backup_operation_task(
+                game_root,
+                backup_type,
+                kind,
+                Message::BackupsOperationFinished,
+            ),
+            Effect::OpenBackupsDir(target) => {
+                backups_workflow::open_backups_dir_task(target, Message::DesktopActionFinished)
+            }
             Effect::PersistScanLocation {
                 field,
                 classic_root,
@@ -2160,7 +2502,8 @@ impl App {
     }
 
     /// Active runtime subscriptions (window events, drag-and-drop, keyboard shortcuts,
-    /// Results filesystem watcher paused during active scans, and single-instance pipe).
+    /// Results filesystem watcher paused during active scans, detached Papyrus Monitor poller,
+    /// and single-instance pipe).
     pub fn subscription(&self) -> Subscription<Message> {
         let watcher_paused = self.results_watcher_paused();
         let watched_dirs = self.results_watched_directories();
@@ -2171,20 +2514,28 @@ impl App {
             event::listen_with(handle_window_and_input_event),
             results_workflow::results_watcher_subscription(watched_dirs, watcher_paused)
                 .map(|()| Message::ResultsDirectoryChanged),
+            papyrus_workflow::papyrus_monitor_subscription(self.papyrus.active_poll_path())
+                .map(Message::PapyrusPollEvent),
             single_instance::focus_signal_subscription(self.focus_pipe_name.clone())
                 .map(|()| Message::FocusMainWindow),
         ])
     }
 
     /// Renders the view for `window_id`.
-    pub fn view(&self, _window_id: window::Id) -> Element<'_, Message> {
+    pub fn view(&self, window_id: window::Id) -> Element<'_, Message> {
+        if self.papyrus.window_id == Some(window_id) {
+            return papyrus_window::view_papyrus_window(&self.papyrus);
+        }
+
         let base = shell::view_shell(
             &self.shell,
             &self.scan,
             &self.results,
+            &self.backups,
             &self.settings_state,
             &self.settings,
             self.is_scan_or_recovery_active(),
+            self.is_game_files_scan_active(),
             self.logo_handle.as_ref(),
         );
 
@@ -2274,6 +2625,9 @@ impl App {
                 self.shell.session_new_reports_count = self.results.unread_count();
             }
         }
+        if workspace == Workspace::Backups {
+            return self.refresh_backups_for_current_game_root();
+        }
         Vec::new()
     }
 
@@ -2303,7 +2657,9 @@ impl App {
             return Vec::new();
         }
         self.shell.shutting_down = true;
-        vec![Effect::CollectCloseGeometry(id)]
+        self.papyrus.stop_monitoring();
+        self.shell.papyrus_active = false;
+        self.collect_shutdown_geometry_effects(id)
     }
 
     fn complete_pending_settings_leave(&mut self, target: PendingSettingsLeave) -> Vec<Effect> {
@@ -2373,11 +2729,21 @@ impl App {
                     .crash_log_scan_settings()
                     .custom_scan_input()
                     .map(str::to_string);
+                let previous_game_root = self
+                    .settings
+                    .game_setup_settings()
+                    .game_root()
+                    .map(str::to_string);
+                let next_game_root = reopened
+                    .game_setup_settings()
+                    .game_root()
+                    .map(str::to_string);
 
                 self.settings = *reopened;
                 self.settings_state.sync_from_settings(&self.settings);
                 self.sync_settings_dirty_flag();
                 self.sync_scan_locations_from_settings();
+                self.papyrus.sync_from_settings(&self.settings);
 
                 self.settings_state.commit_diagnostics = diagnostics
                     .into_iter()
@@ -2389,7 +2755,18 @@ impl App {
                 if previous_custom_scan != next_custom_scan {
                     effects.push(self.discover_reports_effect());
                 }
-                if let Some(target) = self.settings_state.pending_leave.take() {
+                let pending_leave = self.settings_state.pending_leave.take();
+                let leaving_to_close =
+                    matches!(pending_leave, Some(PendingSettingsLeave::CloseWindow(_)));
+                let leaving_to_backups = matches!(
+                    pending_leave,
+                    Some(PendingSettingsLeave::Navigate(Workspace::Backups))
+                );
+                if previous_game_root != next_game_root && !leaving_to_close && !leaving_to_backups
+                {
+                    effects.extend(self.refresh_backups_for_current_game_root());
+                }
+                if let Some(target) = pending_leave {
                     effects.extend(self.complete_pending_settings_leave(target));
                 }
                 effects
@@ -2563,9 +2940,193 @@ impl App {
         Effect::DiscoverReports { generation, dirs }
     }
 
-    fn finish_shutdown_now(&self) -> Vec<Effect> {
+    fn collect_shutdown_geometry_effects(&self, main_id: window::Id) -> Vec<Effect> {
+        if let Some(papyrus_id) = self.papyrus.window_id {
+            vec![Effect::CollectAllCloseGeometry {
+                main_id,
+                papyrus_id,
+            }]
+        } else {
+            vec![Effect::CollectCloseGeometry(main_id)]
+        }
+    }
+
+    fn collect_and_persist_close_state(
+        &mut self,
+        maximized: bool,
+        width: u32,
+        height: u32,
+        papyrus_size: Option<(u32, u32)>,
+    ) -> Vec<Effect> {
+        if let Some((pw, ph)) = papyrus_size {
+            self.papyrus.record_close_size(pw, ph);
+        }
+        let final_geom = self.shell.resolve_close_geometry(maximized, width, height);
+        let main_window = self
+            .shell
+            .should_persist_main_window(&self.settings, final_geom)
+            .then_some(final_geom);
+        let papyrus_window = self.papyrus.changed_size_for_persist(&self.settings);
+        let results_zoom_percent = self.results.changed_zoom_for_persist(&self.settings);
+        let results_list_width_percent =
+            self.results.changed_list_width_for_persist(&self.settings);
+
+        if main_window.is_some()
+            || papyrus_window.is_some()
+            || results_zoom_percent.is_some()
+            || results_list_width_percent.is_some()
+        {
+            vec![Effect::PersistIcedState {
+                classic_root: self.classic_root.clone(),
+                revision: self.settings.revision().clone(),
+                main_window,
+                papyrus_window,
+                results_zoom_percent,
+                results_list_width_percent,
+            }]
+        } else {
+            vec![Effect::Exit]
+        }
+    }
+
+    fn request_stop_papyrus_monitor(&mut self) -> Vec<Effect> {
+        self.papyrus.stop_monitoring();
+        self.shell.papyrus_active = false;
+        if let Some(papyrus_id) = self.papyrus.window_id {
+            vec![Effect::CollectPapyrusCloseGeometry(papyrus_id)]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn refresh_backups_for_current_game_root(&mut self) -> Vec<Effect> {
+        if let Some(game_root) = valid_game_root(&self.settings) {
+            let generation = self.backups.begin_refresh();
+            vec![Effect::RefreshBackupStatuses {
+                game_root,
+                generation,
+            }]
+        } else {
+            self.backups.clear_snapshots();
+            Vec::new()
+        }
+    }
+
+    fn can_run_backup_mutation(&self) -> bool {
+        !self.backups.is_busy()
+            && !self.is_game_files_scan_active()
+            && !self.shell.shutting_down
+            && valid_game_root(&self.settings).is_some()
+    }
+
+    fn request_backup_create(&mut self, backup_type: BackupType) -> Vec<Effect> {
+        if !self.can_run_backup_mutation() {
+            return Vec::new();
+        }
+        if self.backups.exists(backup_type) {
+            let title = backup_target_title(backup_type);
+            self.open_modal(ActiveModal::Decision {
+                kind: DecisionKind::OverwriteBackup { backup_type },
+                title: format!("Overwrite {title} Backup?"),
+                body: format!(
+                    "A {title} backup snapshot already exists. Creating a new backup will replace the existing snapshot."
+                ),
+                confirm_label: "Overwrite Backup".to_string(),
+                cancel_label: "Cancel".to_string(),
+            });
+            return Vec::new();
+        }
+        self.begin_backup_operation(backup_type, BackupOperationKind::Create)
+    }
+
+    fn request_backup_restore(&mut self, backup_type: BackupType) -> Vec<Effect> {
+        if !self.can_run_backup_mutation() || !self.backups.exists(backup_type) {
+            return Vec::new();
+        }
+        let title = backup_target_title(backup_type);
+        self.open_modal(ActiveModal::Decision {
+            kind: DecisionKind::RestoreBackup { backup_type },
+            title: format!("Restore {title} Backup?"),
+            body: format!(
+                "Restoring {title} will overwrite matching files in your game installation folder with the saved backup snapshot."
+            ),
+            confirm_label: "Restore Files".to_string(),
+            cancel_label: "Cancel".to_string(),
+        });
+        Vec::new()
+    }
+
+    fn request_backup_remove(&mut self, backup_type: BackupType) -> Vec<Effect> {
+        if !self.can_run_backup_mutation() || !self.backups.exists(backup_type) {
+            return Vec::new();
+        }
+        let title = backup_target_title(backup_type);
+        self.open_modal(ActiveModal::Decision {
+            kind: DecisionKind::RemoveBackup { backup_type },
+            title: format!("Remove {title} Backup?"),
+            body: format!(
+                "Permanently delete the saved {title} backup snapshot? This cannot be undone."
+            ),
+            confirm_label: "Remove Permanently".to_string(),
+            cancel_label: "Cancel".to_string(),
+        });
+        Vec::new()
+    }
+
+    fn begin_backup_operation(
+        &mut self,
+        backup_type: BackupType,
+        kind: BackupOperationKind,
+    ) -> Vec<Effect> {
+        if !self.can_run_backup_mutation() {
+            return Vec::new();
+        }
+        let Some(game_root) = valid_game_root(&self.settings) else {
+            return Vec::new();
+        };
+        let title = backup_target_title(backup_type);
+        self.backups.active_operation = Some(ActiveBackupOperation { backup_type, kind });
+        self.backups.notice = None;
+        self.shell.bottom_status_text = format!("{} {title} backup…", kind.in_progress_verb());
+        vec![Effect::RunBackupOperation {
+            game_root,
+            backup_type,
+            kind,
+        }]
+    }
+
+    fn handle_backup_operation_finished(
+        &mut self,
+        outcome: backups_workflow::BackupOperationOutcome,
+    ) -> Vec<Effect> {
+        self.backups.active_operation = None;
+        self.backups.refreshing = false;
+        self.backups.refresh_generation = self.backups.refresh_generation.wrapping_add(1);
+        self.backups.targets = outcome.refreshed_snapshots;
+        match outcome.result {
+            Ok(msg) => {
+                self.backups.set_notice(msg.clone(), false);
+                self.shell.bottom_status_text = msg;
+            }
+            Err(err) => {
+                tracing::warn!(
+                    backup_type = ?outcome.backup_type,
+                    kind = ?outcome.kind,
+                    error = %err,
+                    "BackupManager operation failed"
+                );
+                self.backups.set_notice(err.clone(), true);
+                self.shell.bottom_status_text = err;
+            }
+        }
+        Vec::new()
+    }
+
+    fn finish_shutdown_now(&mut self) -> Vec<Effect> {
+        self.papyrus.stop_monitoring();
+        self.shell.papyrus_active = false;
         match self.shell.main_window_id {
-            Some(id) => vec![Effect::CollectCloseGeometry(id)],
+            Some(id) => self.collect_shutdown_geometry_effects(id),
             None => vec![Effect::Exit],
         }
     }
@@ -2750,6 +3311,12 @@ impl App {
             self.record_yaml_lock_notice(
                 "Cannot start a scan while a YAML Data update is in progress.",
             );
+            return Vec::new();
+        }
+        if self.backups.is_busy() {
+            self.shell.bottom_status_text =
+                "Cannot start a Game Files scan while a backup operation is in progress."
+                    .to_string();
             return Vec::new();
         }
         if self.scan.active_scan.is_busy() || self.shell.shutting_down {

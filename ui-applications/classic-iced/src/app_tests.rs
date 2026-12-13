@@ -114,6 +114,7 @@ fn close_emits_persist_effect_only_when_geometry_changed_and_eligible() {
                 width: 1360,
                 height: 840,
             }),
+            papyrus_window: None,
             results_zoom_percent: None,
             results_list_width_percent: None,
         }]
@@ -563,6 +564,7 @@ fn results_zoom_and_split_width_persist_only_on_close_never_on_tick() {
             classic_root: app.classic_root.clone(),
             revision: app.settings.revision().clone(),
             main_window: None,
+            papyrus_window: None,
             results_zoom_percent: Some(120),
             results_list_width_percent: Some(42),
         }]
@@ -1153,4 +1155,310 @@ fn app_update_notifications_manual_trigger_and_banner_dismissal() {
     // Dismissing hides UpdateAvailable for the session.
     app.reduce(Message::DismissAppUpdateBanner);
     assert!(app.settings_state.app_updates.active_banner().is_none());
+}
+
+#[test]
+fn backups_confirmation_modals_mutual_exclusion_missing_game_root_and_open_folder() {
+    let (temp, mut app) = app_with_bootstrapped_settings();
+
+    // 1. Missing game_root: entering Backups emits no refresh, card actions are ignored, and
+    //    Open CLASSIC Backups opens BackupsFolderUnavailable modal routing to Settings -> Paths.
+    assert!(
+        app.reduce(Message::NavigateTo(Workspace::Backups))
+            .is_empty()
+    );
+    assert!(
+        app.reduce(Message::BackupsRequestCreate(BackupType::XSE))
+            .is_empty()
+    );
+    assert!(app.reduce(Message::BackupsOpenFolder).is_empty());
+    assert_eq!(
+        app.active_modal,
+        Some(ActiveModal::BackupsFolderUnavailable)
+    );
+
+    let _ = app.reduce(Message::OpenSettingsPaths);
+    assert!(app.active_modal.is_none());
+    assert_eq!(app.shell.active_workspace, Workspace::Settings);
+    assert_eq!(app.settings_state.active_section, SettingsSection::Paths);
+
+    // Existing installation fallback `<Installation Root>/CLASSIC Backup` resolves when game_root is unset.
+    let install_backup = temp.path().join("CLASSIC Backup");
+    std::fs::create_dir_all(&install_backup).unwrap();
+    let fallback_effects = app.reduce(Message::BackupsOpenFolder);
+    assert_eq!(
+        fallback_effects,
+        vec![Effect::OpenBackupsDir(OpenBackupsDir::InstallationBackups(
+            install_backup
+        ))]
+    );
+
+    // 2. Configure valid game_root: entering Backups queries all 4 targets via get_backup_info.
+    let game_dir = temp.path().join("Fallout4");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    let classic_user_settings_core::UserSettingsUpdatePreview::Accepted(accepted) =
+        app.settings.preview_update(
+            UserSettingsUpdate::new().with_game_root(Some(game_dir.display().to_string())),
+        )
+    else {
+        panic!("expected accepted game_root update");
+    };
+    accepted.commit(temp.path()).unwrap();
+    app.settings = UserSettings::open(temp.path());
+
+    let enter_effects = app.reduce(Message::NavigateTo(Workspace::Backups));
+    assert!(matches!(
+        enter_effects.as_slice(),
+        [Effect::RefreshBackupStatuses { game_root, .. }] if game_root == &game_dir
+    ));
+
+    // Open CLASSIC Backups now resolves to `<game_root>/CLASSIC_Backups` (on-demand creation).
+    let open_effects = app.reduce(Message::BackupsOpenFolder);
+    assert_eq!(
+        open_effects,
+        vec![Effect::OpenBackupsDir(OpenBackupsDir::GameBackups(
+            game_dir.join("CLASSIC_Backups")
+        ))]
+    );
+
+    // 3. First-time Backup runs directly without a confirmation modal.
+    let create_effects = app.reduce(Message::BackupsRequestCreate(BackupType::XSE));
+    assert_eq!(
+        create_effects,
+        vec![Effect::RunBackupOperation {
+            game_root: game_dir.clone(),
+            backup_type: BackupType::XSE,
+            kind: BackupOperationKind::Create,
+        }]
+    );
+    assert!(app.active_modal.is_none());
+    assert!(app.backups.is_busy());
+
+    // Mutual exclusion: second backup action and Game Files scan are blocked while busy.
+    assert!(
+        app.reduce(Message::BackupsRequestCreate(BackupType::ReShade))
+            .is_empty()
+    );
+    assert!(app.reduce(Message::StartGameFilesScan).is_empty());
+
+    // Finish Create with XSE snapshot existing.
+    let mut snapshots = app.backups.targets.clone();
+    snapshots[0].exists = true;
+    snapshots[0].file_count = 2;
+    snapshots[0].last_snapshot = Some("2026-12-12 18:00:00".to_string());
+    app.reduce(Message::BackupsOperationFinished(
+        backups_workflow::BackupOperationOutcome {
+            backup_type: BackupType::XSE,
+            kind: BackupOperationKind::Create,
+            result: Ok("Script Extender (XSE) backup created (2 files).".to_string()),
+            refreshed_snapshots: snapshots,
+        },
+    ));
+    assert!(!app.backups.is_busy());
+    assert!(app.backups.exists(BackupType::XSE));
+
+    // 4. Existing snapshot -> Backup requires Overwrite Decision modal (no backdrop dismiss, Escape cancels).
+    assert!(
+        app.reduce(Message::BackupsRequestCreate(BackupType::XSE))
+            .is_empty()
+    );
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::Decision {
+            kind: DecisionKind::OverwriteBackup {
+                backup_type: BackupType::XSE
+            },
+            ..
+        })
+    ));
+    app.reduce(Message::ModalBackdropClicked);
+    assert!(app.active_modal.is_some());
+    app.reduce(Message::ModalEscapePressed);
+    assert!(app.active_modal.is_none());
+
+    // 5. Restore & Remove require Decision confirmation modals; confirming dispatches the operation.
+    assert!(
+        app.reduce(Message::BackupsRequestRestore(BackupType::XSE))
+            .is_empty()
+    );
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::Decision {
+            kind: DecisionKind::RestoreBackup {
+                backup_type: BackupType::XSE
+            },
+            ..
+        })
+    ));
+    let restore_effects = app.reduce(Message::ConfirmDecisionModal);
+    assert_eq!(
+        restore_effects,
+        vec![Effect::RunBackupOperation {
+            game_root: game_dir.clone(),
+            backup_type: BackupType::XSE,
+            kind: BackupOperationKind::Restore,
+        }]
+    );
+    app.backups.active_operation = None;
+
+    assert!(
+        app.reduce(Message::BackupsRequestRemove(BackupType::XSE))
+            .is_empty()
+    );
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::Decision {
+            kind: DecisionKind::RemoveBackup {
+                backup_type: BackupType::XSE
+            },
+            ..
+        })
+    ));
+    let remove_effects = app.reduce(Message::ConfirmDecisionModal);
+    assert_eq!(
+        remove_effects,
+        vec![Effect::RunBackupOperation {
+            game_root: game_dir,
+            backup_type: BackupType::XSE,
+            kind: BackupOperationKind::Remove,
+        }]
+    );
+    app.backups.active_operation = None;
+
+    // 6. Backup actions are disabled while a Game Files scan is running.
+    app.scan.active_scan = ActiveScanKind::GameFilesRunning;
+    assert!(
+        app.reduce(Message::BackupsRequestRemove(BackupType::XSE))
+            .is_empty()
+    );
+    assert!(app.active_modal.is_none());
+}
+
+#[test]
+fn papyrus_window_open_focus_waiting_rotation_settings_focus_and_close_persistence() {
+    let (temp, mut app) = app_with_bootstrapped_settings();
+    let main_id = app.main_window_id().unwrap();
+
+    // 1. Opening Papyrus Monitor when documents_root is unset starts in NotConfigured state.
+    let open_effects = app.reduce(Message::TopStripPapyrusClicked);
+    assert_eq!(
+        open_effects,
+        vec![Effect::OpenPapyrusWindow {
+            width: crate::state::papyrus::DEFAULT_PAPYRUS_WINDOW_WIDTH,
+            height: crate::state::papyrus::DEFAULT_PAPYRUS_WINDOW_HEIGHT,
+        }]
+    );
+    assert!(app.shell.papyrus_active);
+    assert_eq!(
+        app.papyrus.status,
+        crate::state::papyrus::PapyrusMonitorStatus::NotConfigured
+    );
+    // Duplicate click while opening is a no-op (never spawns a second window).
+    assert!(app.reduce(Message::TopStripPapyrusClicked).is_empty());
+
+    let papyrus_id = window::Id::unique();
+    app.reduce(Message::PapyrusWindowOpened(papyrus_id));
+    assert_eq!(app.papyrus_window_id(), Some(papyrus_id));
+    assert_eq!(app.title(papyrus_id), "CLASSIC — Papyrus Monitor");
+
+    // Clicking the pill while already open focuses the detached Papyrus window.
+    assert_eq!(
+        app.reduce(Message::TopStripPapyrusClicked),
+        vec![Effect::FocusPapyrusWindow(papyrus_id)]
+    );
+
+    // Clicking Open Settings -> Paths from Papyrus focuses the main window on Settings -> Paths.
+    let jump_effects = app.reduce(Message::PapyrusOpenSettingsPaths);
+    assert_eq!(app.shell.active_workspace, Workspace::Settings);
+    assert_eq!(app.settings_state.active_section, SettingsSection::Paths);
+    assert_eq!(jump_effects, vec![Effect::FocusMainWindow(main_id)]);
+
+    // 2. Resizing Papyrus window + closing it persists UI.iced.papyrus_window and closes the window.
+    app.reduce(Message::WindowResized(papyrus_id, Size::new(500.0, 410.0)));
+    let close_papyrus = app.reduce(Message::WindowCloseRequested(papyrus_id));
+    assert!(!app.shell.papyrus_active);
+    assert!(!app.papyrus.active);
+    assert_eq!(
+        close_papyrus,
+        vec![Effect::CollectPapyrusCloseGeometry(papyrus_id)]
+    );
+
+    let collected = app.reduce(Message::PapyrusCloseGeometryCollected {
+        window_id: papyrus_id,
+        width: 500,
+        height: 410,
+    });
+    assert!(app.papyrus_window_id().is_none());
+    assert_eq!(
+        collected,
+        vec![
+            Effect::CloseWindow(papyrus_id),
+            Effect::PersistPapyrusWindowSize {
+                classic_root: temp.path().to_path_buf(),
+                revision: app.settings.revision().clone(),
+                size: PapyrusWindowSize {
+                    width: 500,
+                    height: 410,
+                },
+            }
+        ]
+    );
+    app.reduce(Message::PapyrusWindowSizePersisted {
+        size: PapyrusWindowSize {
+            width: 500,
+            height: 410,
+        },
+        result: Ok(None),
+    });
+
+    // 3. Re-opening and closing the main window while Papyrus is open & resized stops Papyrus and
+    //    persists BOTH main_window and papyrus_window together.
+    let reopen = app.reduce(Message::TopStripPapyrusClicked);
+    assert_eq!(
+        reopen,
+        vec![Effect::OpenPapyrusWindow {
+            width: 500,
+            height: 410,
+        }]
+    );
+    let papyrus_id2 = window::Id::unique();
+    app.reduce(Message::PapyrusWindowOpened(papyrus_id2));
+
+    let main_close = app.reduce(Message::WindowCloseRequested(main_id));
+    assert!(app.shell.shutting_down);
+    assert!(!app.papyrus.active);
+    assert!(!app.shell.papyrus_active);
+    assert_eq!(
+        main_close,
+        vec![Effect::CollectAllCloseGeometry {
+            main_id,
+            papyrus_id: papyrus_id2,
+        }]
+    );
+
+    let persist_both = app.reduce(Message::CloseAllGeometryCollected {
+        maximized: false,
+        width: 1240,
+        height: 800,
+        papyrus_width: 540,
+        papyrus_height: 430,
+    });
+    assert_eq!(
+        persist_both,
+        vec![Effect::PersistIcedState {
+            classic_root: temp.path().to_path_buf(),
+            revision: app.settings.revision().clone(),
+            main_window: Some(MainWindowGeometry {
+                maximized: false,
+                width: 1240,
+                height: 800,
+            }),
+            papyrus_window: Some(PapyrusWindowSize {
+                width: 540,
+                height: 430,
+            }),
+            results_zoom_percent: None,
+            results_list_width_percent: None,
+        }]
+    );
 }

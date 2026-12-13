@@ -13,26 +13,36 @@ use std::path::{Path, PathBuf};
 
 use classic_iced::app::{App, Effect};
 use classic_iced::message::Message;
+use classic_iced::state::backups::BackupOperationKind;
 use classic_iced::state::modals::ActiveModal;
+use classic_iced::state::papyrus::{PapyrusMonitorStatus, PapyrusWindowSize};
 use classic_iced::state::scan::ActiveScanKind;
 use classic_iced::state::shell::Workspace;
+use classic_iced::workflows::backups::{
+    execute_backup_operation, open_backups_dir_blocking, query_all_backup_infos,
+};
 use classic_iced::workflows::game_files::{
     build_game_setup_intake, commit_user_settings_update_blocking,
     run_game_files_scan_and_write_report,
 };
+use classic_iced::workflows::papyrus::PapyrusMonitorPoller;
 use classic_iced::workflows::results::{
     delete_report_blocking, discover_reports_blocking, load_and_normalize_report_blocking,
 };
 use classic_iced::workflows::scan::{
     CrashLogScanStreamEvent, run_crash_log_scan_stream, settle_pending_recovery_stream,
 };
+use classic_resource_core::{BackupType, OpenBackupsDir, resolve_open_backups_dir};
 use classic_scan_launch::{CrashLogScanIntent, CrashLogScanLaunchOverrides};
 use classic_scanlog_core::scan_run::contract::{
     Cancellation, CrashLogScanRunStatus, LocalIgnoreRecoveryDecision,
 };
 use classic_shared_core::get_runtime;
-use classic_user_settings_core::{UserSettings, UserSettingsUpdate, bootstrap_if_missing};
+use classic_user_settings_core::{
+    UserSettings, UserSettingsUpdate, UserSettingsUpdatePreview, bootstrap_if_missing,
+};
 use futures::StreamExt as _;
+use iced::window;
 use tempfile::TempDir;
 
 const FIXTURE_CRASH_LOG: &str =
@@ -690,5 +700,261 @@ fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_w
             .iced()
             .results_list_width_percent(),
         44
+    );
+}
+
+#[test]
+fn backups_end_to_end_create_restore_remove_and_open_backups_dir_resolution() {
+    let temp = TempDir::new().expect("temp dir");
+    let _ = bootstrap_if_missing(temp.path());
+
+    let game_dir = temp.path().join("Fallout4");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    let xse_file = game_dir.join("f4se_1_10_163.dll");
+    std::fs::write(&xse_file, b"v1-f4se-payload").unwrap();
+
+    // Configure game_root via UserSettings
+    let initial = UserSettings::open(temp.path());
+    let UserSettingsUpdatePreview::Accepted(accepted) = initial.preview_update(
+        UserSettingsUpdate::new().with_game_root(Some(game_dir.display().to_string())),
+    ) else {
+        panic!("expected accepted game_root update");
+    };
+    accepted.commit(temp.path()).unwrap();
+
+    let settings = UserSettings::open(temp.path());
+    let mut app = App::new_for_testing(temp.path().to_path_buf(), settings);
+
+    // Entering Backups triggers RefreshBackupStatuses -> queries all 4 targets via BackupManager
+    let enter_effects = app.reduce(Message::NavigateTo(Workspace::Backups));
+    let (root, refresh_gen) = enter_effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::RefreshBackupStatuses {
+                game_root,
+                generation,
+            } => Some((game_root, generation)),
+            _ => None,
+        })
+        .expect("RefreshBackupStatuses expected");
+
+    let initial_snaps = get_runtime().block_on(query_all_backup_infos(root.clone()));
+    app.reduce(Message::BackupsRefreshed {
+        generation: refresh_gen,
+        snapshots: initial_snaps,
+    });
+    assert!(!app.backups.exists(BackupType::XSE));
+
+    // First-time Create runs directly and backs up f4se_1_10_163.dll
+    let create_effects = app.reduce(Message::BackupsRequestCreate(BackupType::XSE));
+    assert!(matches!(
+        create_effects.as_slice(),
+        [Effect::RunBackupOperation {
+            backup_type: BackupType::XSE,
+            kind: BackupOperationKind::Create,
+            ..
+        }]
+    ));
+    let created = get_runtime().block_on(execute_backup_operation(
+        root.clone(),
+        BackupType::XSE,
+        BackupOperationKind::Create,
+    ));
+    assert!(created.result.is_ok());
+    app.reduce(Message::BackupsOperationFinished(created));
+    assert!(app.backups.exists(BackupType::XSE));
+
+    // Mutate file on disk, then confirm Restore modal and execute Restore
+    std::fs::write(&xse_file, b"modified-by-user").unwrap();
+    assert!(
+        app.reduce(Message::BackupsRequestRestore(BackupType::XSE))
+            .is_empty()
+    );
+    let restore_effects = app.reduce(Message::ConfirmDecisionModal);
+    assert!(matches!(
+        restore_effects.as_slice(),
+        [Effect::RunBackupOperation {
+            backup_type: BackupType::XSE,
+            kind: BackupOperationKind::Restore,
+            ..
+        }]
+    ));
+    let restored = get_runtime().block_on(execute_backup_operation(
+        root.clone(),
+        BackupType::XSE,
+        BackupOperationKind::Restore,
+    ));
+    assert!(restored.result.is_ok());
+    app.reduce(Message::BackupsOperationFinished(restored));
+    assert_eq!(std::fs::read(&xse_file).unwrap(), b"v1-f4se-payload");
+
+    // Confirm Remove modal and execute Remove
+    assert!(
+        app.reduce(Message::BackupsRequestRemove(BackupType::XSE))
+            .is_empty()
+    );
+    let _ = app.reduce(Message::ConfirmDecisionModal);
+    let removed = get_runtime().block_on(execute_backup_operation(
+        root,
+        BackupType::XSE,
+        BackupOperationKind::Remove,
+    ));
+    assert!(removed.result.is_ok());
+    app.reduce(Message::BackupsOperationFinished(removed));
+    assert!(!app.backups.exists(BackupType::XSE));
+
+    // Verify resolve_open_backups_dir resolves `<game_root>/CLASSIC_Backups` and respects None when unset
+    let resolved = resolve_open_backups_dir(Some(&game_dir), Some(temp.path()));
+    assert_eq!(
+        resolved,
+        Some(OpenBackupsDir::GameBackups(
+            game_dir.join("CLASSIC_Backups")
+        ))
+    );
+    assert_eq!(resolve_open_backups_dir(None, Some(temp.path())), None);
+    let _ = open_backups_dir_blocking; // confirm blocking helper is exported and callable
+}
+
+#[test]
+fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() {
+    use std::io::Write as _;
+
+    let temp = TempDir::new().expect("temp dir");
+    let _ = bootstrap_if_missing(temp.path());
+
+    let docs_dir = temp.path().join("Documents");
+    let script_logs = docs_dir.join("Logs").join("Script");
+    std::fs::create_dir_all(&script_logs).unwrap();
+    let papyrus_log = script_logs.join("Papyrus.0.log");
+
+    // Configure documents_root via UserSettings
+    let initial = UserSettings::open(temp.path());
+    let UserSettingsUpdatePreview::Accepted(accepted) = initial.preview_update(
+        UserSettingsUpdate::new().with_documents_root(Some(docs_dir.display().to_string())),
+    ) else {
+        panic!("expected accepted documents_root update");
+    };
+    accepted.commit(temp.path()).unwrap();
+
+    let settings = UserSettings::open(temp.path());
+    let mut app = App::new_for_testing(temp.path().to_path_buf(), settings);
+
+    // Open detached Papyrus Monitor window before Papyrus.0.log exists
+    let open_effects = app.reduce(Message::TopStripPapyrusClicked);
+    assert!(matches!(
+        open_effects.as_slice(),
+        [Effect::OpenPapyrusWindow {
+            width: 420,
+            height: 360
+        }]
+    ));
+    let papyrus_id = window::Id::unique();
+    app.reduce(Message::PapyrusWindowOpened(papyrus_id));
+    let poll_path = app
+        .papyrus
+        .active_poll_path()
+        .expect("Papyrus poll path should resolve from documents_root");
+    assert_eq!(poll_path, papyrus_log);
+
+    // Drive real PapyrusMonitorPoller against filesystem
+    let mut poller = PapyrusMonitorPoller::new(poll_path);
+    if let Some(ev) = poller.poll_once() {
+        app.reduce(Message::PapyrusPollEvent(ev));
+    }
+    assert!(matches!(
+        app.papyrus.status,
+        PapyrusMonitorStatus::Waiting { .. }
+    ));
+
+    // Create Papyrus.0.log -> auto-attaches and parses lines
+    std::fs::write(
+        &papyrus_log,
+        "[12/12/2026 - 08:00:00PM] Dumping Stacks\n\
+         [12/12/2026 - 08:00:01PM] warning: script lag\n",
+    )
+    .unwrap();
+    let ev = poller.poll_once().expect("should emit Attached");
+    app.reduce(Message::PapyrusPollEvent(ev));
+    assert_eq!(app.papyrus.stats.dumps, 1);
+    assert_eq!(app.papyrus.stats.warnings, 1);
+    assert!(matches!(
+        app.papyrus.status,
+        PapyrusMonitorStatus::Monitoring {
+            rotated_notice: false,
+            ..
+        }
+    ));
+
+    // Append new lines -> Updated
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&papyrus_log)
+            .unwrap();
+        writeln!(f, "[12/12/2026 - 08:00:02PM] Dumping Stack").unwrap();
+        writeln!(f, "[12/12/2026 - 08:00:03PM] error: broken quest").unwrap();
+    }
+    let ev2 = poller.poll_once().expect("should emit Updated");
+    app.reduce(Message::PapyrusPollEvent(ev2));
+    assert_eq!(app.papyrus.stats.stacks, 1);
+    assert_eq!(app.papyrus.stats.errors, 1);
+    assert_eq!(app.papyrus.stats.lines_processed, 4);
+
+    // Truncate / rotate -> Rotated with reset counters
+    std::fs::write(&papyrus_log, "[12/12/2026 - 08:05:00PM] error: restart\n").unwrap();
+    let ev3 = poller.poll_once().expect("should emit Rotated");
+    app.reduce(Message::PapyrusPollEvent(ev3));
+    assert_eq!(app.papyrus.stats.dumps, 0);
+    assert_eq!(app.papyrus.stats.errors, 1);
+    assert!(matches!(
+        app.papyrus.status,
+        PapyrusMonitorStatus::Monitoring {
+            rotated_notice: true,
+            ..
+        }
+    ));
+
+    // Close Papyrus window with resized dimensions -> persists UI.iced.papyrus_window on disk
+    let _ = app.reduce(Message::WindowCloseRequested(papyrus_id));
+    let close_effects = app.reduce(Message::PapyrusCloseGeometryCollected {
+        window_id: papyrus_id,
+        width: 480,
+        height: 400,
+    });
+    let persisted_size = close_effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::PersistPapyrusWindowSize { size, .. } => Some(size),
+            _ => None,
+        })
+        .expect("Papyrus window close must emit PersistPapyrusWindowSize when resized");
+    assert_eq!(
+        persisted_size,
+        PapyrusWindowSize {
+            width: 480,
+            height: 400
+        }
+    );
+
+    let outcome = UserSettings::commit_iced_state_transition(
+        temp.path(),
+        app.settings.revision(),
+        UserSettingsUpdate::new()
+            .with_iced_papyrus_window(persisted_size.width, persisted_size.height),
+    )
+    .expect("commit_iced_state_transition for papyrus_window should succeed");
+    assert!(matches!(
+        outcome,
+        classic_user_settings_core::UserSettingsFrontendTransitionOutcome::Committed { .. }
+    ));
+
+    let reopened = UserSettings::open(temp.path());
+    assert_eq!(
+        reopened.frontend_state().iced().papyrus_window().width(),
+        480
+    );
+    assert_eq!(
+        reopened.frontend_state().iced().papyrus_window().height(),
+        400
     );
 }
