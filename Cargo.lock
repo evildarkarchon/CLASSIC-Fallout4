@@ -758,11 +758,13 @@ version = "9.1.0"
 dependencies = [
  "arboard",
  "classic-config-core",
+ "classic-path-core",
  "classic-scan-launch",
  "classic-scan-presentation",
  "classic-scangame-core",
  "classic-scanlog-core",
  "classic-shared-core",
+ "classic-update-core",
  "classic-user-settings-core",
  "classic-vocabulary",
  "classic-xse-core",

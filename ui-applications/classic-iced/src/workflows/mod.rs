@@ -4,5 +4,7 @@ pub mod desktop;
 pub mod game_files;
 pub mod results;
 pub mod scan;
+pub mod settings;
 pub mod timers;
+pub mod updates;
 pub mod watcher;

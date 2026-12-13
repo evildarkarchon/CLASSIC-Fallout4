@@ -5,7 +5,7 @@
 
 use iced::font::{Family, Style as FontStyle, Weight};
 use iced::theme::Palette;
-use iced::widget::{button, container, progress_bar, rule, text_input};
+use iced::widget::{button, checkbox, container, progress_bar, rule, text_input};
 use iced::{Background, Border, Color, Font, Shadow, Theme, Vector};
 
 /// Variant A — Command Workbench palette tokens.
@@ -187,13 +187,27 @@ pub fn inset_code_container(_theme: &Theme) -> container::Style {
     }
 }
 
-/// Persistent amber warning banner (e.g. `Degraded User Settings`).
+/// Persistent amber warning banner (e.g. `Degraded User Settings`, `Deprecated` client).
 pub fn warn_banner_container(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(palette::SEVERITY_WARN_BG)),
         text_color: Some(palette::TEXT_PRIMARY),
         border: Border {
             color: palette::SEVERITY_WARN_BORDER,
+            width: 1.0,
+            radius: 0.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// Non-blocking accent/info top banner (e.g. dismissible `UpdateAvailable` notification).
+pub fn info_banner_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(palette::BG_SELECTED)),
+        text_color: Some(palette::TEXT_PRIMARY),
+        border: Border {
+            color: palette::ACCENT_PRIMARY_BORDER,
             width: 1.0,
             radius: 0.0.into(),
         },
@@ -657,6 +671,106 @@ pub fn danger_notice_container(_theme: &Theme) -> container::Style {
             radius: radius::SM.into(),
         },
         ..Default::default()
+    }
+}
+
+/// Segmented option pill button style (used for Managed Game, Game Version, and Update Source).
+pub fn option_pill_button(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let (bg, text_color, border_color) = if selected {
+            (
+                palette::BG_SELECTED,
+                palette::ACCENT_PRIMARY,
+                palette::ACCENT_PRIMARY_BORDER,
+            )
+        } else {
+            match status {
+                button::Status::Hovered | button::Status::Pressed => (
+                    palette::BG_HOVER,
+                    palette::TEXT_PRIMARY,
+                    palette::BORDER_STRONG,
+                ),
+                button::Status::Disabled => (
+                    palette::BG_SURFACE,
+                    palette::TEXT_MUTED,
+                    palette::BORDER_SUBTLE,
+                ),
+                button::Status::Active => (
+                    palette::BG_INPUT,
+                    palette::TEXT_SECONDARY,
+                    palette::BORDER_SUBTLE,
+                ),
+            }
+        };
+
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color,
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: radius::SM.into(),
+            },
+            ..Default::default()
+        }
+    }
+}
+
+/// Command Workbench checkbox style for boolean User Settings toggles.
+pub fn workbench_checkbox(_theme: &Theme, status: checkbox::Status) -> checkbox::Style {
+    let is_checked = matches!(
+        status,
+        checkbox::Status::Active { is_checked: true }
+            | checkbox::Status::Hovered { is_checked: true }
+            | checkbox::Status::Disabled { is_checked: true }
+    );
+    let is_disabled = matches!(status, checkbox::Status::Disabled { .. });
+    let is_hovered = matches!(status, checkbox::Status::Hovered { .. });
+
+    let (bg, border_color, icon_color, text_color) = if is_disabled {
+        (
+            palette::BG_SURFACE,
+            palette::BORDER_SUBTLE,
+            palette::TEXT_MUTED,
+            palette::TEXT_MUTED,
+        )
+    } else if is_checked {
+        (
+            if is_hovered {
+                palette::ACCENT_PRIMARY_HOVER
+            } else {
+                palette::ACCENT_PRIMARY
+            },
+            palette::ACCENT_PRIMARY_BORDER,
+            palette::ACCENT_PRIMARY_FG,
+            palette::TEXT_PRIMARY,
+        )
+    } else {
+        (
+            if is_hovered {
+                palette::BG_HOVER
+            } else {
+                palette::BG_INPUT
+            },
+            if is_hovered {
+                palette::ACCENT_LINK
+            } else {
+                palette::BORDER_STRONG
+            },
+            palette::ACCENT_PRIMARY_FG,
+            palette::TEXT_PRIMARY,
+        )
+    };
+
+    checkbox::Style {
+        background: Background::Color(bg),
+        icon_color,
+        border: Border {
+            color: border_color,
+            width: 1.0,
+            radius: radius::SM.into(),
+        },
+        text_color: Some(text_color),
     }
 }
 

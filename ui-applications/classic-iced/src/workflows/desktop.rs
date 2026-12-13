@@ -294,6 +294,114 @@ where
     }
 }
 
+/// Opens a native OS single-file picker via `rfd::AsyncFileDialog`, parented to `window_id` when
+/// available through `iced::window::run`.
+pub fn pick_single_file_task<M, F>(
+    window_id: Option<window::Id>,
+    title: String,
+    initial_dir: Option<PathBuf>,
+    filter_name: &'static str,
+    extensions: &'static [&'static str],
+    map: F,
+) -> Task<M>
+where
+    M: Send + 'static,
+    F: FnOnce(Option<PathBuf>) -> M + Send + 'static,
+{
+    let build_dialog = move |mut dialog: rfd::AsyncFileDialog| {
+        dialog = dialog
+            .set_title(title)
+            .add_filter(filter_name, extensions)
+            .add_filter("All Files", &["*"]);
+        if let Some(dir) = initial_dir.filter(|p| p.is_dir()) {
+            dialog = dialog.set_directory(dir);
+        }
+        dialog
+    };
+
+    if let Some(id) = window_id {
+        let mut map = Some(map);
+        window::run(id, move |handle| {
+            build_dialog(rfd::AsyncFileDialog::new().set_parent(handle))
+        })
+        .then(move |dialog| match map.take() {
+            Some(map) => Task::perform(
+                async move { dialog.pick_file().await.map(|fh| fh.path().to_path_buf()) },
+                map,
+            ),
+            None => Task::none(),
+        })
+    } else {
+        Task::perform(
+            async move {
+                build_dialog(rfd::AsyncFileDialog::new())
+                    .pick_file()
+                    .await
+                    .map(|fh| fh.path().to_path_buf())
+            },
+            map,
+        )
+    }
+}
+
+/// Opens a native OS multi-file picker for additional FormID SQLite database files (`.db`, `.sqlite`).
+pub fn pick_formid_databases_task<M, F>(
+    window_id: Option<window::Id>,
+    title: String,
+    initial_dir: Option<PathBuf>,
+    map: F,
+) -> Task<M>
+where
+    M: Send + 'static,
+    F: FnOnce(Vec<PathBuf>) -> M + Send + 'static,
+{
+    let build_dialog = move |mut dialog: rfd::AsyncFileDialog| {
+        dialog = dialog
+            .set_title(title)
+            .add_filter("Database Files (*.db, *.sqlite)", &["db", "sqlite"])
+            .add_filter("All Files", &["*"]);
+        if let Some(dir) = initial_dir.filter(|p| p.is_dir()) {
+            dialog = dialog.set_directory(dir);
+        }
+        dialog
+    };
+
+    if let Some(id) = window_id {
+        let mut map = Some(map);
+        window::run(id, move |handle| {
+            build_dialog(rfd::AsyncFileDialog::new().set_parent(handle))
+        })
+        .then(move |dialog| match map.take() {
+            Some(map) => Task::perform(
+                async move {
+                    dialog
+                        .pick_files()
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|fh| fh.path().to_path_buf())
+                        .collect()
+                },
+                map,
+            ),
+            None => Task::none(),
+        })
+    } else {
+        Task::perform(
+            async move {
+                build_dialog(rfd::AsyncFileDialog::new())
+                    .pick_files()
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|fh| fh.path().to_path_buf())
+                    .collect()
+            },
+            map,
+        )
+    }
+}
+
 #[cfg(test)]
 #[path = "desktop_tests.rs"]
 mod tests;

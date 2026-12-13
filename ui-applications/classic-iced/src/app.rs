@@ -10,6 +10,9 @@ use classic_scan_presentation::{
     render_event,
 };
 use classic_scanlog_core::scan_run::contract::{Cancellation, LocalIgnoreRecoveryDecision};
+use classic_update_core::{
+    ApprovedUpdate, describe_yaml_apply_confirmation, describe_yaml_rollback_confirmation,
+};
 use classic_user_settings_core::{
     CommitEligibility, Revision, UserSettings, UserSettingsFrontendTransitionOutcome,
     UserSettingsUpdate,
@@ -31,6 +34,10 @@ use crate::state::modals::{
 };
 use crate::state::results::ResultsState;
 use crate::state::scan::{ActiveScanKind, ScanState, ScanSummaryData};
+use crate::state::settings::{
+    MAX_CONCURRENT_SCANS_LIMIT, PendingSettingsLeave, SettingsConflict, SettingsSection,
+    SettingsState, YamlDataOperation, is_missing_settings_fallback,
+};
 use crate::state::shell::{
     MIN_MAIN_WINDOW_HEIGHT, MIN_MAIN_WINDOW_WIDTH, MainWindowGeometry, ShellState, Workspace,
 };
@@ -38,7 +45,8 @@ use crate::theme;
 use crate::views::{modals, results as results_view, scan_presentation, shell};
 use crate::widgets::modal::modal_overlay;
 use crate::workflows::{
-    desktop, game_files, results as results_workflow, scan as scan_workflow, timers,
+    desktop, game_files, results as results_workflow, scan as scan_workflow,
+    settings as settings_workflow, timers, updates as updates_workflow,
 };
 
 /// Duration `"Copied!"` feedback remains visible before auto-clearing.
@@ -57,6 +65,18 @@ pub enum FolderPickerTarget {
     CustomScanFolder,
     IntakeGameRoot,
     IntakeDocsRoot,
+    SettingsUnsolvedLogsDest,
+    SettingsGameRoot,
+    SettingsDocumentsRoot,
+    SettingsModsFolder,
+    SettingsCustomScanFolder,
+}
+
+/// Identifies which Settings field launched a native single-file picker dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SingleFilePickerTarget {
+    SettingsGameExecutable,
+    SettingsPapyrusLogPath,
 }
 
 /// Pure side-effect intents emitted by [`App::reduce`] and executed by [`App::execute`].
@@ -109,6 +129,41 @@ pub enum Effect {
         title: String,
         initial_dir: Option<PathBuf>,
     },
+    PickSingleFile {
+        target: SingleFilePickerTarget,
+        window_id: Option<window::Id>,
+        title: String,
+        initial_dir: Option<PathBuf>,
+        filter_name: &'static str,
+        extensions: &'static [&'static str],
+    },
+    PickFormIdDatabases {
+        window_id: Option<window::Id>,
+        title: String,
+        initial_dir: Option<PathBuf>,
+    },
+    CommitSettings {
+        classic_root: PathBuf,
+        base_settings: Box<UserSettings>,
+        update: Box<UserSettingsUpdate>,
+    },
+    ReloadSettings {
+        classic_root: PathBuf,
+    },
+    CheckAppUpdates {
+        request_id: u64,
+        is_manual: bool,
+    },
+    CheckYamlDataUpdates {
+        classic_root: PathBuf,
+        enabled: bool,
+    },
+    ApplyYamlDataUpdates {
+        classic_root: PathBuf,
+        enabled: bool,
+        approved: ApprovedUpdate,
+    },
+    RollbackYamlDataUpdate,
     ScheduleDropCoalesceFlush {
         generation: u64,
     },
@@ -163,6 +218,7 @@ pub struct App {
     pub shell: ShellState,
     pub scan: ScanState,
     pub results: ResultsState,
+    pub settings_state: SettingsState,
     pub active_modal: Option<ActiveModal>,
     pub cached_help_text: Option<String>,
     focus_pipe_name: Option<String>,
@@ -187,6 +243,7 @@ impl App {
         let shell_state = ShellState::from_settings(&settings);
         let scan_state = ScanState::from_settings(&settings);
         let mut results_state = ResultsState::from_settings(&settings);
+        let mut settings_state = SettingsState::from_settings(&settings);
         let initial_window_settings = Self::build_main_window_settings(&shell_state);
 
         let (main_id, open_task) = window::open(initial_window_settings);
@@ -201,6 +258,21 @@ impl App {
             } else {
                 Task::none()
             };
+
+        let startup_update_task = if settings.update_preferences().update_check() {
+            let request_id = settings_state.app_updates.begin_check(false);
+            updates_workflow::check_app_updates_task(
+                request_id,
+                false,
+                |request_id, is_manual, display| Message::AppUpdatesChecked {
+                    request_id,
+                    is_manual,
+                    display,
+                },
+            )
+        } else {
+            Task::none()
+        };
 
         let initial_discovery_gen = results_state.next_discovery_generation();
         let initial_dirs = results_workflow::collect_report_directories(
@@ -224,6 +296,7 @@ impl App {
             shell: shell_state,
             scan: scan_state,
             results: results_state,
+            settings_state,
             active_modal: None,
             cached_help_text: None,
             focus_pipe_name,
@@ -241,6 +314,7 @@ impl App {
             Task::batch([
                 open_task.map(Message::MainWindowOpened),
                 startup_intake_task,
+                startup_update_task,
                 startup_discovery_task,
             ]),
         )
@@ -253,6 +327,7 @@ impl App {
         shell_state.main_window_id = Some(window::Id::unique());
         let scan_state = ScanState::from_settings(&settings);
         let results_state = ResultsState::from_settings(&settings);
+        let settings_state = SettingsState::from_settings(&settings);
 
         Self {
             classic_root,
@@ -260,6 +335,7 @@ impl App {
             shell: shell_state,
             scan: scan_state,
             results: results_state,
+            settings_state,
             active_modal: None,
             cached_help_text: None,
             focus_pipe_name: None,
@@ -272,14 +348,17 @@ impl App {
         }
     }
 
+    /// Returns whether any scan or `PendingRecovery` is currently active.
+    #[must_use]
+    pub fn is_scan_or_recovery_active(&self) -> bool {
+        self.shell.is_scanning || self.scan.active_scan.is_busy() || self.pending_recovery.is_some()
+    }
+
     /// Returns whether the Results directory watcher subscription is currently paused (true while
     /// any scan, pending recovery, or shutdown drain is active).
     #[must_use]
     pub fn results_watcher_paused(&self) -> bool {
-        self.shell.is_scanning
-            || self.scan.active_scan.is_busy()
-            || self.pending_recovery.is_some()
-            || self.shell.shutting_down
+        self.is_scan_or_recovery_active() || self.shell.shutting_down
     }
 
     /// Returns all directories currently scanned for Autoscan Reports.
@@ -359,37 +438,20 @@ impl App {
     /// Pure state transition function returning explicit [`Effect`] intents.
     pub fn reduce(&mut self, message: Message) -> Vec<Effect> {
         match message {
-            Message::NavigateTo(workspace) => {
-                if self.shell.yaml_update_in_flight && workspace != self.shell.active_workspace {
-                    self.shell.bottom_status_text =
-                        "Navigation is locked while a YAML Data update is in progress.".to_string();
+            Message::NavigateTo(workspace) => self.attempt_navigate(workspace),
+            Message::TopStripGameClicked => {
+                if self.shell.yaml_update_in_flight
+                    && self.shell.active_workspace != Workspace::Settings
+                {
+                    self.record_yaml_lock_notice(
+                        "Navigation is locked while a YAML Data update is in progress.",
+                    );
                     return Vec::new();
                 }
-                if workspace != self.shell.active_workspace {
-                    self.scan.clear_hover();
-                }
-                self.shell.active_workspace = workspace;
-                if workspace == Workspace::Results {
-                    if self.results.selected_path.is_none()
-                        && let Some((path, generation)) =
-                            self.results.select_newest_session_report(true)
-                    {
-                        self.shell.session_new_reports_count = self.results.unread_count();
-                        return vec![Effect::LoadReport { path, generation }];
-                    }
-                    if self.results.mark_selected_read() {
-                        self.shell.session_new_reports_count = self.results.unread_count();
-                    }
-                }
-                Vec::new()
+                self.settings_state.active_section = SettingsSection::General;
+                self.attempt_navigate(Workspace::Settings)
             }
-            Message::TopStripGameClicked | Message::TopStripCheckUpdatesClicked => {
-                if !self.shell.yaml_update_in_flight {
-                    self.scan.clear_hover();
-                    self.shell.active_workspace = Workspace::Settings;
-                }
-                Vec::new()
-            }
+            Message::TopStripCheckUpdatesClicked => self.trigger_manual_app_update_check(),
             Message::TopStripPapyrusClicked => {
                 self.shell.papyrus_active = !self.shell.papyrus_active;
                 Vec::new()
@@ -462,6 +524,10 @@ impl App {
                 match result {
                     Ok(reopened) => {
                         self.settings = reopened;
+                        if !self.settings_state.is_dirty() {
+                            self.settings_state.sync_from_settings(&self.settings);
+                            self.sync_settings_dirty_flag();
+                        }
                         match field {
                             ScanLocationField::StagingModsFolder => {
                                 self.scan.staging_mods_session_only = false;
@@ -550,9 +616,21 @@ impl App {
             Message::OpenResultsFromSummary => {
                 self.active_modal = None;
                 self.scan.clear_hover();
-                if !self.shell.yaml_update_in_flight {
-                    self.shell.active_workspace = Workspace::Results;
+                if self.shell.yaml_update_in_flight {
+                    self.record_yaml_lock_notice(
+                        "Navigation is locked while a YAML Data update is in progress.",
+                    );
+                    return Vec::new();
                 }
+                if self.shell.active_workspace == Workspace::Settings
+                    && self.settings_state.is_dirty()
+                {
+                    self.open_modal(ActiveModal::DirtySettingsGuard {
+                        target: PendingSettingsLeave::Navigate(Workspace::Results),
+                    });
+                    return Vec::new();
+                }
+                self.shell.active_workspace = Workspace::Results;
                 self.results.request_select_newest_new();
                 let mut effects = Vec::new();
                 // Only select immediately if the latest scan's reports are already in the list;
@@ -681,6 +759,10 @@ impl App {
                 match result {
                     Ok(reopened) => {
                         self.settings = reopened;
+                        if !self.settings_state.is_dirty() {
+                            self.settings_state.sync_from_settings(&self.settings);
+                            self.sync_settings_dirty_flag();
+                        }
                         if matches!(self.active_modal, Some(ActiveModal::GameSetupIntake(_))) {
                             self.active_modal = None;
                         }
@@ -766,6 +848,11 @@ impl App {
                     }
                     Vec::new()
                 }
+                Some(ActiveModal::DirtySettingsGuard { .. }) => {
+                    self.active_modal = None;
+                    self.settings_state.pending_leave = None;
+                    Vec::new()
+                }
                 Some(ActiveModal::Decision {
                     kind: DecisionKind::CancelActiveWorkAndExit,
                     ..
@@ -805,6 +892,10 @@ impl App {
                 match kind {
                     DecisionKind::CancelActiveWorkAndExit => self.begin_shutdown_drain(),
                     DecisionKind::DeleteReport { path } => vec![Effect::DeleteReport { path }],
+                    DecisionKind::ApplyYamlDataUpdates { approved } => {
+                        self.begin_yaml_data_apply(approved)
+                    }
+                    DecisionKind::RollbackYamlDataUpdate => self.begin_yaml_data_rollback(),
                 }
             }
 
@@ -1004,13 +1095,492 @@ impl App {
             }
 
             // ------------------------------------------------------------------
+            // Settings workspace (`General`, `Scanning`, `Paths`, `Updates`)
+            // ------------------------------------------------------------------
+            Message::SettingsSelectSection(section) => {
+                self.settings_state.active_section = section;
+                Vec::new()
+            }
+            Message::SettingsManagedGameChanged(game) => {
+                if self.settings_state.draft.managed_game != game {
+                    self.settings_state.draft.managed_game = game;
+                    self.settings_state.draft.formid_databases = self
+                        .settings
+                        .crash_log_scan_settings()
+                        .formid_databases_for_game(game)
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect();
+                    self.settings_state.save_status_message = None;
+                    self.sync_settings_dirty_flag();
+                }
+                Vec::new()
+            }
+            Message::SettingsGameVersionChanged(version) => {
+                self.settings_state.draft.game_version_selection = version;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsUpdateCheckToggled(enabled) => {
+                self.settings_state.draft.update_check = enabled;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsUpdateSourceChanged(source) => {
+                self.settings_state.draft.update_source = source;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsFcxModeToggled(enabled) => {
+                self.settings_state.draft.fcx_mode = enabled;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsSimplifyLogsToggled(enabled) => {
+                self.settings_state.draft.simplify_logs = enabled;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsShowStatisticsToggled(enabled) => {
+                self.settings_state.draft.show_statistics = enabled;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsFormIdLookupToggled(enabled) => {
+                self.settings_state.draft.formid_value_lookup = enabled;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsMoveUnsolvedLogsToggled(enabled) => {
+                self.settings_state.draft.move_unsolved_logs = enabled;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsUnsolvedLogsDestChanged(value) => {
+                self.settings_state.draft.unsolved_logs_destination = value;
+                self.settings_state
+                    .validate_unsolved_logs_destination_inline();
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsBrowseUnsolvedLogsDest => {
+                let initial = non_empty_path(&self.settings_state.draft.unsolved_logs_destination);
+                vec![Effect::PickFolder {
+                    target: FolderPickerTarget::SettingsUnsolvedLogsDest,
+                    window_id: self.shell.main_window_id,
+                    title: "Select Unsolved Logs Destination".to_string(),
+                    initial_dir: initial,
+                }]
+            }
+            Message::SettingsUnsolvedLogsDestPicked(Some(path)) => {
+                self.settings_state.draft.unsolved_logs_destination = path.display().to_string();
+                self.settings_state
+                    .validate_unsolved_logs_destination_inline();
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsUnsolvedLogsDestPicked(None) => Vec::new(),
+            Message::SettingsClearUnsolvedLogsDest => {
+                self.settings_state.draft.unsolved_logs_destination.clear();
+                self.settings_state.unsolved_logs_destination_error = None;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsAutoSwitchAfterScanToggled(enabled) => {
+                self.settings_state.draft.auto_switch_after_scan = enabled;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsMaxConcurrentScansChanged(value) => {
+                self.settings_state.draft.max_concurrent_scans =
+                    value.min(MAX_CONCURRENT_SCANS_LIMIT);
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsGameRootChanged(value) => {
+                self.settings_state.draft.game_root = value;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsBrowseGameRoot => {
+                let initial = non_empty_path(&self.settings_state.draft.game_root);
+                vec![Effect::PickFolder {
+                    target: FolderPickerTarget::SettingsGameRoot,
+                    window_id: self.shell.main_window_id,
+                    title: "Select Game Installation Folder".to_string(),
+                    initial_dir: initial,
+                }]
+            }
+            Message::SettingsGameRootPicked(Some(path)) => {
+                self.settings_state.draft.game_root = path.display().to_string();
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsGameRootPicked(None) => Vec::new(),
+            Message::SettingsClearGameRoot => {
+                self.settings_state.draft.game_root.clear();
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsGameExecutableChanged(value) => {
+                self.settings_state.draft.game_executable = value;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsBrowseGameExecutable => {
+                let initial = non_empty_path(&self.settings_state.draft.game_executable)
+                    .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+                    .or_else(|| non_empty_path(&self.settings_state.draft.game_root));
+                vec![Effect::PickSingleFile {
+                    target: SingleFilePickerTarget::SettingsGameExecutable,
+                    window_id: self.shell.main_window_id,
+                    title: "Select Game Executable".to_string(),
+                    initial_dir: initial,
+                    filter_name: "Executables (*.exe)",
+                    extensions: &["exe"],
+                }]
+            }
+            Message::SettingsGameExecutablePicked(Some(path)) => {
+                self.settings_state.draft.game_executable = path.display().to_string();
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsGameExecutablePicked(None) => Vec::new(),
+            Message::SettingsClearGameExecutable => {
+                self.settings_state.draft.game_executable.clear();
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsDocumentsRootChanged(value) => {
+                self.settings_state.draft.documents_root = value;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsBrowseDocumentsRoot => {
+                let initial = non_empty_path(&self.settings_state.draft.documents_root);
+                vec![Effect::PickFolder {
+                    target: FolderPickerTarget::SettingsDocumentsRoot,
+                    window_id: self.shell.main_window_id,
+                    title: "Select Documents / INI Folder".to_string(),
+                    initial_dir: initial,
+                }]
+            }
+            Message::SettingsDocumentsRootPicked(Some(path)) => {
+                self.settings_state.draft.documents_root = path.display().to_string();
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsDocumentsRootPicked(None) => Vec::new(),
+            Message::SettingsClearDocumentsRoot => {
+                self.settings_state.draft.documents_root.clear();
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsModsFolderChanged(value) => {
+                self.settings_state.draft.mods_folder = value;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsBrowseModsFolder => {
+                let initial = non_empty_path(&self.settings_state.draft.mods_folder);
+                vec![Effect::PickFolder {
+                    target: FolderPickerTarget::SettingsModsFolder,
+                    window_id: self.shell.main_window_id,
+                    title: "Select Staging Mods Folder".to_string(),
+                    initial_dir: initial,
+                }]
+            }
+            Message::SettingsModsFolderPicked(Some(path)) => {
+                self.settings_state.draft.mods_folder = path.display().to_string();
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsModsFolderPicked(None) => Vec::new(),
+            Message::SettingsClearModsFolder => {
+                self.settings_state.draft.mods_folder.clear();
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsCustomScanFolderChanged(value) => {
+                self.settings_state.draft.custom_scan_folder = value;
+                self.settings_state
+                    .validate_custom_scan_inline(&self.classic_root);
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsBrowseCustomScanFolder => {
+                let initial = non_empty_path(&self.settings_state.draft.custom_scan_folder);
+                vec![Effect::PickFolder {
+                    target: FolderPickerTarget::SettingsCustomScanFolder,
+                    window_id: self.shell.main_window_id,
+                    title: "Select Custom Scan Folder".to_string(),
+                    initial_dir: initial,
+                }]
+            }
+            Message::SettingsCustomScanFolderPicked(Some(path)) => {
+                self.settings_state.draft.custom_scan_folder = path.display().to_string();
+                self.settings_state
+                    .validate_custom_scan_inline(&self.classic_root);
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsCustomScanFolderPicked(None) => Vec::new(),
+            Message::SettingsClearCustomScanFolder => {
+                self.settings_state.draft.custom_scan_folder.clear();
+                self.settings_state.custom_scan_error = None;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsPapyrusLogPathChanged(value) => {
+                self.settings_state.draft.papyrus_log_path = value;
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsBrowsePapyrusLogPath => {
+                let initial = non_empty_path(&self.settings_state.draft.papyrus_log_path)
+                    .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+                    .or_else(|| non_empty_path(&self.settings_state.draft.documents_root));
+                vec![Effect::PickSingleFile {
+                    target: SingleFilePickerTarget::SettingsPapyrusLogPath,
+                    window_id: self.shell.main_window_id,
+                    title: "Select Papyrus Log File".to_string(),
+                    initial_dir: initial,
+                    filter_name: "Log Files (*.log)",
+                    extensions: &["log"],
+                }]
+            }
+            Message::SettingsPapyrusLogPathPicked(Some(path)) => {
+                self.settings_state.draft.papyrus_log_path = path.display().to_string();
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsPapyrusLogPathPicked(None) => Vec::new(),
+            Message::SettingsClearPapyrusLogPath => {
+                self.settings_state.draft.papyrus_log_path.clear();
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsAddFormIdDatabases => {
+                let initial = Some(self.classic_root.join("CLASSIC Data").join("databases"));
+                vec![Effect::PickFormIdDatabases {
+                    window_id: self.shell.main_window_id,
+                    title: "Select Additional FormID Databases".to_string(),
+                    initial_dir: initial,
+                }]
+            }
+            Message::SettingsFormIdDatabasesPicked(paths) => {
+                if !paths.is_empty() {
+                    self.settings_state.add_formid_databases(paths);
+                    self.settings_state.save_status_message = None;
+                    self.sync_settings_dirty_flag();
+                }
+                Vec::new()
+            }
+            Message::SettingsRemoveFormIdDatabase(index) => {
+                self.settings_state.remove_formid_database(index);
+                self.settings_state.save_status_message = None;
+                self.sync_settings_dirty_flag();
+                Vec::new()
+            }
+            Message::SettingsResetToDefaults => {
+                if !self.settings_state.saving && !self.settings_state.reloading {
+                    self.settings_state.reset_to_published_defaults();
+                    self.sync_settings_dirty_flag();
+                }
+                Vec::new()
+            }
+            Message::SettingsDiscard => {
+                if !self.settings_state.saving && !self.settings_state.reloading {
+                    self.settings_state.discard_edits();
+                    self.sync_settings_dirty_flag();
+                }
+                Vec::new()
+            }
+            Message::SettingsSave => self.begin_settings_save(),
+            Message::SettingsSaved(outcome) => self.handle_settings_saved(outcome),
+            Message::SettingsReloadLatest => {
+                if self.settings_state.saving || self.settings_state.reloading {
+                    return Vec::new();
+                }
+                self.settings_state.reloading = true;
+                self.settings_state.save_error = None;
+                self.settings_state.save_status_message = None;
+                vec![Effect::ReloadSettings {
+                    classic_root: self.classic_root.clone(),
+                }]
+            }
+            Message::SettingsReloaded(result) => {
+                self.settings_state.reloading = false;
+                match result {
+                    Ok(reopened) => {
+                        self.settings = reopened;
+                        self.settings_state.sync_from_settings(&self.settings);
+                        self.settings_state.commit_diagnostics.clear();
+                        self.settings_state.save_status_message =
+                            Some("Reloaded latest settings from disk.".to_string());
+                        self.sync_settings_dirty_flag();
+                        self.sync_scan_locations_from_settings();
+                    }
+                    Err(err) => {
+                        self.settings_state.save_error = Some(err);
+                    }
+                }
+                Vec::new()
+            }
+
+            // ------------------------------------------------------------------
+            // Dirty Settings Guard Decision modal
+            // ------------------------------------------------------------------
+            Message::DirtyGuardStay => {
+                self.active_modal = None;
+                self.settings_state.pending_leave = None;
+                Vec::new()
+            }
+            Message::DirtyGuardDiscard => {
+                let target = match self.active_modal.take() {
+                    Some(ActiveModal::DirtySettingsGuard { target }) => Some(target),
+                    other => {
+                        self.active_modal = other;
+                        None
+                    }
+                };
+                self.settings_state.discard_edits();
+                self.settings_state.pending_leave = None;
+                self.sync_settings_dirty_flag();
+                if let Some(target) = target {
+                    self.complete_pending_settings_leave(target)
+                } else {
+                    Vec::new()
+                }
+            }
+            Message::DirtyGuardSaveAndLeave => {
+                let target = match self.active_modal.take() {
+                    Some(ActiveModal::DirtySettingsGuard { target }) => Some(target),
+                    other => {
+                        self.active_modal = other;
+                        None
+                    }
+                };
+                self.settings_state.pending_leave = target;
+                self.begin_settings_save()
+            }
+
+            // ------------------------------------------------------------------
+            // App Update Notifications & YAML Data Update Channel
+            // ------------------------------------------------------------------
+            Message::CheckAppUpdatesManual => self.trigger_manual_app_update_check(),
+            Message::AppUpdatesChecked {
+                request_id,
+                is_manual,
+                display,
+            } => {
+                if !self.settings_state.app_updates.finish_check(
+                    request_id,
+                    is_manual,
+                    display.clone(),
+                ) {
+                    return Vec::new();
+                }
+                if is_manual {
+                    self.shell.bottom_status_text = display.headline.clone();
+                    if display.classification.is_none() {
+                        let headline = &display.headline;
+                        tracing::warn!(
+                            headline = %headline,
+                            "Manual App Update Notification check failed"
+                        );
+                    }
+                } else if display.classification.is_none() {
+                    let headline = &display.headline;
+                    tracing::warn!(
+                        headline = %headline,
+                        "Startup App Update Notification check failed"
+                    );
+                }
+                Vec::new()
+            }
+            Message::DismissAppUpdateBanner => {
+                self.settings_state.app_updates.dismiss_banner();
+                Vec::new()
+            }
+            Message::YamlDataCheck => self.begin_yaml_data_check(),
+            Message::YamlDataChecked(outcome) => {
+                self.settings_state.yaml_updates.operation = YamlDataOperation::Idle;
+                self.shell.yaml_update_in_flight = false;
+                self.settings_state.yaml_updates.lock_notice = None;
+                self.shell.bottom_status_text = outcome.display.headline.clone();
+                self.settings_state.yaml_updates.check_display = Some(outcome.display);
+                self.settings_state.yaml_updates.approved_update = outcome.approved;
+                Vec::new()
+            }
+            Message::YamlDataRequestApply => self.request_yaml_data_apply_confirmation(),
+            Message::YamlDataApplied(display) => {
+                self.settings_state.yaml_updates.operation = YamlDataOperation::Idle;
+                self.shell.yaml_update_in_flight = false;
+                self.settings_state.yaml_updates.lock_notice = None;
+                self.settings_state.yaml_updates.approved_update = None;
+                self.shell.bottom_status_text = display.headline.clone();
+                self.settings_state.yaml_updates.apply_display = Some(display);
+                Vec::new()
+            }
+            Message::YamlDataRequestRollback => self.request_yaml_data_rollback_confirmation(),
+            Message::YamlDataRolledBack(display) => {
+                self.settings_state.yaml_updates.operation = YamlDataOperation::Idle;
+                self.shell.yaml_update_in_flight = false;
+                self.settings_state.yaml_updates.lock_notice = None;
+                self.settings_state.yaml_updates.approved_update = None;
+                self.shell.bottom_status_text = display.headline.clone();
+                self.settings_state.yaml_updates.rollback_display = Some(display);
+                Vec::new()
+            }
+
+            // ------------------------------------------------------------------
             // Focus traversal & global keyboard shortcuts
             // ------------------------------------------------------------------
             Message::FocusNextWidget => vec![Effect::FocusNextWidget],
             Message::FocusPreviousWidget => vec![Effect::FocusPreviousWidget],
             Message::ShortcutOpenSettings => {
                 // Global workspace shortcuts are suppressed whenever any blocking modal is open.
-                if self.active_modal.is_some() || self.shell.yaml_update_in_flight {
+                if self.active_modal.is_some() {
+                    return Vec::new();
+                }
+                if self.shell.yaml_update_in_flight {
+                    if self.shell.active_workspace != Workspace::Settings {
+                        self.record_yaml_lock_notice(
+                            "Navigation is locked while a YAML Data update is in progress.",
+                        );
+                    }
                     return Vec::new();
                 }
                 self.scan.clear_hover();
@@ -1182,42 +1752,21 @@ impl App {
                     return Vec::new();
                 }
                 if self.shell.yaml_update_in_flight {
-                    self.shell.bottom_status_text =
-                        "Cannot close while a YAML Data update is in progress.".to_string();
+                    self.record_yaml_lock_notice(
+                        "Cannot close while a YAML Data update is in progress.",
+                    );
                     return Vec::new();
                 }
                 if self.shell.shutting_down {
                     return Vec::new();
                 }
-                if self.shell.is_scanning
-                    || self.scan.active_scan.is_busy()
-                    || self.pending_recovery.is_some()
-                {
-                    if let Some(ActiveModal::LocalIgnoreRecovery(data)) = self.active_modal.take() {
-                        self.saved_recovery_modal = Some(data);
-                    }
-                    let body = match self.scan.active_scan {
-                        ActiveScanKind::GameFilesRunning => {
-                            "A Game Files scan is currently running. Confirming will wait for the report write to finish cleanly before exiting."
-                        }
-                        ActiveScanKind::CrashLogRecoveryPending => {
-                            "A Crash Log Scan Run is paused awaiting a Local Ignore recovery decision. Confirming will cancel the scan without modifying Local Ignore and exit."
-                        }
-                        _ => {
-                            "A scan is currently running. Confirming will cancel it cleanly before exiting."
-                        }
-                    };
-                    self.open_modal(ActiveModal::Decision {
-                        kind: DecisionKind::CancelActiveWorkAndExit,
-                        title: "Cancel active scan and exit?".to_string(),
-                        body: body.to_string(),
-                        confirm_label: "Cancel Scan & Exit".to_string(),
-                        cancel_label: "Keep Running".to_string(),
+                if self.settings_state.is_dirty() {
+                    self.open_modal(ActiveModal::DirtySettingsGuard {
+                        target: PendingSettingsLeave::CloseWindow(id),
                     });
                     return Vec::new();
                 }
-                self.shell.shutting_down = true;
-                vec![Effect::CollectCloseGeometry(id)]
+                self.proceed_window_close(id)
             }
             Message::CloseGeometryCollected {
                 maximized,
@@ -1408,6 +1957,19 @@ impl App {
                     FolderPickerTarget::CustomScanFolder => Message::CustomScanFolderPicked(picked),
                     FolderPickerTarget::IntakeGameRoot => Message::IntakeGameRootPicked(picked),
                     FolderPickerTarget::IntakeDocsRoot => Message::IntakeDocsRootPicked(picked),
+                    FolderPickerTarget::SettingsUnsolvedLogsDest => {
+                        Message::SettingsUnsolvedLogsDestPicked(picked)
+                    }
+                    FolderPickerTarget::SettingsGameRoot => Message::SettingsGameRootPicked(picked),
+                    FolderPickerTarget::SettingsDocumentsRoot => {
+                        Message::SettingsDocumentsRootPicked(picked)
+                    }
+                    FolderPickerTarget::SettingsModsFolder => {
+                        Message::SettingsModsFolderPicked(picked)
+                    }
+                    FolderPickerTarget::SettingsCustomScanFolder => {
+                        Message::SettingsCustomScanFolderPicked(picked)
+                    }
                 })
             }
             Effect::PickTargetedFiles {
@@ -1420,6 +1982,84 @@ impl App {
                 initial_dir,
                 Message::TargetedFilesPicked,
             ),
+            Effect::PickSingleFile {
+                target,
+                window_id,
+                title,
+                initial_dir,
+                filter_name,
+                extensions,
+            } => desktop::pick_single_file_task(
+                window_id,
+                title,
+                initial_dir,
+                filter_name,
+                extensions,
+                move |picked| match target {
+                    SingleFilePickerTarget::SettingsGameExecutable => {
+                        Message::SettingsGameExecutablePicked(picked)
+                    }
+                    SingleFilePickerTarget::SettingsPapyrusLogPath => {
+                        Message::SettingsPapyrusLogPathPicked(picked)
+                    }
+                },
+            ),
+            Effect::PickFormIdDatabases {
+                window_id,
+                title,
+                initial_dir,
+            } => desktop::pick_formid_databases_task(
+                window_id,
+                title,
+                initial_dir,
+                Message::SettingsFormIdDatabasesPicked,
+            ),
+            Effect::CommitSettings {
+                classic_root,
+                base_settings,
+                update,
+            } => settings_workflow::commit_settings_task(
+                classic_root,
+                *base_settings,
+                *update,
+                Message::SettingsSaved,
+            ),
+            Effect::ReloadSettings { classic_root } => {
+                settings_workflow::reload_settings_task(classic_root, Message::SettingsReloaded)
+            }
+            Effect::CheckAppUpdates {
+                request_id,
+                is_manual,
+            } => updates_workflow::check_app_updates_task(
+                request_id,
+                is_manual,
+                |request_id, is_manual, display| Message::AppUpdatesChecked {
+                    request_id,
+                    is_manual,
+                    display,
+                },
+            ),
+            Effect::CheckYamlDataUpdates {
+                classic_root,
+                enabled,
+            } => updates_workflow::check_yaml_data_task(
+                classic_root,
+                enabled,
+                Message::YamlDataChecked,
+            ),
+            Effect::ApplyYamlDataUpdates {
+                classic_root,
+                enabled,
+                approved,
+            } => updates_workflow::apply_yaml_data_task(
+                classic_root,
+                enabled,
+                approved,
+                Message::YamlDataApplied,
+            ),
+            Effect::RollbackYamlDataUpdate => {
+                updates_workflow::rollback_yaml_data_task(Message::YamlDataRolledBack)
+            }
             Effect::ScheduleDropCoalesceFlush { generation } => timers::delay_task(
                 DROP_COALESCE_DELAY,
                 Message::FlushDropAcknowledgement(generation),
@@ -1542,12 +2182,19 @@ impl App {
             &self.shell,
             &self.scan,
             &self.results,
+            &self.settings_state,
             &self.settings,
+            self.is_scan_or_recovery_active(),
             self.logo_handle.as_ref(),
         );
 
         if let Some(modal) = &self.active_modal {
-            let card = modals::view_modal(modal, &self.settings, self.logo_handle.as_ref());
+            let card = modals::view_modal(
+                modal,
+                &self.settings,
+                &self.settings_state.app_updates,
+                self.logo_handle.as_ref(),
+            );
             return modal_overlay(base, card, modal.tier(), Message::ModalBackdropClicked);
         }
 
@@ -1561,6 +2208,349 @@ impl App {
     fn open_modal(&mut self, modal: ActiveModal) {
         self.scan.clear_hover();
         self.active_modal = Some(modal);
+    }
+
+    fn sync_settings_dirty_flag(&mut self) {
+        self.shell.settings_dirty = self.settings_state.is_dirty();
+    }
+
+    fn sync_scan_locations_from_settings(&mut self) {
+        self.scan.staging_mods_folder = self
+            .settings
+            .game_setup_settings()
+            .mods_root()
+            .unwrap_or_default()
+            .to_string();
+        self.scan.staging_mods_session_only = false;
+        self.scan.staging_mods_error = None;
+        self.scan.custom_scan_folder = self
+            .settings
+            .crash_log_scan_settings()
+            .custom_scan_input()
+            .unwrap_or_default()
+            .to_string();
+        self.scan.custom_scan_session_only = false;
+        self.scan.custom_scan_error = None;
+    }
+
+    fn record_yaml_lock_notice(&mut self, message: impl Into<String>) {
+        let msg = message.into();
+        self.shell.bottom_status_text = msg.clone();
+        self.settings_state.yaml_updates.lock_notice = Some(msg);
+    }
+
+    fn attempt_navigate(&mut self, workspace: Workspace) -> Vec<Effect> {
+        if self.shell.yaml_update_in_flight && workspace != self.shell.active_workspace {
+            self.record_yaml_lock_notice(
+                "Navigation is locked while a YAML Data update is in progress.",
+            );
+            return Vec::new();
+        }
+        if self.shell.active_workspace == Workspace::Settings
+            && workspace != Workspace::Settings
+            && self.settings_state.is_dirty()
+        {
+            self.open_modal(ActiveModal::DirtySettingsGuard {
+                target: PendingSettingsLeave::Navigate(workspace),
+            });
+            return Vec::new();
+        }
+        self.complete_navigate(workspace)
+    }
+
+    fn complete_navigate(&mut self, workspace: Workspace) -> Vec<Effect> {
+        if workspace != self.shell.active_workspace {
+            self.scan.clear_hover();
+        }
+        self.shell.active_workspace = workspace;
+        if workspace == Workspace::Results {
+            if self.results.selected_path.is_none()
+                && let Some((path, generation)) = self.results.select_newest_session_report(true)
+            {
+                self.shell.session_new_reports_count = self.results.unread_count();
+                return vec![Effect::LoadReport { path, generation }];
+            }
+            if self.results.mark_selected_read() {
+                self.shell.session_new_reports_count = self.results.unread_count();
+            }
+        }
+        Vec::new()
+    }
+
+    fn proceed_window_close(&mut self, id: window::Id) -> Vec<Effect> {
+        if self.is_scan_or_recovery_active() {
+            if let Some(ActiveModal::LocalIgnoreRecovery(data)) = self.active_modal.take() {
+                self.saved_recovery_modal = Some(data);
+            }
+            let body = match self.scan.active_scan {
+                ActiveScanKind::GameFilesRunning => {
+                    "A Game Files scan is currently running. Confirming will wait for the report write to finish cleanly before exiting."
+                }
+                ActiveScanKind::CrashLogRecoveryPending => {
+                    "A Crash Log Scan Run is paused awaiting a Local Ignore recovery decision. Confirming will cancel the scan without modifying Local Ignore and exit."
+                }
+                _ => {
+                    "A scan is currently running. Confirming will cancel it cleanly before exiting."
+                }
+            };
+            self.open_modal(ActiveModal::Decision {
+                kind: DecisionKind::CancelActiveWorkAndExit,
+                title: "Cancel active scan and exit?".to_string(),
+                body: body.to_string(),
+                confirm_label: "Cancel Scan & Exit".to_string(),
+                cancel_label: "Keep Running".to_string(),
+            });
+            return Vec::new();
+        }
+        self.shell.shutting_down = true;
+        vec![Effect::CollectCloseGeometry(id)]
+    }
+
+    fn complete_pending_settings_leave(&mut self, target: PendingSettingsLeave) -> Vec<Effect> {
+        match target {
+            PendingSettingsLeave::Navigate(workspace) => self.complete_navigate(workspace),
+            PendingSettingsLeave::CloseWindow(id) => self.proceed_window_close(id),
+        }
+    }
+
+    fn begin_settings_save(&mut self) -> Vec<Effect> {
+        if self.settings_state.saving || self.settings_state.reloading {
+            return Vec::new();
+        }
+        if self.settings.commit_eligibility() == CommitEligibility::BlockedUntrusted {
+            self.settings_state.pending_leave = None;
+            self.settings_state.save_error = Some(
+                "User Settings are in degraded read-only mode. Repair CLASSIC Settings.yaml and reload before saving."
+                    .to_string(),
+            );
+            return Vec::new();
+        }
+
+        let is_missing_fallback = is_missing_settings_fallback(&self.settings);
+        if !self.settings_state.is_dirty() && !is_missing_fallback {
+            if let Some(target) = self.settings_state.pending_leave.take() {
+                return self.complete_pending_settings_leave(target);
+            }
+            return Vec::new();
+        }
+
+        if !self.settings_state.validate_before_save(&self.classic_root) {
+            self.settings_state.pending_leave = None;
+            return Vec::new();
+        }
+
+        self.settings_state.saving = true;
+        self.settings_state.conflict = None;
+        self.settings_state.rejection_diagnostics.clear();
+        self.settings_state.save_error = None;
+        self.settings_state.save_status_message = None;
+
+        let update = self.settings_state.draft.to_user_settings_update();
+        vec![Effect::CommitSettings {
+            classic_root: self.classic_root.clone(),
+            base_settings: Box::new(self.settings.clone()),
+            update: Box::new(update),
+        }]
+    }
+
+    fn handle_settings_saved(
+        &mut self,
+        outcome: settings_workflow::SettingsCommitOutcome,
+    ) -> Vec<Effect> {
+        self.settings_state.saving = false;
+        match outcome {
+            settings_workflow::SettingsCommitOutcome::Committed {
+                reopened,
+                revision: _,
+                diagnostics,
+            } => {
+                let previous_custom_scan = self
+                    .settings
+                    .crash_log_scan_settings()
+                    .custom_scan_input()
+                    .map(str::to_string);
+                let next_custom_scan = reopened
+                    .crash_log_scan_settings()
+                    .custom_scan_input()
+                    .map(str::to_string);
+
+                self.settings = *reopened;
+                self.settings_state.sync_from_settings(&self.settings);
+                self.sync_settings_dirty_flag();
+                self.sync_scan_locations_from_settings();
+
+                self.settings_state.commit_diagnostics = diagnostics
+                    .into_iter()
+                    .map(|diag| format!("[{}] {}", diag.code(), diag.message()))
+                    .collect();
+                self.settings_state.save_status_message = Some("Settings saved.".to_string());
+
+                let mut effects = Vec::new();
+                if previous_custom_scan != next_custom_scan {
+                    effects.push(self.discover_reports_effect());
+                }
+                if let Some(target) = self.settings_state.pending_leave.take() {
+                    effects.extend(self.complete_pending_settings_leave(target));
+                }
+                effects
+            }
+            settings_workflow::SettingsCommitOutcome::Conflict {
+                expected_revision,
+                actual_revision,
+            } => {
+                self.settings_state.pending_leave = None;
+                self.settings_state.commit_diagnostics.clear();
+                self.settings_state.save_status_message = None;
+                self.settings_state.conflict = Some(SettingsConflict {
+                    expected_revision,
+                    actual_revision,
+                });
+                Vec::new()
+            }
+            settings_workflow::SettingsCommitOutcome::Rejected { diagnostics } => {
+                self.settings_state.pending_leave = None;
+                self.settings_state.rejection_diagnostics = diagnostics
+                    .into_iter()
+                    .map(|diag| format!("[{}] {}", diag.code(), diag.message()))
+                    .collect();
+                Vec::new()
+            }
+            settings_workflow::SettingsCommitOutcome::Failed(err) => {
+                self.settings_state.pending_leave = None;
+                self.settings_state.save_error = Some(err);
+                Vec::new()
+            }
+        }
+    }
+
+    fn trigger_manual_app_update_check(&mut self) -> Vec<Effect> {
+        if self.settings_state.app_updates.checking {
+            return Vec::new();
+        }
+        let request_id = self.settings_state.app_updates.begin_check(true);
+        self.shell.bottom_status_text = "Checking for CLASSIC updates…".to_string();
+        vec![Effect::CheckAppUpdates {
+            request_id,
+            is_manual: true,
+        }]
+    }
+
+    fn begin_yaml_data_check(&mut self) -> Vec<Effect> {
+        if !self.settings_state.yaml_updates.can_check() {
+            return Vec::new();
+        }
+        self.settings_state.yaml_updates.approved_update = None;
+        self.settings_state.yaml_updates.apply_display = None;
+        self.settings_state.yaml_updates.rollback_display = None;
+        self.settings_state.yaml_updates.lock_notice = None;
+        self.settings_state.yaml_updates.operation = YamlDataOperation::Checking;
+        self.shell.yaml_update_in_flight = true;
+        self.shell.bottom_status_text = "Checking YAML Data Update Channel…".to_string();
+
+        vec![Effect::CheckYamlDataUpdates {
+            classic_root: self.classic_root.clone(),
+            enabled: self.settings.update_preferences().update_check(),
+        }]
+    }
+
+    fn request_yaml_data_apply_confirmation(&mut self) -> Vec<Effect> {
+        if self.is_scan_or_recovery_active() {
+            self.record_yaml_lock_notice(
+                "Cannot apply YAML Data updates while a scan or recovery prompt is active.",
+            );
+            return Vec::new();
+        }
+        if !self.settings_state.yaml_updates.can_apply(false) {
+            return Vec::new();
+        }
+        let Some(approved) = self.settings_state.yaml_updates.approved_update.clone() else {
+            return Vec::new();
+        };
+
+        let confirm = describe_yaml_apply_confirmation(&approved);
+        let mut body_parts = vec![confirm.summary];
+        for line in confirm.detail_lines {
+            body_parts.push(line);
+        }
+
+        self.open_modal(ActiveModal::Decision {
+            kind: DecisionKind::ApplyYamlDataUpdates { approved },
+            title: confirm.title.to_string(),
+            body: body_parts.join("\n\n"),
+            confirm_label: "Apply Data Updates".to_string(),
+            cancel_label: "Cancel".to_string(),
+        });
+        Vec::new()
+    }
+
+    fn begin_yaml_data_apply(&mut self, approved: ApprovedUpdate) -> Vec<Effect> {
+        if self.is_scan_or_recovery_active() {
+            self.record_yaml_lock_notice(
+                "Cannot apply YAML Data updates while a scan or recovery prompt is active.",
+            );
+            return Vec::new();
+        }
+        if self.shell.yaml_update_in_flight {
+            return Vec::new();
+        }
+        self.settings_state.yaml_updates.lock_notice = None;
+        self.settings_state.yaml_updates.rollback_display = None;
+        self.settings_state.yaml_updates.operation = YamlDataOperation::Applying;
+        self.shell.yaml_update_in_flight = true;
+        self.shell.bottom_status_text =
+            format!("Applying YAML Data updates ({})…", approved.release_tag);
+
+        vec![Effect::ApplyYamlDataUpdates {
+            classic_root: self.classic_root.clone(),
+            enabled: self.settings.update_preferences().update_check(),
+            approved,
+        }]
+    }
+
+    fn request_yaml_data_rollback_confirmation(&mut self) -> Vec<Effect> {
+        if self.is_scan_or_recovery_active() {
+            self.record_yaml_lock_notice(
+                "Cannot roll back YAML Data updates while a scan or recovery prompt is active.",
+            );
+            return Vec::new();
+        }
+        if !self.settings_state.yaml_updates.can_rollback(false) {
+            return Vec::new();
+        }
+
+        let confirm = describe_yaml_rollback_confirmation();
+        let mut body_parts = vec![confirm.summary];
+        for line in confirm.detail_lines {
+            body_parts.push(line);
+        }
+
+        self.open_modal(ActiveModal::Decision {
+            kind: DecisionKind::RollbackYamlDataUpdate,
+            title: confirm.title.to_string(),
+            body: body_parts.join("\n\n"),
+            confirm_label: "Rollback Data Update".to_string(),
+            cancel_label: "Cancel".to_string(),
+        });
+        Vec::new()
+    }
+
+    fn begin_yaml_data_rollback(&mut self) -> Vec<Effect> {
+        if self.is_scan_or_recovery_active() {
+            self.record_yaml_lock_notice(
+                "Cannot roll back YAML Data updates while a scan or recovery prompt is active.",
+            );
+            return Vec::new();
+        }
+        if self.shell.yaml_update_in_flight {
+            return Vec::new();
+        }
+        self.settings_state.yaml_updates.lock_notice = None;
+        self.settings_state.yaml_updates.apply_display = None;
+        self.settings_state.yaml_updates.operation = YamlDataOperation::RollingBack;
+        self.shell.yaml_update_in_flight = true;
+        self.shell.bottom_status_text = "Rolling back YAML Data update…".to_string();
+
+        vec![Effect::RollbackYamlDataUpdate]
     }
 
     fn results_shortcuts_enabled(&self) -> bool {
@@ -1669,10 +2659,13 @@ impl App {
     }
 
     fn start_crash_log_scan(&mut self) -> Vec<Effect> {
-        if self.scan.active_scan.is_busy()
-            || self.shell.yaml_update_in_flight
-            || self.shell.shutting_down
-        {
+        if self.shell.yaml_update_in_flight {
+            self.record_yaml_lock_notice(
+                "Cannot start a scan while a YAML Data update is in progress.",
+            );
+            return Vec::new();
+        }
+        if self.scan.active_scan.is_busy() || self.shell.shutting_down {
             return Vec::new();
         }
 
@@ -1753,10 +2746,13 @@ impl App {
     }
 
     fn start_game_files_scan(&mut self) -> Vec<Effect> {
-        if self.scan.active_scan.is_busy()
-            || self.shell.yaml_update_in_flight
-            || self.shell.shutting_down
-        {
+        if self.shell.yaml_update_in_flight {
+            self.record_yaml_lock_notice(
+                "Cannot start a scan while a YAML Data update is in progress.",
+            );
+            return Vec::new();
+        }
+        if self.scan.active_scan.is_busy() || self.shell.shutting_down {
             return Vec::new();
         }
 
@@ -1922,7 +2918,10 @@ impl App {
                         .preferences()
                         .auto_switch_after_scan()
                 {
-                    if !self.shell.yaml_update_in_flight {
+                    if !self.shell.yaml_update_in_flight
+                        && !(self.shell.active_workspace == Workspace::Settings
+                            && self.settings_state.is_dirty())
+                    {
                         self.scan.clear_hover();
                         self.shell.active_workspace = Workspace::Results;
                     }
@@ -2095,7 +3094,10 @@ impl App {
                         .preferences()
                         .auto_switch_after_scan()
                 {
-                    if !self.shell.yaml_update_in_flight {
+                    if !self.shell.yaml_update_in_flight
+                        && !(self.shell.active_workspace == Workspace::Settings
+                            && self.settings_state.is_dirty())
+                    {
                         self.scan.clear_hover();
                         self.shell.active_workspace = Workspace::Results;
                     }

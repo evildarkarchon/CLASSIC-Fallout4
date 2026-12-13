@@ -5,13 +5,20 @@ use std::path::PathBuf;
 use classic_scangame_core::GameSetupIntakeResult;
 use classic_scanlog_core::report_discovery::DiscoveredReport;
 use classic_scanlog_core::scan_run::contract::LocalIgnoreRecoveryDecision;
-use classic_user_settings_core::UserSettings;
+use classic_shared_core::GameId;
+use classic_update_core::{
+    AppNotificationDisplayContent, YamlApplyDisplayContent, YamlRollbackDisplayContent,
+};
+use classic_user_settings_core::{GameVersionSelection, UpdateSource, UserSettings};
 use iced::{Size, window};
 
+use crate::state::settings::SettingsSection;
 use crate::state::shell::Workspace;
 use crate::workflows::game_files::GameFilesScanOutcome;
 use crate::workflows::results::FileOpenOutcome;
 use crate::workflows::scan::CrashLogScanStreamEvent;
+use crate::workflows::settings::SettingsCommitOutcome;
+use crate::workflows::updates::YamlCheckOutcome;
 
 /// Which Scan Locations field triggered a persistence commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +128,77 @@ pub enum Message {
     ResultsLinkClicked(String),
     ResultsFileLinkOpened(Result<FileOpenOutcome, String>),
     ClearResultsNotice(u64),
+
+    // Settings workspace (`General`, `Scanning`, `Paths`, `Updates`)
+    SettingsSelectSection(SettingsSection),
+    SettingsManagedGameChanged(GameId),
+    SettingsGameVersionChanged(GameVersionSelection),
+    SettingsUpdateCheckToggled(bool),
+    SettingsUpdateSourceChanged(UpdateSource),
+    SettingsFcxModeToggled(bool),
+    SettingsSimplifyLogsToggled(bool),
+    SettingsShowStatisticsToggled(bool),
+    SettingsFormIdLookupToggled(bool),
+    SettingsMoveUnsolvedLogsToggled(bool),
+    SettingsUnsolvedLogsDestChanged(String),
+    SettingsBrowseUnsolvedLogsDest,
+    SettingsUnsolvedLogsDestPicked(Option<PathBuf>),
+    SettingsClearUnsolvedLogsDest,
+    SettingsAutoSwitchAfterScanToggled(bool),
+    SettingsMaxConcurrentScansChanged(u32),
+    SettingsGameRootChanged(String),
+    SettingsBrowseGameRoot,
+    SettingsGameRootPicked(Option<PathBuf>),
+    SettingsClearGameRoot,
+    SettingsGameExecutableChanged(String),
+    SettingsBrowseGameExecutable,
+    SettingsGameExecutablePicked(Option<PathBuf>),
+    SettingsClearGameExecutable,
+    SettingsDocumentsRootChanged(String),
+    SettingsBrowseDocumentsRoot,
+    SettingsDocumentsRootPicked(Option<PathBuf>),
+    SettingsClearDocumentsRoot,
+    SettingsModsFolderChanged(String),
+    SettingsBrowseModsFolder,
+    SettingsModsFolderPicked(Option<PathBuf>),
+    SettingsClearModsFolder,
+    SettingsCustomScanFolderChanged(String),
+    SettingsBrowseCustomScanFolder,
+    SettingsCustomScanFolderPicked(Option<PathBuf>),
+    SettingsClearCustomScanFolder,
+    SettingsPapyrusLogPathChanged(String),
+    SettingsBrowsePapyrusLogPath,
+    SettingsPapyrusLogPathPicked(Option<PathBuf>),
+    SettingsClearPapyrusLogPath,
+    SettingsAddFormIdDatabases,
+    SettingsFormIdDatabasesPicked(Vec<PathBuf>),
+    SettingsRemoveFormIdDatabase(usize),
+    SettingsResetToDefaults,
+    SettingsDiscard,
+    SettingsSave,
+    SettingsSaved(SettingsCommitOutcome),
+    SettingsReloadLatest,
+    SettingsReloaded(Result<UserSettings, String>),
+
+    // Dirty Settings Guard Decision modal
+    DirtyGuardSaveAndLeave,
+    DirtyGuardDiscard,
+    DirtyGuardStay,
+
+    // App Update Notifications & YAML Data Update Channel
+    CheckAppUpdatesManual,
+    AppUpdatesChecked {
+        request_id: u64,
+        is_manual: bool,
+        display: AppNotificationDisplayContent,
+    },
+    DismissAppUpdateBanner,
+    YamlDataCheck,
+    YamlDataChecked(YamlCheckOutcome),
+    YamlDataRequestApply,
+    YamlDataApplied(YamlApplyDisplayContent),
+    YamlDataRequestRollback,
+    YamlDataRolledBack(YamlRollbackDisplayContent),
 
     // Focus traversal & global keyboard shortcuts
     FocusNextWidget,

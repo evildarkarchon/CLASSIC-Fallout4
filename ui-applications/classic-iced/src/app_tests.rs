@@ -804,3 +804,353 @@ fn open_results_from_summary_selects_newly_discovered_report_even_when_older_new
         Effect::LoadReport { path, .. } if path == &latest_new.path
     )));
 }
+
+#[test]
+fn dirty_settings_guard_handles_stay_escape_discard_and_save_and_leave() {
+    let (_temp, mut app) = app_with_bootstrapped_settings();
+    let window_id = app.main_window_id().unwrap();
+
+    // Navigate to Settings and modify a behavioral toggle.
+    app.reduce(Message::NavigateTo(Workspace::Settings));
+    assert!(!app.shell.settings_dirty);
+    app.reduce(Message::SettingsFcxModeToggled(true));
+    assert!(app.shell.settings_dirty);
+    assert!(app.settings_state.is_dirty());
+
+    // Attempting to navigate away opens the DirtySettingsGuard Decision modal.
+    let nav_effects = app.reduce(Message::NavigateTo(Workspace::Scan));
+    assert!(nav_effects.is_empty());
+    assert_eq!(app.shell.active_workspace, Workspace::Settings);
+    assert_eq!(
+        app.active_modal,
+        Some(ActiveModal::DirtySettingsGuard {
+            target: PendingSettingsLeave::Navigate(Workspace::Scan)
+        })
+    );
+
+    // Backdrop click does NOT dismiss Decision-tier DirtySettingsGuard.
+    app.reduce(Message::ModalBackdropClicked);
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::DirtySettingsGuard { .. })
+    ));
+
+    // Escape maps strictly to Stay: closes modal, stays on Settings, preserves dirty edits.
+    app.reduce(Message::ModalEscapePressed);
+    assert!(app.active_modal.is_none());
+    assert_eq!(app.shell.active_workspace, Workspace::Settings);
+    assert!(app.settings_state.draft.fcx_mode);
+    assert!(app.shell.settings_dirty);
+
+    // Re-trigger via WindowCloseRequested -> Save & Leave emits CommitSettings and closes on Committed.
+    assert!(
+        app.reduce(Message::WindowCloseRequested(window_id))
+            .is_empty()
+    );
+    assert_eq!(
+        app.active_modal,
+        Some(ActiveModal::DirtySettingsGuard {
+            target: PendingSettingsLeave::CloseWindow(window_id)
+        })
+    );
+    let save_effects = app.reduce(Message::DirtyGuardSaveAndLeave);
+    assert!(app.active_modal.is_none());
+    assert!(app.settings_state.saving);
+    let (classic_root, base_settings, update) = save_effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::CommitSettings {
+                classic_root,
+                base_settings,
+                update,
+            } => Some((classic_root, base_settings, update)),
+            _ => None,
+        })
+        .expect("Save & Leave must dispatch Effect::CommitSettings");
+
+    let outcome =
+        settings_workflow::commit_settings_blocking(&classic_root, &base_settings, *update);
+    let after_save = app.reduce(Message::SettingsSaved(outcome));
+    assert!(!app.shell.settings_dirty);
+    assert!(app.settings.crash_log_scan_settings().fcx_mode());
+    assert_eq!(after_save, vec![Effect::CollectCloseGeometry(window_id)]);
+
+    // Discard path: make dirty again, navigate away, click Discard -> reverts edits and navigates.
+    app.shell.shutting_down = false;
+    app.reduce(Message::SettingsSimplifyLogsToggled(true));
+    assert!(app.shell.settings_dirty);
+    app.reduce(Message::NavigateTo(Workspace::Results));
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::DirtySettingsGuard {
+            target: PendingSettingsLeave::Navigate(Workspace::Results)
+        })
+    ));
+    let _ = app.reduce(Message::DirtyGuardDiscard);
+    assert!(app.active_modal.is_none());
+    assert!(!app.shell.settings_dirty);
+    assert!(!app.settings_state.draft.simplify_logs);
+    assert_eq!(app.shell.active_workspace, Workspace::Results);
+}
+
+#[test]
+fn settings_conflict_stops_leave_shows_revisions_and_reloads_latest() {
+    let (temp, mut app) = app_with_bootstrapped_settings();
+    app.reduce(Message::NavigateTo(Workspace::Settings));
+    app.reduce(Message::SettingsSimplifyLogsToggled(true));
+
+    // Concurrent external edit on disk before Save.
+    let external = UserSettings::open(temp.path());
+    let classic_user_settings_core::UserSettingsUpdatePreview::Accepted(accepted) =
+        external.preview_update(UserSettingsUpdate::new().with_fcx_mode(true))
+    else {
+        panic!("expected accepted external preview");
+    };
+    accepted.commit(temp.path()).expect("external commit");
+
+    // Attempt Save & Leave via DirtySettingsGuard.
+    app.reduce(Message::NavigateTo(Workspace::Scan));
+    let save_effects = app.reduce(Message::DirtyGuardSaveAndLeave);
+    let (classic_root, base_settings, update) = save_effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::CommitSettings {
+                classic_root,
+                base_settings,
+                update,
+            } => Some((classic_root, base_settings, update)),
+            _ => None,
+        })
+        .expect("CommitSettings effect");
+
+    let outcome =
+        settings_workflow::commit_settings_blocking(&classic_root, &base_settings, *update);
+    let after = app.reduce(Message::SettingsSaved(outcome));
+    assert!(
+        after.is_empty(),
+        "Conflict must stay on Settings without navigating"
+    );
+    assert_eq!(app.shell.active_workspace, Workspace::Settings);
+    assert!(app.settings_state.conflict.is_some());
+    assert!(app.settings_state.draft.simplify_logs);
+
+    // Reload Latest Settings emits ReloadSettings and replaces state cleanly.
+    let reload_effects = app.reduce(Message::SettingsReloadLatest);
+    assert_eq!(
+        reload_effects,
+        vec![Effect::ReloadSettings {
+            classic_root: temp.path().to_path_buf()
+        }]
+    );
+    let latest = UserSettings::open(temp.path());
+    app.reduce(Message::SettingsReloaded(Ok(latest)));
+    assert!(app.settings_state.conflict.is_none());
+    assert!(!app.shell.settings_dirty);
+    assert!(app.settings_state.draft.fcx_mode);
+    assert!(!app.settings_state.draft.simplify_logs);
+}
+
+#[test]
+fn settings_save_from_defensive_missing_fallback_enables_close_time_iced_persistence() {
+    let temp = TempDir::new().expect("temp dir");
+    let missing = UserSettings::open(temp.path());
+    assert_eq!(
+        missing.classification(),
+        classic_user_settings_core::DocumentClassification::Missing
+    );
+
+    let mut app = App::new_for_testing(temp.path().to_path_buf(), missing);
+    app.reduce(Message::NavigateTo(Workspace::Settings));
+    app.reduce(Message::SettingsFcxModeToggled(true));
+
+    let save_effects = app.reduce(Message::SettingsSave);
+    let (classic_root, base_settings, update) = save_effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::CommitSettings {
+                classic_root,
+                base_settings,
+                update,
+            } => Some((classic_root, base_settings, update)),
+            _ => None,
+        })
+        .expect("CommitSettings effect");
+
+    let outcome =
+        settings_workflow::commit_settings_blocking(&classic_root, &base_settings, *update);
+    app.reduce(Message::SettingsSaved(outcome));
+    assert!(crate::state::shell::is_iced_state_persist_eligible(
+        &app.settings
+    ));
+
+    // Subsequent window close with resized geometry now emits PersistIcedState!
+    let close_effects = app.reduce(Message::CloseGeometryCollected {
+        maximized: false,
+        width: 1280,
+        height: 820,
+    });
+    assert!(close_effects.iter().any(|e| matches!(
+        e,
+        Effect::PersistIcedState {
+            main_window: Some(MainWindowGeometry {
+                maximized: false,
+                width: 1280,
+                height: 820
+            }),
+            ..
+        }
+    )));
+}
+
+#[test]
+fn yaml_data_update_locks_navigation_close_and_scans_and_blocks_apply_during_scan() {
+    let (_temp, mut app) = app_with_bootstrapped_settings();
+    let window_id = app.main_window_id().unwrap();
+    app.reduce(Message::NavigateTo(Workspace::Settings));
+
+    // Start YAML Check -> locks navigation, WindowCloseRequested, and scan starts.
+    let check_effects = app.reduce(Message::YamlDataCheck);
+    assert!(app.shell.yaml_update_in_flight);
+    assert!(matches!(
+        check_effects.as_slice(),
+        [Effect::CheckYamlDataUpdates { enabled: true, .. }]
+    ));
+
+    assert!(app.reduce(Message::NavigateTo(Workspace::Scan)).is_empty());
+    assert_eq!(app.shell.active_workspace, Workspace::Settings);
+    assert!(app.settings_state.yaml_updates.lock_notice.is_some());
+
+    assert!(
+        app.reduce(Message::WindowCloseRequested(window_id))
+            .is_empty()
+    );
+    assert!(!app.shell.shutting_down);
+    assert!(app.active_modal.is_none());
+
+    assert!(app.reduce(Message::StartCrashLogScan).is_empty());
+    assert!(app.reduce(Message::StartGameFilesScan).is_empty());
+
+    // Finish Check with compatible files -> unlocks navigation & enables Apply.
+    let approved = classic_update_core::ApprovedUpdate {
+        release_tag: "yaml-data-v2026.12.12".to_string(),
+        file_names: vec!["CLASSIC Main.yaml".to_string()],
+        file_sha256: vec!["d".repeat(64)],
+    };
+    app.reduce(Message::YamlDataChecked(
+        updates_workflow::YamlCheckOutcome {
+            display: classic_update_core::YamlCheckDisplayContent {
+                severity: classic_update_core::UpdateDisplaySeverity::Notice,
+                headline: "1 compatible YAML Data file available in release yaml-data-v2026.12.12."
+                    .to_string(),
+                detail_lines: Vec::new(),
+                release_tag: Some("yaml-data-v2026.12.12".to_string()),
+                published_at: Some("2026-12-12T00:00:00Z".to_string()),
+                compatible_files: vec![classic_update_core::YamlCompatibleFileSummary {
+                    name: "CLASSIC Main.yaml".to_string(),
+                    schema_version: "1.0".to_string(),
+                    size_bytes: 1024,
+                    summary: "CLASSIC Main.yaml (schema 1.0, 1024 bytes)".to_string(),
+                }],
+                incompatible_files: Vec::new(),
+                upgrade_notice: None,
+                can_apply: true,
+            },
+            approved: Some(approved.clone()),
+        },
+    ));
+    assert!(!app.shell.yaml_update_in_flight);
+
+    // While a scan is active, Apply and Rollback are blocked!
+    app.shell.is_scanning = true;
+    app.reduce(Message::YamlDataRequestApply);
+    assert!(app.active_modal.is_none());
+    assert!(app.settings_state.yaml_updates.lock_notice.is_some());
+
+    app.reduce(Message::YamlDataRequestRollback);
+    assert!(app.active_modal.is_none());
+    app.shell.is_scanning = false;
+
+    // When idle, Apply opens a Decision confirmation modal naming release_tag & file count.
+    app.reduce(Message::YamlDataRequestApply);
+    let Some(ActiveModal::Decision {
+        kind: DecisionKind::ApplyYamlDataUpdates {
+            approved: modal_approved,
+        },
+        body,
+        ..
+    }) = &app.active_modal
+    else {
+        panic!("expected ApplyYamlDataUpdates Decision modal");
+    };
+    assert_eq!(modal_approved, &approved);
+    assert!(body.contains("yaml-data-v2026.12.12"));
+    assert!(body.contains("rollback"));
+
+    // Confirming Apply locks navigation and emits ApplyYamlDataUpdates.
+    let apply_effects = app.reduce(Message::ConfirmDecisionModal);
+    assert!(app.shell.yaml_update_in_flight);
+    assert!(matches!(
+        apply_effects.as_slice(),
+        [Effect::ApplyYamlDataUpdates { .. }]
+    ));
+
+    // Completing Apply clears the lock AND clears approved_update (one Check per Apply).
+    app.reduce(Message::YamlDataApplied(
+        classic_update_core::YamlApplyDisplayContent {
+            severity: classic_update_core::UpdateDisplaySeverity::Success,
+            headline: "Installed 1 YAML Data file. Previous copies are retained for rollback."
+                .to_string(),
+            detail_lines: Vec::new(),
+            installed_lines: vec![
+                "CLASSIC Main.yaml (schema 1.0, previous copy retained)".to_string(),
+            ],
+            failed_lines: Vec::new(),
+            installed_count: 1,
+            failed_count: 0,
+            requires_recheck: false,
+        },
+    ));
+    assert!(!app.shell.yaml_update_in_flight);
+    assert!(app.settings_state.yaml_updates.approved_update.is_none());
+}
+
+#[test]
+fn app_update_notifications_manual_trigger_and_banner_dismissal() {
+    let (_temp, mut app) = app_with_bootstrapped_settings();
+
+    // Top strip Check Updates dispatches manual App Update check (never switches workspace).
+    let effects = app.reduce(Message::TopStripCheckUpdatesClicked);
+    assert_eq!(app.shell.active_workspace, Workspace::Scan);
+    let request_id = match effects.as_slice() {
+        [
+            Effect::CheckAppUpdates {
+                request_id,
+                is_manual: true,
+            },
+        ] => *request_id,
+        other => panic!("expected CheckAppUpdates manual effect, got {other:?}"),
+    };
+
+    let update_available =
+        classic_update_core::describe_app_notification(&classic_update_core::NotificationStatus {
+            classification: classic_update_core::Classification::UpdateAvailable,
+            latest_version: "9.4.0".to_string(),
+            published_at: "2026-12-12T00:00:00Z".to_string(),
+            min_supported_version: None,
+            display: None,
+            parse_error: None,
+        });
+    app.reduce(Message::AppUpdatesChecked {
+        request_id,
+        is_manual: true,
+        display: update_available,
+    });
+    assert!(matches!(
+        app.settings_state.app_updates.active_banner(),
+        Some((_, true))
+    ));
+
+    // Dismissing hides UpdateAvailable for the session.
+    app.reduce(Message::DismissAppUpdateBanner);
+    assert!(app.settings_state.app_updates.active_banner().is_none());
+}
