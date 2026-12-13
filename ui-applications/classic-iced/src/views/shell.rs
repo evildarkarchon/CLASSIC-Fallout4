@@ -4,6 +4,7 @@
 //! amber `Degraded User Settings` banner, active workspace content area (`Scan` workbench live in
 //! PR 6; remaining workspaces in PRs 7–9), and dedicated bottom scan status/progress bar chrome.
 
+use classic_update_core::AppNotificationDisplayContent;
 use classic_user_settings_core::{CommitEligibility, UserSettings};
 use iced::widget::{
     Column, Row, Space, button, column, container, image, progress_bar, row, rule, text,
@@ -14,24 +15,31 @@ use crate::message::Message;
 use crate::startup::CLASSIC_APP_VERSION;
 use crate::state::results::ResultsState;
 use crate::state::scan::ScanState;
+use crate::state::settings::{AppUpdateState, SettingsState};
 use crate::state::shell::{ShellState, Workspace};
 use crate::theme::{self, layout, palette};
-use crate::views::{results as results_view, scan as scan_view};
+use crate::views::{results as results_view, scan as scan_view, settings as settings_view};
 
 /// Renders the complete persistent desktop shell (without modal overlays).
 pub fn view_shell<'a>(
     shell: &'a ShellState,
     scan: &'a ScanState,
     results: &'a ResultsState,
+    settings_state: &'a SettingsState,
     settings: &'a UserSettings,
+    scan_or_recovery_active: bool,
     logo_handle: Option<&'a image::Handle>,
 ) -> Element<'a, Message> {
     let rail = view_navigation_rail(shell, logo_handle);
 
-    let top_strip = view_top_context_strip(shell, settings);
+    let top_strip = view_top_context_strip(shell, settings_state, settings);
 
     let mut center_col = Column::new().width(Length::Fill).height(Length::Fill);
     center_col = center_col.push(top_strip);
+
+    if let Some((display, dismissible)) = settings_state.app_updates.active_banner() {
+        center_col = center_col.push(view_app_update_banner(display, dismissible));
+    }
 
     if settings.commit_eligibility() == CommitEligibility::BlockedUntrusted {
         center_col = center_col.push(view_degraded_settings_banner(settings));
@@ -40,6 +48,11 @@ pub fn view_shell<'a>(
     let workspace_body: Element<'a, Message> = match shell.active_workspace {
         Workspace::Scan => scan_view::view_scan_workspace(shell, scan, settings),
         Workspace::Results => results_view::view_results_workspace(shell, results),
+        Workspace::Settings => settings_view::view_settings_workspace(
+            settings_state,
+            settings,
+            scan_or_recovery_active,
+        ),
         other => view_workspace_placeholder(other),
     };
 
@@ -233,6 +246,7 @@ fn view_rail_item<'a>(
 /// `Papyrus Monitor` toggle pill, and `Check Updates` trigger.
 fn view_top_context_strip<'a>(
     shell: &'a ShellState,
+    settings_state: &'a SettingsState,
     settings: &'a UserSettings,
 ) -> Element<'a, Message> {
     let game_name = settings.game_setup_settings().managed_game().display_name();
@@ -242,7 +256,7 @@ fn view_top_context_strip<'a>(
         .as_str()
         .to_ascii_uppercase();
 
-    let game_pill = button(
+    let mut game_pill = button(
         row![
             text(game_name)
                 .font(theme::INTER_BOLD)
@@ -258,8 +272,10 @@ fn view_top_context_strip<'a>(
         .align_y(Alignment::Center),
     )
     .padding([5, 10])
-    .style(theme::pill_button)
-    .on_press(Message::TopStripGameClicked);
+    .style(theme::pill_button);
+    if !shell.yaml_update_in_flight {
+        game_pill = game_pill.on_press(Message::TopStripGameClicked);
+    }
 
     let mut left_group = Row::new()
         .spacing(8)
@@ -295,10 +311,20 @@ fn view_top_context_strip<'a>(
     .style(theme::pill_button)
     .on_press(Message::TopStripPapyrusClicked);
 
-    let check_updates_btn = button(text("Check Updates").font(theme::INTER).size(12))
-        .padding([5, 10])
-        .style(theme::pill_button)
-        .on_press(Message::TopStripCheckUpdatesClicked);
+    let mut check_updates_btn = button(
+        text(if settings_state.app_updates.checking {
+            "Checking…"
+        } else {
+            "Check Updates"
+        })
+        .font(theme::INTER)
+        .size(12),
+    )
+    .padding([5, 10])
+    .style(theme::pill_button);
+    if !settings_state.app_updates.checking {
+        check_updates_btn = check_updates_btn.on_press(Message::TopStripCheckUpdatesClicked);
+    }
 
     let strip = row![
         left_group,
@@ -316,6 +342,76 @@ fn view_top_context_strip<'a>(
         .padding([0, 16])
         .align_y(Alignment::Center)
         .style(theme::chrome_bar_container)
+        .into()
+}
+
+/// Non-blocking App Update Notification banner rendered beneath the top context strip.
+///
+/// Renders `classic-update-core`'s Display Content and `resolve_cta_url`-validated `https://` CTA:
+/// dismissible for the session on `UpdateAvailable`, persistent warning on `Deprecated`.
+fn view_app_update_banner<'a>(
+    display: &'a AppNotificationDisplayContent,
+    dismissible: bool,
+) -> Element<'a, Message> {
+    let badge_color = if dismissible {
+        palette::ACCENT_PRIMARY
+    } else {
+        palette::SEVERITY_WARN
+    };
+
+    let mut content = row![
+        container(
+            text(display.label)
+                .font(theme::INTER_BOLD)
+                .size(10)
+                .color(badge_color),
+        )
+        .padding([2, 6])
+        .style(if dismissible {
+            theme::accent_badge_container
+        } else {
+            theme::warn_badge_container
+        }),
+        text(&display.headline)
+            .font(theme::INTER)
+            .size(12)
+            .color(palette::TEXT_PRIMARY),
+        Space::new().width(Length::Fill),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    if let Some(cta_url) = AppUpdateState::validated_cta_url(display) {
+        content = content.push(
+            button(text("Open Releases").font(theme::INTER_BOLD).size(12))
+                .padding([4, 12])
+                .style(if dismissible {
+                    theme::primary_button
+                } else {
+                    theme::warn_button
+                })
+                .on_press(Message::OpenExternalUrl(cta_url)),
+        );
+    }
+
+    if dismissible {
+        content = content.push(
+            button(text("Dismiss").font(theme::INTER).size(12))
+                .padding([4, 10])
+                .style(theme::secondary_button)
+                .on_press(Message::DismissAppUpdateBanner),
+        );
+    }
+
+    container(content)
+        .width(Length::Fill)
+        .padding([8, 16])
+        .style(if dismissible {
+            theme::info_banner_container
+        } else {
+            theme::warn_banner_container
+        })
         .into()
 }
 

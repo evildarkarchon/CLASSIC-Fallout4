@@ -15,11 +15,22 @@ use classic_iced::app::{App, Effect};
 use classic_iced::message::Message;
 use classic_iced::state::modals::{ActiveModal, DecisionKind};
 use classic_iced::state::results::{LARGE_REPORT_THRESHOLD_BYTES, ReportViewerState};
+use classic_iced::state::settings::{PendingSettingsLeave, SettingsSection};
 use classic_iced::state::shell::Workspace;
 use classic_iced::theme::layout;
 use classic_iced::widgets::split_pane::{DIVIDER_HANDLE_WIDTH, split_pane_widths};
+use classic_iced::workflows::settings as settings_workflow;
+use classic_iced::workflows::updates as updates_workflow;
 use classic_scanlog_core::report_discovery::{DiscoveredReport, parse_report_filename_timestamp};
-use classic_user_settings_core::{UserSettings, bootstrap_if_missing};
+use classic_update_core::{
+    AppNotificationDisplay, ApprovedUpdate, Classification, NotificationStatus,
+    UpdateDisplaySeverity, YamlApplyDisplayContent, YamlCheckDisplayContent,
+    YamlCompatibleFileSummary, YamlIncompatibleFileSummary, YamlRollbackDisplayContent,
+    describe_app_notification,
+};
+use classic_user_settings_core::{
+    UserSettings, UserSettingsUpdate, UserSettingsUpdatePreview, bootstrap_if_missing,
+};
 use iced::{Event, Point, mouse};
 use tempfile::TempDir;
 
@@ -476,4 +487,366 @@ fn large_report_displays_rendering_indicator_and_split_pane_drag_clamps_without_
         "dragging split pane must never persist to disk on drag ticks"
     );
     assert_eq!(app.results.list_width_percent, 60);
+}
+
+#[test]
+fn settings_workspace_subnav_dirty_guard_conflict_banner_and_save_workflow() {
+    let (temp, mut app) = new_bootstrapped_app();
+
+    // Clicking the top context strip game/version pill jumps directly to Settings -> General.
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("Fallout 4")
+            .expect("top strip game pill must be clickable");
+    });
+    assert_eq!(app.shell.active_workspace, Workspace::Settings);
+    assert_eq!(app.settings_state.active_section, SettingsSection::General);
+
+    // Switch through Scanning -> Paths -> Updates sub-nav sections.
+    interact_and_reduce(&mut app, |sim| {
+        assert!(sim.find("Managed Game").is_ok());
+        assert!(sim.find("Reset to Defaults").is_ok());
+        assert!(sim.find("Save Settings").is_ok());
+        sim.click("Scanning").expect("Scanning sub-nav button");
+    });
+    assert_eq!(app.settings_state.active_section, SettingsSection::Scanning);
+
+    // Toggle FCX Mode -> marks dirty, shows "Unsaved changes" footer status and rail dirty dot.
+    interact_and_reduce(&mut app, |sim| {
+        assert!(sim.find("Auto Switch to Results After Scan").is_ok());
+        sim.click("FCX Mode").expect("FCX Mode checkbox");
+    });
+    assert!(app.settings_state.draft.fcx_mode);
+    assert!(app.shell.settings_dirty);
+    {
+        let mut sim = build_simulator(&app);
+        assert!(sim.find("Unsaved changes").is_ok());
+    }
+
+    // Attempting to click Scan on the left rail opens the Dirty Settings Guard modal.
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("Scan").expect("Scan rail button");
+    });
+    assert_eq!(
+        app.active_modal,
+        Some(ActiveModal::DirtySettingsGuard {
+            target: PendingSettingsLeave::Navigate(Workspace::Scan)
+        })
+    );
+
+    // Backdrop click does NOT dismiss Dirty Settings Guard; Stay button keeps user on Settings.
+    interact_and_reduce(&mut app, |sim| {
+        assert!(sim.find("Unsaved Settings Changes").is_ok());
+        assert!(sim.find("Save & Leave").is_ok());
+        assert!(sim.find("Discard").is_ok());
+        assert!(sim.find("Stay").is_ok());
+        sim.point_at(Point::new(12.0, 12.0));
+        let _ = sim.simulate([
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ]);
+    });
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::DirtySettingsGuard { .. })
+    ));
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("Stay").expect("Stay button");
+    });
+    assert!(app.active_modal.is_none());
+    assert_eq!(app.shell.active_workspace, Workspace::Settings);
+
+    // Simulate external disk edit -> clicking Save Settings surfaces Conflict banner + Reload Latest Settings.
+    let external = UserSettings::open(temp.path());
+    let UserSettingsUpdatePreview::Accepted(accepted) =
+        external.preview_update(UserSettingsUpdate::new().with_simplify_logs(true))
+    else {
+        panic!("expected accepted external update");
+    };
+    accepted.commit(temp.path()).expect("external commit");
+
+    let save_effects = interact_and_reduce(&mut app, |sim| {
+        sim.click("Save Settings").expect("Save Settings button");
+    });
+    let (classic_root, base_settings, update) = save_effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::CommitSettings {
+                classic_root,
+                base_settings,
+                update,
+            } => Some((classic_root, base_settings, update)),
+            _ => None,
+        })
+        .expect("Save Settings should emit CommitSettings");
+    let conflict =
+        settings_workflow::commit_settings_blocking(&classic_root, &base_settings, *update);
+    app.reduce(Message::SettingsSaved(conflict));
+
+    let reload_effects = interact_and_reduce(&mut app, |sim| {
+        assert!(sim.find("Settings Conflict Detected").is_ok());
+        assert!(sim.find("Reload Latest Settings").is_ok());
+        sim.click("Reload Latest Settings")
+            .expect("Reload Latest Settings button");
+    });
+    assert!(matches!(
+        reload_effects.as_slice(),
+        [Effect::ReloadSettings { .. }]
+    ));
+    app.reduce(Message::SettingsReloaded(Ok(UserSettings::open(
+        temp.path(),
+    ))));
+    assert!(!app.shell.settings_dirty);
+    assert!(app.settings_state.draft.simplify_logs);
+
+    // Switch to Paths and verify inline Custom Scan Folder validation renders on invalid input.
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("Paths").expect("Paths sub-nav button");
+    });
+    assert_eq!(app.settings_state.active_section, SettingsSection::Paths);
+    app.reduce(Message::SettingsCustomScanFolderChanged(
+        "relative/invalid".to_string(),
+    ));
+    {
+        let mut sim = build_simulator(&app);
+        assert!(
+            sim.find("Custom Scan Folder must be an absolute path")
+                .is_ok()
+        );
+        sim.snapshot(&app.theme(app.main_window_id().unwrap()))
+            .expect("tiny-skia snapshot of Settings Paths view should succeed");
+    }
+}
+
+#[test]
+fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui() {
+    let (_temp, mut app) = new_bootstrapped_app();
+
+    // 1. UpdateAvailable banner renders Display Content + validated HTTPS CTA + Dismiss button.
+    let req = app.settings_state.app_updates.begin_check(false);
+    let update_available = describe_app_notification(&NotificationStatus {
+        classification: Classification::UpdateAvailable,
+        latest_version: "9.5.0".to_string(),
+        published_at: "2026-12-12T00:00:00Z".to_string(),
+        min_supported_version: None,
+        display: Some(AppNotificationDisplay {
+            title: "Holiday Update".to_string(),
+            body: "Fresh crash patterns.".to_string(),
+            cta_url: Some(
+                "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/tag/v9.5.0"
+                    .to_string(),
+            ),
+        }),
+        parse_error: None,
+    });
+    app.reduce(Message::AppUpdatesChecked {
+        request_id: req,
+        is_manual: false,
+        display: update_available,
+    });
+
+    let open_url_effects = interact_and_reduce(&mut app, |sim| {
+        assert!(
+            sim.find("Update available: v9.5.0 — Holiday Update")
+                .is_ok()
+        );
+        assert!(sim.find("Dismiss").is_ok());
+        sim.click("Open Releases")
+            .expect("Open Releases CTA button");
+    });
+    assert_eq!(
+        open_url_effects,
+        vec![Effect::OpenExternalUrl(
+            "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/tag/v9.5.0".to_string()
+        )]
+    );
+
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("Dismiss").expect("Dismiss banner button");
+    });
+    {
+        let mut sim = build_simulator(&app);
+        assert!(
+            sim.find("Update available: v9.5.0 — Holiday Update")
+                .is_err()
+        );
+    }
+
+    // 2. DeprecatedClient banner stays persistent with NO Dismiss button.
+    let req2 = app.settings_state.app_updates.begin_check(true);
+    let deprecated = describe_app_notification(&NotificationStatus {
+        classification: Classification::DeprecatedClient,
+        latest_version: "10.0.0".to_string(),
+        published_at: "2026-12-12T00:00:00Z".to_string(),
+        min_supported_version: Some("9.8.0".to_string()),
+        display: None,
+        parse_error: None,
+    });
+    app.reduce(Message::AppUpdatesChecked {
+        request_id: req2,
+        is_manual: true,
+        display: deprecated,
+    });
+    {
+        let mut sim = build_simulator(&app);
+        assert!(
+            sim.find("Client deprecated (min v9.8.0); upgrade to v10.0.0")
+                .is_ok()
+        );
+        assert!(sim.find("Open Releases").is_ok());
+        assert!(sim.find("Dismiss").is_err());
+    }
+
+    // 3. Navigate to Settings -> Updates and run YAML Data Check -> Review -> Confirm Apply -> Rollback.
+    app.reduce(Message::NavigateTo(Workspace::Settings));
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("Updates").expect("Updates sub-nav button");
+    });
+    assert_eq!(app.settings_state.active_section, SettingsSection::Updates);
+
+    let check_effects = interact_and_reduce(&mut app, |sim| {
+        sim.click("Check for Data Updates")
+            .expect("Check for Data Updates button");
+    });
+    assert!(matches!(
+        check_effects.as_slice(),
+        [Effect::CheckYamlDataUpdates { .. }]
+    ));
+    assert!(app.shell.yaml_update_in_flight);
+
+    // Complete Check with compatible + incompatible files -> renders inline review card.
+    let approved = ApprovedUpdate {
+        release_tag: "yaml-data-v2026.12.12".to_string(),
+        file_names: vec!["CLASSIC Main.yaml".to_string()],
+        file_sha256: vec!["e".repeat(64)],
+    };
+    app.reduce(Message::YamlDataChecked(updates_workflow::YamlCheckOutcome {
+        display: YamlCheckDisplayContent {
+            severity: UpdateDisplaySeverity::Notice,
+            headline: "1 compatible YAML Data file available in release yaml-data-v2026.12.12."
+                .to_string(),
+            detail_lines: Vec::new(),
+            release_tag: Some("yaml-data-v2026.12.12".to_string()),
+            published_at: Some("2026-12-12T10:00:00Z".to_string()),
+            compatible_files: vec![YamlCompatibleFileSummary {
+                name: "CLASSIC Main.yaml".to_string(),
+                schema_version: "1.0".to_string(),
+                size_bytes: 2048,
+                summary: "CLASSIC Main.yaml (schema 1.0, 2048 bytes)".to_string(),
+            }],
+            incompatible_files: vec![YamlIncompatibleFileSummary {
+                name: "CLASSIC Fallout4.yaml".to_string(),
+                schema_version: "2.0".to_string(),
+                reason: "requires newer CLASSIC build".to_string(),
+                summary: "CLASSIC Fallout4.yaml — requires newer CLASSIC build".to_string(),
+            }],
+            upgrade_notice: Some(
+                "Release yaml-data-v2026.12.12 also includes 1 incompatible file that this CLASSIC build cannot install. Upgrade CLASSIC to consume the newer YAML Data."
+                    .to_string(),
+            ),
+            can_apply: true,
+        },
+        approved: Some(approved),
+    }));
+
+    // Verify inline review card renders release_tag, compatible file, and upgrade notice, then click Apply.
+    interact_and_reduce(&mut app, |sim| {
+        assert!(sim.find("yaml-data-v2026.12.12").is_ok());
+        assert!(
+            sim.find("• CLASSIC Main.yaml (schema 1.0, 2048 bytes)")
+                .is_ok()
+        );
+        assert!(
+            sim.find("Release yaml-data-v2026.12.12 also includes 1 incompatible file that this CLASSIC build cannot install. Upgrade CLASSIC to consume the newer YAML Data.")
+                .is_ok()
+        );
+        sim.click("Apply Data Updates")
+            .expect("Apply Data Updates button");
+    });
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::Decision {
+            kind: DecisionKind::ApplyYamlDataUpdates { .. },
+            ..
+        })
+    ));
+
+    // Confirm Apply in Decision modal -> emits ApplyYamlDataUpdates.
+    let apply_effects = interact_and_reduce(&mut app, |sim| {
+        assert!(sim.find("Apply YAML Data Updates").is_ok());
+        assert!(sim.find("Cancel").is_ok());
+        sim.click("Apply Data Updates")
+            .expect("Confirm Apply Data Updates button");
+    });
+    assert!(matches!(
+        apply_effects.as_slice(),
+        [Effect::ApplyYamlDataUpdates { .. }]
+    ));
+
+    app.reduce(Message::YamlDataApplied(YamlApplyDisplayContent {
+        severity: UpdateDisplaySeverity::Success,
+        headline: "Installed 1 YAML Data file. Previous copies are retained for rollback."
+            .to_string(),
+        detail_lines: Vec::new(),
+        installed_lines: vec!["CLASSIC Main.yaml (schema 1.0, previous copy retained)".to_string()],
+        failed_lines: Vec::new(),
+        installed_count: 1,
+        failed_count: 0,
+        requires_recheck: false,
+    }));
+
+    // Request Rollback -> opens Decision modal -> Confirm -> renders per-file rollback summary inline.
+    interact_and_reduce(&mut app, |sim| {
+        assert!(
+            sim.find("✓ CLASSIC Main.yaml (schema 1.0, previous copy retained)")
+                .is_ok()
+        );
+        sim.click("Rollback Data Update")
+            .expect("Rollback Data Update button");
+    });
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::Decision {
+            kind: DecisionKind::RollbackYamlDataUpdate,
+            ..
+        })
+    ));
+
+    let rollback_effects = interact_and_reduce(&mut app, |sim| {
+        assert!(sim.find("Rollback YAML Data Update").is_ok());
+        sim.click("Rollback Data Update")
+            .expect("Confirm Rollback Data Update button");
+    });
+    assert_eq!(rollback_effects, vec![Effect::RollbackYamlDataUpdate]);
+
+    app.reduce(Message::YamlDataRolledBack(YamlRollbackDisplayContent {
+        severity: UpdateDisplaySeverity::Success,
+        headline: "Rolled back 1 YAML Data file.".to_string(),
+        detail_lines: vec!["Rolled back CLASSIC Main.yaml.".to_string()],
+        rolled_back: vec!["CLASSIC Main.yaml".to_string()],
+        no_previous_version: Vec::new(),
+        failed: Vec::new(),
+    }));
+
+    {
+        let mut final_sim = build_simulator(&app);
+        assert!(final_sim.find("Rolled back 1 YAML Data file.").is_ok());
+        assert!(final_sim.find("• Rolled back CLASSIC Main.yaml.").is_ok());
+        final_sim
+            .snapshot(&app.theme(app.main_window_id().unwrap()))
+            .expect("tiny-skia snapshot of Settings Updates view should succeed");
+    }
+
+    // 4. About modal also exposes a manual Check for Updates trigger.
+    app.reduce(Message::OpenAbout);
+    let about_update_effects = interact_and_reduce(&mut app, |sim| {
+        sim.click("Check for Updates")
+            .expect("Check for Updates button in About modal");
+    });
+    assert!(matches!(
+        about_update_effects.as_slice(),
+        [Effect::CheckAppUpdates {
+            is_manual: true,
+            ..
+        }]
+    ));
 }

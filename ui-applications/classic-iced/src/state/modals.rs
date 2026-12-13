@@ -8,10 +8,12 @@ use classic_scangame_core::{
 };
 use classic_scanlog_core::is_restricted_path;
 use classic_shared_core::GameId;
+use classic_update_core::ApprovedUpdate;
 use classic_user_settings_core::UserSettings;
 use classic_xse_core::{XseType, is_xse_installed};
 
 use crate::state::scan::ScanSummaryData;
+use crate::state::settings::PendingSettingsLeave;
 
 /// Dismissal behavior tier enforced by `widgets/modal.rs` and `App::reduce`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +44,10 @@ pub enum DecisionKind {
     CancelActiveWorkAndExit,
     /// Permanent deletion confirmation for the active Autoscan Report in the `Results` workspace.
     DeleteReport { path: PathBuf },
+    /// Reviewed confirmation before applying approved `YAML Data Update Channel` files.
+    ApplyYamlDataUpdates { approved: ApprovedUpdate },
+    /// Confirmation before rolling back previously applied `YAML Data Update Channel` files.
+    RollbackYamlDataUpdate,
 }
 
 /// Cloneable Display Content state for the blocking `Local Ignore Recovery Decision` modal.
@@ -232,6 +238,9 @@ pub enum ActiveModal {
     ScanSummary(ScanSummaryData),
     LocalIgnoreRecovery(LocalIgnoreRecoveryModalData),
     GameSetupIntake(GameSetupIntakeModalState),
+    DirtySettingsGuard {
+        target: PendingSettingsLeave,
+    },
     Decision {
         kind: DecisionKind,
         title: String,
@@ -249,9 +258,10 @@ impl ActiveModal {
             | Self::About
             | Self::DegradedSettingsDiagnostics
             | Self::ScanSummary(_) => ModalTier::Informational,
-            Self::LocalIgnoreRecovery(_) | Self::GameSetupIntake(_) | Self::Decision { .. } => {
-                ModalTier::Decision
-            }
+            Self::LocalIgnoreRecovery(_)
+            | Self::GameSetupIntake(_)
+            | Self::DirtySettingsGuard { .. }
+            | Self::Decision { .. } => ModalTier::Decision,
         }
     }
 

@@ -12,9 +12,11 @@ use iced::{Alignment, Element, Length};
 use crate::message::Message;
 use crate::startup::CLASSIC_APP_VERSION;
 use crate::state::modals::{
-    ActiveModal, GameSetupIntakeModalState, HelpModalContent, LocalIgnoreRecoveryModalData,
+    ActiveModal, DecisionKind, GameSetupIntakeModalState, HelpModalContent,
+    LocalIgnoreRecoveryModalData,
 };
 use crate::state::scan::ScanSummaryData;
+use crate::state::settings::{AppUpdateState, PendingSettingsLeave};
 use crate::theme::{self, palette};
 use crate::views::scan_presentation;
 
@@ -26,22 +28,24 @@ const SIL_OFL_URL: &str = "https://openfontlicense.org/";
 pub fn view_modal<'a>(
     modal: &'a ActiveModal,
     settings: &'a UserSettings,
+    app_updates: &'a AppUpdateState,
     logo_handle: Option<&'a image::Handle>,
 ) -> Element<'a, Message> {
     match modal {
         ActiveModal::Help { content } => view_help_modal(content),
-        ActiveModal::About => view_about_modal(logo_handle),
+        ActiveModal::About => view_about_modal(app_updates, logo_handle),
         ActiveModal::DegradedSettingsDiagnostics => view_degraded_settings_modal(settings),
         ActiveModal::ScanSummary(summary) => view_scan_summary_modal(summary),
         ActiveModal::LocalIgnoreRecovery(data) => view_local_ignore_recovery_modal(data),
         ActiveModal::GameSetupIntake(state) => view_game_setup_intake_modal(state),
+        ActiveModal::DirtySettingsGuard { target } => view_dirty_settings_guard_modal(*target),
         ActiveModal::Decision {
+            kind,
             title,
             body,
             confirm_label,
             cancel_label,
-            ..
-        } => view_decision_modal(title, body, confirm_label, cancel_label),
+        } => view_decision_modal(kind, title, body, confirm_label, cancel_label),
     }
 }
 
@@ -125,7 +129,10 @@ fn view_help_modal(content: &HelpModalContent) -> Element<'_, Message> {
 
 /// Renders the Informational `About` modal (`CLASSIC.ico`, version, credits, GitHub link, and
 /// Inter SIL Open Font License 1.1 notice).
-fn view_about_modal<'a>(logo_handle: Option<&'a image::Handle>) -> Element<'a, Message> {
+fn view_about_modal<'a>(
+    app_updates: &'a AppUpdateState,
+    logo_handle: Option<&'a image::Handle>,
+) -> Element<'a, Message> {
     let mut header_row = row![].spacing(14).align_y(Alignment::Center);
     if let Some(handle) = logo_handle {
         header_row = header_row.push(
@@ -208,10 +215,59 @@ fn view_about_modal<'a>(logo_handle: Option<&'a image::Handle>) -> Element<'a, M
     .padding(12)
     .style(theme::inset_code_container);
 
+    let mut check_updates_btn = button(
+        text(if app_updates.checking {
+            "Checking…"
+        } else {
+            "Check for Updates"
+        })
+        .font(theme::INTER_BOLD)
+        .size(12),
+    )
+    .padding([6, 14])
+    .style(theme::secondary_button);
+    if !app_updates.checking {
+        check_updates_btn = check_updates_btn.on_press(Message::CheckAppUpdatesManual);
+    }
+
+    let mut updates_col = Column::new().spacing(6).push(
+        row![
+            text("Updates")
+                .font(theme::INTER_BOLD)
+                .size(12)
+                .color(palette::TEXT_PRIMARY),
+            Space::new().width(Length::Fill),
+            check_updates_btn,
+        ]
+        .align_y(Alignment::Center),
+    );
+    if let Some(display) = &app_updates.latest_display {
+        updates_col = updates_col.push(
+            text(&display.headline)
+                .font(theme::INTER)
+                .size(12)
+                .color(palette::TEXT_SECONDARY),
+        );
+        if let Some(cta_url) = AppUpdateState::validated_cta_url(display) {
+            updates_col = updates_col.push(
+                button(text("Open Releases").font(theme::INTER_BOLD).size(12))
+                    .padding([4, 10])
+                    .style(theme::link_button)
+                    .on_press(Message::OpenExternalUrl(cta_url)),
+            );
+        }
+    }
+
+    let updates_box = container(updates_col)
+        .width(Length::Fill)
+        .padding(10)
+        .style(theme::inset_code_container);
+
     let body = column![
         header_row,
         rule::horizontal(1).style(theme::subtle_rule),
         credits,
+        updates_box,
         font_notice,
     ]
     .spacing(14);
@@ -733,13 +789,65 @@ fn view_game_setup_intake_modal(state: &GameSetupIntakeModalState) -> Element<'_
     )
 }
 
+/// Renders the Decision-tier `Dirty Settings Guard` modal (`Save & Leave` / `Discard` / `Stay`,
+/// Escape → `Stay`, no backdrop dismiss).
+fn view_dirty_settings_guard_modal(target: PendingSettingsLeave) -> Element<'static, Message> {
+    let detail = match target {
+        PendingSettingsLeave::Navigate(workspace) => format!(
+            "You have unsaved changes in Settings. Save before switching to {}, discard your edits, or stay in Settings.",
+            workspace.label()
+        ),
+        PendingSettingsLeave::CloseWindow(_) => {
+            "You have unsaved changes in Settings. Save before exiting, discard your edits, or stay in Settings."
+                .to_string()
+        }
+    };
+
+    modal_frame(
+        "Unsaved Settings Changes",
+        None,
+        text(detail)
+            .font(theme::INTER)
+            .size(13)
+            .color(palette::TEXT_SECONDARY)
+            .into(),
+        row![
+            Space::new().width(Length::Fill),
+            button(text("Stay").font(theme::INTER_BOLD).size(13))
+                .padding([7, 16])
+                .style(theme::secondary_button)
+                .on_press(Message::DirtyGuardStay),
+            button(text("Discard").font(theme::INTER_BOLD).size(13))
+                .padding([7, 16])
+                .style(theme::danger_button)
+                .on_press(Message::DirtyGuardDiscard),
+            button(text("Save & Leave").font(theme::INTER_BOLD).size(13))
+                .padding([7, 16])
+                .style(theme::primary_button)
+                .on_press(Message::DirtyGuardSaveAndLeave),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .into(),
+        520.0,
+    )
+}
+
 /// Renders a Decision / Confirmation modal (no backdrop dismiss, Escape maps to Cancel).
 fn view_decision_modal<'a>(
+    kind: &'a DecisionKind,
     title: &'a str,
     body: &'a str,
     confirm_label: &'a str,
     cancel_label: &'a str,
 ) -> Element<'a, Message> {
+    let confirm_style = match kind {
+        DecisionKind::ApplyYamlDataUpdates { .. } => theme::primary_button,
+        DecisionKind::CancelActiveWorkAndExit
+        | DecisionKind::DeleteReport { .. }
+        | DecisionKind::RollbackYamlDataUpdate => theme::danger_button,
+    };
+
     modal_frame(
         title,
         None,
@@ -756,13 +864,13 @@ fn view_decision_modal<'a>(
                 .on_press(Message::CancelDecisionModal),
             button(text(confirm_label).font(theme::INTER_BOLD).size(13))
                 .padding([7, 16])
-                .style(theme::danger_button)
+                .style(confirm_style)
                 .on_press(Message::ConfirmDecisionModal),
         ]
         .spacing(10)
         .align_y(Alignment::Center)
         .into(),
-        480.0,
+        500.0,
     )
 }
 
