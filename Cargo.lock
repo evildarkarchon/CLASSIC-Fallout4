@@ -639,7 +639,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "classic-config-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "anyhow",
  "atomicwrites",
@@ -661,7 +661,7 @@ dependencies = [
 
 [[package]]
 name = "classic-cpp-bridge"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "classic-config-core",
  "classic-database-core",
@@ -699,7 +699,7 @@ dependencies = [
 
 [[package]]
 name = "classic-database-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "anyhow",
  "classic-shared-core",
@@ -717,7 +717,7 @@ dependencies = [
 
 [[package]]
 name = "classic-durable-publication"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "atomicwrites",
  "classic-vocabulary",
@@ -728,7 +728,7 @@ dependencies = [
 
 [[package]]
 name = "classic-file-io-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "anyhow",
  "criterion 0.6.0",
@@ -754,7 +754,7 @@ dependencies = [
 
 [[package]]
 name = "classic-iced"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "arboard",
  "classic-config-core",
@@ -790,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "classic-message-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "env_logger",
  "log",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "classic-path-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "anyhow",
  "classic-shared-core",
@@ -817,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "classic-resource-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -836,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "classic-scan-launch"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "classic-config-core",
  "classic-path-core",
@@ -850,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "classic-scan-presentation"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "classic-config-core",
  "classic-scan-launch",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "classic-scangame-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -911,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "classic-scanlog-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -955,7 +955,7 @@ dependencies = [
 
 [[package]]
 name = "classic-shared-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "criterion 0.8.2",
  "dashmap",
@@ -980,7 +980,7 @@ dependencies = [
 
 [[package]]
 name = "classic-tui"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "arboard",
  "classic-config-core",
@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "classic-update-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "anyhow",
  "classic-config-core",
@@ -1037,7 +1037,7 @@ dependencies = [
 
 [[package]]
 name = "classic-user-settings-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "classic-durable-publication",
  "classic-shared-core",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "classic-version-registry-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "classic-shared-core",
  "serde",
@@ -1061,11 +1061,11 @@ dependencies = [
 
 [[package]]
 name = "classic-vocabulary"
-version = "9.1.0"
+version = "9.2.0"
 
 [[package]]
 name = "classic-web-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "anyhow",
  "classic-shared-core",
@@ -1077,7 +1077,7 @@ dependencies = [
 
 [[package]]
 name = "classic-xse-core"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "anyhow",
  "classic-path-core",
