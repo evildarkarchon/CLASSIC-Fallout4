@@ -1,6 +1,6 @@
 [package]
 name = "classic-iced"
-version = "9.1.0"
+version = "9.2.0"
 edition = "2024"
 rust-version = "1.96.0"
 authors = ["CLASSIC Development Team"]

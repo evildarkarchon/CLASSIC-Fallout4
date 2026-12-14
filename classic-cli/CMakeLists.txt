@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(classic-cli VERSION 9.1.0 LANGUAGES CXX)
+project(classic-cli VERSION 9.2.0 LANGUAGES CXX)
 
 # ── Linker identity guard ────────────────────────────────────────────
 # Fail fast if CMake resolves a non-MSVC linker, including PATH-shadowed

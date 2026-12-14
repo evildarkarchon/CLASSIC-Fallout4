@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.25)
 # enforces that invariant so a `set_version.ps1` run that touches one
 # without the other fails the build instead of shipping a binary whose
 # CPack package version disagrees with the broadcast app version.
-project(ClassicGui VERSION 9.1.0 LANGUAGES CXX)
+project(ClassicGui VERSION 9.2.0 LANGUAGES CXX)
 
 # ── Linker identity guard ────────────────────────────────────────────
 # Fail fast if CMake resolves a non-MSVC linker, including PATH-shadowed
