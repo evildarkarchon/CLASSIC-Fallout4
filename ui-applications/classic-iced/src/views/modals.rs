@@ -35,6 +35,7 @@ pub fn view_modal<'a>(
         ActiveModal::Help { content } => view_help_modal(content),
         ActiveModal::About => view_about_modal(app_updates, logo_handle),
         ActiveModal::DegradedSettingsDiagnostics => view_degraded_settings_modal(settings),
+        ActiveModal::BackupsFolderUnavailable => view_backups_folder_unavailable_modal(),
         ActiveModal::ScanSummary(summary) => view_scan_summary_modal(summary),
         ActiveModal::LocalIgnoreRecovery(data) => view_local_ignore_recovery_modal(data),
         ActiveModal::GameSetupIntake(state) => view_game_setup_intake_modal(state),
@@ -843,9 +844,13 @@ fn view_decision_modal<'a>(
 ) -> Element<'a, Message> {
     let confirm_style = match kind {
         DecisionKind::ApplyYamlDataUpdates { .. } => theme::primary_button,
+        DecisionKind::OverwriteBackup { .. } | DecisionKind::RestoreBackup { .. } => {
+            theme::warn_button
+        }
         DecisionKind::CancelActiveWorkAndExit
         | DecisionKind::DeleteReport { .. }
-        | DecisionKind::RollbackYamlDataUpdate => theme::danger_button,
+        | DecisionKind::RollbackYamlDataUpdate
+        | DecisionKind::RemoveBackup { .. } => theme::danger_button,
     };
 
     modal_frame(
@@ -871,6 +876,51 @@ fn view_decision_modal<'a>(
         .align_y(Alignment::Center)
         .into(),
         500.0,
+    )
+}
+
+/// Renders the Informational modal when `Open CLASSIC Backups` resolves to `None`, offering a
+/// direct jump to `Settings → Paths`.
+fn view_backups_folder_unavailable_modal() -> Element<'static, Message> {
+    let body = column![
+        text(
+            "CLASSIC could not locate a backups directory because no valid Game Folder is configured and no existing CLASSIC Backup directory was found."
+        )
+        .font(theme::INTER)
+        .size(13)
+        .color(palette::TEXT_SECONDARY),
+        text(
+            "Configure your Game Installation Folder in Settings → Paths to create and open <Game Folder>/CLASSIC_Backups."
+        )
+        .font(theme::INTER)
+        .size(12)
+        .color(palette::TEXT_MUTED),
+    ]
+    .spacing(8);
+
+    modal_frame(
+        "CLASSIC Backups Folder Unavailable",
+        None,
+        body.into(),
+        row![
+            Space::new().width(Length::Fill),
+            button(text("Close").font(theme::INTER_BOLD).size(13))
+                .padding([7, 16])
+                .style(theme::secondary_button)
+                .on_press(Message::DismissModal),
+            button(
+                text("Open Settings → Paths")
+                    .font(theme::INTER_BOLD)
+                    .size(13)
+            )
+            .padding([7, 16])
+            .style(theme::primary_button)
+            .on_press(Message::OpenSettingsPaths),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .into(),
+        520.0,
     )
 }
 

@@ -31,7 +31,7 @@ const EXECUTOR_SOURCE: &str = "executor.rs";
 ///
 /// Maintained explicitly so diffs review every added module, guarded by
 /// [`the_audit_covers_every_iced_source_file`].
-const AUDITED_SOURCES: [&str; 26] = [
+const AUDITED_SOURCES: [&str; 31] = [
     "app.rs",
     "assets.rs",
     "executor.rs",
@@ -40,15 +40,20 @@ const AUDITED_SOURCES: [&str; 26] = [
     "message.rs",
     "single_instance.rs",
     "startup.rs",
+    "state/backups.rs",
     "state/modals.rs",
     "state/mod.rs",
+    "state/papyrus.rs",
     "state/results.rs",
     "state/scan.rs",
     "state/settings.rs",
     "state/shell.rs",
     "theme.rs",
+    "views/articles.rs",
+    "views/backups.rs",
     "views/modals.rs",
     "views/mod.rs",
+    "views/papyrus_window.rs",
     "views/results.rs",
     "views/scan.rs",
     "views/scan_presentation.rs",
@@ -61,10 +66,12 @@ const AUDITED_SOURCES: [&str; 26] = [
 ];
 
 /// Workflow modules audited alongside [`AUDITED_SOURCES`].
-const WORKFLOW_SOURCES: [&str; 9] = [
+const WORKFLOW_SOURCES: [&str; 11] = [
+    "workflows/backups.rs",
     "workflows/desktop.rs",
     "workflows/game_files.rs",
     "workflows/mod.rs",
+    "workflows/papyrus.rs",
     "workflows/results.rs",
     "workflows/scan.rs",
     "workflows/settings.rs",

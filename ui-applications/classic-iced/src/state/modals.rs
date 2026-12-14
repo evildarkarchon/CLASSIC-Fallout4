@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use classic_resource_core::BackupType;
 use classic_scan_presentation::RecoveryPrompt;
 use classic_scangame_core::{
     GameSetupIntakeResult, GameSetupPathUpdateKind, GameSetupRequiredAction,
@@ -48,6 +49,12 @@ pub enum DecisionKind {
     ApplyYamlDataUpdates { approved: ApprovedUpdate },
     /// Confirmation before rolling back previously applied `YAML Data Update Channel` files.
     RollbackYamlDataUpdate,
+    /// Overwrite confirmation when creating a backup for a target that already has a snapshot.
+    OverwriteBackup { backup_type: BackupType },
+    /// Confirmation before restoring backed-up files over the game folder.
+    RestoreBackup { backup_type: BackupType },
+    /// Permanent deletion confirmation before removing a game-target backup snapshot.
+    RemoveBackup { backup_type: BackupType },
 }
 
 /// Cloneable Display Content state for the blocking `Local Ignore Recovery Decision` modal.
@@ -235,6 +242,7 @@ pub enum ActiveModal {
     },
     About,
     DegradedSettingsDiagnostics,
+    BackupsFolderUnavailable,
     ScanSummary(ScanSummaryData),
     LocalIgnoreRecovery(LocalIgnoreRecoveryModalData),
     GameSetupIntake(GameSetupIntakeModalState),
@@ -257,6 +265,7 @@ impl ActiveModal {
             Self::Help { .. }
             | Self::About
             | Self::DegradedSettingsDiagnostics
+            | Self::BackupsFolderUnavailable
             | Self::ScanSummary(_) => ModalTier::Informational,
             Self::LocalIgnoreRecovery(_)
             | Self::GameSetupIntake(_)

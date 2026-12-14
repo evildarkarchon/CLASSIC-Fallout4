@@ -237,6 +237,7 @@ fn close_time_ui_iced_effect_emission_and_noop_skip() {
                 width: initial.width,
                 height: initial.height,
             }),
+            papyrus_window: None,
             results_zoom_percent: None,
             results_list_width_percent: None,
         }]

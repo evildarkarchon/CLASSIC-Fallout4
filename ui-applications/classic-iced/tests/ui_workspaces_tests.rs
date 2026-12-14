@@ -13,14 +13,18 @@ use std::time::{Duration, SystemTime};
 
 use classic_iced::app::{App, Effect};
 use classic_iced::message::Message;
+use classic_iced::state::backups::{BackupOperationKind, BackupTargetSnapshot};
 use classic_iced::state::modals::{ActiveModal, DecisionKind};
 use classic_iced::state::results::{LARGE_REPORT_THRESHOLD_BYTES, ReportViewerState};
 use classic_iced::state::settings::{PendingSettingsLeave, SettingsSection};
 use classic_iced::state::shell::Workspace;
 use classic_iced::theme::layout;
 use classic_iced::widgets::split_pane::{DIVIDER_HANDLE_WIDTH, split_pane_widths};
+use classic_iced::workflows::papyrus::PapyrusPollEvent;
 use classic_iced::workflows::settings as settings_workflow;
 use classic_iced::workflows::updates as updates_workflow;
+use classic_resource_core::{BackupType, OpenBackupsDir};
+use classic_scanlog_core::PapyrusStats;
 use classic_scanlog_core::report_discovery::{DiscoveredReport, parse_report_filename_timestamp};
 use classic_update_core::{
     AppNotificationDisplay, ApprovedUpdate, Classification, NotificationStatus,
@@ -31,10 +35,14 @@ use classic_update_core::{
 use classic_user_settings_core::{
     UserSettings, UserSettingsUpdate, UserSettingsUpdatePreview, bootstrap_if_missing,
 };
-use iced::{Event, Point, mouse};
+use classic_web_core::curated_articles;
+use iced::{Event, Point, Size, mouse, window};
 use tempfile::TempDir;
 
-use common::{DEFAULT_TEST_SIZE, build_simulator, interact_and_reduce};
+use common::{
+    DEFAULT_TEST_SIZE, build_simulator, build_simulator_for_window, interact_and_reduce,
+    interact_and_reduce_for_window,
+};
 
 fn new_bootstrapped_app() -> (TempDir, App) {
     let temp = TempDir::new().expect("temp dir");
@@ -849,4 +857,305 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
             ..
         }]
     ));
+}
+
+#[test]
+fn backups_workspace_renders_2x2_cards_missing_game_root_callout_modals_and_open_backups() {
+    let (temp, mut app) = new_bootstrapped_app();
+
+    // 1. Navigate to Backups while game_root is unset -> inline callout + Open Backups modal.
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("Backups").expect("Backups rail button");
+    });
+    assert_eq!(app.shell.active_workspace, Workspace::Backups);
+
+    {
+        let mut sim = build_simulator(&app);
+        assert!(sim.find("Backups Manager").is_ok());
+        assert!(sim.find("Game Folder Not Configured").is_ok());
+        assert!(sim.find("Configure Game Folder").is_ok());
+        assert!(sim.find("Script Extender (XSE)").is_ok());
+        assert!(sim.find("ReShade").is_ok());
+        assert!(sim.find("Vulkan").is_ok());
+        assert!(sim.find("ENB").is_ok());
+        assert!(sim.find("f4se_*.dll, skse_*.dll, xse_*.dll").is_ok());
+        assert!(sim.find("Open CLASSIC Backups").is_ok());
+    }
+
+    // Open CLASSIC Backups when unresolved opens modal with direct Open Settings -> Paths action.
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("Open CLASSIC Backups")
+            .expect("Open CLASSIC Backups header button");
+    });
+    assert_eq!(
+        app.active_modal,
+        Some(ActiveModal::BackupsFolderUnavailable)
+    );
+    interact_and_reduce(&mut app, |sim| {
+        assert!(sim.find("CLASSIC Backups Folder Unavailable").is_ok());
+        sim.click("Open Settings → Paths")
+            .expect("Open Settings -> Paths modal CTA");
+    });
+    assert!(app.active_modal.is_none());
+    assert_eq!(app.shell.active_workspace, Workspace::Settings);
+    assert_eq!(app.settings_state.active_section, SettingsSection::Paths);
+
+    // Inline Configure Game Folder callout also routes directly to Settings -> Paths.
+    app.reduce(Message::NavigateTo(Workspace::Backups));
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("Configure Game Folder")
+            .expect("Configure Game Folder callout button");
+    });
+    assert_eq!(app.shell.active_workspace, Workspace::Settings);
+    assert_eq!(app.settings_state.active_section, SettingsSection::Paths);
+
+    // 2. Configure valid game_root and return to Backups.
+    let game_dir = temp.path().join("Fallout4");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    let UserSettingsUpdatePreview::Accepted(accepted) = app.settings.preview_update(
+        UserSettingsUpdate::new().with_game_root(Some(game_dir.display().to_string())),
+    ) else {
+        panic!("expected accepted game_root update");
+    };
+    accepted.commit(temp.path()).unwrap();
+    app.settings = UserSettings::open(temp.path());
+
+    let enter_effects = app.reduce(Message::NavigateTo(Workspace::Backups));
+    let refresh_gen = enter_effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::RefreshBackupStatuses { generation, .. } => Some(generation),
+            _ => None,
+        })
+        .expect("entering Backups with valid game_root must refresh backup infos");
+
+    let mut snapshots = [
+        BackupTargetSnapshot::empty(BackupType::XSE),
+        BackupTargetSnapshot::empty(BackupType::ReShade),
+        BackupTargetSnapshot::empty(BackupType::Vulkan),
+        BackupTargetSnapshot::empty(BackupType::ENB),
+    ];
+    snapshots[0].exists = true;
+    snapshots[0].file_count = 3;
+    snapshots[0].last_snapshot = Some("2026-12-12 19:00:00".to_string());
+    app.reduce(Message::BackupsRefreshed {
+        generation: refresh_gen,
+        snapshots,
+    });
+
+    {
+        let mut sim = build_simulator(&app);
+        assert!(sim.find("Game Folder Not Configured").is_err());
+        assert!(sim.find("BACKED UP").is_ok());
+        assert!(sim.find("NOT BACKED UP").is_ok());
+        assert!(
+            sim.find("Last snapshot: 2026-12-12 19:00:00 · 3 files")
+                .is_ok()
+        );
+        sim.snapshot(&app.theme(app.main_window_id().unwrap()))
+            .expect("tiny-skia snapshot of Backups 2x2 grid should succeed");
+    }
+
+    // Open CLASSIC Backups now resolves to `<game_root>/CLASSIC_Backups`.
+    let open_effects = interact_and_reduce(&mut app, |sim| {
+        sim.click("Open CLASSIC Backups")
+            .expect("Open CLASSIC Backups button");
+    });
+    assert_eq!(
+        open_effects,
+        vec![Effect::OpenBackupsDir(OpenBackupsDir::GameBackups(
+            game_dir.join("CLASSIC_Backups")
+        ))]
+    );
+
+    // Existing XSE snapshot -> clicking Backup opens Overwrite Decision modal; backdrop does not dismiss.
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("Backup").expect("XSE Backup button");
+    });
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::Decision {
+            kind: DecisionKind::OverwriteBackup {
+                backup_type: BackupType::XSE
+            },
+            ..
+        })
+    ));
+    interact_and_reduce(&mut app, |sim| {
+        assert!(sim.find("Overwrite Script Extender (XSE) Backup?").is_ok());
+        assert!(sim.find("Overwrite Backup").is_ok());
+        assert!(sim.find("Cancel").is_ok());
+        sim.point_at(Point::new(12.0, 12.0));
+        let _ = sim.simulate([
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ]);
+    });
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::Decision { .. })
+    ));
+    app.reduce(Message::ModalEscapePressed);
+    assert!(app.active_modal.is_none());
+
+    // Clicking Remove opens destructive Remove confirmation modal and Confirm runs Remove.
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("Remove").expect("XSE Remove button");
+    });
+    let remove_effects = interact_and_reduce(&mut app, |sim| {
+        assert!(sim.find("Remove Script Extender (XSE) Backup?").is_ok());
+        sim.click("Remove Permanently")
+            .expect("Confirm Remove Permanently button");
+    });
+    assert_eq!(
+        remove_effects,
+        vec![Effect::RunBackupOperation {
+            game_root: game_dir,
+            backup_type: BackupType::XSE,
+            kind: BackupOperationKind::Remove,
+        }]
+    );
+}
+
+#[test]
+fn articles_workspace_renders_3x3_curated_grid_from_core_and_opens_https_urls() {
+    let (_temp, mut app) = new_bootstrapped_app();
+
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("Articles").expect("Articles rail button");
+    });
+    assert_eq!(app.shell.active_workspace, Workspace::Articles);
+
+    let articles = curated_articles();
+    {
+        let mut sim = build_simulator(&app);
+        assert!(sim.find("Curated Articles").is_ok());
+        for article in articles {
+            assert!(
+                sim.find(article.title).is_ok(),
+                "Articles grid must render core title `{}`",
+                article.title
+            );
+        }
+        sim.snapshot(&app.theme(app.main_window_id().unwrap()))
+            .expect("tiny-skia snapshot of Articles 3x3 grid should succeed");
+    }
+
+    // Clicking curated article cards dispatches exact HTTPS URLs from classic-web-core.
+    for index in [0usize, 5, 8] {
+        let article = articles[index];
+        let effects = interact_and_reduce(&mut app, |sim| {
+            sim.click(article.title)
+                .unwrap_or_else(|err| panic!("clicking `{}` failed: {err}", article.title));
+        });
+        assert_eq!(
+            effects,
+            vec![Effect::OpenExternalUrl(article.url.to_string())]
+        );
+    }
+}
+
+#[test]
+fn detached_papyrus_monitor_window_renders_unconfigured_waiting_live_kpis_rotation_and_stop() {
+    let (temp, mut app) = new_bootstrapped_app();
+    let main_id = app.main_window_id().unwrap();
+
+    // 1. Open Papyrus Monitor from top context strip pill when documents_root is unset.
+    let open_effects = interact_and_reduce(&mut app, |sim| {
+        sim.click("Papyrus Monitor")
+            .expect("top context strip Papyrus Monitor pill");
+    });
+    assert!(matches!(
+        open_effects.as_slice(),
+        [Effect::OpenPapyrusWindow {
+            width: 420,
+            height: 360
+        }]
+    ));
+
+    let papyrus_id = window::Id::unique();
+    app.reduce(Message::PapyrusWindowOpened(papyrus_id));
+    let papyrus_size = Size::new(420.0, 360.0);
+
+    // Unconfigured state shows "Documents folder not configured" + Open Settings -> Paths CTA.
+    let jump_effects = interact_and_reduce_for_window(&mut app, papyrus_id, papyrus_size, |sim| {
+        assert!(sim.find("Documents folder not configured").is_ok());
+        assert!(sim.find("Stop Monitoring").is_ok());
+        sim.click("Open Settings → Paths")
+            .expect("Open Settings -> Paths CTA inside Papyrus window");
+    });
+    assert_eq!(app.shell.active_workspace, Workspace::Settings);
+    assert_eq!(app.settings_state.active_section, SettingsSection::Paths);
+    assert_eq!(jump_effects, vec![Effect::FocusMainWindow(main_id)]);
+
+    // 2. Configure documents_root -> Papyrus window transitions to Waiting for Papyrus.0.log…
+    let docs_dir = temp.path().join("MyDocs");
+    std::fs::create_dir_all(&docs_dir).unwrap();
+    let UserSettingsUpdatePreview::Accepted(accepted) = app.settings.preview_update(
+        UserSettingsUpdate::new().with_documents_root(Some(docs_dir.display().to_string())),
+    ) else {
+        panic!("expected accepted documents_root update");
+    };
+    accepted.commit(temp.path()).unwrap();
+    let reopened = UserSettings::open(temp.path());
+    app.reduce(Message::SettingsReloaded(Ok(reopened)));
+
+    {
+        let mut sim = build_simulator_for_window(&app, papyrus_id, papyrus_size);
+        assert!(sim.find("Waiting for Papyrus.0.log…").is_ok());
+        assert!(
+            sim.find("Ensure bEnableLogging=1 is set and launch the game.")
+                .is_ok()
+        );
+        assert!(sim.find("Dumps").is_ok());
+        assert!(sim.find("Stacks").is_ok());
+        assert!(sim.find("Warnings").is_ok());
+        assert!(sim.find("Errors").is_ok());
+        assert!(sim.find("Lines Processed").is_ok());
+        assert!(sim.find("Dumps/Stacks").is_ok());
+        sim.snapshot(&app.theme(papyrus_id))
+            .expect("tiny-skia snapshot of Papyrus waiting view should succeed");
+    }
+
+    // 3. Feed live Attached/Updated stats and verify KPI counters & ratio render cleanly.
+    app.reduce(Message::PapyrusPollEvent(PapyrusPollEvent::Attached {
+        stats: PapyrusStats {
+            dumps: 3,
+            stacks: 6,
+            warnings: 12,
+            errors: 2,
+            last_modified: None,
+            lines_processed: 48,
+        },
+    }));
+    {
+        let mut sim = build_simulator_for_window(&app, papyrus_id, Size::new(380.0, 320.0));
+        assert!(sim.find("LIVE").is_ok());
+        assert!(sim.find("Monitoring Papyrus.0.log").is_ok());
+        assert!(sim.find("0.50").is_ok());
+        assert!(sim.find("48").is_ok());
+        sim.snapshot(&app.theme(papyrus_id))
+            .expect("tiny-skia snapshot of Papyrus live KPI view at min 380x320 should succeed");
+    }
+
+    // 4. Feed Rotated event -> displays "Log rotated — counters reset".
+    app.reduce(Message::PapyrusPollEvent(PapyrusPollEvent::Rotated {
+        stats: PapyrusStats::new(),
+    }));
+    {
+        let mut sim = build_simulator_for_window(&app, papyrus_id, papyrus_size);
+        assert!(sim.find("Log rotated — counters reset").is_ok());
+    }
+
+    // 5. Clicking Stop Monitoring stops polling and collects geometry for close & persistence.
+    let stop_effects = interact_and_reduce_for_window(&mut app, papyrus_id, papyrus_size, |sim| {
+        sim.click("Stop Monitoring")
+            .expect("Stop Monitoring button inside Papyrus window");
+    });
+    assert!(!app.papyrus.active);
+    assert!(!app.shell.papyrus_active);
+    assert_eq!(
+        stop_effects,
+        vec![Effect::CollectPapyrusCloseGeometry(papyrus_id)]
+    );
 }

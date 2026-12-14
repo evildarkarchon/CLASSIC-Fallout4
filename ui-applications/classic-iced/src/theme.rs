@@ -774,6 +774,29 @@ pub fn workbench_checkbox(_theme: &Theme, status: checkbox::Status) -> checkbox:
     }
 }
 
+/// Clickable card surface button for the `Articles` 3×3 link grid.
+pub fn article_card_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let (bg, border_color) = match status {
+        button::Status::Hovered | button::Status::Pressed => {
+            (palette::BG_SURFACE_ELEVATED, palette::ACCENT_LINK)
+        }
+        button::Status::Disabled | button::Status::Active => {
+            (palette::BG_SURFACE, palette::BORDER_SUBTLE)
+        }
+    };
+
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: palette::TEXT_PRIMARY,
+        border: Border {
+            color: border_color,
+            width: 1.0,
+            radius: radius::LG.into(),
+        },
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 #[path = "theme_tests.rs"]
 mod tests;
