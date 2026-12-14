@@ -511,7 +511,8 @@ fn settings_workspace_subnav_dirty_guard_conflict_banner_and_save_workflow() {
 
     // Switch through Scanning -> Paths -> Updates sub-nav sections.
     interact_and_reduce(&mut app, |sim| {
-        assert!(sim.find("Managed Game").is_ok());
+        assert!(sim.find("Managed Game").is_err());
+        assert!(sim.find("Game Version").is_ok());
         assert!(sim.find("Reset to Defaults").is_ok());
         assert!(sim.find("Save Settings").is_ok());
         sim.click("Scanning").expect("Scanning sub-nav button");

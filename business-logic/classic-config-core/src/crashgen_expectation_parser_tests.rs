@@ -178,3 +178,36 @@ fn rejects_non_mapping_root_with_diagnostic() {
     assert!(result.rules.is_none());
     assert_eq!(result.diagnostics[0].path, "$");
 }
+
+#[test]
+fn parses_expect_any_and_rejects_non_true_any() {
+    let document = json!({
+        "version": 1,
+        "checks": [
+            {
+                "id": "achievements_default",
+                "target": { "section": "Patches", "key": "Achievements", "type": "bool" },
+                "expect": { "any": true },
+                "messages": {
+                    "fail": "invalid",
+                    "pass": "ok"
+                }
+            },
+            {
+                "id": "bad_any",
+                "target": { "section": "Patches", "key": "Achievements", "type": "bool" },
+                "expect": { "any": false },
+                "messages": { "fail": "invalid" }
+            }
+        ]
+    });
+
+    let result = parse_crashgen_expectations(&document, None);
+    let rules = result.rules.expect("rules should parse");
+
+    assert_eq!(rules.checks.len(), 1);
+    assert_eq!(rules.checks[0].id, "achievements_default");
+    assert_eq!(rules.checks[0].expect, ExpectedValue::Any);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(result.diagnostics[0].path, "$.checks[1].expect.any");
+}
