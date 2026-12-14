@@ -101,7 +101,7 @@ fn autoscan_report_assembler_applies_canonical_order_to_typed_contributions() {
 }
 
 #[test]
-fn autoscan_report_assembler_renders_resolved_formids_and_omits_unresolved_identifiers() {
+fn autoscan_report_assembler_renders_resolved_and_unresolved_formids() {
     let report_lines = AutoscanReportAssembler::new().assemble(
         &base_facts(),
         AutoscanReportContributions {
@@ -137,7 +137,7 @@ fn autoscan_report_assembler_renders_resolved_formids_and_omits_unresolved_ident
 
     assert!(text.contains("- Found.esp | 01ABCDEF | Resolved value | 1\n"));
     assert!(text.contains("- Missing.esp | 02123456 | 2\n"));
-    assert!(!text.contains("03999999"));
+    assert!(text.contains("- Unknown Plugin | 03999999 | 4\n"));
     assert!(text.contains("These Form IDs were caught by Buffout 4"));
 }
 
@@ -161,7 +161,7 @@ fn autoscan_report_assembler_preserves_legacy_output_for_completed_empty_formid_
 }
 
 #[test]
-fn autoscan_report_assembler_omits_formid_section_for_unresolved_only_findings() {
+fn autoscan_report_assembler_renders_formid_section_for_unresolved_only_findings() {
     let report = AutoscanReportAssembler::new()
         .assemble(
             &base_facts(),
@@ -180,9 +180,9 @@ fn autoscan_report_assembler_omits_formid_section_for_unresolved_only_findings()
         )
         .join("");
 
-    assert!(!report.contains("### Checking FormIDs"));
-    assert!(!report.contains("These Form IDs were caught by"));
-    assert!(!report.contains("03999999"));
+    assert!(report.contains("### Checking FormIDs"));
+    assert!(report.contains("- Unknown Plugin | 03999999 | 4\n"));
+    assert!(report.contains("These Form IDs were caught by Buffout 4"));
 }
 
 #[test]

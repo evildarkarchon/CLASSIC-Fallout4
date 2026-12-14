@@ -237,6 +237,7 @@ Under legacy `schema_version: "1.x"` the value was decorated (`CLASSIC v9.1.0`);
 - `settings_rules.checks[].target.value_type`
 - `settings_rules.checks[].when`
 - `settings_rules.checks[].expect.equals`
+- `settings_rules.checks[].expect.any`
 - `settings_rules.checks[].messages.fail`
 - `settings_rules.checks[].messages.fix`
 - `settings_rules.checks[].messages.pass`

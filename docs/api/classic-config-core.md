@@ -804,7 +804,7 @@ Important behavior:
 
 ### `ExpectedValue`, `TargetValueType`, and value matching
 
-Supported expected values: `ExpectedValue::Bool(bool)`, `ExpectedValue::Int(i64)`, `ExpectedValue::String(String)`.
+Supported expected values: `ExpectedValue::Bool(bool)`, `ExpectedValue::Int(i64)`, `ExpectedValue::String(String)`, `ExpectedValue::Any`.
 
 Supported target types: `TargetValueType::Bool`, `TargetValueType::Int`, `TargetValueType::String`.
 
@@ -813,6 +813,7 @@ Matching behavior from `value_matches()`:
 - bool parsing accepts `true/1/yes/on` and `false/0/no/off`
 - int parsing trims and parses as `i64`
 - string comparisons compare trimmed current values to the expected string
+- `ExpectedValue::Any` (authored as `expect.any: true`) matches any valid value for `target.value_type` (valid bool, valid `i64`, or non-empty trimmed string)
 - if `target.value_type` and `expect` differ, the evaluator still falls back to matching on the `ExpectedValue` variant instead of erroring
 
 ### `EvaluationOutcome` and `EvaluationResult`

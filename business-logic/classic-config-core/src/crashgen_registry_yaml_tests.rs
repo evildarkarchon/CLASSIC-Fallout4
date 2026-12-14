@@ -324,7 +324,9 @@ fn shipped_fallout4_yaml_carries_required_crashgen_expectations() {
         .collect();
     for required_id in [
         "achievements_conflict",
+        "achievements_default",
         "memory_manager_xcell",
+        "memory_manager_default",
         "havok_xcell",
         "bstexture_xcell",
         "scaleform_xcell",
@@ -360,4 +362,101 @@ fn shipped_fallout4_yaml_carries_required_crashgen_expectations() {
         .expect("default must carry an explicit empty Crashgen Expectations block");
     assert!(default_rules.preflight.is_empty());
     assert!(default_rules.checks.is_empty());
+}
+
+#[test]
+fn shipped_fallout4_yaml_evaluates_buffout_achievements_and_memory_manager_defaults() {
+    use crate::{
+        ConfigLayout, CrashgenSettingsSnapshot, EvaluationContext, OutcomeKind, evaluate_rules,
+    };
+
+    let yaml_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("CLASSIC Data")
+        .join("databases")
+        .join("CLASSIC Fallout4.yaml");
+    let yaml_content = std::fs::read_to_string(&yaml_path)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", yaml_path.display()));
+    let game_data = parse_yaml_document(&yaml_content);
+    let registry = parse_crashgen_registry(&game_data);
+    let buffout_rules = registry
+        .get("Buffout 4")
+        .and_then(|entry| entry.settings_rules.as_ref())
+        .expect("Buffout 4 settings_rules must exist");
+
+    // Without Achievements mods or X-Cell/Baka ScrapHeap: both defaults emit pass outcomes.
+    let mut settings = CrashgenSettingsSnapshot::new();
+    settings.insert("Patches", "Achievements", "true");
+    settings.insert("Patches", "MemoryManager", "true");
+    let result = evaluate_rules(
+        buffout_rules,
+        &EvaluationContext {
+            crashgen_name: "Buffout 4".to_string(),
+            display_section: "[Compatibility]".to_string(),
+            installed_plugins: HashSet::new(),
+            settings,
+            config_layout: ConfigLayout::Og,
+            crashgen_version: Some((1, 28, 6)),
+        },
+    );
+    let achievements = result
+        .outcomes
+        .iter()
+        .find(|outcome| outcome.id == "achievements_default")
+        .expect("achievements_default should emit without achievements mods");
+    assert_eq!(achievements.kind, OutcomeKind::Success);
+    assert_eq!(
+        achievements.message,
+        "Achievements parameter is correctly configured in your Buffout 4 settings!"
+    );
+
+    let memory = result
+        .outcomes
+        .iter()
+        .find(|outcome| outcome.id == "memory_manager_default")
+        .expect("memory_manager_default should emit without X-Cell");
+    assert_eq!(memory.kind, OutcomeKind::Success);
+    assert_eq!(
+        memory.message,
+        "Memory Manager parameter is correctly configured in your Buffout 4 settings!"
+    );
+
+    // Without Achievements mods, Achievements = false still passes; MemoryManager = false warns
+    // even if obsolete bakascrapheap.dll is installed (alongside its preflight redundancy error).
+    let mut disabled_settings = CrashgenSettingsSnapshot::new();
+    disabled_settings.insert("Patches", "Achievements", "false");
+    disabled_settings.insert("Patches", "MemoryManager", "false");
+    let disabled_result = evaluate_rules(
+        buffout_rules,
+        &EvaluationContext {
+            crashgen_name: "Buffout 4".to_string(),
+            display_section: "[Compatibility]".to_string(),
+            installed_plugins: HashSet::from(["bakascrapheap.dll".to_string()]),
+            settings: disabled_settings,
+            config_layout: ConfigLayout::Og,
+            crashgen_version: Some((1, 28, 6)),
+        },
+    );
+    assert!(
+        disabled_result
+            .outcomes
+            .iter()
+            .any(|outcome| outcome.id == "bakascrapheap_redundant_buffout"
+                && outcome.kind == OutcomeKind::Issue),
+        "bakascrapheap_redundant_buffout should flag obsolete Baka ScrapHeap"
+    );
+    let achievements_false = disabled_result
+        .outcomes
+        .iter()
+        .find(|outcome| outcome.id == "achievements_default")
+        .expect("achievements_default should emit when Achievements is false");
+    assert_eq!(achievements_false.kind, OutcomeKind::Success);
+
+    let memory_false = disabled_result
+        .outcomes
+        .iter()
+        .find(|outcome| outcome.id == "memory_manager_default")
+        .expect("memory_manager_default should emit when MemoryManager is false without X-Cell");
+    assert_eq!(memory_false.kind, OutcomeKind::Issue);
 }

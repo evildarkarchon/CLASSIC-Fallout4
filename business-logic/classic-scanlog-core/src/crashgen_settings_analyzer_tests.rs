@@ -244,3 +244,102 @@ fn immutable_analyzer_handle_is_send_and_sync() {
 
     assert_send_sync::<CrashgenSettingsAnalyzer>();
 }
+
+#[test]
+fn disabled_setting_notices_suppress_xcell_allocators_only_when_xcell_is_installed() {
+    let xcell_dlls = vec![
+        "x-cell-fo4.dll".to_string(),
+        "x-cell-og.dll".to_string(),
+        "x-cell-ng2.dll".to_string(),
+        "x-cell-ae.dll".to_string(),
+    ];
+    let make_xcell_check = |id: &str, key: &str| CheckRule {
+        id: id.to_string(),
+        target: RuleTarget {
+            section: "Patches".to_string(),
+            key: key.to_string(),
+            value_type: TargetValueType::Bool,
+        },
+        when: Predicate::PluginAny(xcell_dlls.clone()),
+        expect: ExpectedValue::Bool(false),
+        messages: RuleMessages {
+            fail: format!("X-Cell is installed, but {key} is true"),
+            fix: None,
+            pass: Some(format!("{key} configured for X-Cell")),
+        },
+        severity: RuleSeverity::Warning,
+    };
+
+    let analyzer = CrashgenSettingsAnalyzer::new(
+        "Buffout 4".to_string(),
+        CrashgenEntry {
+            display_section: "[Compatibility]".to_string(),
+            ignore_keys: HashSet::new(),
+            settings_rules: Some(CrashgenSettingsRules {
+                version: 1,
+                preflight: Vec::new(),
+                checks: vec![
+                    make_xcell_check("havok_xcell", "HavokMemorySystem"),
+                    make_xcell_check("scaleform_xcell", "ScaleformAllocator"),
+                    make_xcell_check("smallblock_xcell", "SmallBlockAllocator"),
+                ],
+            }),
+        },
+    )
+    .unwrap();
+
+    let mut settings = CrashgenSettingsSnapshot::new();
+    settings.insert("Patches", "HavokMemorySystem", "false");
+    settings.insert("Patches", "ScaleformAllocator", "false");
+    settings.insert("Patches", "SmallBlockAllocator", "false");
+    settings.insert("Fixes", "ActorIsHostileToActor", "false");
+
+    // With X-Cell installed, the three allocator checks pass with expected=false, so only the
+    // unrelated disabled setting produces a DisabledSettingNotice.
+    let with_xcell = analyzer
+        .analyze(CrashgenSettingsAnalysisInput {
+            settings: &settings,
+            installed_plugins: &HashSet::from(["x-cell-og.dll".to_string()]),
+            crashgen_version: Some((1, 28, 6)),
+            config_layout: ConfigLayout::Og,
+        })
+        .unwrap();
+    assert_eq!(with_xcell.expectation_outcomes.len(), 3);
+    assert!(
+        with_xcell
+            .expectation_outcomes
+            .iter()
+            .all(|outcome| outcome.kind == OutcomeKind::Success)
+    );
+    assert_eq!(
+        with_xcell.disabled_setting_notices,
+        vec![DisabledSettingNotice {
+            setting_name: "ActorIsHostileToActor".to_string(),
+        }]
+    );
+
+    // Without X-Cell installed, the three allocator keys are NOT ignored and remain flagged.
+    let without_xcell = analyzer
+        .analyze(CrashgenSettingsAnalysisInput {
+            settings: &settings,
+            installed_plugins: &HashSet::new(),
+            crashgen_version: Some((1, 28, 6)),
+            config_layout: ConfigLayout::Og,
+        })
+        .unwrap();
+    assert!(without_xcell.expectation_outcomes.is_empty());
+    let notice_names: Vec<&str> = without_xcell
+        .disabled_setting_notices
+        .iter()
+        .map(|notice| notice.setting_name.as_str())
+        .collect();
+    assert_eq!(
+        notice_names,
+        vec![
+            "HavokMemorySystem",
+            "ScaleformAllocator",
+            "SmallBlockAllocator",
+            "ActorIsHostileToActor",
+        ]
+    );
+}

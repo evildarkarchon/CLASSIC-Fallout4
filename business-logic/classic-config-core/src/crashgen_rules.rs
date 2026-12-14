@@ -82,6 +82,8 @@ pub enum ExpectedValue {
     Int(i64),
     /// Expected string.
     String(String),
+    /// Any valid value matching the target type.
+    Any,
 }
 
 impl ExpectedValue {
@@ -90,6 +92,7 @@ impl ExpectedValue {
             Self::Bool(v) => v.to_string(),
             Self::Int(v) => v.to_string(),
             Self::String(v) => v.clone(),
+            Self::Any => "any".to_string(),
         }
     }
 }
@@ -561,6 +564,9 @@ fn value_matches(current: &str, expected: &ExpectedValue, value_type: TargetValu
         (TargetValueType::String, ExpectedValue::String(expected_string)) => {
             current.trim() == expected_string
         }
+        (TargetValueType::Bool, ExpectedValue::Any) => parse_bool(current).is_some(),
+        (TargetValueType::Int, ExpectedValue::Any) => current.trim().parse::<i64>().is_ok(),
+        (TargetValueType::String, ExpectedValue::Any) => !current.trim().is_empty(),
         (_, ExpectedValue::String(expected_string)) => current.trim() == expected_string,
         (_, ExpectedValue::Bool(expected_bool)) => {
             parse_bool(current).is_some_and(|current_bool| current_bool == *expected_bool)

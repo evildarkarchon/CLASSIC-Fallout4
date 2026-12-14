@@ -323,3 +323,46 @@ fn version_predicate_does_not_match_when_crashgen_version_is_unknown() {
 
     assert!(result.outcomes.is_empty());
 }
+
+#[test]
+fn evaluate_check_expect_any_accepts_valid_values_and_rejects_invalid_ones() {
+    let rules = CrashgenSettingsRules {
+        version: 1,
+        preflight: vec![],
+        checks: vec![CheckRule {
+            id: "achievements_default".to_string(),
+            target: RuleTarget {
+                section: "Patches".to_string(),
+                key: "Achievements".to_string(),
+                value_type: TargetValueType::Bool,
+            },
+            when: Predicate::Always,
+            expect: ExpectedValue::Any,
+            messages: RuleMessages {
+                fail: "invalid bool".to_string(),
+                fix: None,
+                pass: Some("valid bool".to_string()),
+            },
+            severity: RuleSeverity::Warning,
+        }],
+    };
+
+    for valid in ["true", "false"] {
+        let mut context = base_context();
+        context
+            .settings
+            .insert("Patches", "Achievements", valid.to_string());
+        let result = evaluate_rules(&rules, &context);
+        assert_eq!(result.outcomes.len(), 1);
+        assert_eq!(result.outcomes[0].kind, OutcomeKind::Success);
+        assert_eq!(result.outcomes[0].expected.as_deref(), Some("any"));
+    }
+
+    let mut invalid_context = base_context();
+    invalid_context
+        .settings
+        .insert("Patches", "Achievements", "not_a_bool".to_string());
+    let invalid_result = evaluate_rules(&rules, &invalid_context);
+    assert_eq!(invalid_result.outcomes.len(), 1);
+    assert_eq!(invalid_result.outcomes[0].kind, OutcomeKind::Issue);
+}

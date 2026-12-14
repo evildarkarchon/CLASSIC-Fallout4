@@ -149,7 +149,7 @@ impl CrashgenSettingsAnalyzer {
             .map(|plugin| plugin.trim().to_lowercase())
             .collect();
 
-        let expectation_outcomes = self
+        let expectation_outcomes: Vec<CrashgenExpectationOutcome> = self
             .configuration
             .rules
             .as_ref()
@@ -189,6 +189,11 @@ impl CrashgenSettingsAnalyzer {
             .filter(|setting| {
                 setting.value.parse::<bool>() == Ok(false)
                     && !self.configuration.ignore_keys.contains(setting.key)
+                    && !setting_expected_disabled(
+                        &expectation_outcomes,
+                        setting.section,
+                        setting.key,
+                    )
             })
             .map(|setting| DisabledSettingNotice {
                 setting_name: setting.key.to_string(),
@@ -303,7 +308,42 @@ fn expected_value_matches_type(expected: &ExpectedValue, value_type: TargetValue
         (ExpectedValue::Bool(_), TargetValueType::Bool)
             | (ExpectedValue::Int(_), TargetValueType::Int)
             | (ExpectedValue::String(_), TargetValueType::String)
+            | (ExpectedValue::Any, _)
     )
+}
+
+/// Returns whether a passing expectation outcome explicitly expects this setting to be `false`.
+///
+/// Settings such as Buffout 4's X-Cell memory allocators (`HavokMemorySystem`,
+/// `ScaleformAllocator`, `SmallBlockAllocator`) are expected to be disabled only when X-Cell is
+/// installed, so they must remain flagged as disabled notices when X-Cell is absent while being
+/// suppressed once their X-Cell expectation confirms `false` is intentional.
+fn setting_expected_disabled(
+    outcomes: &[CrashgenExpectationOutcome],
+    section: Option<&str>,
+    key: &str,
+) -> bool {
+    let Some(setting_section) = section else {
+        return false;
+    };
+    outcomes.iter().any(|outcome| {
+        outcome.kind == OutcomeKind::Success
+            && outcome.expected.as_deref() == Some("false")
+            && outcome.setting.as_deref() == Some(key)
+            && outcome.section.as_deref().is_some_and(|rule_section| {
+                normalized_section_matches(rule_section, setting_section)
+            })
+    })
+}
+
+fn normalized_section_matches(rule_section: &str, normalized_setting_section: &str) -> bool {
+    let trimmed = rule_section.trim();
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or(trimmed)
+        .trim();
+    unbracketed.eq_ignore_ascii_case(normalized_setting_section)
 }
 
 fn invalid_configuration(message: String) -> AnalyzerError {

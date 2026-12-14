@@ -4,7 +4,6 @@
 //! action bar (`Reset to Defaults` left; sync/dirty status + `Discard` + `Save Settings` right).
 
 use classic_config_core::resolve_game_executable_name;
-use classic_shared_core::GameId;
 use classic_update_core::{
     AppNotificationDisplayContent, UpdateDisplaySeverity, YamlApplyDisplayContent,
     YamlCheckDisplayContent, YamlRollbackDisplayContent,
@@ -246,9 +245,7 @@ fn view_detail_pane<'a>(
 
 fn section_subtitle(section: SettingsSection) -> &'static str {
     match section {
-        SettingsSection::General => {
-            "Managed game target, version mode, and startup update preferences."
-        }
+        SettingsSection::General => "Game version mode and startup update preferences.",
         SettingsSection::Scanning => {
             "Crash log analysis flags, unsolved log handling, and concurrency."
         }
@@ -361,18 +358,6 @@ fn view_conflict_banner(
 fn view_general_section(state: &SettingsState) -> Element<'_, Message> {
     let locked = state.saving || state.reloading;
 
-    let mut game_buttons = Row::new().spacing(8).align_y(Alignment::Center);
-    for game in GameId::all() {
-        let selected = state.draft.managed_game == game;
-        let mut btn = button(text(game.display_name()).font(theme::INTER_BOLD).size(12))
-            .padding([6, 12])
-            .style(theme::option_pill_button(selected));
-        if !locked {
-            btn = btn.on_press(Message::SettingsManagedGameChanged(game));
-        }
-        game_buttons = game_buttons.push(btn);
-    }
-
     let mut version_buttons = Row::new().spacing(8).align_y(Alignment::Center);
     for version in GAME_VERSION_OPTIONS {
         let selected = state.draft.game_version_selection == version;
@@ -389,12 +374,12 @@ fn view_general_section(state: &SettingsState) -> Element<'_, Message> {
         version_buttons = version_buttons.push(btn);
     }
 
+    // Managed Game selector is hidden while only Fallout 4 is supported;
+    // `SettingsDraft::managed_game` and `Message::SettingsManagedGameChanged`
+    // remain wired for future multi-game support.
     let game_card = settings_card(
         "Game Configuration",
         column![
-            field_label("Managed Game", "Select the Bethesda game CLASSIC manages."),
-            game_buttons,
-            Space::new().height(Length::Fixed(6.0)),
             field_label(
                 "Game Version",
                 "Auto detects your installed binary version at scan time."

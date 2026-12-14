@@ -655,7 +655,11 @@ only a complete Crash Log Scan Run needs to coordinate all six results.
   including the explicit success case where both `expectation_outcomes` and
   `disabled_setting_notices` are empty. Outcomes preserve the YAML-authored
   rule id, expanded message and fix, kind, severity, and YAML-owned Autoscan
-  Report Placement without carrying markdown or report lines.
+  Report Placement without carrying markdown or report lines. Universal
+  `disabled_setting_notices` omit settings whose `(section, key)` was already
+  validated as `OutcomeKind::Success` with `expected == "false"` (so settings
+  such as X-Cell memory allocators are suppressed only when their conditional
+  expectation rule applies).
 - `CrashSuspectAnalyzer` validates and compiles owned main-error and stack rules
   during construction. Its immutable, cloneable `Send + Sync` handle accepts
   one borrowed `CrashSuspectAnalysisInput` containing main-error and call-stack
