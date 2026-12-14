@@ -53,14 +53,14 @@ second settings line with trailing spaces
 -----
 ### Checking For Mods That May Conflict With Each Other
 
-[!] CAUTION : Conflicting mods detected
+> **[!] CAUTION : Conflicting mods detected**
 
 **Alpha Conflict café ❌ CONFLICTS WITH : Beta Conflict 雪**
 
-Authored conflict line one  
-Authored conflict line two with trailing spaces  
-Keep exactly one plugin.  
-Link: https://example.invalid/conflict  
+- Authored conflict line one  
+  Authored conflict line two with trailing spaces
+- Keep exactly one plugin.
+- Link: https://example.invalid/conflict
 
 -----
 

@@ -118,6 +118,36 @@ fn push_hard_break_lines(lines: &mut Vec<String>, text: &str) {
     }
 }
 
+/// Appends authored `text` as a single Markdown bullet list item (`- ...`).
+///
+/// Surrounding blank lines are dropped and each line's own leading and trailing
+/// whitespace is trimmed so authored indentation cannot open a code block and
+/// authored trailing spaces cannot stack onto hard breaks. Continuation lines
+/// within the same item are indented by two spaces to align under `- `, and
+/// non-empty lines followed immediately by another non-empty line receive a
+/// two-space hard break.
+fn push_markdown_bullet_item(lines: &mut Vec<String>, text: &str) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+
+    let raw_lines: Vec<&str> = trimmed.lines().map(str::trim).collect();
+    for (index, line) in raw_lines.iter().enumerate() {
+        if line.is_empty() {
+            lines.push("\n".to_string());
+            continue;
+        }
+
+        let prefix = if index == 0 { "- " } else { "  " };
+        let next_is_non_empty = raw_lines
+            .get(index + 1)
+            .is_some_and(|next| !next.is_empty());
+        let suffix = if next_is_non_empty { "  \n" } else { "\n" };
+        lines.push(format!("{prefix}{line}{suffix}"));
+    }
+}
+
 /// Per-log facts that affect Autoscan Report rendering.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AutoscanReportFacts {
@@ -540,32 +570,35 @@ impl AutoscanReportAssembler {
 
     /// Renders matched conflict guidance without leaking formatting into the analyzer.
     ///
-    /// Each conflict renders as a bold header paragraph followed by a body paragraph
-    /// whose lines end in Markdown hard breaks (two trailing spaces). Discord's renderer
-    /// now folds bare single newlines into one line, so without the hard breaks the
-    /// header, description, fix and link collapse into a single sentence. The body is
-    /// not indented: after a blank line, a four-space indent would open a code block.
+    /// Each conflict renders as a bold header followed by a bullet list of its
+    /// description, optional fix, and optional link. Using explicit Markdown list
+    /// items gives natural visual hierarchy in raw text and guarantees each field
+    /// stays on its own line in Discord and other CommonMark renderers without
+    /// relying on bare single newlines or 4-space indentation.
     fn render_mod_conflicts(result: &ModGuidanceAnalysisResult) -> Vec<String> {
         if result.conflicts.is_empty() {
             return Vec::new();
         }
 
-        let mut lines = vec!["[!] CAUTION : Conflicting mods detected\n\n".to_string()];
+        let mut lines = vec!["> **[!] CAUTION : Conflicting mods detected**\n\n".to_string()];
         for conflict in &result.conflicts {
             lines.push(format!(
                 "**{} ❌ CONFLICTS WITH : {}**\n\n",
                 conflict.name_a.trim(),
                 conflict.name_b.trim()
             ));
-            push_hard_break_lines(&mut lines, &conflict.description);
+            push_markdown_bullet_item(&mut lines, &conflict.description);
             if let Some(fix) = &conflict.fix {
-                push_hard_break_lines(&mut lines, fix);
+                push_markdown_bullet_item(&mut lines, fix);
             }
             if let Some(link) = &conflict.link {
-                lines.push(format!("Link: {}  \n", link.trim()));
+                let link = link.trim();
+                if !link.is_empty() {
+                    lines.push(format!("- Link: {link}\n"));
+                }
             }
-            // The blank line keeps `-----` from becoming a setext heading underline
-            // for the link line in CommonMark viewers.
+            // The blank line closes the bullet list and keeps `-----` from becoming
+            // a setext heading underline in CommonMark viewers.
             lines.push("\n-----\n\n".to_string());
         }
         lines

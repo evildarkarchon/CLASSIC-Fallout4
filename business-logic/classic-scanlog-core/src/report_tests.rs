@@ -495,30 +495,43 @@ fn autoscan_report_assembler_omits_absent_mod_conflict_fix_line() {
         )
         .join("");
 
-    // The description is the whole body: no empty fix line sits between it and
+    // The description is the whole body: no empty fix bullet sits between it and
     // the separator.
     assert!(text.contains(
         "**Upscaling ❌ CONFLICTS WITH : FSR 3 Antialiasing**\n\n\
-         The mods are redundant with each other.  \n\n-----\n"
+         - The mods are redundant with each other.\n\n-----\n"
     ));
 }
 
 #[test]
-fn autoscan_report_assembler_renders_mod_conflicts_with_markdown_hard_breaks() {
-    // Discord no longer treats a bare newline as a line break, so every body
-    // line must end in a two-space hard break, and authored indentation must not
-    // survive (after a blank line it would open a code block).
+fn autoscan_report_assembler_renders_mod_conflicts_as_markdown_bullet_lists() {
+    // Each conflict renders its description, optional fix, and optional link as
+    // bullet list items under a bold header so Discord and other CommonMark
+    // viewers keep every field on its own line without relying on bare newlines
+    // or 4-space indentation, while staying cleanly nested in raw text.
     let guidance = ModGuidanceAnalysisResult {
-        conflicts: vec![crate::ModConflictGuidance {
-            state: ModGuidanceMatchState::Matched,
-            mod_a: "FROST.esp".to_string(),
-            mod_b: "PPF.esm".to_string(),
-            name_a: "Frost Survival Simulator".to_string(),
-            name_b: "Previs Repair Pack".to_string(),
-            description: "Using both mods can break precombines.\n".to_string(),
-            fix: Some("    Remove PRP and switch to FROST Cell Fixes (FCF).   ".to_string()),
-            link: Some("https://www.nexusmods.com/fallout4/mods/59652?tab=files".to_string()),
-        }],
+        conflicts: vec![
+            crate::ModConflictGuidance {
+                state: ModGuidanceMatchState::Matched,
+                mod_a: "FROST.esp".to_string(),
+                mod_b: "PPF.esm".to_string(),
+                name_a: "Frost Survival Simulator".to_string(),
+                name_b: "Previs Repair Pack".to_string(),
+                description: "Using both mods can break precombines.\n".to_string(),
+                fix: Some("    Remove PRP and switch to FROST Cell Fixes (FCF).   ".to_string()),
+                link: Some("https://www.nexusmods.com/fallout4/mods/59652?tab=files".to_string()),
+            },
+            crate::ModConflictGuidance {
+                state: ModGuidanceMatchState::Matched,
+                mod_a: "DCGuard_Overhaul".to_string(),
+                mod_b: "Guards.esp".to_string(),
+                name_a: "The Fens Sheriff's Department".to_string(),
+                name_b: "Varied Diamond City Guards".to_string(),
+                description: "Line one.\n    Line two with indent.   ".to_string(),
+                fix: Some("Use only one of these mods, not both at the same time.".to_string()),
+                link: None,
+            },
+        ],
         ..ModGuidanceAnalysisResult::default()
     };
 
@@ -533,14 +546,19 @@ fn autoscan_report_assembler_renders_mod_conflicts_with_markdown_hard_breaks() {
         .join("");
 
     assert!(
-        text.contains(
-            "[!] CAUTION : Conflicting mods detected\n\n\
-             **Frost Survival Simulator ❌ CONFLICTS WITH : Previs Repair Pack**\n\n\
-             Using both mods can break precombines.  \n\
-             Remove PRP and switch to FROST Cell Fixes (FCF).  \n\
-             Link: https://www.nexusmods.com/fallout4/mods/59652?tab=files  \n\
-             \n-----\n\n"
-        ),
+        text.contains(concat!(
+            "> **[!] CAUTION : Conflicting mods detected**\n\n",
+            "**Frost Survival Simulator ❌ CONFLICTS WITH : Previs Repair Pack**\n\n",
+            "- Using both mods can break precombines.\n",
+            "- Remove PRP and switch to FROST Cell Fixes (FCF).\n",
+            "- Link: https://www.nexusmods.com/fallout4/mods/59652?tab=files\n",
+            "\n-----\n\n",
+            "**The Fens Sheriff's Department ❌ CONFLICTS WITH : Varied Diamond City Guards**\n\n",
+            "- Line one.  \n",
+            "  Line two with indent.\n",
+            "- Use only one of these mods, not both at the same time.\n",
+            "\n-----\n\n",
+        )),
         "{text}"
     );
 }
