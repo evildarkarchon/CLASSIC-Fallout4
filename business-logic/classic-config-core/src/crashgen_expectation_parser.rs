@@ -384,6 +384,16 @@ impl Parser {
             self.diagnostic(path, "expected expect mapping; skipping check rule");
             return None;
         };
+        if let Some(any) = map.get("any") {
+            if any.as_bool() == Some(true) {
+                return Some(ExpectedValue::Any);
+            }
+            self.diagnostic(
+                &format!("{path}.any"),
+                "expected true for expect.any; skipping check rule",
+            );
+            return None;
+        }
         let Some(equals) = map.get("equals") else {
             self.diagnostic(
                 &format!("{path}.equals"),

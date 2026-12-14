@@ -674,7 +674,7 @@ pub fn danger_notice_container(_theme: &Theme) -> container::Style {
     }
 }
 
-/// Segmented option pill button style (used for Managed Game, Game Version, and Update Source).
+/// Segmented option pill button style (used for Game Version and Update Source).
 pub fn option_pill_button(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let (bg, text_color, border_color) = if selected {

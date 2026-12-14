@@ -272,23 +272,15 @@ impl AutoscanReportAssembler {
         result: &FormIDFindingAnalysisResult,
         crashgen_name: &str,
     ) -> Vec<String> {
-        let mut findings = result
-            .findings
-            .iter()
-            .filter(|finding| finding.plugin.is_some())
-            .collect::<Vec<_>>();
-        findings.sort_by(|left, right| left.identifier.cmp(&right.identifier));
-        if findings.is_empty() {
-            // Unresolved identifiers remain semantic evidence but are intentionally not reportable yet.
+        if result.findings.is_empty() {
             return Vec::new();
         }
+        let mut findings = result.findings.iter().collect::<Vec<_>>();
+        findings.sort_by(|left, right| left.identifier.cmp(&right.identifier));
         let mut lines = findings
             .into_iter()
             .map(|finding| {
-                let plugin = finding
-                    .plugin
-                    .as_deref()
-                    .expect("resolved FormID findings always have a plugin");
+                let plugin = finding.plugin.as_deref().unwrap_or("Unknown Plugin");
                 match finding.value.as_deref() {
                     Some(value) => format!(
                         "- {plugin} | {} | {value} | {}\n",

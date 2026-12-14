@@ -3,7 +3,7 @@
 # File schema version (MAJOR.MINOR). See docs/api/yaml-update-delivery.md.
 # - MAJOR bumps are breaking (renamed/removed keys, changed value shapes)
 # - MINOR bumps are additive (new optional keys older clients ignore)
-schema_version: "1.1"
+schema_version: "1.2"
 
 Game_Info:
   Main_Root_Name: Fallout 4
@@ -107,6 +107,26 @@ Crashgen_Registry:
             fix: "Open {crashgen_name}'s TOML file and change Achievements to FALSE, this prevents conflicts with {crashgen_name}."
             pass: "Achievements parameter is correctly configured in your {crashgen_name} settings!"
           severity: warning
+        - id: achievements_default
+          target:
+            section: Patches
+            key: Achievements
+            type: bool
+          when:
+            not:
+              plugin_any:
+                [
+                  achievements.dll,
+                  unlimitedsurvivalmode.dll,
+                  achievementsmodsenablerloader.dll,
+                ]
+          expect:
+            any: true
+          messages:
+            fail: "Achievements parameter has an invalid value in your {crashgen_name} settings"
+            fix: "Open {crashgen_name}'s TOML file and set Achievements to TRUE or FALSE."
+            pass: "Achievements parameter is correctly configured in your {crashgen_name} settings!"
+          severity: warning
         - id: memory_manager_xcell
           target:
             section: Patches
@@ -121,6 +141,22 @@ Crashgen_Registry:
             fail: "X-Cell is installed, but MemoryManager parameter is set to TRUE"
             fix: "Open {crashgen_name}'s TOML file and change MemoryManager to FALSE, this prevents conflicts with X-Cell."
             pass: "Memory Manager parameter is correctly configured for use with X-Cell in your {crashgen_name} settings!"
+          severity: warning
+        - id: memory_manager_default
+          target:
+            section: Patches
+            key: MemoryManager
+            type: bool
+          when:
+            not:
+              plugin_any:
+                [x-cell-fo4.dll, x-cell-og.dll, x-cell-ng2.dll, x-cell-ae.dll]
+          expect:
+            equals: true
+          messages:
+            fail: "MemoryManager parameter is set to FALSE without X-Cell installed"
+            fix: "Open {crashgen_name}'s TOML file and change MemoryManager to TRUE, this improves performance and stability."
+            pass: "Memory Manager parameter is correctly configured in your {crashgen_name} settings!"
           severity: warning
         - id: havok_xcell
           target:
