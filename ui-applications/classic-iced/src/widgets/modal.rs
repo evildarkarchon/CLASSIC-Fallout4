@@ -21,7 +21,7 @@ use iced::advanced::{Clipboard, Shell, Widget};
 use iced::mouse;
 use iced::{Background, Border, Color, Element, Event, Length, Rectangle, Shadow, Size, Vector};
 
-use crate::state::modals::ModalTier;
+use crate::shell::modals::ModalTier;
 use crate::theme::palette;
 
 /// Wraps `base` with a dimmed backdrop and centered `modal_content` card, enforcing the two-tier
