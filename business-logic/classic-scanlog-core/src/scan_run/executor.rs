@@ -647,27 +647,13 @@ impl ScanRunExecutor {
             );
         }
 
-        let mut moved_to_unsolved_logs = false;
-        let mut unsolved_logs_finalization_error = None;
-        if disposition == LogDisposition::Failed
-            && let Some(directory) = self.unsolved_logs_destination.as_deref()
-        {
-            let finalization = move_unsolved_artifacts(
-                &crash_log,
-                directory,
-                #[cfg(test)]
-                &self.test_hooks,
-            )
-            .await;
-            moved_to_unsolved_logs = finalization.moved_any;
-            if let Some(move_error) = finalization.error {
-                unsolved_logs_finalization_error = Some(move_error.clone());
-                message = Some(match message {
-                    Some(existing) => format!("{existing}; {move_error}"),
-                    None => move_error,
-                });
-            }
-        }
+        let (moved_to_unsolved_logs, unsolved_logs_finalization_error) =
+            if disposition == LogDisposition::Failed {
+                self.finalize_unsolved_artifacts(&crash_log, &mut disposition, &mut message)
+                    .await
+            } else {
+                (false, None)
+            };
 
         let failures =
             collect_log_failures(None, report_write_error, unsolved_logs_finalization_error);
@@ -696,28 +682,9 @@ impl ScanRunExecutor {
         analysis_error: Option<String>,
         mut message: Option<String>,
     ) -> LogResult {
-        let mut moved_to_unsolved_logs = false;
-        let mut unsolved_logs_finalization_error = None;
-        if let Some(directory) = self.unsolved_logs_destination.as_deref() {
-            let finalization = move_unsolved_artifacts(
-                &crash_log,
-                directory,
-                #[cfg(test)]
-                &self.test_hooks,
-            )
+        let (moved_to_unsolved_logs, unsolved_logs_finalization_error) = self
+            .finalize_unsolved_artifacts(&crash_log, &mut disposition, &mut message)
             .await;
-            moved_to_unsolved_logs = finalization.moved_any;
-            if let Some(move_error) = finalization.error {
-                // A move that went wrong is a real failure, so an Unsolved log reports it as
-                // Failed rather than hiding a filesystem error behind a non-error disposition.
-                disposition = LogDisposition::Failed;
-                unsolved_logs_finalization_error = Some(move_error.clone());
-                message = Some(match message {
-                    Some(existing) => format!("{existing}; {move_error}"),
-                    None => move_error,
-                });
-            }
-        }
 
         let failures = collect_log_failures(analysis_error, None, unsolved_logs_finalization_error);
 
@@ -735,6 +702,38 @@ impl ScanRunExecutor {
             plugin_count: 0,
             suspect_count: 0,
         }
+    }
+
+    async fn finalize_unsolved_artifacts(
+        &self,
+        crash_log: &Path,
+        disposition: &mut LogDisposition,
+        message: &mut Option<String>,
+    ) -> (bool, Option<String>) {
+        let Some(directory) = self.unsolved_logs_destination.as_deref() else {
+            return (false, None);
+        };
+
+        let finalization = move_unsolved_artifacts(
+            crash_log,
+            directory,
+            #[cfg(test)]
+            &self.test_hooks,
+        )
+        .await;
+        let Some(move_error) = finalization.error else {
+            return (finalization.moved_any, None);
+        };
+
+        // A move that went wrong is a real failure, so an Unsolved log reports it as
+        // Failed rather than hiding a filesystem error behind a non-error disposition.
+        *disposition = LogDisposition::Failed;
+        let combined = match message.take() {
+            Some(existing) => format!("{existing}; {move_error}"),
+            None => move_error.clone(),
+        };
+        *message = Some(combined);
+        (finalization.moved_any, Some(move_error))
     }
 
     fn has_real_buffout_module(xse_modules: &HashSet<String>) -> bool {

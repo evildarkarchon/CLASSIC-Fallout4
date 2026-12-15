@@ -180,9 +180,7 @@ pub(super) fn build_analysis_config_from_yaml(
     yaml: &YamlDataCore,
     game: &str,
     selected_game_version: &str,
-    show_formid_values: bool,
-    fcx_mode: bool,
-    simplify_logs: bool,
+    options: &CrashLogScanOptions,
     remove_list: Vec<String>,
 ) -> AnalysisConfig {
     let registry_game_id = match yaml.get_game_root_name().trim() {
@@ -225,9 +223,9 @@ pub(super) fn build_analysis_config_from_yaml(
         ignore_plugins: yaml.game_ignore_plugins.clone(),
         ignore_records: yaml.game_ignore_records.clone(),
         ignore_list: yaml.ignore_list.clone(),
-        show_formid_values,
-        fcx_mode,
-        simplify_logs,
+        show_formid_values: options.show_formid_values,
+        fcx_mode: options.fcx_mode,
+        simplify_logs: options.simplify_logs,
         remove_list,
         plugin_limit_notice: yaml.mods_plugin_limit.clone(),
         suspect_error_rules: yaml.suspect_error_rules.clone(),
@@ -433,9 +431,7 @@ impl<'a> CrashLogScanIntake<'a> {
             snapshot.yaml_data(),
             &self.game,
             &self.selected_game_version,
-            self.options.show_formid_values,
-            self.options.fcx_mode,
-            self.options.simplify_logs,
+            &self.options,
             snapshot.simplify_remove_list().to_vec(),
         );
         let show_formid_values = analysis_config.show_formid_values;

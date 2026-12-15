@@ -708,6 +708,23 @@ fn sqlite_and_sqlite_databases_fail_strictly_on_unopenable_existing_paths() {
 }
 
 #[test]
+fn sqlite_databases_fails_strictly_when_candidate_path_cannot_be_inspected() {
+    classic_shared_core::get_runtime().block_on(async {
+        let invalid_path = std::path::PathBuf::from("uninspectable\0candidate.db");
+        let error =
+            FormIdValueLookup::sqlite_databases(vec![invalid_path], "Fallout4".to_string())
+                .await
+                .expect_err(
+                    "uninspectable candidate path must fail strictly instead of being skipped",
+                );
+
+        assert_eq!(error.code(), "operational_failure");
+        assert_eq!(error.formid(), None);
+        assert_eq!(error.plugin(), None);
+    });
+}
+
+#[test]
 fn sqlite_databases_matches_table_presence_case_insensitively() {
     classic_shared_core::get_runtime().block_on(async {
         let (_file, path) = create_sqlite_fixture_from_statements(&[

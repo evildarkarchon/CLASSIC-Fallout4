@@ -244,8 +244,8 @@ impl FormIdValueLookup {
     /// Uses internal scan-workload cache and adaptive connection-budget defaults.
     /// Validates `game_table` upfront, skips missing candidate files with a warning,
     /// returns [`FormIdValueLookup::disabled`] when zero candidate files exist on disk,
-    /// and fails with an operational lookup error if any existing candidate file cannot
-    /// be opened.
+    /// and fails with an operational lookup error if any candidate path cannot be
+    /// inspected or any existing candidate file cannot be opened.
     pub async fn sqlite_databases(
         database_paths: Vec<PathBuf>,
         game_table: String,
@@ -255,10 +255,17 @@ impl FormIdValueLookup {
 
         let mut existing_paths = Vec::with_capacity(database_paths.len());
         for path in database_paths {
-            if path.exists() {
-                existing_paths.push(path);
-            } else {
-                warn!("FormID database file not found: {}", path.display());
+            match path.try_exists() {
+                Ok(true) => existing_paths.push(path),
+                Ok(false) => {
+                    warn!("FormID database file not found: {}", path.display());
+                }
+                Err(error) => {
+                    return Err(FormIdValueLookupError::initialization_failure(format!(
+                        "unable to inspect FormID database path {}: {error}",
+                        path.display()
+                    )));
+                }
             }
         }
 

@@ -336,8 +336,13 @@ fn make_yaml_data(classic_version: &str) -> classic_config_core::YamlDataCore {
 fn build_analysis_config_does_not_double_prefix_classic_version() {
     let yaml = make_yaml_data("v9.0.0");
 
-    let config =
-        build_analysis_config_from_yaml(&yaml, "Fallout4", "auto", false, false, false, Vec::new());
+    let config = build_analysis_config_from_yaml(
+        &yaml,
+        "Fallout4",
+        "auto",
+        &CrashLogScanOptions::default(),
+        Vec::new(),
+    );
 
     assert_eq!(config.classic_version, "v9.0.0");
 }
@@ -370,8 +375,13 @@ fn build_analysis_config_uses_registry_metadata_when_yaml_game_info_is_missing()
         },
     );
 
-    let config =
-        build_analysis_config_from_yaml(&yaml, "Fallout4", "auto", false, false, false, Vec::new());
+    let config = build_analysis_config_from_yaml(
+        &yaml,
+        "Fallout4",
+        "auto",
+        &CrashLogScanOptions::default(),
+        Vec::new(),
+    );
 
     assert_eq!(config.crashgen_name, "Buffout 4");
     assert!(!config.crashgen_latest.is_empty());
@@ -400,9 +410,7 @@ fn build_analysis_config_resolves_registry_metadata_for_spaced_game_and_root_nam
         &yaml,
         "Fallout 4",
         "auto",
-        false,
-        false,
-        false,
+        &CrashLogScanOptions::default(),
         Vec::new(),
     );
 
@@ -426,18 +434,14 @@ fn build_analysis_config_resolves_identical_metadata_for_spaced_and_compact_name
         &compact_yaml,
         "Fallout4",
         "auto",
-        false,
-        false,
-        false,
+        &CrashLogScanOptions::default(),
         Vec::new(),
     );
     let spaced_config = build_analysis_config_from_yaml(
         &spaced_yaml,
         "Fallout 4",
         "auto",
-        false,
-        false,
-        false,
+        &CrashLogScanOptions::default(),
         Vec::new(),
     );
 

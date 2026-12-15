@@ -27,10 +27,6 @@ pub(crate) const DEFAULT_CACHE_TTL_SECS: u64 = 300;
 /// Extended cache TTL for multi-database scan workloads (30 minutes).
 pub(crate) const BATCH_CACHE_TTL_SECS: u64 = 1800;
 
-/// Maximum recommended cache TTL (60 minutes).
-#[cfg(test)]
-pub(crate) const MAX_CACHE_TTL_SECS: u64 = 3600;
-
 /// Default maximum number of entries allowed in the query cache.
 pub(crate) const DEFAULT_QUERY_CACHE_CAPACITY: usize = 20_000;
 
@@ -184,41 +180,6 @@ impl Hash for CacheKey {
     }
 }
 
-/// Internal statistics snapshot used by pool unit tests to verify caching,
-/// connection-budget allocation, and stable-shape batching invariants.
-#[cfg(test)]
-#[derive(Default, Debug, Clone)]
-pub(crate) struct PoolStatistics {
-    pub(crate) total_queries: u64,
-    pub(crate) cache_hits: u64,
-    pub(crate) cache_misses: u64,
-    pub(crate) total_connections: u64,
-    pub(crate) active_connections: u64,
-    pub(crate) cache_evictions: u64,
-    pub(crate) cleanup_runs: u64,
-    pub(crate) cleanup_removed: u64,
-    pub(crate) cleanup_elapsed_total_ns: u64,
-    pub(crate) cleanup_elapsed_max_ns: u64,
-    pub(crate) eviction_elapsed_total_ns: u64,
-    pub(crate) eviction_elapsed_max_ns: u64,
-    pub(crate) configured_connection_budget: u64,
-    pub(crate) effective_connection_budget: u64,
-    pub(crate) active_pool_count: u64,
-    pub(crate) min_pool_allocation: u64,
-    pub(crate) max_pool_allocation: u64,
-    pub(crate) allocation_spread: u64,
-    pub(crate) stable_shape_selections: u64,
-    pub(crate) stable_shape_padding_pairs: u64,
-    pub(crate) stable_shape_bucket_8: u64,
-    pub(crate) stable_shape_bucket_16: u64,
-    pub(crate) stable_shape_bucket_32: u64,
-    pub(crate) stable_shape_bucket_64: u64,
-    pub(crate) stable_shape_bucket_128: u64,
-    pub(crate) stable_shape_bucket_256: u64,
-    pub(crate) stable_shape_bucket_512: u64,
-    pub(crate) stable_shape_bucket_1024: u64,
-}
-
 #[derive(Debug, Clone)]
 struct ConnectionAllocationPlan {
     configured_budget: usize,
@@ -273,128 +234,65 @@ impl ConnectionAllocator {
     }
 }
 
+#[derive(Default)]
+struct PoolStatsInner {
+    total_queries: AtomicU64,
+    cache_hits: AtomicU64,
+    cache_misses: AtomicU64,
+    total_connections: AtomicU64,
+    active_connections: AtomicU64,
+    cache_evictions: AtomicU64,
+    cleanup_runs: AtomicU64,
+    cleanup_removed: AtomicU64,
+    cleanup_elapsed_total_ns: AtomicU64,
+    cleanup_elapsed_max_ns: AtomicU64,
+    eviction_elapsed_total_ns: AtomicU64,
+    eviction_elapsed_max_ns: AtomicU64,
+    stable_shape_selections: AtomicU64,
+    stable_shape_padding_pairs: AtomicU64,
+    stable_shape_buckets: [AtomicU64; STABLE_BATCH_BUCKETS.len()],
+}
+
 #[derive(Clone)]
 struct PoolStats {
-    total_queries: Arc<AtomicU64>,
-    #[cfg(test)]
-    cache_hits: Arc<AtomicU64>,
-    #[cfg(test)]
-    cache_misses: Arc<AtomicU64>,
-    #[cfg(test)]
-    total_connections: Arc<AtomicU64>,
-    active_connections: Arc<AtomicU64>,
-    #[cfg(test)]
-    cache_evictions: Arc<AtomicU64>,
-    cleanup_runs: Arc<AtomicU64>,
-    #[cfg(test)]
-    cleanup_removed: Arc<AtomicU64>,
-    cleanup_elapsed_total_ns: Arc<AtomicU64>,
-    cleanup_elapsed_max_ns: Arc<AtomicU64>,
-    eviction_elapsed_total_ns: Arc<AtomicU64>,
-    eviction_elapsed_max_ns: Arc<AtomicU64>,
-    #[cfg(test)]
-    stable_shape_selections: Arc<AtomicU64>,
-    #[cfg(test)]
-    stable_shape_padding_pairs: Arc<AtomicU64>,
-    #[cfg(test)]
-    stable_shape_bucket_8: Arc<AtomicU64>,
-    #[cfg(test)]
-    stable_shape_bucket_16: Arc<AtomicU64>,
-    #[cfg(test)]
-    stable_shape_bucket_32: Arc<AtomicU64>,
-    #[cfg(test)]
-    stable_shape_bucket_64: Arc<AtomicU64>,
-    #[cfg(test)]
-    stable_shape_bucket_128: Arc<AtomicU64>,
-    #[cfg(test)]
-    stable_shape_bucket_256: Arc<AtomicU64>,
-    #[cfg(test)]
-    stable_shape_bucket_512: Arc<AtomicU64>,
-    #[cfg(test)]
-    stable_shape_bucket_1024: Arc<AtomicU64>,
+    inner: Arc<PoolStatsInner>,
 }
 
 impl PoolStats {
     fn new() -> Self {
         Self {
-            total_queries: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            cache_hits: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            cache_misses: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            total_connections: Arc::new(AtomicU64::new(0)),
-            active_connections: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            cache_evictions: Arc::new(AtomicU64::new(0)),
-            cleanup_runs: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            cleanup_removed: Arc::new(AtomicU64::new(0)),
-            cleanup_elapsed_total_ns: Arc::new(AtomicU64::new(0)),
-            cleanup_elapsed_max_ns: Arc::new(AtomicU64::new(0)),
-            eviction_elapsed_total_ns: Arc::new(AtomicU64::new(0)),
-            eviction_elapsed_max_ns: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            stable_shape_selections: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            stable_shape_padding_pairs: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            stable_shape_bucket_8: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            stable_shape_bucket_16: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            stable_shape_bucket_32: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            stable_shape_bucket_64: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            stable_shape_bucket_128: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            stable_shape_bucket_256: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            stable_shape_bucket_512: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
-            stable_shape_bucket_1024: Arc::new(AtomicU64::new(0)),
+            inner: Arc::new(PoolStatsInner::default()),
         }
     }
 
     fn increment_total_queries(&self, count: u64) {
-        self.total_queries.fetch_add(count, Ordering::Relaxed);
+        self.inner.total_queries.fetch_add(count, Ordering::Relaxed);
     }
 
-    #[cfg(test)]
     fn increment_cache_hits(&self, count: u64) {
-        self.cache_hits.fetch_add(count, Ordering::Relaxed);
+        self.inner.cache_hits.fetch_add(count, Ordering::Relaxed);
     }
 
-    #[cfg(not(test))]
-    fn increment_cache_hits(&self, _count: u64) {}
-
-    #[cfg(test)]
     fn increment_cache_misses(&self, count: u64) {
-        self.cache_misses.fetch_add(count, Ordering::Relaxed);
+        self.inner.cache_misses.fetch_add(count, Ordering::Relaxed);
     }
 
-    #[cfg(not(test))]
-    fn increment_cache_misses(&self, _count: u64) {}
-
-    #[cfg(test)]
     fn record_connection_created(&self) {
-        self.total_connections.fetch_add(1, Ordering::Relaxed);
+        self.inner.total_connections.fetch_add(1, Ordering::Relaxed);
     }
-
-    #[cfg(not(test))]
-    fn record_connection_created(&self) {}
 
     fn set_active_connections(&self, count: u64) {
-        self.active_connections.store(count, Ordering::Relaxed);
+        self.inner
+            .active_connections
+            .store(count, Ordering::Relaxed);
     }
 
     fn active_connections(&self) -> u64 {
-        self.active_connections.load(Ordering::Relaxed)
+        self.inner.active_connections.load(Ordering::Relaxed)
     }
 
     fn total_queries(&self) -> u64 {
-        self.total_queries.load(Ordering::Relaxed)
+        self.inner.total_queries.load(Ordering::Relaxed)
     }
 
     fn record_elapsed_ns(total: &AtomicU64, max: &AtomicU64, elapsed: Duration) {
@@ -404,123 +302,57 @@ impl PoolStats {
     }
 
     fn record_eviction_pass(&self, evicted: u64, elapsed: Duration) {
-        #[cfg(test)]
         if evicted > 0 {
-            self.cache_evictions.fetch_add(evicted, Ordering::Relaxed);
+            self.inner
+                .cache_evictions
+                .fetch_add(evicted, Ordering::Relaxed);
         }
-        #[cfg(not(test))]
-        let _ = evicted;
 
         Self::record_elapsed_ns(
-            &self.eviction_elapsed_total_ns,
-            &self.eviction_elapsed_max_ns,
+            &self.inner.eviction_elapsed_total_ns,
+            &self.inner.eviction_elapsed_max_ns,
             elapsed,
         );
     }
 
     fn record_cleanup_run(&self, removed: u64, elapsed: Duration) {
         Self::record_elapsed_ns(
-            &self.cleanup_elapsed_total_ns,
-            &self.cleanup_elapsed_max_ns,
+            &self.inner.cleanup_elapsed_total_ns,
+            &self.inner.cleanup_elapsed_max_ns,
             elapsed,
         );
-        self.cleanup_runs.fetch_add(1, Ordering::Relaxed);
-        #[cfg(test)]
-        self.cleanup_removed.fetch_add(removed, Ordering::Relaxed);
-        #[cfg(not(test))]
-        let _ = removed;
+        self.inner.cleanup_runs.fetch_add(1, Ordering::Relaxed);
+        self.inner
+            .cleanup_removed
+            .fetch_add(removed, Ordering::Relaxed);
     }
 
-    #[cfg(test)]
     fn record_stable_shape_selection(&self, bucket_len: usize, padded_pairs: usize) {
-        self.stable_shape_selections.fetch_add(1, Ordering::Relaxed);
+        self.inner
+            .stable_shape_selections
+            .fetch_add(1, Ordering::Relaxed);
         if padded_pairs > 0 {
-            self.stable_shape_padding_pairs
+            self.inner
+                .stable_shape_padding_pairs
                 .fetch_add(padded_pairs as u64, Ordering::Relaxed);
         }
 
-        let bucket_counter = match bucket_len {
-            8 => &self.stable_shape_bucket_8,
-            16 => &self.stable_shape_bucket_16,
-            32 => &self.stable_shape_bucket_32,
-            64 => &self.stable_shape_bucket_64,
-            128 => &self.stable_shape_bucket_128,
-            256 => &self.stable_shape_bucket_256,
-            512 => &self.stable_shape_bucket_512,
-            1024 => &self.stable_shape_bucket_1024,
-            _ => return,
-        };
-
-        bucket_counter.fetch_add(1, Ordering::Relaxed);
+        if let Some(index) = STABLE_BATCH_BUCKETS
+            .iter()
+            .position(|&bucket| bucket == bucket_len)
+        {
+            self.inner.stable_shape_buckets[index].fetch_add(1, Ordering::Relaxed);
+        }
     }
-
-    #[cfg(not(test))]
-    fn record_stable_shape_selection(&self, _bucket_len: usize, _padded_pairs: usize) {}
 
     fn maintenance_snapshot(&self) -> (u64, u64, u64, u64, u64) {
         (
-            self.cleanup_runs.load(Ordering::Relaxed),
-            self.cleanup_elapsed_total_ns.load(Ordering::Relaxed),
-            self.cleanup_elapsed_max_ns.load(Ordering::Relaxed),
-            self.eviction_elapsed_total_ns.load(Ordering::Relaxed),
-            self.eviction_elapsed_max_ns.load(Ordering::Relaxed),
+            self.inner.cleanup_runs.load(Ordering::Relaxed),
+            self.inner.cleanup_elapsed_total_ns.load(Ordering::Relaxed),
+            self.inner.cleanup_elapsed_max_ns.load(Ordering::Relaxed),
+            self.inner.eviction_elapsed_total_ns.load(Ordering::Relaxed),
+            self.inner.eviction_elapsed_max_ns.load(Ordering::Relaxed),
         )
-    }
-
-    #[cfg(test)]
-    fn snapshot(
-        &self,
-        configured_budget: u64,
-        allocations_snapshot: &HashMap<PathBuf, usize>,
-    ) -> PoolStatistics {
-        let active_pool_count = allocations_snapshot.len() as u64;
-        let effective_connection_budget: u64 = allocations_snapshot
-            .values()
-            .copied()
-            .map(|value| value as u64)
-            .sum();
-        let min_pool_allocation = allocations_snapshot
-            .values()
-            .copied()
-            .min()
-            .map_or(0_u64, |value| value as u64);
-        let max_pool_allocation = allocations_snapshot
-            .values()
-            .copied()
-            .max()
-            .map_or(0_u64, |value| value as u64);
-        let allocation_spread = max_pool_allocation.saturating_sub(min_pool_allocation);
-
-        PoolStatistics {
-            total_queries: self.total_queries.load(Ordering::Relaxed),
-            cache_hits: self.cache_hits.load(Ordering::Relaxed),
-            cache_misses: self.cache_misses.load(Ordering::Relaxed),
-            total_connections: self.total_connections.load(Ordering::Relaxed),
-            active_connections: self.active_connections.load(Ordering::Relaxed),
-            cache_evictions: self.cache_evictions.load(Ordering::Relaxed),
-            cleanup_runs: self.cleanup_runs.load(Ordering::Relaxed),
-            cleanup_removed: self.cleanup_removed.load(Ordering::Relaxed),
-            cleanup_elapsed_total_ns: self.cleanup_elapsed_total_ns.load(Ordering::Relaxed),
-            cleanup_elapsed_max_ns: self.cleanup_elapsed_max_ns.load(Ordering::Relaxed),
-            eviction_elapsed_total_ns: self.eviction_elapsed_total_ns.load(Ordering::Relaxed),
-            eviction_elapsed_max_ns: self.eviction_elapsed_max_ns.load(Ordering::Relaxed),
-            configured_connection_budget: configured_budget,
-            effective_connection_budget,
-            active_pool_count,
-            min_pool_allocation,
-            max_pool_allocation,
-            allocation_spread,
-            stable_shape_selections: self.stable_shape_selections.load(Ordering::Relaxed),
-            stable_shape_padding_pairs: self.stable_shape_padding_pairs.load(Ordering::Relaxed),
-            stable_shape_bucket_8: self.stable_shape_bucket_8.load(Ordering::Relaxed),
-            stable_shape_bucket_16: self.stable_shape_bucket_16.load(Ordering::Relaxed),
-            stable_shape_bucket_32: self.stable_shape_bucket_32.load(Ordering::Relaxed),
-            stable_shape_bucket_64: self.stable_shape_bucket_64.load(Ordering::Relaxed),
-            stable_shape_bucket_128: self.stable_shape_bucket_128.load(Ordering::Relaxed),
-            stable_shape_bucket_256: self.stable_shape_bucket_256.load(Ordering::Relaxed),
-            stable_shape_bucket_512: self.stable_shape_bucket_512.load(Ordering::Relaxed),
-            stable_shape_bucket_1024: self.stable_shape_bucket_1024.load(Ordering::Relaxed),
-        }
     }
 }
 
@@ -610,21 +442,6 @@ impl QueryCache {
 
     fn remove_entry(&self, cache_key: &CacheKey) {
         self.entries.remove(cache_key);
-    }
-
-    #[cfg(test)]
-    fn insert_entry(&self, cache_key: CacheKey, entry: CacheEntry) {
-        self.entries.insert(cache_key, entry);
-    }
-
-    #[cfg(test)]
-    fn contains_key(&self, cache_key: &CacheKey) -> bool {
-        self.entries.contains_key(cache_key)
-    }
-
-    #[cfg(test)]
-    fn template_count(&self) -> usize {
-        self.templates.len()
     }
 
     fn current_ttl(&self) -> Duration {
@@ -821,8 +638,6 @@ struct RegisteredPool {
 struct PoolRegistry {
     pools: Arc<DashMap<PathBuf, RegisteredPool>>,
     configured_budget: usize,
-    #[cfg(test)]
-    allocations: Arc<RwLock<HashMap<PathBuf, usize>>>,
 }
 
 impl PoolRegistry {
@@ -830,20 +645,7 @@ impl PoolRegistry {
         Self {
             pools: Arc::new(DashMap::new()),
             configured_budget,
-            #[cfg(test)]
-            allocations: Arc::new(RwLock::new(HashMap::new())),
         }
-    }
-
-    #[cfg(test)]
-    fn allocations_snapshot(&self) -> HashMap<PathBuf, usize> {
-        self.allocations
-            .read()
-            .unwrap_or_else(|poisoned| {
-                warn!("pool_allocations lock was poisoned - recovering");
-                poisoned.into_inner()
-            })
-            .clone()
     }
 
     fn pool_snapshots(&self) -> Vec<(PathBuf, SqlitePool)> {
@@ -860,30 +662,8 @@ impl PoolRegistry {
             .collect()
     }
 
-    #[cfg(test)]
-    fn cached_table_presence(&self, path: &std::path::Path) -> Option<bool> {
-        self.pools
-            .get(path)
-            .map(|entry| entry.has_active_game_table)
-    }
-
     fn len(&self) -> usize {
         self.pools.len()
-    }
-
-    #[cfg(test)]
-    fn is_available(&self) -> bool {
-        !self.pools.is_empty()
-    }
-
-    #[cfg(test)]
-    fn pool_arc_strong_count(&self) -> usize {
-        Arc::strong_count(&self.pools)
-    }
-
-    #[cfg(test)]
-    fn shares_pool_storage_with(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.pools, &other.pools)
     }
 
     async fn close_active_pools(&self, stats: &PoolStats) {
@@ -896,20 +676,6 @@ impl PoolRegistry {
 
         self.pools.clear();
         stats.set_active_connections(0);
-    }
-
-    fn clear_tracking(&self) {
-        #[cfg(test)]
-        if let Ok(mut allocations) = self.allocations.write() {
-            allocations.clear();
-        }
-    }
-
-    #[cfg(test)]
-    fn set_allocations(&self, allocations: HashMap<PathBuf, usize>) {
-        if let Ok(mut tracked_allocations) = self.allocations.write() {
-            *tracked_allocations = allocations;
-        }
     }
 
     async fn rebuild_allocated_pools(
@@ -932,7 +698,6 @@ impl PoolRegistry {
         query_cache.clear_entries();
 
         if plan.allocations.is_empty() {
-            self.clear_tracking();
             return Ok(());
         }
 
@@ -995,13 +760,9 @@ impl PoolRegistry {
         }
 
         let active_count = staged_pools.len() as u64;
-        #[cfg(test)]
-        let mut applied_allocations = HashMap::with_capacity(staged_pools.len());
 
         for (path, registered, allocation) in staged_pools {
             self.pools.insert(path.clone(), registered);
-            #[cfg(test)]
-            applied_allocations.insert(path.clone(), allocation);
 
             info!(
                 "Created sqlx pool for {:?} with allocation {} (global budget mode)",
@@ -1011,8 +772,6 @@ impl PoolRegistry {
         }
 
         stats.set_active_connections(active_count);
-        #[cfg(test)]
-        self.set_allocations(applied_allocations);
 
         Ok(())
     }
@@ -1032,96 +791,13 @@ pub(crate) struct DatabasePool {
 }
 
 impl DatabasePool {
-    fn calculate_max_connections() -> usize {
-        ConnectionAllocator::calculate_max_connections()
-    }
-
-    async fn close_active_pools(&self) {
-        self.registry.close_active_pools(&self.stats).await;
-    }
-
-    async fn rebuild_allocated_pools(&self, db_paths: Vec<PathBuf>) -> Result<(), DatabaseError> {
-        self.registry
-            .rebuild_allocated_pools(db_paths, &self.game_table, &self.query_cache, &self.stats)
-            .await
-    }
-
-    fn insert_with_eviction(&self, cache_key: CacheKey, value: String, cache_ttl: Duration) {
-        self.query_cache
-            .insert_with_eviction(cache_key, value, cache_ttl, &self.stats);
-    }
-
-    fn insert_many_with_eviction(&self, entries: Vec<(CacheKey, String)>, cache_ttl: Duration) {
-        self.query_cache
-            .insert_many_with_eviction(entries, cache_ttl, &self.stats);
-    }
-
-    #[cfg(test)]
-    fn preferred_eviction_target(capacity: usize) -> usize {
-        QueryCache::preferred_eviction_target(capacity)
-    }
-
-    fn maybe_run_proactive_cleanup(&self, operation_count: u64) {
-        self.query_cache
-            .maybe_run_proactive_cleanup(operation_count, &self.stats);
-    }
-
-    #[cfg(test)]
-    fn pool_registry_strong_count(&self) -> usize {
-        self.registry.pool_arc_strong_count()
-    }
-
-    #[cfg(test)]
-    fn shares_pool_registry_with(&self, other: &Self) -> bool {
-        self.registry.shares_pool_storage_with(&other.registry)
-    }
-
-    #[cfg(test)]
-    fn insert_cache_entry(&self, cache_key: CacheKey, entry: CacheEntry) {
-        self.query_cache.insert_entry(cache_key, entry);
-    }
-
-    #[cfg(test)]
-    fn cache_contains_key(&self, cache_key: &CacheKey) -> bool {
-        self.query_cache.contains_key(cache_key)
-    }
-
-    #[cfg(test)]
-    fn query_template_cache_size(&self) -> usize {
-        self.query_cache.template_count()
-    }
-
-    #[cfg(test)]
-    fn cached_table_presence(&self, path: &std::path::Path) -> Option<bool> {
-        self.registry.cached_table_presence(path)
-    }
-
-    #[cfg(test)]
-    fn is_available(&self) -> bool {
-        self.registry.is_available()
-    }
-
-    #[cfg(test)]
-    fn cache_size(&self) -> usize {
-        self.query_cache.len()
-    }
-
-    #[cfg(test)]
-    fn get_stats(&self) -> Result<PoolStatistics, DatabaseError> {
-        let configured_budget = self.registry.configured_budget as u64;
-        let allocations_snapshot = self.registry.allocations_snapshot();
-
-        Ok(self
-            .stats
-            .snapshot(configured_budget, &allocations_snapshot))
-    }
-
     fn with_cache_config(
         max_connections: Option<usize>,
         cache_config: QueryCacheConfig,
         game_table: String,
     ) -> Self {
-        let max_conn = max_connections.unwrap_or_else(Self::calculate_max_connections);
+        let max_conn =
+            max_connections.unwrap_or_else(ConnectionAllocator::calculate_max_connections);
 
         info!(
             "Initializing async DatabasePool (sqlx) with max_connections={}, cache_ttl={:?}, game_table={}",
@@ -1161,16 +837,9 @@ impl DatabasePool {
             db_paths.len()
         );
 
-        let mut valid_paths = Vec::new();
-        for path in db_paths {
-            if path.exists() {
-                valid_paths.push(path);
-            } else {
-                warn!("Database file not found: {:?}", path);
-            }
-        }
-
-        self.rebuild_allocated_pools(valid_paths).await
+        self.registry
+            .rebuild_allocated_pools(db_paths, &self.game_table, &self.query_cache, &self.stats)
+            .await
     }
 
     /// Queries one FormID while preserving every operational query failure.
@@ -1179,7 +848,7 @@ impl DatabasePool {
         formid: &str,
         plugin: &str,
     ) -> Result<Option<String>, DatabaseError> {
-        self.maybe_run_proactive_cleanup(1);
+        self.query_cache.maybe_run_proactive_cleanup(1, &self.stats);
 
         let game_table = self.game_table.as_str();
         Self::validate_table_identifier(game_table)?;
@@ -1227,7 +896,12 @@ impl DatabasePool {
                     Ok(Some(row)) => {
                         let value: String = row.try_get(0)?;
                         let cache_ttl = self.query_cache.current_ttl();
-                        self.insert_with_eviction(cache_key.clone(), value.clone(), cache_ttl);
+                        self.query_cache.insert_with_eviction(
+                            cache_key.clone(),
+                            value.clone(),
+                            cache_ttl,
+                            &self.stats,
+                        );
                         debug!(
                             "Found FormID {} in database {:?} via {} query",
                             formid, db_path, query_label
@@ -1333,21 +1007,6 @@ impl DatabasePool {
         }
 
         padded
-    }
-
-    fn get_or_build_stable_query_template(
-        &self,
-        game_table: &str,
-        bucket_len: usize,
-        case_insensitive: bool,
-    ) -> String {
-        self.query_cache
-            .get_or_build_template(game_table, bucket_len, case_insensitive)
-    }
-
-    fn record_stable_shape_selection(&self, bucket_len: usize, padded_pairs: usize) {
-        self.stats
-            .record_stable_shape_selection(bucket_len, padded_pairs);
     }
 
     /// Returns initialized database pools whose cached read-only `sqlite_schema`
@@ -1472,7 +1131,8 @@ impl DatabasePool {
         formid_plugin_pairs: Vec<(String, String)>,
         batch_size: usize,
     ) -> Result<HashMap<String, String>, DatabaseError> {
-        self.maybe_run_proactive_cleanup(formid_plugin_pairs.len() as u64);
+        self.query_cache
+            .maybe_run_proactive_cleanup(formid_plugin_pairs.len() as u64, &self.stats);
 
         let game_table = self.game_table.as_str();
         Self::validate_table_identifier(game_table)?;
@@ -1529,10 +1189,12 @@ impl DatabasePool {
 
             let bucket_len = Self::select_stable_bucket_len(batch.len());
             let padded_batch = Self::pad_batch_to_bucket(batch, bucket_len);
-            self.record_stable_shape_selection(bucket_len, bucket_len.saturating_sub(batch.len()));
+            self.stats
+                .record_stable_shape_selection(bucket_len, bucket_len.saturating_sub(batch.len()));
 
-            let exact_query =
-                self.get_or_build_stable_query_template(game_table, bucket_len, false);
+            let exact_query = self
+                .query_cache
+                .get_or_build_template(game_table, bucket_len, false);
             let exact_bindings: Vec<(String, String)> = padded_batch
                 .iter()
                 .map(|(formid, plugin, _)| (formid.clone(), plugin.clone()))
@@ -1568,12 +1230,12 @@ impl DatabasePool {
                         Self::select_stable_bucket_len(unresolved_pairs.len());
                     let padded_fallback =
                         Self::pad_batch_to_bucket(&unresolved_pairs, fallback_bucket_len);
-                    self.record_stable_shape_selection(
+                    self.stats.record_stable_shape_selection(
                         fallback_bucket_len,
                         fallback_bucket_len.saturating_sub(unresolved_pairs.len()),
                     );
 
-                    let fallback_query = self.get_or_build_stable_query_template(
+                    let fallback_query = self.query_cache.get_or_build_template(
                         game_table,
                         fallback_bucket_len,
                         true,
@@ -1600,7 +1262,8 @@ impl DatabasePool {
                 }
             }
 
-            self.insert_many_with_eviction(cache_inserts, cache_ttl);
+            self.query_cache
+                .insert_many_with_eviction(cache_inserts, cache_ttl, &self.stats);
         }
 
         info!(
@@ -1636,8 +1299,7 @@ impl DatabasePool {
         self.query_cache.clear_entries();
 
         // Close all pools and clear tracked connection metadata.
-        self.close_active_pools().await;
-        self.registry.clear_tracking();
+        self.registry.close_active_pools(&self.stats).await;
 
         info!(
             "Database pool closed successfully. Total queries processed: {}",

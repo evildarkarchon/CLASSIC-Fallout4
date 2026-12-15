@@ -5,6 +5,149 @@ use super::*;
 use tempfile::NamedTempFile;
 
 // =========================================================================
+// Test-Only Inspection Types & Helpers
+// =========================================================================
+
+#[derive(Default, Debug, Clone)]
+struct PoolStatistics {
+    total_queries: u64,
+    cache_hits: u64,
+    cache_misses: u64,
+    total_connections: u64,
+    active_connections: u64,
+    cache_evictions: u64,
+    cleanup_runs: u64,
+    cleanup_removed: u64,
+    cleanup_elapsed_total_ns: u64,
+    cleanup_elapsed_max_ns: u64,
+    eviction_elapsed_total_ns: u64,
+    eviction_elapsed_max_ns: u64,
+    configured_connection_budget: u64,
+    effective_connection_budget: u64,
+    active_pool_count: u64,
+    min_pool_allocation: u64,
+    max_pool_allocation: u64,
+    allocation_spread: u64,
+    stable_shape_selections: u64,
+    stable_shape_padding_pairs: u64,
+    stable_shape_bucket_8: u64,
+    stable_shape_bucket_16: u64,
+    stable_shape_bucket_32: u64,
+    stable_shape_bucket_64: u64,
+    stable_shape_bucket_128: u64,
+    stable_shape_bucket_256: u64,
+    stable_shape_bucket_512: u64,
+    stable_shape_bucket_1024: u64,
+}
+
+trait DatabasePoolTestExt {
+    fn pool_registry_strong_count(&self) -> usize;
+    fn shares_pool_registry_with(&self, other: &Self) -> bool;
+    fn insert_cache_entry(&self, cache_key: CacheKey, entry: CacheEntry);
+    fn cache_contains_key(&self, cache_key: &CacheKey) -> bool;
+    fn insert_with_eviction(&self, cache_key: CacheKey, value: String, cache_ttl: Duration);
+    fn maybe_run_proactive_cleanup(&self, operation_count: u64);
+    fn query_template_cache_size(&self) -> usize;
+    fn cached_table_presence(&self, path: &std::path::Path) -> Option<bool>;
+    fn is_available(&self) -> bool;
+    fn cache_size(&self) -> usize;
+    fn get_stats(&self) -> Result<PoolStatistics, DatabaseError>;
+}
+
+impl DatabasePoolTestExt for DatabasePool {
+    fn pool_registry_strong_count(&self) -> usize {
+        Arc::strong_count(&self.registry.pools)
+    }
+
+    fn shares_pool_registry_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.registry.pools, &other.registry.pools)
+    }
+
+    fn insert_cache_entry(&self, cache_key: CacheKey, entry: CacheEntry) {
+        self.query_cache.entries.insert(cache_key, entry);
+    }
+
+    fn cache_contains_key(&self, cache_key: &CacheKey) -> bool {
+        self.query_cache.entries.contains_key(cache_key)
+    }
+
+    fn insert_with_eviction(&self, cache_key: CacheKey, value: String, cache_ttl: Duration) {
+        self.query_cache
+            .insert_with_eviction(cache_key, value, cache_ttl, &self.stats);
+    }
+
+    fn maybe_run_proactive_cleanup(&self, operation_count: u64) {
+        self.query_cache
+            .maybe_run_proactive_cleanup(operation_count, &self.stats);
+    }
+
+    fn query_template_cache_size(&self) -> usize {
+        self.query_cache.templates.len()
+    }
+
+    fn cached_table_presence(&self, path: &std::path::Path) -> Option<bool> {
+        self.registry
+            .pools
+            .get(path)
+            .map(|entry| entry.has_active_game_table)
+    }
+
+    fn is_available(&self) -> bool {
+        !self.registry.pools.is_empty()
+    }
+
+    fn cache_size(&self) -> usize {
+        self.query_cache.len()
+    }
+
+    fn get_stats(&self) -> Result<PoolStatistics, DatabaseError> {
+        let allocations: Vec<u64> = self
+            .registry
+            .pools
+            .iter()
+            .map(|entry| u64::from(entry.value().pool.options().get_max_connections()))
+            .collect();
+        let active_pool_count = allocations.len() as u64;
+        let effective_connection_budget: u64 = allocations.iter().copied().sum();
+        let min_pool_allocation = allocations.iter().copied().min().unwrap_or(0);
+        let max_pool_allocation = allocations.iter().copied().max().unwrap_or(0);
+        let allocation_spread = max_pool_allocation.saturating_sub(min_pool_allocation);
+        let inner = &self.stats.inner;
+
+        Ok(PoolStatistics {
+            total_queries: inner.total_queries.load(Ordering::Relaxed),
+            cache_hits: inner.cache_hits.load(Ordering::Relaxed),
+            cache_misses: inner.cache_misses.load(Ordering::Relaxed),
+            total_connections: inner.total_connections.load(Ordering::Relaxed),
+            active_connections: inner.active_connections.load(Ordering::Relaxed),
+            cache_evictions: inner.cache_evictions.load(Ordering::Relaxed),
+            cleanup_runs: inner.cleanup_runs.load(Ordering::Relaxed),
+            cleanup_removed: inner.cleanup_removed.load(Ordering::Relaxed),
+            cleanup_elapsed_total_ns: inner.cleanup_elapsed_total_ns.load(Ordering::Relaxed),
+            cleanup_elapsed_max_ns: inner.cleanup_elapsed_max_ns.load(Ordering::Relaxed),
+            eviction_elapsed_total_ns: inner.eviction_elapsed_total_ns.load(Ordering::Relaxed),
+            eviction_elapsed_max_ns: inner.eviction_elapsed_max_ns.load(Ordering::Relaxed),
+            configured_connection_budget: self.registry.configured_budget as u64,
+            effective_connection_budget,
+            active_pool_count,
+            min_pool_allocation,
+            max_pool_allocation,
+            allocation_spread,
+            stable_shape_selections: inner.stable_shape_selections.load(Ordering::Relaxed),
+            stable_shape_padding_pairs: inner.stable_shape_padding_pairs.load(Ordering::Relaxed),
+            stable_shape_bucket_8: inner.stable_shape_buckets[0].load(Ordering::Relaxed),
+            stable_shape_bucket_16: inner.stable_shape_buckets[1].load(Ordering::Relaxed),
+            stable_shape_bucket_32: inner.stable_shape_buckets[2].load(Ordering::Relaxed),
+            stable_shape_bucket_64: inner.stable_shape_buckets[3].load(Ordering::Relaxed),
+            stable_shape_bucket_128: inner.stable_shape_buckets[4].load(Ordering::Relaxed),
+            stable_shape_bucket_256: inner.stable_shape_buckets[5].load(Ordering::Relaxed),
+            stable_shape_bucket_512: inner.stable_shape_buckets[6].load(Ordering::Relaxed),
+            stable_shape_bucket_1024: inner.stable_shape_buckets[7].load(Ordering::Relaxed),
+        })
+    }
+}
+
+// =========================================================================
 // Test Helper Functions
 // =========================================================================
 
@@ -585,8 +728,8 @@ fn test_hybrid_proactive_cleanup_threshold_and_interval() {
 
 #[test]
 fn test_preferred_eviction_target_for_large_capacity() {
-    assert_eq!(DatabasePool::preferred_eviction_target(2048), 2048);
-    assert_eq!(DatabasePool::preferred_eviction_target(30_000), 28_125);
+    assert_eq!(QueryCache::preferred_eviction_target(2048), 2048);
+    assert_eq!(QueryCache::preferred_eviction_target(30_000), 28_125);
 }
 
 // =========================================================================
@@ -905,10 +1048,14 @@ fn test_pad_batch_to_bucket_partial_chunk() {
 #[test]
 fn test_query_template_reuse_by_bucket_and_table() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "TestTable".to_string());
-    let first = pool.get_or_build_stable_query_template("Fallout4", 16, false);
-    let second = pool.get_or_build_stable_query_template("Fallout4", 16, false);
-    let third = pool.get_or_build_stable_query_template("Skyrim", 16, false);
-    let fourth = pool.get_or_build_stable_query_template("Fallout4", 16, true);
+    let first = pool
+        .query_cache
+        .get_or_build_template("Fallout4", 16, false);
+    let second = pool
+        .query_cache
+        .get_or_build_template("Fallout4", 16, false);
+    let third = pool.query_cache.get_or_build_template("Skyrim", 16, false);
+    let fourth = pool.query_cache.get_or_build_template("Fallout4", 16, true);
 
     assert_eq!(first, second);
     assert_ne!(first, third);
@@ -920,7 +1067,7 @@ fn test_query_template_reuse_by_bucket_and_table() {
 // Strict Error Handling & Lifecycle Edge Cases
 // =========================================================================
 
-/// Test initialization skips missing database files.
+/// Test initialization fails strictly on missing or vanished database files.
 #[tokio::test]
 async fn test_init_missing_database_file() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "TestTable".to_string());
@@ -928,7 +1075,22 @@ async fn test_init_missing_database_file() {
         .initialize(vec![PathBuf::from("/nonexistent/path/database.db")])
         .await;
 
-    assert!(result.is_ok());
+    assert!(matches!(result, Err(DatabaseError::OpenError(_))));
+    assert!(!pool.is_available());
+}
+
+/// Test initialization fails strictly and leaves no partial pools when one path vanishes.
+#[tokio::test]
+async fn test_init_fails_strictly_when_one_candidate_vanishes() {
+    let table_name = "VanishTable";
+    let entries = [("12345678", "TestPlugin.esp", "Test Entry")];
+    let (_temp_file, valid_path) = create_test_database(table_name, &entries).await.unwrap();
+    let missing_path = PathBuf::from("/nonexistent/path/vanished.db");
+
+    let pool = DatabasePool::new(Some(4), Duration::from_secs(60), table_name.to_string());
+    let result = pool.initialize(vec![valid_path, missing_path]).await;
+
+    assert!(matches!(result, Err(DatabaseError::OpenError(_))));
     assert!(!pool.is_available());
 }
 
@@ -965,14 +1127,12 @@ async fn test_strict_query_on_closed_pool_errors() {
 fn test_ttl_constants() {
     assert_eq!(DEFAULT_CACHE_TTL_SECS, 300);
     assert_eq!(BATCH_CACHE_TTL_SECS, 1800);
-    assert_eq!(MAX_CACHE_TTL_SECS, 3600);
     assert_eq!(DEFAULT_QUERY_CACHE_CAPACITY, 20_000);
     assert_eq!(MIN_QUERY_CACHE_CAPACITY, 1);
     assert_eq!(DEFAULT_CACHE_CLEANUP_OP_THRESHOLD, 2048);
     assert_eq!(DEFAULT_CACHE_CLEANUP_INTERVAL_SECS, 30);
 
     const _: () = assert!(DEFAULT_CACHE_TTL_SECS < BATCH_CACHE_TTL_SECS);
-    const _: () = assert!(BATCH_CACHE_TTL_SECS < MAX_CACHE_TTL_SECS);
     const _: () = assert!(MIN_QUERY_CACHE_CAPACITY < DEFAULT_QUERY_CACHE_CAPACITY);
     const _: () = assert!(DEFAULT_QUERY_CACHE_CAPACITY < MAX_QUERY_CACHE_CAPACITY);
     const _: () = assert!(MIN_CACHE_CLEANUP_OP_THRESHOLD < DEFAULT_CACHE_CLEANUP_OP_THRESHOLD);
