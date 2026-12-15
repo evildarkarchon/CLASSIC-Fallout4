@@ -18,10 +18,10 @@ mod test_support;
 
 pub use intake::CrashLogScanOptions;
 pub use types::{
-    CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanFacts,
+    ConfigIssue, CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanFacts,
     CrashLogScanRejectedInput, CrashLogScanRunStatus, CrashLogScanSetupCheck,
     CrashLogScanSetupContext, CrashLogScanSetupPathUpdate, CrashLogScanSetupResult,
     GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus, GameSetupPathUpdateKind,
-    GameSetupRequiredAction, IssueSeverity, StandardCrashLogScanSource, StandardUnsolvedLogsIntent,
-    TargetedCrashLogScanSource,
+    GameSetupRequiredAction, IssueSeverity, ScanProgressPhase, StandardCrashLogScanSource,
+    StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
 };

@@ -1798,33 +1798,46 @@ fn setup_result_pins_path_updates_config_issues_actions_and_fatal_errors() {
             })
             .collect(),
         configuration_issues: vec![
-            ConfigIssue::new(
-                "C:/Users/Test/Documents/My Games/Fallout4/Fallout4Custom.ini".to_string(),
-                Some("Display".to_string()),
-                "iPresentInterval".to_string(),
-                "1".to_string(),
-                "0".to_string(),
-                "Disable VSync".to_string(),
-                IssueSeverity::Error,
-            ),
-            ConfigIssue::new(
-                "C:/Games/Fallout 4/Data/F4SE/Plugins/Buffout4.toml".to_string(),
-                None,
-                "MemoryManager".to_string(),
-                "false".to_string(),
-                "true".to_string(),
-                "Enable memory manager".to_string(),
-                IssueSeverity::Warning,
-            ),
-            ConfigIssue::new(
-                "C:/Users/Test/Documents/My Games/Fallout4/Fallout4Prefs.ini".to_string(),
-                Some("Launcher".to_string()),
-                "bEnableFileSelection".to_string(),
-                "0".to_string(),
-                "1".to_string(),
-                "Allow loose files".to_string(),
-                IssueSeverity::Info,
-            ),
+            ConfigIssue {
+                file_path: PathBuf::from(
+                    "C:/Users/Test/Documents/My Games/Fallout4/Fallout4Custom.ini",
+                ),
+                section: "Display".to_string(),
+                setting: "iPresentInterval".to_string(),
+                current_value: "1".to_string(),
+                recommended_value: "0".to_string(),
+                description: "Disable VSync".to_string(),
+                severity: IssueSeverity::Error,
+            },
+            ConfigIssue {
+                file_path: PathBuf::from("C:/Games/Fallout 4/Data/F4SE/Plugins/Buffout4.toml"),
+                section: String::new(),
+                setting: "MemoryManager".to_string(),
+                current_value: "false".to_string(),
+                recommended_value: "true".to_string(),
+                description: "Enable memory manager".to_string(),
+                severity: IssueSeverity::Warning,
+            },
+            ConfigIssue {
+                file_path: PathBuf::from(
+                    "C:/Users/Test/Documents/My Games/Fallout4/Fallout4Prefs.ini",
+                ),
+                section: "Launcher".to_string(),
+                setting: "bEnableFileSelection".to_string(),
+                current_value: "0".to_string(),
+                recommended_value: "1".to_string(),
+                description: "Allow loose files".to_string(),
+                severity: IssueSeverity::Info,
+            },
+            ConfigIssue {
+                file_path: PathBuf::from("C:/Games/Fallout 4/Data/WhitespaceSection.ini"),
+                section: "   ".to_string(),
+                setting: "bExample".to_string(),
+                current_value: "0".to_string(),
+                recommended_value: "1".to_string(),
+                description: "Skip blank section".to_string(),
+                severity: IssueSeverity::Info,
+            },
         ],
         actions: action_cases.iter().map(|(action, _)| *action).collect(),
         fatal_errors: vec![
@@ -1912,6 +1925,24 @@ fn setup_result_pins_path_updates_config_issues_actions_and_fatal_errors() {
                     Name("bEnableFileSelection".to_string()),
                     Text("-"),
                     Emphasis("Allow loose files".to_string()),
+                    Text("current:"),
+                    Emphasis("0".to_string()),
+                    Text("recommended:"),
+                    Emphasis("1".to_string()),
+                ],
+            },
+            DisplayLine {
+                severity: Info,
+                segments: vec![
+                    Label("info"),
+                    Text("-"),
+                    Path(PathBuf::from(
+                        "C:/Games/Fallout 4/Data/WhitespaceSection.ini"
+                    )),
+                    Text("setting"),
+                    Name("bExample".to_string()),
+                    Text("-"),
+                    Emphasis("Skip blank section".to_string()),
                     Text("current:"),
                     Emphasis("0".to_string()),
                     Text("recommended:"),
@@ -2334,16 +2365,18 @@ fn rendered_corpus() -> Vec<DisplayLine> {
         setup.configuration_issues = IssueSeverity::VARIANTS
             .iter()
             .enumerate()
-            .map(|(index, &severity)| {
-                ConfigIssue::new(
-                    "C:/Games/Fallout 4/Fallout4.ini".to_string(),
-                    (index % 2 == 0).then(|| "Display".to_string()),
-                    "iPresentInterval".to_string(),
-                    "1".to_string(),
-                    "0".to_string(),
-                    "Disable VSync".to_string(),
-                    severity,
-                )
+            .map(|(index, &severity)| ConfigIssue {
+                file_path: PathBuf::from("C:/Games/Fallout 4/Fallout4.ini"),
+                section: if index % 2 == 0 {
+                    "Display".to_string()
+                } else {
+                    String::new()
+                },
+                setting: "iPresentInterval".to_string(),
+                current_value: "1".to_string(),
+                recommended_value: "0".to_string(),
+                description: "Disable VSync".to_string(),
+                severity,
             })
             .collect();
         setup.actions = GameSetupRequiredAction::VARIANTS.to_vec();

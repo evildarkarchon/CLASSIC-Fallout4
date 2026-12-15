@@ -108,3 +108,27 @@ fn test_issue_detection_f4ee() {
     assert!(issues.iter().any(|i| i.setting == "bUnlockHeadParts"));
     assert!(issues.iter().any(|i| i.setting == "bUnlockTints"));
 }
+
+#[test]
+fn config_issue_supports_equality() {
+    fn assert_eq_trait<T: Eq + PartialEq>() {}
+    assert_eq_trait::<ConfigIssue>();
+
+    let first = ConfigIssue {
+        file_path: PathBuf::from("Fallout4Custom.ini"),
+        section: "Display".to_string(),
+        setting: "iPresentInterval".to_string(),
+        current_value: "1".to_string(),
+        recommended_value: "0".to_string(),
+        description: "Disable VSync".to_string(),
+        severity: IssueSeverity::Error,
+    };
+    let same = first.clone();
+    let different = ConfigIssue {
+        severity: IssueSeverity::Warning,
+        ..first.clone()
+    };
+
+    assert_eq!(first, same);
+    assert_ne!(first, different);
+}

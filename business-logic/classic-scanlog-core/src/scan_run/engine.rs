@@ -1421,11 +1421,7 @@ fn detect_config_issues_for_scan(game_root: &Path, game_name: &str) -> Result<Ve
             game_root.display()
         ))
     })?;
-    Ok(result
-        .issues
-        .into_iter()
-        .map(scangame_issue_to_scanlog_issue)
-        .collect())
+    Ok(result.issues)
 }
 
 fn setup_from_game_setup(
@@ -1466,18 +1462,6 @@ fn setup_from_game_setup(
         message,
         rendered_report: value.rendered_report,
     }
-}
-
-fn scangame_issue_to_scanlog_issue(issue: classic_scangame_core::ConfigIssue) -> ConfigIssue {
-    ConfigIssue::new(
-        issue.file_path.display().to_string(),
-        Some(issue.section),
-        issue.setting,
-        issue.current_value,
-        issue.recommended_value,
-        issue.description,
-        issue.severity,
-    )
 }
 
 fn resolve_unsolved_logs_destination(

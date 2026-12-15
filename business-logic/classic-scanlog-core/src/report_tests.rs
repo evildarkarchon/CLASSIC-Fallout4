@@ -353,33 +353,42 @@ fn autoscan_report_assembler_renders_fcx_content_from_run_setup() {
         checks: Vec::new(),
         path_updates: Vec::new(),
         configuration_issues: vec![
-            crate::ConfigIssue::new(
-                "Fallout4Custom.ini".to_string(),
-                Some("Display".to_string()),
-                "iPresentInterval".to_string(),
-                "1".to_string(),
-                "0".to_string(),
-                "Disable VSync".to_string(),
-                classic_scangame_core::IssueSeverity::Error,
-            ),
-            crate::ConfigIssue::new(
-                "epo.ini".to_string(),
-                Some("Particles".to_string()),
-                "iMaxDesired".to_string(),
-                "10000".to_string(),
-                "5000".to_string(),
-                "Lower particle count".to_string(),
-                classic_scangame_core::IssueSeverity::Warning,
-            ),
-            crate::ConfigIssue::new(
-                "Buffout4.toml".to_string(),
-                None,
-                "MemoryManager".to_string(),
-                "false".to_string(),
-                "true".to_string(),
-                "Enable memory manager".to_string(),
-                classic_scangame_core::IssueSeverity::Info,
-            ),
+            crate::ConfigIssue {
+                file_path: PathBuf::from("Fallout4Custom.ini"),
+                section: "Display".to_string(),
+                setting: "iPresentInterval".to_string(),
+                current_value: "1".to_string(),
+                recommended_value: "0".to_string(),
+                description: "Disable VSync".to_string(),
+                severity: classic_scangame_core::IssueSeverity::Error,
+            },
+            crate::ConfigIssue {
+                file_path: PathBuf::from("epo.ini"),
+                section: "Particles".to_string(),
+                setting: "iMaxDesired".to_string(),
+                current_value: "10000".to_string(),
+                recommended_value: "5000".to_string(),
+                description: "Lower particle count".to_string(),
+                severity: classic_scangame_core::IssueSeverity::Warning,
+            },
+            crate::ConfigIssue {
+                file_path: PathBuf::from("Buffout4.toml"),
+                section: String::new(),
+                setting: "MemoryManager".to_string(),
+                current_value: "false".to_string(),
+                recommended_value: "true".to_string(),
+                description: "Enable memory manager".to_string(),
+                severity: classic_scangame_core::IssueSeverity::Info,
+            },
+            crate::ConfigIssue {
+                file_path: PathBuf::from("WhitespaceSection.ini"),
+                section: "   ".to_string(),
+                setting: "bExample".to_string(),
+                current_value: "0".to_string(),
+                recommended_value: "1".to_string(),
+                description: "Defensive blank section handling".to_string(),
+                severity: classic_scangame_core::IssueSeverity::Info,
+            },
         ],
         actions: Vec::new(),
         fatal_errors: Vec::new(),
@@ -402,6 +411,9 @@ fn autoscan_report_assembler_renders_fcx_content_from_run_setup() {
     ));
     assert!(text.contains(
         "ℹ️ DETECTED ISSUE: Enable memory manager\n   File: Buffout4.toml\n   Section: N/A"
+    ));
+    assert!(text.contains(
+        "ℹ️ DETECTED ISSUE: Defensive blank section handling\n   File: WhitespaceSection.ini\n   Section: N/A"
     ));
 }
 

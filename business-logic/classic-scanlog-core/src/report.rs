@@ -759,17 +759,17 @@ impl AutoscanReportAssembler {
             classic_scangame_core::IssueSeverity::Warning => "⚠️",
             classic_scangame_core::IssueSeverity::Info => "ℹ️",
         };
-        let section = issue
-            .section
-            .as_ref()
-            .map(|section| format!("[{section}]"))
-            .unwrap_or_else(|| "N/A".to_string());
+        let section = if issue.section.trim().is_empty() {
+            "N/A".to_string()
+        } else {
+            format!("[{}]", issue.section)
+        };
 
         format!(
             "{} DETECTED ISSUE: {}\n   File: {}\n   Section: {}\n   Setting: {}\n   Current Value: {}\n   Recommended Value: {}\n\n",
             icon,
             issue.description,
-            issue.file_path,
+            issue.file_path.display(),
             section,
             issue.setting,
             issue.current_value,

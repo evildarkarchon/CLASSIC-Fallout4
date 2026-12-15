@@ -78,7 +78,7 @@ impl Vocabulary for IssueSeverity {
 }
 
 /// Configuration issue detected in INI file
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigIssue {
     /// Path to the configuration file
     pub file_path: PathBuf,
