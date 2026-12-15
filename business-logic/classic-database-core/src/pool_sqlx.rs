@@ -71,6 +71,15 @@ const BULK_EVICTION_DIVISOR: usize = 16;
 const BULK_EVICTION_MIN_BATCH: usize = 256;
 const BULK_EVICTION_MAX_BATCH: usize = 4_096;
 
+/// Scan-workload query cache capacity owned internally by `FormIdValueLookup::sqlite_databases`.
+const SCAN_WORKLOAD_CACHE_CAPACITY: usize = 30_000;
+/// Scan-workload query cache TTL in seconds (`1800s`).
+const SCAN_WORKLOAD_CACHE_TTL_SECS: u64 = BATCH_CACHE_TTL_SECS;
+/// Scan-workload proactive cleanup operation threshold.
+const SCAN_WORKLOAD_CLEANUP_THRESHOLD: u64 = 4_096;
+/// Scan-workload proactive cleanup interval in seconds (`300s`).
+const SCAN_WORKLOAD_CLEANUP_INTERVAL_SECS: u64 = 300;
+
 /// Selects whether database query failures remain compatible and fail-soft or
 /// propagate to the strict owned lookup facade.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -816,9 +825,30 @@ impl QueryCache {
     }
 }
 
+async fn probe_sqlite_table_exists(
+    pool: &SqlitePool,
+    game_table: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema \
+         WHERE type = 'table' AND name = ? COLLATE NOCASE)",
+    )
+    .bind(game_table)
+    .fetch_one(pool)
+    .await
+    .map(|exists| exists != 0)
+}
+
+#[derive(Clone)]
+struct RegisteredPool {
+    pool: SqlitePool,
+    probed_game_table: String,
+    has_probed_game_table: bool,
+}
+
 #[derive(Clone)]
 struct PoolRegistry {
-    pools: Arc<DashMap<PathBuf, SqlitePool>>,
+    pools: Arc<DashMap<PathBuf, RegisteredPool>>,
     max_connections: Arc<RwLock<Option<usize>>>,
     allocations: Arc<RwLock<HashMap<PathBuf, usize>>>,
     db_paths: Arc<RwLock<Vec<PathBuf>>>,
@@ -880,8 +910,22 @@ impl PoolRegistry {
     fn pool_snapshots(&self) -> Vec<(PathBuf, SqlitePool)> {
         self.pools
             .iter()
+            .map(|entry| (entry.key().clone(), entry.value().pool.clone()))
+            .collect()
+    }
+
+    fn registered_pool_snapshots(&self) -> Vec<(PathBuf, RegisteredPool)> {
+        self.pools
+            .iter()
             .map(|entry| (entry.key().clone(), entry.value().clone()))
             .collect()
+    }
+
+    #[cfg(test)]
+    fn cached_table_presence(&self, path: &std::path::Path) -> Option<bool> {
+        self.pools
+            .get(path)
+            .map(|entry| entry.has_probed_game_table)
     }
 
     fn len(&self) -> usize {
@@ -900,10 +944,6 @@ impl PoolRegistry {
     #[cfg(test)]
     fn shares_pool_storage_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.pools, &other.pools)
-    }
-
-    fn is_last_handle_with_open_pools(&self) -> bool {
-        Arc::strong_count(&self.pools) == 1 && !self.pools.is_empty()
     }
 
     async fn close_active_pools(&self, stats: &PoolStats) {
@@ -939,6 +979,7 @@ impl PoolRegistry {
     async fn rebuild_allocated_pools(
         &self,
         db_paths: Vec<PathBuf>,
+        active_game_table: &str,
         query_cache: &QueryCache,
         stats: &PoolStats,
     ) -> Result<(), DatabaseError> {
@@ -960,29 +1001,72 @@ impl PoolRegistry {
             return Ok(());
         }
 
-        let mut applied_paths = Vec::with_capacity(plan.allocations.len());
-        let mut applied_allocations = HashMap::with_capacity(plan.allocations.len());
+        let mut staged_pools: Vec<(PathBuf, RegisteredPool, usize)> =
+            Vec::with_capacity(plan.allocations.len());
 
         for (path, allocation) in &plan.allocations {
-            let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))
-                .map_err(|e| DatabaseError::OpenError(format!("{:?}: {}", path, e)))?
-                .synchronous(SqliteSynchronous::Normal)
-                .read_only(true)
-                .pragma("cache_size", "10000")
-                .pragma("temp_store", "MEMORY")
-                .pragma("mmap_size", "30000000");
+            let opts = match SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))
+            {
+                Ok(opts) => opts
+                    .synchronous(SqliteSynchronous::Normal)
+                    .read_only(true)
+                    .pragma("cache_size", "10000")
+                    .pragma("temp_store", "MEMORY")
+                    .pragma("mmap_size", "30000000"),
+                Err(e) => {
+                    for (_, staged, _) in staged_pools {
+                        staged.pool.close().await;
+                    }
+                    return Err(DatabaseError::OpenError(format!("{:?}: {}", path, e)));
+                }
+            };
 
-            let pool = SqlitePoolOptions::new()
+            let pool = match SqlitePoolOptions::new()
                 .max_connections(*allocation as u32)
                 .min_connections(1)
                 .acquire_timeout(Duration::from_secs(30))
                 .connect_with(opts)
                 .await
-                .map_err(|e| DatabaseError::OpenError(format!("{:?}: {}", path, e)))?;
+            {
+                Ok(pool) => pool,
+                Err(e) => {
+                    for (_, staged, _) in staged_pools {
+                        staged.pool.close().await;
+                    }
+                    return Err(DatabaseError::OpenError(format!("{:?}: {}", path, e)));
+                }
+            };
 
-            self.pools.insert(path.clone(), pool);
+            let has_probed_game_table =
+                match probe_sqlite_table_exists(&pool, active_game_table).await {
+                    Ok(exists) => exists,
+                    Err(e) => {
+                        pool.close().await;
+                        for (_, staged, _) in staged_pools {
+                            staged.pool.close().await;
+                        }
+                        return Err(DatabaseError::OpenError(format!("{:?}: {}", path, e)));
+                    }
+                };
+
+            staged_pools.push((
+                path.clone(),
+                RegisteredPool {
+                    pool,
+                    probed_game_table: active_game_table.to_string(),
+                    has_probed_game_table,
+                },
+                *allocation,
+            ));
+        }
+
+        let mut applied_paths = Vec::with_capacity(staged_pools.len());
+        let mut applied_allocations = HashMap::with_capacity(staged_pools.len());
+
+        for (path, registered, allocation) in staged_pools {
+            self.pools.insert(path.clone(), registered);
             applied_paths.push(path.clone());
-            applied_allocations.insert(path.clone(), *allocation);
+            applied_allocations.insert(path.clone(), allocation);
 
             info!(
                 "Created sqlx pool for {:?} with allocation {} (global budget mode)",
@@ -1062,8 +1146,9 @@ impl DatabasePool {
     }
 
     async fn rebuild_allocated_pools(&self, db_paths: Vec<PathBuf>) -> Result<(), DatabaseError> {
+        let active_game_table = self.game_table.get();
         self.registry
-            .rebuild_allocated_pools(db_paths, &self.query_cache, &self.stats)
+            .rebuild_allocated_pools(db_paths, &active_game_table, &self.query_cache, &self.stats)
             .await
     }
 
@@ -1112,6 +1197,11 @@ impl DatabasePool {
         self.query_cache.template_count()
     }
 
+    #[cfg(test)]
+    fn cached_table_presence(&self, path: &std::path::Path) -> Option<bool> {
+        self.registry.cached_table_presence(path)
+    }
+
     /// Create a new database pool
     pub fn new(max_connections: Option<usize>, cache_ttl: Duration, game_table: String) -> Self {
         let max_conn = max_connections.unwrap_or_else(Self::calculate_max_connections);
@@ -1127,6 +1217,19 @@ impl DatabasePool {
             stats: PoolStats::new(),
             game_table: ActiveGameTable::new(game_table),
         }
+    }
+
+    /// Creates a database pool configured with internal scan-workload defaults.
+    pub(crate) fn new_scan_workload(game_table: String) -> Self {
+        let pool = Self::new(
+            None,
+            Duration::from_secs(SCAN_WORKLOAD_CACHE_TTL_SECS),
+            game_table,
+        );
+        pool.set_cache_capacity(SCAN_WORKLOAD_CACHE_CAPACITY);
+        pool.set_cache_cleanup_threshold(SCAN_WORKLOAD_CLEANUP_THRESHOLD);
+        pool.set_cache_cleanup_interval(Duration::from_secs(SCAN_WORKLOAD_CLEANUP_INTERVAL_SECS));
+        pool
     }
 
     /// Initialize database connections for given paths
@@ -1271,7 +1374,7 @@ impl DatabasePool {
     /// `AssertSqlSafe` closes the SQL-injection vector exposed through the
     /// foreign-language `set_game_table` bindings, which can otherwise supply
     /// an arbitrary string (e.g. `"x; DROP TABLE y--"`).
-    fn validate_table_identifier(table: &str) -> Result<(), DatabaseError> {
+    pub(crate) fn validate_table_identifier(table: &str) -> Result<(), DatabaseError> {
         fn is_ident_char(ch: char) -> bool {
             ch.is_ascii_alphanumeric() || ch == '_'
         }
@@ -1391,46 +1494,60 @@ impl DatabasePool {
         game_table: &str,
         failure_policy: QueryFailurePolicy,
     ) -> Result<Vec<(PathBuf, SqlitePool)>, DatabaseError> {
-        let pool_entries = self.registry.pool_snapshots();
         if !failure_policy.is_strict() {
-            return Ok(pool_entries);
+            return Ok(self.registry.pool_snapshots());
         }
 
-        let table_checks = pool_entries.into_iter().map(|(db_path, pool)| {
-            let game_table = game_table.to_string();
-            async move {
-                let table_exists = sqlx::query_scalar::<_, i64>(
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema \
-                     WHERE type = 'table' AND name = ? COLLATE NOCASE)",
-                )
-                .bind(&game_table)
-                .fetch_one(&pool)
-                .await
-                .map_err(|error| {
-                    DatabaseError::QueryError(format!(
-                        "table validation for {game_table:?} in {db_path:?}: {error}"
-                    ))
-                })? != 0;
+        let registered_entries = self.registry.registered_pool_snapshots();
+        let mut queryable_pools = Vec::with_capacity(registered_entries.len());
+        let mut uncached_checks = Vec::new();
 
-                if table_exists {
-                    Ok::<Option<(PathBuf, SqlitePool)>, DatabaseError>(Some((db_path, pool)))
+        for (db_path, entry) in registered_entries {
+            if entry.probed_game_table.eq_ignore_ascii_case(game_table) {
+                if entry.has_probed_game_table {
+                    queryable_pools.push((db_path, entry.pool));
                 } else {
                     // A shared pool can intentionally contain one database per supported game.
                     debug!(
                         "Skipping database {:?} without active game table {:?}",
                         db_path, game_table
                     );
-                    Ok(None)
                 }
-            }
-        });
+            } else {
+                // Fallback for legacy callers that mutated `set_game_table` or supplied
+                // an explicit table override after initialization.
+                let game_table = game_table.to_string();
+                let pool = entry.pool;
+                uncached_checks.push(async move {
+                    let table_exists = probe_sqlite_table_exists(&pool, &game_table)
+                        .await
+                        .map_err(|error| {
+                            DatabaseError::QueryError(format!(
+                                "table validation for {game_table:?} in {db_path:?}: {error}"
+                            ))
+                        })?;
 
-        let mut queryable_pools = Vec::new();
-        for table_check in join_all(table_checks).await {
-            if let Some(pool_entry) = table_check? {
-                queryable_pools.push(pool_entry);
+                    if table_exists {
+                        Ok::<Option<(PathBuf, SqlitePool)>, DatabaseError>(Some((db_path, pool)))
+                    } else {
+                        debug!(
+                            "Skipping database {:?} without active game table {:?}",
+                            db_path, game_table
+                        );
+                        Ok(None)
+                    }
+                });
             }
         }
+
+        if !uncached_checks.is_empty() {
+            for table_check in join_all(uncached_checks).await {
+                if let Some(pool_entry) = table_check? {
+                    queryable_pools.push(pool_entry);
+                }
+            }
+        }
+
         if queryable_pools.is_empty() {
             return Err(DatabaseError::QueryError(format!(
                 "no initialized database exposes active game table {game_table:?}"
@@ -1959,40 +2076,6 @@ impl DatabasePool {
         }
 
         Ok(())
-    }
-}
-
-impl Drop for DatabasePool {
-    /// Drop handler that warns if pools weren't explicitly closed.
-    ///
-    /// When `DatabasePool` is dropped without calling `close()`, the underlying
-    /// sqlx pools will be cleaned up automatically, but this may result in:
-    /// - Unpredictable connection cleanup timing
-    /// - No proper WAL checkpointing for SQLite databases
-    /// - Potential resource leaks in long-running applications
-    ///
-    /// For best practices, always call `close()` explicitly before dropping.
-    ///
-    /// # Clone-safety
-    ///
-    /// Since `DatabasePool` uses `Arc`-wrapped fields and derives `Clone`, multiple
-    /// clones share the same underlying pools. This warning only fires when the
-    /// *last* reference is dropped without `close()` being called, avoiding spurious
-    /// warnings when other clones still exist and may call `close()` later.
-    fn drop(&mut self) {
-        // Only warn if this is the last Arc reference AND pools weren't closed.
-        // When multiple clones exist, other clones may still call close() later.
-        if self.registry.is_last_handle_with_open_pools() {
-            let pool_count = self.registry.len();
-            let active_connections = self.stats.active_connections();
-
-            warn!(
-                "DatabasePool dropped without calling close(). \
-                 {} pool(s) with {} tracked connection(s) will be cleaned up by sqlx. \
-                 Call close() explicitly for proper WAL checkpointing and resource cleanup.",
-                pool_count, active_connections
-            );
-        }
     }
 }
 

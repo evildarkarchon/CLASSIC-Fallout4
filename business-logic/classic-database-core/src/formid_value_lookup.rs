@@ -1,5 +1,6 @@
 //! Strict, owned FormID Value Lookup facade.
 
+use log::warn;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -116,6 +117,18 @@ impl FormIdValueLookupError {
         }
     }
 
+    fn close_failure(detail: impl AsRef<str>) -> Self {
+        Self {
+            kind: FormIdValueLookupErrorKind::OperationalFailure,
+            formid: None,
+            plugin: None,
+            message: format!(
+                "FormID Value Lookup adapter close failed: {}",
+                detail.as_ref()
+            ),
+        }
+    }
+
     /// Returns the stable machine-readable failure code.
     pub const fn code(&self) -> &'static str {
         match self.kind {
@@ -144,7 +157,7 @@ impl FormIdValueLookupError {
 enum FormIdValueLookupAdapter {
     Disabled,
     InMemory(Arc<HashMap<LookupKey, FormIdValueLookupInMemoryReply>>),
-    Sqlite(Box<DatabasePool>),
+    Sqlite(Arc<DatabasePool>),
     SharedPool(Arc<DatabasePool>),
 }
 
@@ -213,6 +226,9 @@ impl FormIdValueLookup {
         database_path: PathBuf,
         game_table: String,
     ) -> Result<Self, FormIdValueLookupError> {
+        DatabasePool::validate_table_identifier(&game_table)
+            .map_err(|error| FormIdValueLookupError::initialization_failure(error.to_string()))?;
+
         if !database_path.is_file() {
             return Err(FormIdValueLookupError::initialization_failure(format!(
                 "database file not found: {}",
@@ -229,7 +245,44 @@ impl FormIdValueLookup {
             .await
             .map_err(|error| FormIdValueLookupError::initialization_failure(error.to_string()))?;
         Ok(Self {
-            adapter: FormIdValueLookupAdapter::Sqlite(Box::new(pool)),
+            adapter: FormIdValueLookupAdapter::Sqlite(Arc::new(pool)),
+        })
+    }
+
+    /// Opens a multi-database scan lookup on the caller's current async runtime.
+    ///
+    /// Uses internal scan-workload cache and adaptive connection-budget defaults.
+    /// Validates `game_table` upfront, skips missing candidate files with a warning,
+    /// returns [`FormIdValueLookup::disabled`] when zero candidate files exist on disk,
+    /// and fails with an operational lookup error if any existing candidate file cannot
+    /// be opened.
+    pub async fn sqlite_databases(
+        database_paths: Vec<PathBuf>,
+        game_table: String,
+    ) -> Result<Self, FormIdValueLookupError> {
+        DatabasePool::validate_table_identifier(&game_table)
+            .map_err(|error| FormIdValueLookupError::initialization_failure(error.to_string()))?;
+
+        let mut existing_paths = Vec::with_capacity(database_paths.len());
+        for path in database_paths {
+            if path.exists() {
+                existing_paths.push(path);
+            } else {
+                warn!("FormID database file not found: {}", path.display());
+            }
+        }
+
+        if existing_paths.is_empty() {
+            return Ok(Self::disabled());
+        }
+
+        let pool = DatabasePool::new_scan_workload(game_table);
+        pool.initialize(existing_paths)
+            .await
+            .map_err(|error| FormIdValueLookupError::initialization_failure(error.to_string()))?;
+
+        Ok(Self {
+            adapter: FormIdValueLookupAdapter::Sqlite(Arc::new(pool)),
         })
     }
 
@@ -293,6 +346,30 @@ impl FormIdValueLookup {
             _ => {
                 unreachable!("database-backed adapters return through the common pool seam")
             }
+        }
+    }
+
+    /// Asynchronously closes underlying SQLite connection pools and clears cached entries.
+    ///
+    /// This is a no-op for [`FormIdValueLookup::disabled`] and
+    /// [`FormIdValueLookup::in_memory`] handles, and is idempotent on SQLite-backed
+    /// handles.
+    pub async fn close(&self) -> Result<(), FormIdValueLookupError> {
+        if let Some(pool) = self.adapter.database_pool() {
+            pool.close()
+                .await
+                .map_err(|error| FormIdValueLookupError::close_failure(error.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// Clears cached query results while keeping underlying SQLite pools open.
+    ///
+    /// This is a no-op for [`FormIdValueLookup::disabled`] and
+    /// [`FormIdValueLookup::in_memory`] handles.
+    pub fn clear_cache(&self) {
+        if let Some(pool) = self.adapter.database_pool() {
+            let _ = pool.clear_cache(false);
         }
     }
 }

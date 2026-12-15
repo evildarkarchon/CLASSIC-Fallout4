@@ -65,10 +65,6 @@ async fn create_test_database(
 // =========================================================================
 
 /// Test that Arc::strong_count correctly tracks clones of DatabasePool.
-///
-/// This validates the Drop implementation's clone-safety logic:
-/// - When multiple clones exist, dropping one should not trigger the warning
-/// - Only when the last reference is dropped should the warning fire
 #[test]
 fn test_database_pool_clone_arc_count() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "TestGame".to_string());
@@ -110,13 +106,6 @@ fn test_database_pool_clone_arc_count() {
         "After dropping one clone, strong_count should be 2"
     );
 
-    // The warning condition should be false when other clones exist
-    // (strong_count > 1, so condition is false regardless of pools.is_empty())
-    assert!(
-        pool.pool_registry_strong_count() > 1,
-        "With remaining clones, strong_count should be > 1"
-    );
-
     // Drop another clone - strong count should decrease to 1
     drop(clone2);
     assert_eq!(
@@ -124,45 +113,6 @@ fn test_database_pool_clone_arc_count() {
         1,
         "After dropping all clones, strong_count should be 1"
     );
-}
-
-/// Test that the warning condition is correctly evaluated.
-///
-/// The warning should only fire when:
-/// 1. This is the last Arc reference (strong_count == 1)
-/// 2. AND pools are not empty
-#[test]
-fn test_drop_warning_condition_logic() {
-    let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "TestGame".to_string());
-
-    // With no pools initialized, the warning condition should be false
-    // even when this is the last reference
-    let should_warn_empty = pool.pool_registry_strong_count() == 1 && pool.is_available();
-    assert!(
-        !should_warn_empty,
-        "Should not warn when pools are empty (even if last reference)"
-    );
-
-    // Clone and verify warning condition is false for non-last references
-    let clone = pool.clone();
-    let should_warn_with_clone = pool.pool_registry_strong_count() == 1 && pool.is_available();
-    assert!(
-        !should_warn_with_clone,
-        "Should not warn when other clones exist"
-    );
-
-    // Drop the clone
-    drop(clone);
-
-    // Now it's the last reference, but pools are still empty
-    let should_warn_last_empty = pool.pool_registry_strong_count() == 1 && pool.is_available();
-    assert!(
-        !should_warn_last_empty,
-        "Should not warn when pools are empty"
-    );
-
-    // Note: We can't easily test the case where pools are non-empty without
-    // actually connecting to a database, but the logic is validated above.
 }
 
 /// Test pool creation with default max connections.
@@ -1449,4 +1399,42 @@ async fn test_multi_database_query() {
     assert_eq!(result2, Some("Entry from DB2".to_string()));
 
     pool.close().await.unwrap();
+}
+
+/// Verify internal scan-workload defaults match the multi-database scan contract.
+#[test]
+fn test_scan_workload_pool_defaults() {
+    let pool = DatabasePool::new_scan_workload("Fallout4".to_string());
+    let expected_budget = (num_cpus::get() * 4).clamp(8, 64);
+
+    assert_eq!(pool.get_max_connections(), Some(expected_budget));
+    assert_eq!(pool.get_cache_capacity(), 30_000);
+    assert_eq!(pool.get_cache_ttl(), Duration::from_secs(1800));
+    assert_eq!(pool.get_cache_cleanup_threshold(), 4_096);
+    assert_eq!(pool.get_cache_cleanup_interval(), Duration::from_secs(300));
+    assert_eq!(pool.get_game_table(), "Fallout4");
+}
+
+/// Verify read-only sqlite_schema table presence is cached per pool during initialize().
+#[tokio::test]
+async fn test_cached_table_presence_recorded_on_initialize() {
+    let (_fo4_file, fo4_path) =
+        create_test_database("Fallout4", &[("00000001", "Fallout4.esm", "Test")])
+            .await
+            .unwrap();
+    let (_skyrim_file, skyrim_path) =
+        create_test_database("Skyrim", &[("00000002", "Skyrim.esm", "Dragon")])
+            .await
+            .unwrap();
+
+    let pool = DatabasePool::new_scan_workload("Fallout4".to_string());
+    pool.initialize(vec![fo4_path.clone(), skyrim_path.clone()])
+        .await
+        .unwrap();
+
+    assert_eq!(pool.cached_table_presence(&fo4_path), Some(true));
+    assert_eq!(pool.cached_table_presence(&skyrim_path), Some(false));
+
+    pool.close().await.unwrap();
+    assert_eq!(pool.cached_table_presence(&fo4_path), None);
 }
