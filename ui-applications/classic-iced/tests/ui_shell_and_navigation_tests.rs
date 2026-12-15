@@ -8,9 +8,11 @@ use std::process::Command;
 
 use classic_iced::app::{App, Effect};
 use classic_iced::message::Message;
+use classic_iced::shell::modals::{ActiveModal, HelpModalContent};
+use classic_iced::shell::state::{MainWindowGeometry, Workspace};
+use classic_iced::shell::workflow::IcedStateTransition;
 use classic_iced::startup::CLASSIC_APP_VERSION;
-use classic_iced::state::modals::{ActiveModal, HelpModalContent};
-use classic_iced::state::shell::{MainWindowGeometry, Workspace};
+use classic_iced::workspaces::scan::ActiveScanKind;
 use classic_user_settings_core::{UserSettings, bootstrap_if_missing};
 use iced::{Event, Point, mouse};
 use tempfile::TempDir;
@@ -157,7 +159,7 @@ fn degraded_user_settings_banner_opens_diagnostics_modal_and_emits_copy_effect()
 #[test]
 fn decision_modal_traps_backdrop_and_wheel_scroll_and_escape_cancels_safely() {
     let (_temp, mut app) = new_bootstrapped_app();
-    app.shell.is_scanning = true;
+    app.scan.state.active_scan = ActiveScanKind::CrashLogRunning { cancelling: false };
     let id = app.main_window_id().unwrap();
 
     // Closing while scanning opens a Decision modal
@@ -198,7 +200,7 @@ fn decision_modal_traps_backdrop_and_wheel_scroll_and_escape_cancels_safely() {
     assert!(esc_effects.is_empty());
     assert!(app.active_modal.is_none());
     assert!(!app.shell.shutting_down);
-    assert!(app.shell.is_scanning);
+    assert!(app.is_scan_or_recovery_active());
 }
 
 #[test]
@@ -232,14 +234,16 @@ fn close_time_ui_iced_effect_emission_and_noop_skip() {
         vec![Effect::PersistIcedState {
             classic_root: app.classic_root.clone(),
             revision: app.settings.revision().clone(),
-            main_window: Some(MainWindowGeometry {
-                maximized: true,
-                width: initial.width,
-                height: initial.height,
-            }),
-            papyrus_window: None,
-            results_zoom_percent: None,
-            results_list_width_percent: None,
+            transition: IcedStateTransition {
+                main_window: Some(MainWindowGeometry {
+                    maximized: true,
+                    width: initial.width,
+                    height: initial.height,
+                }),
+                papyrus_window: None,
+                results_zoom_percent: None,
+                results_list_width_percent: None,
+            },
         }]
     );
     assert_eq!(

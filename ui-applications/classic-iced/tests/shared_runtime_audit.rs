@@ -31,53 +31,58 @@ const EXECUTOR_SOURCE: &str = "executor.rs";
 ///
 /// Maintained explicitly so diffs review every added module, guarded by
 /// [`the_audit_covers_every_iced_source_file`].
-const AUDITED_SOURCES: [&str; 31] = [
+const AUDITED_SOURCES: [&str; 37] = [
     "app.rs",
     "assets.rs",
     "executor.rs",
     "lib.rs",
     "main.rs",
     "message.rs",
+    "shell/mod.rs",
+    "shell/modals.rs",
+    "shell/modals_view.rs",
+    "shell/signal.rs",
+    "shell/state.rs",
+    "shell/view.rs",
     "single_instance.rs",
     "startup.rs",
-    "state/backups.rs",
-    "state/modals.rs",
-    "state/mod.rs",
-    "state/papyrus.rs",
-    "state/results.rs",
-    "state/scan.rs",
-    "state/settings.rs",
-    "state/shell.rs",
     "theme.rs",
-    "views/articles.rs",
-    "views/backups.rs",
-    "views/modals.rs",
-    "views/mod.rs",
-    "views/papyrus_window.rs",
-    "views/results.rs",
-    "views/scan.rs",
-    "views/scan_presentation.rs",
-    "views/settings.rs",
-    "views/shell.rs",
     "widgets/drop_zone.rs",
-    "widgets/modal.rs",
     "widgets/mod.rs",
+    "widgets/modal.rs",
     "widgets/split_pane.rs",
+    "workspaces/articles/mod.rs",
+    "workspaces/articles/view.rs",
+    "workspaces/backups/mod.rs",
+    "workspaces/backups/view.rs",
+    "workspaces/mod.rs",
+    "workspaces/papyrus/mod.rs",
+    "workspaces/papyrus/view.rs",
+    "workspaces/results/mod.rs",
+    "workspaces/results/view.rs",
+    "workspaces/scan/mod.rs",
+    "workspaces/scan/presentation.rs",
+    "workspaces/scan/state.rs",
+    "workspaces/scan/view.rs",
+    "workspaces/settings/draft.rs",
+    "workspaces/settings/mod.rs",
+    "workspaces/settings/view.rs",
+    "workspaces/updates/mod.rs",
+    "workspaces/updates/view.rs",
 ];
 
 /// Workflow modules audited alongside [`AUDITED_SOURCES`].
-const WORKFLOW_SOURCES: [&str; 11] = [
-    "workflows/backups.rs",
-    "workflows/desktop.rs",
-    "workflows/game_files.rs",
-    "workflows/mod.rs",
-    "workflows/papyrus.rs",
-    "workflows/results.rs",
-    "workflows/scan.rs",
-    "workflows/settings.rs",
-    "workflows/timers.rs",
-    "workflows/updates.rs",
-    "workflows/watcher.rs",
+const WORKFLOW_SOURCES: [&str; 10] = [
+    "shell/desktop.rs",
+    "shell/workflow.rs",
+    "workspaces/backups/workflow.rs",
+    "workspaces/papyrus/workflow.rs",
+    "workspaces/results/watcher.rs",
+    "workspaces/results/workflow.rs",
+    "workspaces/scan/game_files.rs",
+    "workspaces/scan/workflow.rs",
+    "workspaces/settings/workflow.rs",
+    "workspaces/updates/workflow.rs",
 ];
 
 /// All 18 `Vocabulary` enums audited across `classic-iced` with zero default deferrals.
@@ -524,7 +529,7 @@ fn runtime_and_manifest_detectors_catch_synthetic_violations_and_allow_sanctione
     );
     assert!(
         find_runtime_violations(
-            "workflows/desktop.rs",
+            "shell/desktop.rs",
             "Command::new(\"explorer.exe\").raw_arg(arg).spawn();"
         )
         .is_empty(),

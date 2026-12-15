@@ -13,24 +13,26 @@ use std::path::{Path, PathBuf};
 
 use classic_iced::app::{App, Effect};
 use classic_iced::message::Message;
-use classic_iced::state::backups::BackupOperationKind;
-use classic_iced::state::modals::ActiveModal;
-use classic_iced::state::papyrus::{PapyrusMonitorStatus, PapyrusWindowSize};
-use classic_iced::state::scan::ActiveScanKind;
-use classic_iced::state::shell::Workspace;
-use classic_iced::workflows::backups::{
-    execute_backup_operation, open_backups_dir_blocking, query_all_backup_infos,
+use classic_iced::shell::modals::ActiveModal;
+use classic_iced::shell::state::Workspace;
+use classic_iced::shell::workflow::{IcedStateTransition, commit_user_settings_update_blocking};
+use classic_iced::workspaces::backups::{
+    self, BackupOperationKind,
+    workflow::{execute_backup_operation, open_backups_dir_blocking, query_all_backup_infos},
 };
-use classic_iced::workflows::game_files::{
-    build_game_setup_intake, commit_user_settings_update_blocking,
-    run_game_files_scan_and_write_report,
+use classic_iced::workspaces::papyrus::{
+    self, PapyrusMonitorStatus, PapyrusWindowSize, workflow::PapyrusMonitorPoller,
 };
-use classic_iced::workflows::papyrus::PapyrusMonitorPoller;
-use classic_iced::workflows::results::{
-    delete_report_blocking, discover_reports_blocking, load_and_normalize_report_blocking,
+use classic_iced::workspaces::results::{
+    self,
+    workflow::{
+        delete_report_blocking, discover_reports_blocking, load_and_normalize_report_blocking,
+    },
 };
-use classic_iced::workflows::scan::{
-    CrashLogScanStreamEvent, run_crash_log_scan_stream, settle_pending_recovery_stream,
+use classic_iced::workspaces::scan::{
+    self, ActiveScanKind, CrashLogScanStreamEvent, OneShot,
+    game_files::{build_game_setup_intake, run_game_files_scan_and_write_report},
+    workflow::{run_crash_log_scan_stream, settle_pending_recovery_stream},
 };
 use classic_resource_core::{BackupType, OpenBackupsDir, resolve_open_backups_dir};
 use classic_scan_launch::{CrashLogScanIntent, CrashLogScanLaunchOverrides};
@@ -115,17 +117,17 @@ fn streamed_crash_log_scan_run_completes_writes_autoscan_report_and_updates_trac
 
     let settings = UserSettings::open(temp.path());
     let mut app = App::new_for_testing(temp.path().to_path_buf(), settings);
-    app.scan.targeted_queue.push(crash_log.clone());
+    app.scan.state.targeted_queue.push(crash_log.clone());
 
-    let start_effects = app.reduce(Message::StartCrashLogScan);
+    let start_effects = app.reduce(Message::Scan(scan::Message::StartCrashLogScan));
     let (classic_root, intent, overrides) = start_effects
         .into_iter()
         .find_map(|e| match e {
-            Effect::RunCrashLogScan {
+            Effect::Scan(scan::Effect::RunCrashLogScan {
                 classic_root,
                 intent,
                 overrides,
-            } => Some((classic_root, intent, overrides)),
+            }) => Some((classic_root, intent, overrides)),
             _ => None,
         })
         .expect("StartCrashLogScan should emit Effect::RunCrashLogScan");
@@ -156,16 +158,16 @@ fn streamed_crash_log_scan_run_completes_writes_autoscan_report_and_updates_trac
     );
 
     for ev in events {
-        app.reduce(Message::CrashLogScanStream(ev));
+        app.reduce(Message::Scan(scan::Message::CrashLogScanStream(ev)));
     }
 
-    assert_eq!(app.scan.active_scan, ActiveScanKind::Idle);
-    assert!(!app.shell.is_scanning);
-    assert!(app.scan.progress_tracker.progress_percent() >= 100.0);
-    assert_eq!(app.shell.session_new_reports_count, 1);
-    assert_eq!(app.scan.latest_report_paths.len(), 1);
-    assert!(app.scan.latest_report_paths[0].exists());
-    assert!(app.scan.latest_scan_summary.is_some());
+    assert_eq!(app.scan.active_scan_kind(), ActiveScanKind::Idle);
+    assert!(!app.is_scan_or_recovery_active());
+    assert!(app.scan.state.progress_tracker.progress_percent() >= 100.0);
+    assert_eq!(app.session_new_reports_count(), 1);
+    assert_eq!(app.scan.latest_report_paths().len(), 1);
+    assert!(app.scan.latest_report_paths()[0].exists());
+    assert!(app.scan.latest_scan_summary().is_some());
     // Clean Completed + default auto_switch_after_scan switches straight to Results
     assert_eq!(app.shell.active_workspace, Workspace::Results);
 }
@@ -179,16 +181,16 @@ fn malformed_local_ignore_pauses_and_cancel_settle_leaves_malformed_file_untouch
 
     let settings = UserSettings::open(temp.path());
     let mut app = App::new_for_testing(temp.path().to_path_buf(), settings);
-    app.scan.targeted_queue.push(crash_log);
-    let start_effects = app.reduce(Message::StartCrashLogScan);
+    app.scan.state.targeted_queue.push(crash_log);
+    let start_effects = app.reduce(Message::Scan(scan::Message::StartCrashLogScan));
     let (classic_root, intent, overrides) = start_effects
         .into_iter()
         .find_map(|e| match e {
-            Effect::RunCrashLogScan {
+            Effect::Scan(scan::Effect::RunCrashLogScan {
                 classic_root,
                 intent,
                 overrides,
-            } => Some((classic_root, intent, overrides)),
+            }) => Some((classic_root, intent, overrides)),
             _ => None,
         })
         .unwrap();
@@ -209,11 +211,11 @@ fn malformed_local_ignore_pauses_and_cancel_settle_leaves_malformed_file_untouch
     });
 
     for ev in first_events {
-        app.reduce(Message::CrashLogScanStream(ev));
+        app.reduce(Message::Scan(scan::Message::CrashLogScanStream(ev)));
     }
 
     assert_eq!(
-        app.scan.active_scan,
+        app.scan.active_scan_kind(),
         ActiveScanKind::CrashLogRecoveryPending
     );
     assert!(app.has_pending_recovery());
@@ -226,14 +228,18 @@ fn malformed_local_ignore_pauses_and_cancel_settle_leaves_malformed_file_untouch
     let settle_effects = app.reduce(Message::ModalEscapePressed);
     assert_eq!(
         settle_effects,
-        vec![Effect::SettleLocalIgnoreRecovery { decision: None }]
+        vec![Effect::Scan(scan::Effect::SettleLocalIgnoreRecovery {
+            decision: None
+        })]
     );
     assert!(!app.has_pending_recovery());
 
     // A second settlement attempt is a no-op because `.take()` already consumed the continuation
     assert!(
-        app.reduce(Message::SettleLocalIgnoreRecovery(None))
-            .is_empty()
+        app.reduce(Message::Scan(scan::Message::SettleLocalIgnoreRecovery(
+            None
+        )))
+        .is_empty()
     );
 
     let pending = app
@@ -249,10 +255,10 @@ fn malformed_local_ignore_pauses_and_cancel_settle_leaves_malformed_file_untouch
     });
 
     for ev in settled_events {
-        app.reduce(Message::CrashLogScanStream(ev));
+        app.reduce(Message::Scan(scan::Message::CrashLogScanStream(ev)));
     }
 
-    assert_eq!(app.scan.active_scan, ActiveScanKind::Idle);
+    assert_eq!(app.scan.active_scan_kind(), ActiveScanKind::Idle);
     assert_eq!(
         std::fs::read_to_string(&ignore_path).unwrap(),
         malformed_bytes,
@@ -411,12 +417,12 @@ fn pre_cancelled_recovery_auto_settles_with_none_without_opening_modal() {
 
     let settings = UserSettings::open(temp.path());
     let mut app = App::new_for_testing(temp.path().to_path_buf(), settings);
-    let effects = app.reduce(Message::CrashLogScanStream(
+    let effects = app.reduce(Message::Scan(scan::Message::CrashLogScanStream(
         CrashLogScanStreamEvent::RecoveryRequired {
-            pending: classic_iced::workflows::scan::OneShot::new(pending),
+            pending: OneShot::new(pending),
             run_message: None,
         },
-    ));
+    )));
 
     assert!(
         app.active_modal.is_none(),
@@ -424,7 +430,9 @@ fn pre_cancelled_recovery_auto_settles_with_none_without_opening_modal() {
     );
     assert_eq!(
         effects,
-        vec![Effect::SettleLocalIgnoreRecovery { decision: None }]
+        vec![Effect::Scan(scan::Effect::SettleLocalIgnoreRecovery {
+            decision: None
+        })]
     );
 }
 
@@ -438,16 +446,16 @@ fn close_requested_during_open_pending_recovery_drains_via_none_settlement_befor
     let settings = UserSettings::open(temp.path());
     let mut app = App::new_for_testing(temp.path().to_path_buf(), settings);
     let id = app.main_window_id().unwrap();
-    app.scan.targeted_queue.push(crash_log);
-    let start_effects = app.reduce(Message::StartCrashLogScan);
+    app.scan.state.targeted_queue.push(crash_log);
+    let start_effects = app.reduce(Message::Scan(scan::Message::StartCrashLogScan));
     let (classic_root, intent, overrides) = start_effects
         .into_iter()
         .find_map(|e| match e {
-            Effect::RunCrashLogScan {
+            Effect::Scan(scan::Effect::RunCrashLogScan {
                 classic_root,
                 intent,
                 overrides,
-            } => Some((classic_root, intent, overrides)),
+            }) => Some((classic_root, intent, overrides)),
             _ => None,
         })
         .unwrap();
@@ -467,7 +475,7 @@ fn close_requested_during_open_pending_recovery_drains_via_none_settlement_befor
         out
     });
     for ev in first_events {
-        app.reduce(Message::CrashLogScanStream(ev));
+        app.reduce(Message::Scan(scan::Message::CrashLogScanStream(ev)));
     }
     assert!(matches!(
         app.active_modal,
@@ -492,7 +500,9 @@ fn close_requested_during_open_pending_recovery_drains_via_none_settlement_befor
     assert!(app.shell.shutting_down);
     assert_eq!(
         confirm_effects,
-        vec![Effect::SettleLocalIgnoreRecovery { decision: None }]
+        vec![Effect::Scan(scan::Effect::SettleLocalIgnoreRecovery {
+            decision: None
+        })]
     );
 
     let pending = app
@@ -509,7 +519,7 @@ fn close_requested_during_open_pending_recovery_drains_via_none_settlement_befor
 
     let mut final_effects = Vec::new();
     for ev in settled_events {
-        final_effects.extend(app.reduce(Message::CrashLogScanStream(ev)));
+        final_effects.extend(app.reduce(Message::Scan(scan::Message::CrashLogScanStream(ev))));
     }
 
     assert_eq!(final_effects, vec![Effect::CollectCloseGeometry(id)]);
@@ -530,11 +540,12 @@ fn game_files_scan_writes_autoscan_report_and_atomic_setup_path_commit_persists(
     let initial = UserSettings::open(temp.path());
     let committed = commit_user_settings_update_blocking(
         temp.path(),
-        initial.revision(),
+        &initial,
         UserSettingsUpdate::new()
             .with_game_root(Some(game_dir.display().to_string()))
             .with_documents_root(Some(docs_dir.display().to_string())),
     )
+    .into_simple_result()
     .expect("atomic Game Setup Intake commit should succeed");
 
     assert_eq!(
@@ -594,12 +605,12 @@ fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_w
     assert_eq!(initial.len(), 1);
     assert_eq!(initial[0].filename, "crash-2026-01-01-09-00-00-AUTOSCAN.md");
 
-    app.reduce(Message::ResultsDiscovered {
+    app.reduce(Message::Results(results::Message::Discovered {
         generation: 1,
         scanned_dirs: dirs.clone(),
         reports: initial,
-    });
-    assert_eq!(app.shell.session_new_reports_count, 0);
+    }));
+    assert_eq!(app.session_new_reports_count(), 0);
     assert!(!app.results.is_report_new(&old_report));
 
     // 2. Write a new Windows-1252 Autoscan Report in custom_dir -> watcher/refresh marks it NEW.
@@ -613,23 +624,29 @@ fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_w
     let refreshed = discover_reports_blocking(&dirs);
     assert_eq!(refreshed.len(), 2);
 
-    app.reduce(Message::ResultsDiscovered {
+    app.reduce(Message::Results(results::Message::Discovered {
         generation: 2,
         scanned_dirs: dirs.clone(),
         reports: refreshed,
-    });
-    assert_eq!(app.shell.session_new_reports_count, 1);
+    }));
+    assert_eq!(app.session_new_reports_count(), 1);
     assert!(app.results.is_report_new(&new_report));
 
     // 3. Selecting the new report marks it read, loads & normalizes it cleanly.
-    let select_effects = app.reduce(Message::ResultsSelectReport(new_report.clone()));
-    assert_eq!(app.shell.session_new_reports_count, 0);
+    let select_effects = app.reduce(Message::Results(results::Message::SelectReport(
+        new_report.clone(),
+    )));
+    assert_eq!(app.session_new_reports_count(), 0);
     assert!(!app.results.is_report_new(&new_report));
 
     let load_gen = select_effects
         .iter()
         .find_map(|e| match e {
-            Effect::LoadReport { path, generation } if path == &new_report => Some(*generation),
+            Effect::Results(results::Effect::LoadReport { path, generation })
+                if path == &new_report =>
+            {
+                Some(*generation)
+            }
             _ => None,
         })
         .expect("selecting report should emit LoadReport");
@@ -640,27 +657,27 @@ fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_w
     assert!(normalized.contains("**SUSPECTS DETECTED!**"));
     assert!(normalized.contains("Modder\u{2019}s note"));
 
-    app.reduce(Message::ResultsReportLoaded {
+    app.reduce(Message::Results(results::Message::ReportLoaded {
         generation: load_gen,
         path: new_report.clone(),
         result: Ok(normalized.clone()),
-    });
+    }));
     assert_eq!(app.results.loaded_raw_markdown(), Some(normalized.as_str()));
 
     // 4. Permanent Delete removes file on disk and selects adjacent remaining report.
     delete_report_blocking(&new_report).expect("delete_report_blocking should remove file");
     assert!(!new_report.exists());
-    app.reduce(Message::ResultsReportDeleted {
+    app.reduce(Message::Results(results::Message::ReportDeleted {
         path: new_report,
         result: Ok(()),
-    });
+    }));
     assert_eq!(app.results.selected_path.as_ref(), Some(&old_report));
 
     // 5. Close-time UI.iced persistence saves results_zoom_percent and results_list_width_percent
     //    and reloads cleanly on reopen without touching other settings.
-    app.reduce(Message::ResultsZoomIn);
-    app.reduce(Message::ResultsZoomIn);
-    app.reduce(Message::ResultsSplitResized(44));
+    app.reduce(Message::Results(results::Message::ZoomIn));
+    app.reduce(Message::Results(results::Message::ZoomIn));
+    app.reduce(Message::Results(results::Message::SplitResized(44)));
     let initial_geom = app.shell.persisted_main_window;
     let close_effects = app.reduce(Message::CloseGeometryCollected {
         maximized: initial_geom.maximized,
@@ -671,8 +688,12 @@ fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_w
         .into_iter()
         .find_map(|e| match e {
             Effect::PersistIcedState {
-                results_zoom_percent: Some(z),
-                results_list_width_percent: Some(w),
+                transition:
+                    IcedStateTransition {
+                        results_zoom_percent: Some(z),
+                        results_list_width_percent: Some(w),
+                        ..
+                    },
                 ..
             } => Some((z, w)),
             _ => None,
@@ -730,30 +751,32 @@ fn backups_end_to_end_create_restore_remove_and_open_backups_dir_resolution() {
     let (root, refresh_gen) = enter_effects
         .into_iter()
         .find_map(|e| match e {
-            Effect::RefreshBackupStatuses {
+            Effect::Backups(backups::Effect::RefreshStatuses {
                 game_root,
                 generation,
-            } => Some((game_root, generation)),
+            }) => Some((game_root, generation)),
             _ => None,
         })
         .expect("RefreshBackupStatuses expected");
 
     let initial_snaps = get_runtime().block_on(query_all_backup_infos(root.clone()));
-    app.reduce(Message::BackupsRefreshed {
+    app.reduce(Message::Backups(backups::Message::Refreshed {
         generation: refresh_gen,
         snapshots: initial_snaps,
-    });
+    }));
     assert!(!app.backups.exists(BackupType::XSE));
 
     // First-time Create runs directly and backs up f4se_1_10_163.dll
-    let create_effects = app.reduce(Message::BackupsRequestCreate(BackupType::XSE));
+    let create_effects = app.reduce(Message::Backups(backups::Message::RequestCreate(
+        BackupType::XSE,
+    )));
     assert!(matches!(
         create_effects.as_slice(),
-        [Effect::RunBackupOperation {
+        [Effect::Backups(backups::Effect::RunOperation {
             backup_type: BackupType::XSE,
             kind: BackupOperationKind::Create,
             ..
-        }]
+        })]
     ));
     let created = get_runtime().block_on(execute_backup_operation(
         root.clone(),
@@ -761,23 +784,27 @@ fn backups_end_to_end_create_restore_remove_and_open_backups_dir_resolution() {
         BackupOperationKind::Create,
     ));
     assert!(created.result.is_ok());
-    app.reduce(Message::BackupsOperationFinished(created));
+    app.reduce(Message::Backups(backups::Message::OperationFinished(
+        created,
+    )));
     assert!(app.backups.exists(BackupType::XSE));
 
     // Mutate file on disk, then confirm Restore modal and execute Restore
     std::fs::write(&xse_file, b"modified-by-user").unwrap();
     assert!(
-        app.reduce(Message::BackupsRequestRestore(BackupType::XSE))
-            .is_empty()
+        app.reduce(Message::Backups(backups::Message::RequestRestore(
+            BackupType::XSE
+        )))
+        .is_empty()
     );
     let restore_effects = app.reduce(Message::ConfirmDecisionModal);
     assert!(matches!(
         restore_effects.as_slice(),
-        [Effect::RunBackupOperation {
+        [Effect::Backups(backups::Effect::RunOperation {
             backup_type: BackupType::XSE,
             kind: BackupOperationKind::Restore,
             ..
-        }]
+        })]
     ));
     let restored = get_runtime().block_on(execute_backup_operation(
         root.clone(),
@@ -785,13 +812,17 @@ fn backups_end_to_end_create_restore_remove_and_open_backups_dir_resolution() {
         BackupOperationKind::Restore,
     ));
     assert!(restored.result.is_ok());
-    app.reduce(Message::BackupsOperationFinished(restored));
+    app.reduce(Message::Backups(backups::Message::OperationFinished(
+        restored,
+    )));
     assert_eq!(std::fs::read(&xse_file).unwrap(), b"v1-f4se-payload");
 
     // Confirm Remove modal and execute Remove
     assert!(
-        app.reduce(Message::BackupsRequestRemove(BackupType::XSE))
-            .is_empty()
+        app.reduce(Message::Backups(backups::Message::RequestRemove(
+            BackupType::XSE
+        )))
+        .is_empty()
     );
     let _ = app.reduce(Message::ConfirmDecisionModal);
     let removed = get_runtime().block_on(execute_backup_operation(
@@ -800,7 +831,9 @@ fn backups_end_to_end_create_restore_remove_and_open_backups_dir_resolution() {
         BackupOperationKind::Remove,
     ));
     assert!(removed.result.is_ok());
-    app.reduce(Message::BackupsOperationFinished(removed));
+    app.reduce(Message::Backups(backups::Message::OperationFinished(
+        removed,
+    )));
     assert!(!app.backups.exists(BackupType::XSE));
 
     // Verify resolve_open_backups_dir resolves `<game_root>/CLASSIC_Backups` and respects None when unset
@@ -840,16 +873,16 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
     let mut app = App::new_for_testing(temp.path().to_path_buf(), settings);
 
     // Open detached Papyrus Monitor window before Papyrus.0.log exists
-    let open_effects = app.reduce(Message::TopStripPapyrusClicked);
+    let open_effects = app.reduce(Message::Papyrus(papyrus::Message::OpenOrFocus));
     assert!(matches!(
         open_effects.as_slice(),
-        [Effect::OpenPapyrusWindow {
+        [Effect::Papyrus(papyrus::Effect::OpenWindow {
             width: 420,
             height: 360
-        }]
+        })]
     ));
     let papyrus_id = window::Id::unique();
-    app.reduce(Message::PapyrusWindowOpened(papyrus_id));
+    app.reduce(Message::Papyrus(papyrus::Message::WindowOpened(papyrus_id)));
     let poll_path = app
         .papyrus
         .active_poll_path()
@@ -859,7 +892,7 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
     // Drive real PapyrusMonitorPoller against filesystem
     let mut poller = PapyrusMonitorPoller::new(poll_path);
     if let Some(ev) = poller.poll_once() {
-        app.reduce(Message::PapyrusPollEvent(ev));
+        app.reduce(Message::Papyrus(papyrus::Message::PollEvent(ev)));
     }
     assert!(matches!(
         app.papyrus.status,
@@ -874,7 +907,7 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
     )
     .unwrap();
     let ev = poller.poll_once().expect("should emit Attached");
-    app.reduce(Message::PapyrusPollEvent(ev));
+    app.reduce(Message::Papyrus(papyrus::Message::PollEvent(ev)));
     assert_eq!(app.papyrus.stats.dumps, 1);
     assert_eq!(app.papyrus.stats.warnings, 1);
     assert!(matches!(
@@ -895,7 +928,7 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
         writeln!(f, "[12/12/2026 - 08:00:03PM] error: broken quest").unwrap();
     }
     let ev2 = poller.poll_once().expect("should emit Updated");
-    app.reduce(Message::PapyrusPollEvent(ev2));
+    app.reduce(Message::Papyrus(papyrus::Message::PollEvent(ev2)));
     assert_eq!(app.papyrus.stats.stacks, 1);
     assert_eq!(app.papyrus.stats.errors, 1);
     assert_eq!(app.papyrus.stats.lines_processed, 4);
@@ -903,7 +936,7 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
     // Truncate / rotate -> Rotated with reset counters
     std::fs::write(&papyrus_log, "[12/12/2026 - 08:05:00PM] error: restart\n").unwrap();
     let ev3 = poller.poll_once().expect("should emit Rotated");
-    app.reduce(Message::PapyrusPollEvent(ev3));
+    app.reduce(Message::Papyrus(papyrus::Message::PollEvent(ev3)));
     assert_eq!(app.papyrus.stats.dumps, 0);
     assert_eq!(app.papyrus.stats.errors, 1);
     assert!(matches!(
@@ -916,18 +949,18 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
 
     // Close Papyrus window with resized dimensions -> persists UI.iced.papyrus_window on disk
     let _ = app.reduce(Message::WindowCloseRequested(papyrus_id));
-    let close_effects = app.reduce(Message::PapyrusCloseGeometryCollected {
+    let close_effects = app.reduce(Message::Papyrus(papyrus::Message::CloseGeometryCollected {
         window_id: papyrus_id,
         width: 480,
         height: 400,
-    });
+    }));
     let persisted_size = close_effects
         .into_iter()
         .find_map(|e| match e {
-            Effect::PersistPapyrusWindowSize { size, .. } => Some(size),
+            Effect::Papyrus(papyrus::Effect::PersistWindowSize { size, .. }) => Some(size),
             _ => None,
         })
-        .expect("Papyrus window close must emit PersistPapyrusWindowSize when resized");
+        .expect("Papyrus window close must emit PersistWindowSize when resized");
     assert_eq!(
         persisted_size,
         PapyrusWindowSize {

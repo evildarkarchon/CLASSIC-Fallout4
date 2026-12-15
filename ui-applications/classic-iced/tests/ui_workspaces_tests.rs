@@ -13,16 +13,17 @@ use std::time::{Duration, SystemTime};
 
 use classic_iced::app::{App, Effect};
 use classic_iced::message::Message;
-use classic_iced::state::backups::{BackupOperationKind, BackupTargetSnapshot};
-use classic_iced::state::modals::{ActiveModal, DecisionKind};
-use classic_iced::state::results::{LARGE_REPORT_THRESHOLD_BYTES, ReportViewerState};
-use classic_iced::state::settings::{PendingSettingsLeave, SettingsSection};
-use classic_iced::state::shell::Workspace;
+use classic_iced::shell::modals::{ActiveModal, DecisionKind, PendingSettingsLeave};
+use classic_iced::shell::signal::SettingsSection;
+use classic_iced::shell::state::Workspace;
+use classic_iced::shell::workflow::commit_user_settings_update_blocking;
 use classic_iced::theme::layout;
 use classic_iced::widgets::split_pane::{DIVIDER_HANDLE_WIDTH, split_pane_widths};
-use classic_iced::workflows::papyrus::PapyrusPollEvent;
-use classic_iced::workflows::settings as settings_workflow;
-use classic_iced::workflows::updates as updates_workflow;
+use classic_iced::workspaces::backups::{self, BackupOperationKind, BackupTargetSnapshot};
+use classic_iced::workspaces::papyrus::{self, PapyrusPollEvent};
+use classic_iced::workspaces::results::{self, LARGE_REPORT_THRESHOLD_BYTES, ReportViewerState};
+use classic_iced::workspaces::settings;
+use classic_iced::workspaces::updates::{self, YamlCheckOutcome};
 use classic_resource_core::{BackupType, OpenBackupsDir};
 use classic_scanlog_core::PapyrusStats;
 use classic_scanlog_core::report_discovery::{DiscoveredReport, parse_report_filename_timestamp};
@@ -81,12 +82,12 @@ fn results_workspace_renders_list_search_filter_new_badge_mark_as_read_and_markd
     );
 
     // Seed baseline while on Scan -> pre-existing report must NOT be NEW.
-    app.reduce(Message::ResultsDiscovered {
+    app.reduce(Message::Results(results::Message::Discovered {
         generation: 1,
         scanned_dirs: vec![crash_logs.clone()],
         reports: vec![older.clone()],
-    });
-    assert_eq!(app.shell.session_new_reports_count, 0);
+    }));
+    assert_eq!(app.session_new_reports_count(), 0);
 
     // A new report appears later in the session -> receives NEW badge and increments rail count.
     let newer = make_report(
@@ -95,12 +96,12 @@ fn results_workspace_renders_list_search_filter_new_badge_mark_as_read_and_markd
         newer_md,
         200,
     );
-    app.reduce(Message::ResultsDiscovered {
+    app.reduce(Message::Results(results::Message::Discovered {
         generation: 2,
         scanned_dirs: vec![crash_logs.clone()],
         reports: vec![newer.clone(), older.clone()],
-    });
-    assert_eq!(app.shell.session_new_reports_count, 1);
+    }));
+    assert_eq!(app.session_new_reports_count(), 1);
     assert!(app.results.is_report_new(&newer.path));
 
     // Switch to Results via left rail -> automatically selects newest session-new report and marks it read.
@@ -113,22 +114,26 @@ fn results_workspace_renders_list_search_filter_new_badge_mark_as_read_and_markd
     });
     assert_eq!(app.shell.active_workspace, Workspace::Results);
     assert_eq!(app.results.selected_path.as_ref(), Some(&newer.path));
-    assert_eq!(app.shell.session_new_reports_count, 0);
+    assert_eq!(app.session_new_reports_count(), 0);
     assert!(!app.results.is_report_new(&newer.path));
 
     let load_gen = nav_effects
         .iter()
         .find_map(|e| match e {
-            Effect::LoadReport { path, generation } if path == &newer.path => Some(*generation),
+            Effect::Results(results::Effect::LoadReport { path, generation })
+                if path == &newer.path =>
+            {
+                Some(*generation)
+            }
             _ => None,
         })
         .expect("switching to Results should dispatch LoadReport for newest report");
 
-    app.reduce(Message::ResultsReportLoaded {
+    app.reduce(Message::Results(results::Message::ReportLoaded {
         generation: load_gen,
         path: newer.path.clone(),
         result: Ok(newer_md.to_string()),
-    });
+    }));
 
     {
         let ReportViewerState::Ready(view) = &app.results.viewer else {
@@ -152,14 +157,18 @@ fn results_workspace_renders_list_search_filter_new_badge_mark_as_read_and_markd
     }
 
     // Search filter narrows list and Clear Filter restores it.
-    app.reduce(Message::ResultsSearchChanged("2026-01-01".to_string()));
+    app.reduce(Message::Results(results::Message::SearchChanged(
+        "2026-01-01".to_string(),
+    )));
     {
         let mut sim = build_simulator(&app);
         assert!(sim.find("crash-2026-01-01-10-00-00-AUTOSCAN.md").is_ok());
         assert!(sim.find("1/2").is_ok());
     }
 
-    app.reduce(Message::ResultsSearchChanged("no-such-report".to_string()));
+    app.reduce(Message::Results(results::Message::SearchChanged(
+        "no-such-report".to_string(),
+    )));
     interact_and_reduce(&mut app, |sim| {
         assert!(sim.find("No reports match \"no-such-report\"").is_ok());
         sim.click("Clear Filter")
@@ -181,23 +190,23 @@ fn results_copy_all_copy_path_and_hover_code_block_copy_show_copied_only_on_ok()
     );
 
     app.reduce(Message::NavigateTo(Workspace::Results));
-    let load_effects = app.reduce(Message::ResultsDiscovered {
+    let load_effects = app.reduce(Message::Results(results::Message::Discovered {
         generation: 1,
         scanned_dirs: vec![crash_logs],
         reports: vec![report.clone()],
-    });
+    }));
     let load_gen = load_effects
         .iter()
         .find_map(|e| match e {
-            Effect::LoadReport { generation, .. } => Some(*generation),
+            Effect::Results(results::Effect::LoadReport { generation, .. }) => Some(*generation),
             _ => None,
         })
         .expect("LoadReport effect");
-    app.reduce(Message::ResultsReportLoaded {
+    app.reduce(Message::Results(results::Message::ReportLoaded {
         generation: load_gen,
         path: report.path.clone(),
         result: Ok(raw_md.to_string()),
-    });
+    }));
 
     // 1. Copy Path emits WriteClipboard with exact path.
     let copy_path_effects = interact_and_reduce(&mut app, |sim| {
@@ -307,16 +316,16 @@ fn results_zoom_controls_open_folder_and_delete_modal_lifecycle() {
     );
 
     app.reduce(Message::NavigateTo(Workspace::Results));
-    app.reduce(Message::ResultsDiscovered {
+    app.reduce(Message::Results(results::Message::Discovered {
         generation: 1,
         scanned_dirs: vec![crash_logs],
         reports: vec![r1.clone(), r2.clone()],
-    });
-    app.reduce(Message::ResultsReportLoaded {
+    }));
+    app.reduce(Message::Results(results::Message::ReportLoaded {
         generation: app.results.load_generation,
         path: r1.path.clone(),
         result: Ok("# Newer Report\n".to_string()),
-    });
+    }));
 
     // Zoom +, -, Reset
     interact_and_reduce(&mut app, |sim| {
@@ -382,39 +391,39 @@ fn results_zoom_controls_open_folder_and_delete_modal_lifecycle() {
     });
     assert_eq!(
         confirm_effects,
-        vec![Effect::DeleteReport {
+        vec![Effect::Results(results::Effect::DeleteReport {
             path: r1.path.clone()
-        }]
+        })]
     );
     assert!(app.active_modal.is_none());
 
     // Completing deletion selects adjacent report r2 and triggers LoadReport + DiscoverReports.
-    let deleted_effects = app.reduce(Message::ResultsReportDeleted {
+    let deleted_effects = app.reduce(Message::Results(results::Message::ReportDeleted {
         path: r1.path.clone(),
         result: Ok(()),
-    });
+    }));
     assert_eq!(app.results.selected_path.as_ref(), Some(&r2.path));
     assert!(deleted_effects.iter().any(|e| matches!(
         e,
-        Effect::LoadReport { path, .. } if path == &r2.path
+        Effect::Results(results::Effect::LoadReport { path, .. }) if path == &r2.path
     )));
     assert!(
         deleted_effects
             .iter()
-            .any(|e| matches!(e, Effect::DiscoverReports { .. }))
+            .any(|e| matches!(e, Effect::Results(results::Effect::DiscoverReports { .. })))
     );
 
     // Deleting the final remaining report clears selection to empty state.
-    let final_deleted = app.reduce(Message::ResultsReportDeleted {
+    let final_deleted = app.reduce(Message::Results(results::Message::ReportDeleted {
         path: r2.path.clone(),
         result: Ok(()),
-    });
+    }));
     assert!(app.results.selected_path.is_none());
     assert!(matches!(app.results.viewer, ReportViewerState::Empty));
     assert!(
         !final_deleted
             .iter()
-            .any(|e| matches!(e, Effect::LoadReport { .. }))
+            .any(|e| matches!(e, Effect::Results(results::Effect::LoadReport { .. })))
     );
     let mut empty_sim = build_simulator(&app);
     assert!(empty_sim.find("No Autoscan Reports found").is_ok());
@@ -437,23 +446,25 @@ fn large_report_displays_rendering_indicator_and_split_pane_drag_clamps_without_
     );
 
     app.reduce(Message::NavigateTo(Workspace::Results));
-    app.reduce(Message::ResultsDiscovered {
+    app.reduce(Message::Results(results::Message::Discovered {
         generation: 1,
         scanned_dirs: vec![crash_logs],
         reports: vec![report.clone()],
-    });
+    }));
 
     let load_gen = app.results.load_generation;
-    let first_tick = app.reduce(Message::ResultsReportLoaded {
+    let first_tick = app.reduce(Message::Results(results::Message::ReportLoaded {
         generation: load_gen,
         path: report.path.clone(),
         result: Ok(large_md),
-    });
+    }));
     assert_eq!(
         first_tick,
-        vec![Effect::ScheduleMarkdownChunkTick {
-            generation: load_gen
-        }]
+        vec![Effect::Results(
+            results::Effect::ScheduleMarkdownChunkTick {
+                generation: load_gen
+            }
+        )]
     );
     assert!(app.results.is_rendering_chunks());
 
@@ -465,7 +476,9 @@ fn large_report_displays_rendering_indicator_and_split_pane_drag_clamps_without_
 
     // Drain remaining chunk ticks until complete -> "Rendering…" clears.
     while app.results.is_rendering_chunks() {
-        let _ = app.reduce(Message::ResultsRenderChunkTick(load_gen));
+        let _ = app.reduce(Message::Results(results::Message::RenderChunkTick(
+            load_gen,
+        )));
     }
     {
         let mut sim = build_simulator(&app);
@@ -507,7 +520,7 @@ fn settings_workspace_subnav_dirty_guard_conflict_banner_and_save_workflow() {
             .expect("top strip game pill must be clickable");
     });
     assert_eq!(app.shell.active_workspace, Workspace::Settings);
-    assert_eq!(app.settings_state.active_section, SettingsSection::General);
+    assert_eq!(app.settings_ws.active_section(), SettingsSection::General);
 
     // Switch through Scanning -> Paths -> Updates sub-nav sections.
     interact_and_reduce(&mut app, |sim| {
@@ -517,15 +530,15 @@ fn settings_workspace_subnav_dirty_guard_conflict_banner_and_save_workflow() {
         assert!(sim.find("Save Settings").is_ok());
         sim.click("Scanning").expect("Scanning sub-nav button");
     });
-    assert_eq!(app.settings_state.active_section, SettingsSection::Scanning);
+    assert_eq!(app.settings_ws.active_section(), SettingsSection::Scanning);
 
     // Toggle FCX Mode -> marks dirty, shows "Unsaved changes" footer status and rail dirty dot.
     interact_and_reduce(&mut app, |sim| {
         assert!(sim.find("Auto Switch to Results After Scan").is_ok());
         sim.click("FCX Mode").expect("FCX Mode checkbox");
     });
-    assert!(app.settings_state.draft.fcx_mode);
-    assert!(app.shell.settings_dirty);
+    assert!(app.settings_ws.draft.fcx_mode);
+    assert!(app.is_settings_dirty());
     {
         let mut sim = build_simulator(&app);
         assert!(sim.find("Unsaved changes").is_ok());
@@ -579,17 +592,16 @@ fn settings_workspace_subnav_dirty_guard_conflict_banner_and_save_workflow() {
     let (classic_root, base_settings, update) = save_effects
         .into_iter()
         .find_map(|e| match e {
-            Effect::CommitSettings {
+            Effect::Settings(settings::Effect::CommitSettings {
                 classic_root,
                 base_settings,
                 update,
-            } => Some((classic_root, base_settings, update)),
+            }) => Some((classic_root, base_settings, update)),
             _ => None,
         })
         .expect("Save Settings should emit CommitSettings");
-    let conflict =
-        settings_workflow::commit_settings_blocking(&classic_root, &base_settings, *update);
-    app.reduce(Message::SettingsSaved(conflict));
+    let conflict = commit_user_settings_update_blocking(&classic_root, &base_settings, *update);
+    app.reduce(Message::Settings(settings::Message::Saved(conflict)));
 
     let reload_effects = interact_and_reduce(&mut app, |sim| {
         assert!(sim.find("Settings Conflict Detected").is_ok());
@@ -599,22 +611,22 @@ fn settings_workspace_subnav_dirty_guard_conflict_banner_and_save_workflow() {
     });
     assert!(matches!(
         reload_effects.as_slice(),
-        [Effect::ReloadSettings { .. }]
+        [Effect::Settings(settings::Effect::ReloadSettings { .. })]
     ));
-    app.reduce(Message::SettingsReloaded(Ok(UserSettings::open(
-        temp.path(),
+    app.reduce(Message::Settings(settings::Message::Reloaded(Ok(
+        Box::new(UserSettings::open(temp.path())),
     ))));
-    assert!(!app.shell.settings_dirty);
-    assert!(app.settings_state.draft.simplify_logs);
+    assert!(!app.is_settings_dirty());
+    assert!(app.settings_ws.draft.simplify_logs);
 
     // Switch to Paths and verify inline Custom Scan Folder validation renders on invalid input.
     interact_and_reduce(&mut app, |sim| {
         sim.click("Paths").expect("Paths sub-nav button");
     });
-    assert_eq!(app.settings_state.active_section, SettingsSection::Paths);
-    app.reduce(Message::SettingsCustomScanFolderChanged(
-        "relative/invalid".to_string(),
-    ));
+    assert_eq!(app.settings_ws.active_section(), SettingsSection::Paths);
+    app.reduce(Message::Settings(settings::Message::Edit(
+        settings::FieldEdit::CustomScanFolder("relative/invalid".to_string()),
+    )));
     {
         let mut sim = build_simulator(&app);
         assert!(
@@ -631,7 +643,7 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
     let (_temp, mut app) = new_bootstrapped_app();
 
     // 1. UpdateAvailable banner renders Display Content + validated HTTPS CTA + Dismiss button.
-    let req = app.settings_state.app_updates.begin_check(false);
+    let req = app.updates.app_updates.begin_check(false);
     let update_available = describe_app_notification(&NotificationStatus {
         classification: Classification::UpdateAvailable,
         latest_version: "9.5.0".to_string(),
@@ -647,11 +659,11 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
         }),
         parse_error: None,
     });
-    app.reduce(Message::AppUpdatesChecked {
+    app.reduce(Message::Updates(updates::Message::AppUpdatesChecked {
         request_id: req,
         is_manual: false,
         display: update_available,
-    });
+    }));
 
     let open_url_effects = interact_and_reduce(&mut app, |sim| {
         assert!(
@@ -681,7 +693,7 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
     }
 
     // 2. DeprecatedClient banner stays persistent with NO Dismiss button.
-    let req2 = app.settings_state.app_updates.begin_check(true);
+    let req2 = app.updates.app_updates.begin_check(true);
     let deprecated = describe_app_notification(&NotificationStatus {
         classification: Classification::DeprecatedClient,
         latest_version: "10.0.0".to_string(),
@@ -690,11 +702,11 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
         display: None,
         parse_error: None,
     });
-    app.reduce(Message::AppUpdatesChecked {
+    app.reduce(Message::Updates(updates::Message::AppUpdatesChecked {
         request_id: req2,
         is_manual: true,
         display: deprecated,
-    });
+    }));
     {
         let mut sim = build_simulator(&app);
         assert!(
@@ -710,7 +722,7 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
     interact_and_reduce(&mut app, |sim| {
         sim.click("Updates").expect("Updates sub-nav button");
     });
-    assert_eq!(app.settings_state.active_section, SettingsSection::Updates);
+    assert_eq!(app.settings_ws.active_section(), SettingsSection::Updates);
 
     let check_effects = interact_and_reduce(&mut app, |sim| {
         sim.click("Check for Data Updates")
@@ -718,9 +730,11 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
     });
     assert!(matches!(
         check_effects.as_slice(),
-        [Effect::CheckYamlDataUpdates { .. }]
+        [Effect::Updates(
+            updates::Effect::CheckYamlDataUpdates { .. }
+        )]
     ));
-    assert!(app.shell.yaml_update_in_flight);
+    assert!(app.is_yaml_update_in_flight());
 
     // Complete Check with compatible + incompatible files -> renders inline review card.
     let approved = ApprovedUpdate {
@@ -728,34 +742,36 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
         file_names: vec!["CLASSIC Main.yaml".to_string()],
         file_sha256: vec!["e".repeat(64)],
     };
-    app.reduce(Message::YamlDataChecked(updates_workflow::YamlCheckOutcome {
-        display: YamlCheckDisplayContent {
-            severity: UpdateDisplaySeverity::Notice,
-            headline: "1 compatible YAML Data file available in release yaml-data-v2026.12.12."
-                .to_string(),
-            detail_lines: Vec::new(),
-            release_tag: Some("yaml-data-v2026.12.12".to_string()),
-            published_at: Some("2026-12-12T10:00:00Z".to_string()),
-            compatible_files: vec![YamlCompatibleFileSummary {
-                name: "CLASSIC Main.yaml".to_string(),
-                schema_version: "1.0".to_string(),
-                size_bytes: 2048,
-                summary: "CLASSIC Main.yaml (schema 1.0, 2048 bytes)".to_string(),
-            }],
-            incompatible_files: vec![YamlIncompatibleFileSummary {
-                name: "CLASSIC Fallout4.yaml".to_string(),
-                schema_version: "2.0".to_string(),
-                reason: "requires newer CLASSIC build".to_string(),
-                summary: "CLASSIC Fallout4.yaml — requires newer CLASSIC build".to_string(),
-            }],
-            upgrade_notice: Some(
-                "Release yaml-data-v2026.12.12 also includes 1 incompatible file that this CLASSIC build cannot install. Upgrade CLASSIC to consume the newer YAML Data."
+    app.reduce(Message::Updates(updates::Message::YamlDataChecked(
+        YamlCheckOutcome {
+            display: YamlCheckDisplayContent {
+                severity: UpdateDisplaySeverity::Notice,
+                headline: "1 compatible YAML Data file available in release yaml-data-v2026.12.12."
                     .to_string(),
-            ),
-            can_apply: true,
+                detail_lines: Vec::new(),
+                release_tag: Some("yaml-data-v2026.12.12".to_string()),
+                published_at: Some("2026-12-12T10:00:00Z".to_string()),
+                compatible_files: vec![YamlCompatibleFileSummary {
+                    name: "CLASSIC Main.yaml".to_string(),
+                    schema_version: "1.0".to_string(),
+                    size_bytes: 2048,
+                    summary: "CLASSIC Main.yaml (schema 1.0, 2048 bytes)".to_string(),
+                }],
+                incompatible_files: vec![YamlIncompatibleFileSummary {
+                    name: "CLASSIC Fallout4.yaml".to_string(),
+                    schema_version: "2.0".to_string(),
+                    reason: "requires newer CLASSIC build".to_string(),
+                    summary: "CLASSIC Fallout4.yaml — requires newer CLASSIC build".to_string(),
+                }],
+                upgrade_notice: Some(
+                    "Release yaml-data-v2026.12.12 also includes 1 incompatible file that this CLASSIC build cannot install. Upgrade CLASSIC to consume the newer YAML Data."
+                        .to_string(),
+                ),
+                can_apply: true,
+            },
+            approved: Some(approved),
         },
-        approved: Some(approved),
-    }));
+    )));
 
     // Verify inline review card renders release_tag, compatible file, and upgrade notice, then click Apply.
     interact_and_reduce(&mut app, |sim| {
@@ -788,20 +804,26 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
     });
     assert!(matches!(
         apply_effects.as_slice(),
-        [Effect::ApplyYamlDataUpdates { .. }]
+        [Effect::Updates(
+            updates::Effect::ApplyYamlDataUpdates { .. }
+        )]
     ));
 
-    app.reduce(Message::YamlDataApplied(YamlApplyDisplayContent {
-        severity: UpdateDisplaySeverity::Success,
-        headline: "Installed 1 YAML Data file. Previous copies are retained for rollback."
-            .to_string(),
-        detail_lines: Vec::new(),
-        installed_lines: vec!["CLASSIC Main.yaml (schema 1.0, previous copy retained)".to_string()],
-        failed_lines: Vec::new(),
-        installed_count: 1,
-        failed_count: 0,
-        requires_recheck: false,
-    }));
+    app.reduce(Message::Updates(updates::Message::YamlDataApplied(
+        YamlApplyDisplayContent {
+            severity: UpdateDisplaySeverity::Success,
+            headline: "Installed 1 YAML Data file. Previous copies are retained for rollback."
+                .to_string(),
+            detail_lines: Vec::new(),
+            installed_lines: vec![
+                "CLASSIC Main.yaml (schema 1.0, previous copy retained)".to_string(),
+            ],
+            failed_lines: Vec::new(),
+            installed_count: 1,
+            failed_count: 0,
+            requires_recheck: false,
+        },
+    )));
 
     // Request Rollback -> opens Decision modal -> Confirm -> renders per-file rollback summary inline.
     interact_and_reduce(&mut app, |sim| {
@@ -825,16 +847,21 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
         sim.click("Rollback Data Update")
             .expect("Confirm Rollback Data Update button");
     });
-    assert_eq!(rollback_effects, vec![Effect::RollbackYamlDataUpdate]);
+    assert_eq!(
+        rollback_effects,
+        vec![Effect::Updates(updates::Effect::RollbackYamlDataUpdate)]
+    );
 
-    app.reduce(Message::YamlDataRolledBack(YamlRollbackDisplayContent {
-        severity: UpdateDisplaySeverity::Success,
-        headline: "Rolled back 1 YAML Data file.".to_string(),
-        detail_lines: vec!["Rolled back CLASSIC Main.yaml.".to_string()],
-        rolled_back: vec!["CLASSIC Main.yaml".to_string()],
-        no_previous_version: Vec::new(),
-        failed: Vec::new(),
-    }));
+    app.reduce(Message::Updates(updates::Message::YamlDataRolledBack(
+        YamlRollbackDisplayContent {
+            severity: UpdateDisplaySeverity::Success,
+            headline: "Rolled back 1 YAML Data file.".to_string(),
+            detail_lines: vec!["Rolled back CLASSIC Main.yaml.".to_string()],
+            rolled_back: vec!["CLASSIC Main.yaml".to_string()],
+            no_previous_version: Vec::new(),
+            failed: Vec::new(),
+        },
+    )));
 
     {
         let mut final_sim = build_simulator(&app);
@@ -853,10 +880,10 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
     });
     assert!(matches!(
         about_update_effects.as_slice(),
-        [Effect::CheckAppUpdates {
+        [Effect::Updates(updates::Effect::CheckAppUpdates {
             is_manual: true,
             ..
-        }]
+        })]
     ));
 }
 
@@ -899,7 +926,7 @@ fn backups_workspace_renders_2x2_cards_missing_game_root_callout_modals_and_open
     });
     assert!(app.active_modal.is_none());
     assert_eq!(app.shell.active_workspace, Workspace::Settings);
-    assert_eq!(app.settings_state.active_section, SettingsSection::Paths);
+    assert_eq!(app.settings_ws.active_section(), SettingsSection::Paths);
 
     // Inline Configure Game Folder callout also routes directly to Settings -> Paths.
     app.reduce(Message::NavigateTo(Workspace::Backups));
@@ -908,7 +935,7 @@ fn backups_workspace_renders_2x2_cards_missing_game_root_callout_modals_and_open
             .expect("Configure Game Folder callout button");
     });
     assert_eq!(app.shell.active_workspace, Workspace::Settings);
-    assert_eq!(app.settings_state.active_section, SettingsSection::Paths);
+    assert_eq!(app.settings_ws.active_section(), SettingsSection::Paths);
 
     // 2. Configure valid game_root and return to Backups.
     let game_dir = temp.path().join("Fallout4");
@@ -925,7 +952,9 @@ fn backups_workspace_renders_2x2_cards_missing_game_root_callout_modals_and_open
     let refresh_gen = enter_effects
         .into_iter()
         .find_map(|e| match e {
-            Effect::RefreshBackupStatuses { generation, .. } => Some(generation),
+            Effect::Backups(backups::Effect::RefreshStatuses { generation, .. }) => {
+                Some(generation)
+            }
             _ => None,
         })
         .expect("entering Backups with valid game_root must refresh backup infos");
@@ -939,10 +968,10 @@ fn backups_workspace_renders_2x2_cards_missing_game_root_callout_modals_and_open
     snapshots[0].exists = true;
     snapshots[0].file_count = 3;
     snapshots[0].last_snapshot = Some("2026-12-12 19:00:00".to_string());
-    app.reduce(Message::BackupsRefreshed {
+    app.reduce(Message::Backups(backups::Message::Refreshed {
         generation: refresh_gen,
         snapshots,
-    });
+    }));
 
     {
         let mut sim = build_simulator(&app);
@@ -964,8 +993,8 @@ fn backups_workspace_renders_2x2_cards_missing_game_root_callout_modals_and_open
     });
     assert_eq!(
         open_effects,
-        vec![Effect::OpenBackupsDir(OpenBackupsDir::GameBackups(
-            game_dir.join("CLASSIC_Backups")
+        vec![Effect::Backups(backups::Effect::OpenBackupsDir(
+            OpenBackupsDir::GameBackups(game_dir.join("CLASSIC_Backups"))
         ))]
     );
 
@@ -1010,11 +1039,11 @@ fn backups_workspace_renders_2x2_cards_missing_game_root_callout_modals_and_open
     });
     assert_eq!(
         remove_effects,
-        vec![Effect::RunBackupOperation {
+        vec![Effect::Backups(backups::Effect::RunOperation {
             game_root: game_dir,
             backup_type: BackupType::XSE,
             kind: BackupOperationKind::Remove,
-        }]
+        })]
     );
 }
 
@@ -1068,14 +1097,14 @@ fn detached_papyrus_monitor_window_renders_unconfigured_waiting_live_kpis_rotati
     });
     assert!(matches!(
         open_effects.as_slice(),
-        [Effect::OpenPapyrusWindow {
+        [Effect::Papyrus(papyrus::Effect::OpenWindow {
             width: 420,
             height: 360
-        }]
+        })]
     ));
 
     let papyrus_id = window::Id::unique();
-    app.reduce(Message::PapyrusWindowOpened(papyrus_id));
+    app.reduce(Message::Papyrus(papyrus::Message::WindowOpened(papyrus_id)));
     let papyrus_size = Size::new(420.0, 360.0);
 
     // Unconfigured state shows "Documents folder not configured" + Open Settings -> Paths CTA.
@@ -1086,7 +1115,7 @@ fn detached_papyrus_monitor_window_renders_unconfigured_waiting_live_kpis_rotati
             .expect("Open Settings -> Paths CTA inside Papyrus window");
     });
     assert_eq!(app.shell.active_workspace, Workspace::Settings);
-    assert_eq!(app.settings_state.active_section, SettingsSection::Paths);
+    assert_eq!(app.settings_ws.active_section(), SettingsSection::Paths);
     assert_eq!(jump_effects, vec![Effect::FocusMainWindow(main_id)]);
 
     // 2. Configure documents_root -> Papyrus window transitions to Waiting for Papyrus.0.log…
@@ -1099,7 +1128,9 @@ fn detached_papyrus_monitor_window_renders_unconfigured_waiting_live_kpis_rotati
     };
     accepted.commit(temp.path()).unwrap();
     let reopened = UserSettings::open(temp.path());
-    app.reduce(Message::SettingsReloaded(Ok(reopened)));
+    app.reduce(Message::Settings(settings::Message::Reloaded(Ok(
+        Box::new(reopened),
+    ))));
 
     {
         let mut sim = build_simulator_for_window(&app, papyrus_id, papyrus_size);
@@ -1119,16 +1150,18 @@ fn detached_papyrus_monitor_window_renders_unconfigured_waiting_live_kpis_rotati
     }
 
     // 3. Feed live Attached/Updated stats and verify KPI counters & ratio render cleanly.
-    app.reduce(Message::PapyrusPollEvent(PapyrusPollEvent::Attached {
-        stats: PapyrusStats {
-            dumps: 3,
-            stacks: 6,
-            warnings: 12,
-            errors: 2,
-            last_modified: None,
-            lines_processed: 48,
+    app.reduce(Message::Papyrus(papyrus::Message::PollEvent(
+        PapyrusPollEvent::Attached {
+            stats: PapyrusStats {
+                dumps: 3,
+                stacks: 6,
+                warnings: 12,
+                errors: 2,
+                last_modified: None,
+                lines_processed: 48,
+            },
         },
-    }));
+    )));
     {
         let mut sim = build_simulator_for_window(&app, papyrus_id, Size::new(380.0, 320.0));
         assert!(sim.find("LIVE").is_ok());
@@ -1140,9 +1173,11 @@ fn detached_papyrus_monitor_window_renders_unconfigured_waiting_live_kpis_rotati
     }
 
     // 4. Feed Rotated event -> displays "Log rotated — counters reset".
-    app.reduce(Message::PapyrusPollEvent(PapyrusPollEvent::Rotated {
-        stats: PapyrusStats::new(),
-    }));
+    app.reduce(Message::Papyrus(papyrus::Message::PollEvent(
+        PapyrusPollEvent::Rotated {
+            stats: PapyrusStats::new(),
+        },
+    )));
     {
         let mut sim = build_simulator_for_window(&app, papyrus_id, papyrus_size);
         assert!(sim.find("Log rotated — counters reset").is_ok());
@@ -1154,9 +1189,11 @@ fn detached_papyrus_monitor_window_renders_unconfigured_waiting_live_kpis_rotati
             .expect("Stop Monitoring button inside Papyrus window");
     });
     assert!(!app.papyrus.active);
-    assert!(!app.shell.papyrus_active);
+    assert!(!app.is_papyrus_active());
     assert_eq!(
         stop_effects,
-        vec![Effect::CollectPapyrusCloseGeometry(papyrus_id)]
+        vec![Effect::Papyrus(papyrus::Effect::CollectCloseGeometry(
+            papyrus_id
+        ))]
     );
 }

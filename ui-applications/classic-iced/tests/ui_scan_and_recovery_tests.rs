@@ -9,12 +9,13 @@ use std::path::PathBuf;
 
 use classic_iced::app::{App, Effect};
 use classic_iced::message::Message;
-use classic_iced::state::modals::{
-    ActiveModal, GameSetupIntakeModalState, LocalIgnoreRecoveryModalData,
+use classic_iced::shell::modals::{
+    ActiveModal, GameSetupIntakeModalState, LocalIgnoreRecoveryModalData, ScanSummaryData,
 };
-use classic_iced::state::scan::{ActiveScanKind, ScanSummaryData};
-use classic_iced::state::shell::Workspace;
-use classic_iced::workflows::scan::{CrashLogScanStreamEvent, CrashLogScanTerminal};
+use classic_iced::shell::state::Workspace;
+use classic_iced::workspaces::scan::{
+    self, ActiveScanKind, CrashLogScanStreamEvent, CrashLogScanTerminal,
+};
 use classic_scan_presentation::{
     DisplayLine, DisplaySegment, DisplaySeverity, RecoveryDecisionDescription, RecoveryPrompt,
 };
@@ -73,10 +74,10 @@ fn scan_workbench_renders_split_columns_adapts_cta_and_opens_crash_logs_folder()
     );
 
     // Staging 2 targeted items updates CTA, chips, and Mode footer
-    app.reduce(Message::TargetedFilesPicked(vec![
+    app.reduce(Message::Scan(scan::Message::TargetedFilesPicked(vec![
         PathBuf::from(r"C:\Logs\crash-001.log"),
         PathBuf::from(r"C:\Logs\crash-002.log"),
-    ]));
+    ])));
     {
         let mut sim = build_simulator(&app);
         assert!(sim.find("Scan 2 Targeted Items").is_ok());
@@ -90,7 +91,7 @@ fn scan_workbench_renders_split_columns_adapts_cta_and_opens_crash_logs_folder()
     interact_and_reduce(&mut app, |sim| {
         sim.click("Clear").expect("Clear button must be clickable");
     });
-    assert!(app.scan.targeted_queue.is_empty());
+    assert!(app.scan.state.targeted_queue.is_empty());
     let mut verify = build_simulator(&app);
     assert!(verify.find("Scan Crash Logs").is_ok());
     assert!(verify.find("Mode: Standard").is_ok());
@@ -100,7 +101,9 @@ fn scan_workbench_renders_split_columns_adapts_cta_and_opens_crash_logs_folder()
 fn custom_scan_error_renders_inline_and_blocks_standard_but_allows_targeted_launch() {
     let (_temp, mut app) = new_bootstrapped_app();
 
-    app.reduce(Message::CustomScanFolderChanged("relative/bad".to_string()));
+    app.reduce(Message::Scan(scan::Message::CustomScanFolderChanged(
+        "relative/bad".to_string(),
+    )));
     let effects = interact_and_reduce(&mut app, |sim| {
         sim.click("Scan Crash Logs")
             .expect("Scan Crash Logs CTA must be clickable");
@@ -109,7 +112,7 @@ fn custom_scan_error_renders_inline_and_blocks_standard_but_allows_targeted_laun
         effects.is_empty(),
         "invalid Custom Scan Folder must block Standard scan launch"
     );
-    assert_eq!(app.scan.custom_scan_folder, "relative/bad");
+    assert_eq!(app.scan.custom_scan_folder(), "relative/bad");
     {
         let mut sim = build_simulator(&app);
         assert!(
@@ -120,9 +123,9 @@ fn custom_scan_error_renders_inline_and_blocks_standard_but_allows_targeted_laun
     }
 
     // Queue a targeted item -> Targeted CTA launches despite invalid Custom Scan Folder
-    app.reduce(Message::TargetedFilesPicked(vec![PathBuf::from(
-        r"C:\Logs\crash-target.log",
-    )]));
+    app.reduce(Message::Scan(scan::Message::TargetedFilesPicked(vec![
+        PathBuf::from(r"C:\Logs\crash-target.log"),
+    ])));
     let targeted_effects = interact_and_reduce(&mut app, |sim| {
         sim.click("Scan 1 Targeted Item")
             .expect("Targeted scan CTA must be clickable");
@@ -130,7 +133,7 @@ fn custom_scan_error_renders_inline_and_blocks_standard_but_allows_targeted_laun
     assert!(
         targeted_effects
             .iter()
-            .any(|e| matches!(e, Effect::RunCrashLogScan { .. }))
+            .any(|e| matches!(e, Effect::Scan(scan::Effect::RunCrashLogScan { .. })))
     );
 }
 
@@ -138,25 +141,27 @@ fn custom_scan_error_renders_inline_and_blocks_standard_but_allows_targeted_laun
 fn bottom_progress_bar_shows_live_progress_and_cancel_transitions_to_cancelling() {
     let (_temp, mut app) = new_bootstrapped_app();
 
-    let _ = app.reduce(Message::StartCrashLogScan);
-    app.reduce(Message::CrashLogScanStream(CrashLogScanStreamEvent::Event(
-        Box::new(Event::DiscoveryCompleted(CrashLogScanDiscoveryResult {
-            source: CrashLogScanDiscoverySource::Standard,
-            accepted_logs: vec![
-                PathBuf::from(r"C:\Logs\crash-1.log"),
-                PathBuf::from(r"C:\Logs\crash-2.log"),
-            ],
-            rejected_inputs: Vec::new(),
-            searched_locations: vec![PathBuf::from(r"C:\Logs")],
-        })),
+    let _ = app.reduce(Message::Scan(scan::Message::StartCrashLogScan));
+    app.reduce(Message::Scan(scan::Message::CrashLogScanStream(
+        CrashLogScanStreamEvent::Event(Box::new(Event::DiscoveryCompleted(
+            CrashLogScanDiscoveryResult {
+                source: CrashLogScanDiscoverySource::Standard,
+                accepted_logs: vec![
+                    PathBuf::from(r"C:\Logs\crash-1.log"),
+                    PathBuf::from(r"C:\Logs\crash-2.log"),
+                ],
+                rejected_inputs: Vec::new(),
+                searched_locations: vec![PathBuf::from(r"C:\Logs")],
+            },
+        ))),
     )));
-    app.reduce(Message::CrashLogScanStream(CrashLogScanStreamEvent::Event(
-        Box::new(Event::LogStarted(LogEvent {
+    app.reduce(Message::Scan(scan::Message::CrashLogScanStream(
+        CrashLogScanStreamEvent::Event(Box::new(Event::LogStarted(LogEvent {
             discovery_index: 0,
             crash_log: PathBuf::from(r"C:\Logs\crash-1.log"),
             completed: 0,
             total: 2,
-        })),
+        }))),
     )));
 
     // Bottom bar renders live percentage and clickable Cancel button
@@ -167,7 +172,7 @@ fn bottom_progress_bar_shows_live_progress_and_cancel_transitions_to_cancelling(
     });
 
     assert!(matches!(
-        app.scan.active_scan,
+        app.scan.active_scan_kind(),
         ActiveScanKind::CrashLogRunning { cancelling: true }
     ));
     assert!(app.active_cancellation().is_some_and(|c| c.is_cancelled()));
@@ -298,12 +303,12 @@ fn two_tier_scan_summary_auto_switches_when_clean_and_opens_modal_when_warnings_
         is_clean_completed: true,
     };
 
-    app.reduce(Message::CrashLogScanStream(
+    app.reduce(Message::Scan(scan::Message::CrashLogScanStream(
         CrashLogScanStreamEvent::Completed(clean_terminal),
-    ));
+    )));
     assert_eq!(app.shell.active_workspace, Workspace::Results);
     assert!(app.active_modal.is_none());
-    assert_eq!(app.shell.session_new_reports_count, 1);
+    assert_eq!(app.session_new_reports_count(), 1);
 
     // Clicking View Scan Summary pill opens Scan Summary modal with Copy Summary & Open Results
     interact_and_reduce(&mut app, |sim| {
@@ -334,7 +339,7 @@ fn two_tier_scan_summary_auto_switches_when_clean_and_opens_modal_when_warnings_
     let settings2 = UserSettings::open(temp2.path());
     let mut app2 = App::new_for_testing(temp2.path().to_path_buf(), settings2);
 
-    app2.reduce(Message::CrashLogScanStream(
+    app2.reduce(Message::Scan(scan::Message::CrashLogScanStream(
         CrashLogScanStreamEvent::Completed(CrashLogScanTerminal {
             status: CrashLogScanRunStatus::Completed,
             total: 1,
@@ -350,7 +355,7 @@ fn two_tier_scan_summary_auto_switches_when_clean_and_opens_modal_when_warnings_
             }],
             is_clean_completed: true,
         }),
-    ));
+    )));
     assert_eq!(app2.shell.active_workspace, Workspace::Scan);
     assert!(matches!(
         app2.active_modal,
@@ -418,7 +423,7 @@ fn unified_game_setup_intake_modal_renders_proposals_xse_hint_and_emits_atomic_s
         effects,
         vec![Effect::SaveGameSetupIntakePaths {
             classic_root: app.classic_root.clone(),
-            revision: app.settings.revision().clone(),
+            base_settings: Box::new(app.settings.clone()),
             game_root: game_dir.display().to_string(),
             docs_root: docs_dir.display().to_string(),
         }]
