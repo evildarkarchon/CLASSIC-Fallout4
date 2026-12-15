@@ -9,12 +9,14 @@ use crate::scan_run::{
     StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
 };
 use classic_config_core::YamlDataContentIdentity;
+use classic_database_core::{FormIdValueLookup, FormIdValueLookupOutcome};
 use classic_shared_core::GameId;
 use classic_shared_core::get_runtime;
 use classic_vocabulary::{
     Vocabulary, assert_twin_vocabulary_conformance, assert_vocabulary_conformance,
 };
 use serde::Deserialize;
+use sqlx::sqlite::SqlitePoolOptions;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier};
@@ -5512,4 +5514,425 @@ fn targeted_run_suppresses_structured_mods_solu_exceptions() {
     );
     assert!(!report_text.contains("Everyone's Best Friend"));
     assert!(!report_text.contains("### Checking For Mods That HAVE SOLUTIONS"));
+}
+
+async fn create_formid_sqlite_db(path: &std::path::Path, entries: &[(&str, &str, &str)]) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("database parent directory should be created");
+    }
+    let connection = format!("sqlite://{}?mode=rwc", path.display());
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect(&connection)
+        .await
+        .expect("fixture FormID SQLite database should open");
+    sqlx::query(
+        "CREATE TABLE Fallout4 (\
+            formid TEXT NOT NULL, \
+            plugin TEXT NOT NULL, \
+            entry TEXT NOT NULL, \
+            PRIMARY KEY (formid, plugin)\
+        )",
+    )
+    .execute(&pool)
+    .await
+    .expect("fixture FormID table should be created");
+    for (formid, plugin, entry) in entries {
+        sqlx::query("INSERT INTO Fallout4 (formid, plugin, entry) VALUES (?, ?, ?)")
+            .bind(formid)
+            .bind(plugin)
+            .bind(entry)
+            .execute(&pool)
+            .await
+            .expect("fixture FormID row should be inserted");
+    }
+    pool.close().await;
+}
+
+fn formid_lookup_fixture_log() -> String {
+    [
+        "Fallout 4 v1.10.163",
+        "Buffout 4 v1.28.6",
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0 Fallout4.exe+0000000",
+        "",
+        "PROBABLE CALL STACK:",
+        "    [0] AlphaMod.esp Form ID: 0x01001234",
+        "    [1] BetaMod.esp Form ID: 0x02005678",
+        "MODULES:",
+        "    Fallout4.exe v1.10.163.0",
+        "F4SE PLUGINS:",
+        "    buffout4.dll v1.28.6",
+        "PLUGINS:",
+        "    [01] AlphaMod.esp",
+        "    [02] BetaMod.esp",
+    ]
+    .join("\n")
+}
+
+#[test]
+fn scan_run_formid_lookup_resolves_across_multiple_databases_and_skips_missing_candidates() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(root, &data);
+
+    let main_db = data.join("databases").join("Fallout4 FormIDs Main.db");
+    let secondary_db = data.join("databases").join("secondary.db");
+    get_runtime().block_on(async {
+        create_formid_sqlite_db(
+            &main_db,
+            &[("001234", "AlphaMod.esp", "Alpha Record Description")],
+        )
+        .await;
+        create_formid_sqlite_db(
+            &secondary_db,
+            &[("005678", "BetaMod.esp", "Beta Record Description")],
+        )
+        .await;
+    });
+
+    let log_dir = root.join("Selected");
+    std::fs::create_dir_all(&log_dir).expect("selected dir should be created");
+    let log_path = log_dir.join("crash-multi-db.log");
+    std::fs::write(&log_path, formid_lookup_fixture_log()).expect("crash log should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "Original".to_string(),
+            options: contract::Options::new(true, false),
+            scan_facts: CrashLogScanFacts {
+                formid_database_paths: vec![
+                    PathBuf::from("databases/missing-extra.db"),
+                    PathBuf::from("databases/secondary.db"),
+                ],
+                unsolved_logs_destination: None,
+            },
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_path.clone()],
+        },
+    );
+
+    let captured_lookup: Arc<std::sync::Mutex<Option<FormIdValueLookup>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default()
+                .with_yaml_cache_root(root.join("yaml-cache"))
+                .with_formid_lookup_capture(Arc::clone(&captured_lookup)),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("multi-database scan run should succeed");
+
+    assert_eq!(result.status, contract::RunStatus::Completed);
+    assert_eq!((result.total, result.succeeded, result.failed), (1, 1, 0));
+    assert_eq!(result.logs.len(), 1);
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(result.logs[0].failures.is_empty());
+    assert_eq!(result.logs[0].formid_count, 2);
+
+    let report_path = result.logs[0]
+        .autoscan_report
+        .as_ref()
+        .expect("Autoscan Report path should be recorded");
+    let report = std::fs::read_to_string(report_path).expect("Autoscan Report should be readable");
+    assert!(
+        report.contains("Alpha Record Description"),
+        "report should contain primary DB hit:\n{report}"
+    );
+    assert!(
+        report.contains("Beta Record Description"),
+        "report should contain secondary DB hit:\n{report}"
+    );
+
+    let lookup = captured_lookup
+        .lock()
+        .expect("captured lookup lock should not be poisoned")
+        .take()
+        .expect("scan run should capture its FormID Value Lookup handle");
+    let post_run_error = get_runtime()
+        .block_on(lookup.lookup("001234", "AlphaMod.esp"))
+        .expect_err("FormID Value Lookup must be closed before execute() returns");
+    assert_eq!(post_run_error.code(), "operational_failure");
+
+    // Deterministic close() releases SQLite file handles before execute() returns.
+    std::fs::remove_file(&main_db)
+        .expect("primary SQLite DB file should be removable after run closes lookup");
+    std::fs::remove_file(&secondary_db)
+        .expect("secondary SQLite DB file should be removable after run closes lookup");
+}
+
+#[test]
+fn scan_run_formid_lookup_with_all_missing_candidates_succeeds_cleanly_as_disabled() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(root, &data);
+
+    let log_dir = root.join("Selected");
+    std::fs::create_dir_all(&log_dir).expect("selected dir should be created");
+    let log_one = log_dir.join("crash-missing-db-1.log");
+    let log_two = log_dir.join("crash-missing-db-2.log");
+    std::fs::write(&log_one, formid_lookup_fixture_log()).expect("log 1 should be written");
+    std::fs::write(&log_two, formid_lookup_fixture_log()).expect("log 2 should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "Original".to_string(),
+            options: contract::Options::new(true, false),
+            scan_facts: CrashLogScanFacts {
+                formid_database_paths: vec![PathBuf::from("databases/missing-only.db")],
+                unsolved_logs_destination: None,
+            },
+            max_concurrent: Some(2),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_one, log_two],
+        },
+    );
+
+    let captured_lookup: Arc<std::sync::Mutex<Option<FormIdValueLookup>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default()
+                .with_yaml_cache_root(root.join("yaml-cache"))
+                .with_formid_lookup_capture(Arc::clone(&captured_lookup)),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("all-missing FormID candidate paths should succeed as disabled");
+
+    assert_eq!(result.status, contract::RunStatus::Completed);
+    assert_eq!((result.total, result.succeeded, result.failed), (2, 2, 0));
+    let lookup = captured_lookup
+        .lock()
+        .expect("captured lookup lock should not be poisoned")
+        .take()
+        .expect("scan run should capture its FormID Value Lookup handle");
+    assert_eq!(
+        get_runtime()
+            .block_on(lookup.lookup("001234", "AlphaMod.esp"))
+            .expect("all-missing candidates should resolve to a disabled lookup without errors"),
+        FormIdValueLookupOutcome::Disabled
+    );
+    for log in &result.logs {
+        assert_eq!(log.disposition, contract::LogDisposition::Succeeded);
+        assert!(log.failures.is_empty());
+        assert_eq!(log.formid_count, 2);
+        let report_path = log
+            .autoscan_report
+            .as_ref()
+            .expect("Autoscan Report path should be recorded");
+        let report =
+            std::fs::read_to_string(report_path).expect("Autoscan Report should be readable");
+        assert!(report.contains("01001234"));
+        assert!(report.contains("02005678"));
+        assert!(!report.contains("Alpha Record Description"));
+    }
+}
+
+#[test]
+fn scan_run_formid_lookup_corrupt_existing_database_surfaces_formid_database_access() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(root, &data);
+
+    let corrupt_secondary = data.join("databases").join("corrupt-extra.db");
+    std::fs::write(&corrupt_secondary, b"not a valid sqlite database file")
+        .expect("corrupt DB fixture should be written");
+
+    let log_dir = root.join("Selected");
+    std::fs::create_dir_all(&log_dir).expect("selected dir should be created");
+    let log_path = log_dir.join("crash-corrupt-db.log");
+    std::fs::write(&log_path, formid_lookup_fixture_log()).expect("crash log should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "Original".to_string(),
+            options: contract::Options::new(true, false),
+            scan_facts: CrashLogScanFacts {
+                formid_database_paths: vec![PathBuf::from("databases/corrupt-extra.db")],
+                unsolved_logs_destination: None,
+            },
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_path],
+        },
+    );
+
+    let error = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("yaml-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect_err("corrupt existing FormID database should fail run-wide");
+
+    assert_eq!(
+        error.stage,
+        contract::InfrastructureErrorStage::FormIdDatabaseAccess
+    );
+    assert!(error.path.is_some());
+}
+
+#[test]
+fn scan_run_formid_lookup_disabled_does_not_open_corrupt_database() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(root, &data);
+
+    let corrupt_main = data.join("databases").join("Fallout4 FormIDs Main.db");
+    std::fs::write(&corrupt_main, b"not a valid sqlite database file")
+        .expect("corrupt DB fixture should be written");
+
+    let log_dir = root.join("Selected");
+    std::fs::create_dir_all(&log_dir).expect("selected dir should be created");
+    let log_path = log_dir.join("crash-disabled-db.log");
+    std::fs::write(&log_path, formid_lookup_fixture_log()).expect("crash log should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "Original".to_string(),
+            options: contract::Options::new(false, false),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_path],
+        },
+    );
+
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("yaml-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("disabled FormID lookup should not open existing SQLite files");
+
+    assert_eq!(result.status, contract::RunStatus::Completed);
+    assert_eq!((result.total, result.succeeded, result.failed), (1, 1, 0));
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+}
+
+#[test]
+fn scan_run_closes_formid_lookup_deterministically_after_cancellation() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(root, &data);
+
+    let main_db = data.join("databases").join("Fallout4 FormIDs Main.db");
+    get_runtime().block_on(create_formid_sqlite_db(
+        &main_db,
+        &[("001234", "AlphaMod.esp", "Alpha Record Description")],
+    ));
+
+    let log_dir = root.join("Selected");
+    std::fs::create_dir_all(&log_dir).expect("selected dir should be created");
+    let log_one = log_dir.join("crash-cancel-1.log");
+    let log_two = log_dir.join("crash-cancel-2.log");
+    std::fs::write(&log_one, formid_lookup_fixture_log()).expect("log 1 should be written");
+    std::fs::write(&log_two, formid_lookup_fixture_log()).expect("log 2 should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "Original".to_string(),
+            options: contract::Options::new(true, false),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_one, log_two],
+        },
+    );
+
+    let cancellation = contract::Cancellation::new();
+    let cancel_handle = cancellation.clone();
+    let mut observer = move |event: contract::Event| {
+        if let contract::Event::LogStarted(log) = event
+            && log.discovery_index == 0
+        {
+            cancel_handle.cancel();
+        }
+    };
+
+    let captured_lookup: Arc<std::sync::Mutex<Option<FormIdValueLookup>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &cancellation,
+            Some(&mut observer),
+            ScanRunTestHooks::default()
+                .with_yaml_cache_root(root.join("yaml-cache"))
+                .with_formid_lookup_capture(Arc::clone(&captured_lookup)),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("cancelled FormID scan run should settle cleanly");
+
+    assert_eq!(result.status, contract::RunStatus::Cancelled);
+    assert_eq!(
+        (result.total, result.succeeded, result.cancelled),
+        (2, 1, 1)
+    );
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert_eq!(
+        result.logs[1].disposition,
+        contract::LogDisposition::CancelledBeforeStart
+    );
+
+    let report_path = result.logs[0]
+        .autoscan_report
+        .as_ref()
+        .expect("admitted log should write its Autoscan Report");
+    let report = std::fs::read_to_string(report_path).expect("Autoscan Report should be readable");
+    assert!(report.contains("Alpha Record Description"));
+
+    let lookup = captured_lookup
+        .lock()
+        .expect("captured lookup lock should not be poisoned")
+        .take()
+        .expect("cancelled scan run should capture its FormID Value Lookup handle");
+    let post_cancel_error = get_runtime()
+        .block_on(lookup.lookup("001234", "AlphaMod.esp"))
+        .expect_err("FormID Value Lookup must be closed even after mid-run cancellation");
+    assert_eq!(post_cancel_error.code(), "operational_failure");
+
+    // Deterministic close() after cancellation releases SQLite file handles before execute() returns.
+    std::fs::remove_file(&main_db)
+        .expect("FormID SQLite DB file should be removable after cancelled run closes lookup");
 }

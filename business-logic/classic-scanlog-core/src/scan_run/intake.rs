@@ -15,19 +15,9 @@ use crate::AnalysisConfig;
 use crate::error::{Result, ScanLogError};
 use crate::orchestrator::build_analysis_config_from_yaml;
 use classic_config_core::InstalledYamlDataSnapshot;
-use classic_database_core::{BATCH_CACHE_TTL_SECS, DatabasePool};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
-
-/// Cache profile used by short native CLI/GUI scan sessions.
-pub const SHORT_SCAN_CACHE_PROFILE: ShortScanCacheProfile = ShortScanCacheProfile {
-    cache_capacity: 30_000,
-    cache_ttl_secs: BATCH_CACHE_TTL_SECS,
-    cleanup_threshold: 4_096,
-    cleanup_interval_secs: 300,
-};
 
 /// User-selected scan options that affect analysis readiness.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -107,32 +97,6 @@ impl FormIdReadiness {
     }
 }
 
-/// Cache knobs chosen by scan readiness for short native scan sessions.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ShortScanCacheProfile {
-    /// Maximum number of cached FormID lookup entries.
-    pub cache_capacity: usize,
-    /// FormID lookup cache TTL in seconds.
-    pub cache_ttl_secs: u64,
-    /// Query count threshold that triggers proactive cache cleanup.
-    pub cleanup_threshold: u64,
-    /// Minimum proactive cleanup interval in seconds.
-    pub cleanup_interval_secs: u64,
-}
-
-impl ShortScanCacheProfile {
-    /// Applies this profile to a database pool without taking ownership of the pool.
-    ///
-    /// Intake chooses the profile; `classic-database-core` still owns the pool
-    /// implementation, bounds, and cache mechanics behind these setters.
-    pub fn apply_to_pool(&self, pool: &DatabasePool) {
-        pool.set_cache_ttl(Duration::from_secs(self.cache_ttl_secs));
-        pool.set_cache_capacity(self.cache_capacity);
-        pool.set_cache_cleanup_threshold(self.cleanup_threshold);
-        pool.set_cache_cleanup_interval(Duration::from_secs(self.cleanup_interval_secs));
-    }
-}
-
 /// Result of preparing a Crash Log scan for analysis.
 #[derive(Clone)]
 pub(super) struct ScanReadyAnalysis {
@@ -140,8 +104,6 @@ pub(super) struct ScanReadyAnalysis {
     analysis_config: AnalysisConfig,
     /// FormID database readiness selected for this scan.
     formid_readiness: FormIdReadiness,
-    /// Short-scan database cache profile selected for native callers.
-    cache_profile: ShortScanCacheProfile,
     /// Path roots derived from the installation root.
     paths: CrashLogScanIntakePaths,
     /// Persistent Unsolved Logs Destination, when configured.
@@ -161,12 +123,6 @@ impl ScanReadyAnalysis {
     #[must_use]
     pub(super) fn formid_readiness(&self) -> &FormIdReadiness {
         &self.formid_readiness
-    }
-
-    /// Returns the short-scan database cache profile.
-    #[must_use]
-    pub(super) const fn cache_profile(&self) -> ShortScanCacheProfile {
-        self.cache_profile
     }
 
     /// Returns the installation path roots for this prepared scan.
@@ -322,7 +278,6 @@ impl<'a> CrashLogScanIntake<'a> {
                 enabled: show_formid_values,
                 database_paths: formid_database_paths,
             },
-            cache_profile: SHORT_SCAN_CACHE_PROFILE,
             paths: self.paths.clone(),
             unsolved_logs_destination,
             _installed_yaml_data_snapshot: match &self.source {

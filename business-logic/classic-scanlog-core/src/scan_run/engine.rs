@@ -28,7 +28,7 @@ use classic_config_core::{
     InstalledYamlDataLoadOutcome, InstalledYamlDataLoadRequest, LocalIgnoreRecoveryPlan,
     LocalIgnoreResetOutcome, load_installed_yaml_data,
 };
-use classic_database_core::DatabasePool;
+use classic_database_core::FormIdValueLookup;
 use classic_scangame_core::resolve_xse_folder_for_scan;
 use classic_scangame_core::{
     ConfigFileCache, GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult, ModIniScanner,
@@ -37,7 +37,6 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
@@ -750,7 +749,10 @@ async fn run_scheduled(
         .simplify_logs
         .then(|| simplified_logs_directory(&ready.paths().yaml_dir_root));
 
-    let mut orchestrator = Arc::new(build_orchestrator(ready, setup).await?);
+    let (orchestrator, formid_lookup) = build_orchestrator(ready, setup).await?;
+    #[cfg(test)]
+    test_hooks.record_formid_lookup(formid_lookup.clone());
+    let mut orchestrator = Arc::new(orchestrator);
     let engine = SingleLogAnalysisEngine {
         orchestrator: Arc::clone(&orchestrator),
         unsolved_logs_destination: unsolved_logs_destination.map(Arc::from),
@@ -763,10 +765,18 @@ async fn run_scheduled(
     // schedule_logs consumes the engine and joins every per-log task before
     // returning, so the engine clones they held are gone and this is the last
     // reference again.
-    Arc::get_mut(&mut orchestrator)
+    let exit_result = Arc::get_mut(&mut orchestrator)
         .expect("every per-log task should have released the orchestrator")
         .async_exit()
-        .await?;
+        .await;
+    // Deterministically close the run-scoped FormID lookup after every per-log
+    // task has joined, including runs ending after cancellation.
+    let close_result = formid_lookup
+        .close()
+        .await
+        .map_err(|error| ScanLogError::DatabaseError(error.to_string()));
+    exit_result?;
+    close_result?;
 
     // Discovery order is mandatory in the final result contract.
     outcomes.sort_by_key(|outcome| outcome.discovery_index);
@@ -776,26 +786,24 @@ async fn run_scheduled(
 async fn build_orchestrator(
     ready: &ScanReadyAnalysis,
     setup: Option<Arc<CrashLogScanSetupResult>>,
-) -> Result<OrchestratorCore> {
+) -> Result<(OrchestratorCore, FormIdValueLookup)> {
     let mut orchestrator = OrchestratorCore::new(ready.analysis_config().clone())?;
     orchestrator.set_scan_run_setup(setup);
+    orchestrator.async_enter().await?;
 
-    if ready.should_initialize_formid_database() {
-        let cache_profile = ready.cache_profile();
-        let pool = Arc::new(DatabasePool::new(
-            None,
-            Duration::from_secs(cache_profile.cache_ttl_secs),
+    let formid_lookup = if ready.should_initialize_formid_database() {
+        FormIdValueLookup::sqlite_databases(
+            ready.formid_readiness().database_paths.clone(),
             ready.analysis_config().game.clone(),
-        ));
-        cache_profile.apply_to_pool(&pool);
-        pool.initialize(ready.formid_readiness().database_paths.clone())
-            .await
-            .map_err(|error| ScanLogError::DatabaseError(error.to_string()))?;
-        orchestrator.attach_database_pool(pool)?;
-    }
+        )
+        .await
+        .map_err(|error| ScanLogError::DatabaseError(error.to_string()))?
+    } else {
+        FormIdValueLookup::disabled()
+    };
+    orchestrator.set_formid_lookup(formid_lookup.clone());
 
-    orchestrator.async_enter(None).await?;
-    Ok(orchestrator)
+    Ok((orchestrator, formid_lookup))
 }
 
 /// Schedules discovered logs and serializes every observer call from one execution pump.

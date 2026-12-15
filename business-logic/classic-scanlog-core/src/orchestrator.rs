@@ -36,7 +36,7 @@ use classic_config_core::{
     ConfigLayout, CoreModEntry, CrashgenSettingsSnapshot, ModConflictEntry, ModSolutionEntry,
     SuspectErrorRule, SuspectStackRule,
 };
-use classic_database_core::{DatabasePool, FormIdValueLookup};
+use classic_database_core::FormIdValueLookup;
 use classic_file_io_core::FileIOCore;
 use classic_version_registry_core::{
     CrashgenConfig, GameVersion as RegistryGameVersion, VersionInfo, get_version_registry,
@@ -757,8 +757,6 @@ pub struct OrchestratorCore {
     addictol_settings_analyzer: Option<CrashgenSettingsAnalyzer>,
     /// Immutable semantic analyzer for named record evidence.
     named_record_finding_analyzer: Option<NamedRecordFindingAnalyzer>,
-    /// Optional database pool for async FormID lookups
-    db_pool: Option<Arc<DatabasePool>>,
     /// Whether the orchestrator has been initialized via async_enter
     initialized: bool,
 }
@@ -1032,7 +1030,6 @@ impl OrchestratorCore {
             crashgen_settings_analyzer,
             addictol_settings_analyzer,
             named_record_finding_analyzer,
-            db_pool: None,
             initialized: false,
         })
     }
@@ -1045,125 +1042,24 @@ impl OrchestratorCore {
         self.scan_run_setup = setup;
     }
 
-    /// Builder method to attach a database pool for async FormID lookups.
-    ///
-    /// The database pool enables rich FormID resolution, providing descriptive names
-    /// for FormIDs found in crash logs. Without a database pool, only FormID hex values
-    /// and plugin associations are shown.
-    ///
-    /// # Arguments
-    ///
-    /// * `pool` - The database connection pool to use for FormID lookups
-    ///
-    /// # Returns
-    ///
-    /// The orchestrator instance with the database pool attached.
-    ///
-    /// # Example
-    ///
-    /// ```ignore
-    /// use classic_scanlog_core::{AnalysisConfig, OrchestratorCore};
-    /// use classic_database_core::DatabasePool;
-    /// use std::sync::Arc;
-    /// use std::time::Duration;
-    ///
-    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let config = AnalysisConfig::new("Fallout4".to_string(), "auto".to_string());
-    /// let db_pool = DatabasePool::new(Some(10), Duration::from_secs(300), "Fallout4".to_string());
-    ///
-    /// let orchestrator = OrchestratorCore::new(config)?
-    ///     .with_database_pool(Arc::new(db_pool))?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    // No caller at all, not even a test: dead surface left for the dead-code retirement work.
-    #[allow(dead_code)]
-    pub fn with_database_pool(mut self, pool: Arc<DatabasePool>) -> Result<Self> {
-        self.formid_finding_analyzer = self.formid_finding_analyzer_for_pool(pool.clone());
-        self.db_pool = Some(pool);
-        Ok(self)
-    }
-
-    /// Creates the semantic FormID analyzer selected by this orchestrator's lookup policy.
-    fn formid_finding_analyzer_for_pool(&self, pool: Arc<DatabasePool>) -> FormIDFindingAnalyzer {
-        FormIDFindingAnalyzer::new(if self.config.show_formid_values {
-            FormIdValueLookup::shared_pool(pool)
+    /// Attaches the run-scoped FormID Value Lookup handle for async FormID lookups.
+    pub(crate) fn set_formid_lookup(&mut self, lookup: FormIdValueLookup) {
+        let effective_lookup = if self.config.show_formid_values {
+            lookup
         } else {
             FormIdValueLookup::disabled()
-        })
-    }
-
-    /// Attaches a database pool for async FormID lookups on an existing orchestrator.
-    ///
-    /// Unlike [`with_database_pool`](Self::with_database_pool) which consumes `self` (builder pattern),
-    /// this method takes `&mut self` and can be called after construction. This is
-    /// needed when the orchestrator is already owned (e.g., inside an adapter wrapper).
-    ///
-    /// # Arguments
-    ///
-    /// * `pool` - The database connection pool to use for FormID lookups
-    pub fn attach_database_pool(&mut self, pool: Arc<DatabasePool>) -> Result<()> {
-        self.formid_finding_analyzer = self.formid_finding_analyzer_for_pool(pool.clone());
-        self.db_pool = Some(pool);
-        Ok(())
-    }
-
-    /// Returns whether this orchestrator has a database pool attached.
-    ///
-    /// This can be used to determine if rich FormID resolution is available.
-    // No caller at all, not even a test: dead surface left for the dead-code retirement work.
-    #[allow(dead_code)]
-    #[must_use]
-    pub fn has_database_pool(&self) -> bool {
-        self.db_pool.is_some()
-    }
-
-    /// Returns a reference to the database pool, if available.
-    // No caller at all, not even a test: dead surface left for the dead-code retirement work.
-    #[allow(dead_code)]
-    #[must_use]
-    pub fn database_pool(&self) -> Option<&Arc<DatabasePool>> {
-        self.db_pool.as_ref()
+        };
+        self.formid_finding_analyzer = FormIDFindingAnalyzer::new(effective_lookup);
     }
 
     /// Async context manager entry - initializes resources.
-    ///
-    /// This method should be called before processing logs to initialize any
-    /// async resources. Currently initializes the database pool if paths are provided.
-    ///
-    /// # Arguments
-    ///
-    /// * `db_paths` - Optional list of database file paths to initialize
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` on success.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(ScanLogError)` if database initialization fails.
-    pub async fn async_enter(&mut self, db_paths: Option<Vec<std::path::PathBuf>>) -> Result<()> {
-        if let (Some(pool), Some(paths)) = (&self.db_pool, db_paths) {
-            pool.initialize(paths).await.map_err(|e| {
-                crate::error::ScanLogError::ParseError(format!("Database init failed: {}", e))
-            })?;
-        }
+    pub async fn async_enter(&mut self) -> Result<()> {
         self.initialized = true;
         Ok(())
     }
 
     /// Async context manager exit - cleans up resources.
-    ///
-    /// This method should be called after processing is complete to clean up
-    /// any async resources. The database pool is managed by the singleton pattern
-    /// and is NOT closed here to allow reuse.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` on success.
     pub async fn async_exit(&mut self) -> Result<()> {
-        // Database pool is managed by singleton and not closed here
-        // This allows reuse across multiple orchestrator instances
         self.initialized = false;
         Ok(())
     }

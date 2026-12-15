@@ -304,30 +304,6 @@ fn fallout4_vr_uses_the_shared_fallout4_formid_databases() {
     );
 }
 
-#[test]
-fn short_scan_cache_profile_applies_database_pool_knobs() {
-    let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "Fallout4".to_string());
-
-    SHORT_SCAN_CACHE_PROFILE.apply_to_pool(&pool);
-
-    assert_eq!(
-        pool.get_cache_capacity(),
-        SHORT_SCAN_CACHE_PROFILE.cache_capacity
-    );
-    assert_eq!(
-        pool.get_cache_ttl(),
-        Duration::from_secs(SHORT_SCAN_CACHE_PROFILE.cache_ttl_secs)
-    );
-    assert_eq!(
-        pool.get_cache_cleanup_threshold(),
-        SHORT_SCAN_CACHE_PROFILE.cleanup_threshold
-    );
-    assert_eq!(
-        pool.get_cache_cleanup_interval(),
-        Duration::from_secs(SHORT_SCAN_CACHE_PROFILE.cleanup_interval_secs)
-    );
-}
-
 fn make_yaml_data(classic_version: &str) -> classic_config_core::YamlDataCore {
     classic_config_core::YamlDataCore {
         classic_game_hints: Vec::new(),
