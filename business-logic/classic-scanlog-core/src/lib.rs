@@ -40,7 +40,6 @@ pub mod gpu_detector;
 pub mod log_collection;
 pub mod mod_guidance_analyzer;
 pub mod named_record_finding_analyzer;
-pub(crate) mod orchestrator;
 pub mod papyrus;
 pub mod parser;
 pub mod patterns;
@@ -95,7 +94,6 @@ pub use named_record_finding_analyzer::{
     NamedRecordFinding, NamedRecordFindingAnalysisInput, NamedRecordFindingAnalysisResult,
     NamedRecordFindingAnalyzer,
 };
-pub(crate) use orchestrator::{AnalysisConfig, AnalysisResult, OrchestratorCore};
 pub use papyrus::{PapyrusAnalyzer, PapyrusError, PapyrusStats};
 pub use parser::{LogParser, StreamingIteratorParser, StreamingLogParser};
 pub use patterns::PatternMatcher;

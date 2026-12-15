@@ -134,7 +134,6 @@ fn installed_snapshot_prepares_scan_ready_payload() {
     .expect("installed-snapshot intake should prepare");
 
     assert_eq!(ready.analysis_config().classic_version, "v9.1.0");
-    assert_eq!(ready.analysis_config().xse_acronym, "F4SE");
     assert_eq!(ready.analysis_config().crashgen_name, "Buffout 4");
     assert!(
         !ready.analysis_config().crashgen_latest.is_empty(),
@@ -376,7 +375,6 @@ fn build_analysis_config_uses_registry_metadata_when_yaml_game_info_is_missing()
 
     assert_eq!(config.crashgen_name, "Buffout 4");
     assert!(!config.crashgen_latest.is_empty());
-    assert_eq!(config.xse_acronym, "F4SE");
     // Auto mode resolves to the configured registry default for Fallout4.
     assert_eq!(config.game_version, "1.11.221");
     assert_eq!(config.game_version_vr, "1.2.72");
@@ -448,7 +446,6 @@ fn build_analysis_config_resolves_identical_metadata_for_spaced_and_compact_name
         spaced_config.crashgen_latest,
         compact_config.crashgen_latest
     );
-    assert_eq!(spaced_config.xse_acronym, compact_config.xse_acronym);
     assert_eq!(spaced_config.game_version, compact_config.game_version);
     assert_eq!(
         spaced_config.game_version_vr,

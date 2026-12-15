@@ -2564,7 +2564,7 @@ fn final_operation_rejects_zero_concurrency_with_typed_request_stage() {
 #[test]
 fn final_log_result_preserves_multiple_structured_failure_stages() {
     let fixture = shared_failure_fixtures().log_result;
-    let failures = super::super::engine::collect_log_failures(
+    let failures = super::super::executor::collect_log_failures(
         Some(fixture.failures[0].message.clone()),
         Some(fixture.failures[1].message.clone()),
         Some(fixture.failures[2].message.clone()),
@@ -3664,7 +3664,7 @@ fn standard_log_without_stack_trace_is_unsolved_moved_and_unreported() {
     assert!(entry.failures.is_empty(), "{:?}", entry.failures);
     assert_eq!(
         entry.message.as_deref(),
-        Some(crate::orchestrator::UNSOLVED_NO_STACK_TRACE_MESSAGE)
+        Some(super::super::executor::UNSOLVED_NO_STACK_TRACE_MESSAGE)
     );
     assert!(entry.autoscan_report.is_none());
     assert!(entry.moved_to_unsolved_logs);

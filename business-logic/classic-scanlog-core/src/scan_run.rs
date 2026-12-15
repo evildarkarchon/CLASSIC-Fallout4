@@ -1,12 +1,14 @@
 //! Crash Log Scan Run execution.
 //!
-//! This module coordinates an acyclic four-submodule DAG:
+//! This module coordinates a strictly acyclic five-submodule DAG:
 //! - `types`: public data types, Vocabulary enums, cancellation, observation, and error shapes (leaf)
-//! - `intake`: snapshot-only intake, FormID database resolution, and destination validation (leaf)
-//! - `engine`: discovery, setup, scheduling, analysis orchestration, and recovery execution
-//! - `contract`: public execution entry points, `RunResult`, and `PendingRecovery`
+//! - `intake`: snapshot-only intake, `AnalysisConfig` building, FormID database resolution, and destination validation (leaf)
+//! - `executor`: immutable per-run `ScanRunExecutor` owning analyzer construction, per-log analysis, report persistence, Simplify Logs copies, and Unsolved Logs relocation (depends on `types` + `intake`)
+//! - `engine`: discovery, setup, FormID lookup lifecycle, scheduling, and recovery execution (depends on `types`, `intake`, `executor`)
+//! - `contract`: public execution entry points, `RunResult`, and `PendingRecovery` (depends on `types`, `engine`)
 
 mod engine;
+mod executor;
 mod intake;
 mod types;
 
