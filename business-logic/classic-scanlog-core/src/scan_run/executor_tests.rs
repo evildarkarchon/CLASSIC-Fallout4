@@ -1,13 +1,57 @@
 use super::*;
+use crate::crashgen_registry::CrashgenRegistry;
+use crate::scan_run::intake::build_crashgen_registry;
+
+fn test_analysis_config(game: &str, selected_game_version: &str) -> AnalysisConfig {
+    let selected_version =
+        classic_config_core::resolve_registry_version_info(game, selected_game_version);
+    AnalysisConfig {
+        game: game.to_string(),
+        selected_version,
+        crashgen_name: String::new(),
+        crashgen_latest: String::new(),
+        game_version: String::new(),
+        game_version_vr: String::new(),
+        classic_version: String::new(),
+        ignore_plugins: Vec::new(),
+        ignore_records: Vec::new(),
+        ignore_list: Vec::new(),
+        show_formid_values: false,
+        fcx_mode: false,
+        simplify_logs: false,
+        remove_list: Vec::new(),
+        plugin_limit_notice: String::new(),
+        suspect_error_rules: Vec::new(),
+        suspect_stack_rules: Vec::new(),
+        mods_core: Vec::new(),
+        mods_freq: Vec::new(),
+        mods_conf: Vec::new(),
+        mods_solu: Vec::new(),
+        classic_records_list: Vec::new(),
+        crashgen_registry: CrashgenRegistry::default(),
+    }
+}
+
+fn test_executor(config: AnalysisConfig) -> ScanRunExecutor {
+    ScanRunExecutor::new(
+        config,
+        None,
+        FormIdValueLookup::disabled(),
+        None,
+        None,
+        ScanRunTestHooks::default(),
+    )
+    .expect("test ScanRunExecutor should build")
+}
 
 #[test]
 fn check_crashgen_version_for_detected_game_rejects_addictol_below_ae_floor() {
-    let config = AnalysisConfig::new("Fallout4".to_string(), "auto".to_string());
-    let orchestrator = OrchestratorCore::new(config).unwrap();
+    let executor = test_executor(test_analysis_config("Fallout4", "auto"));
 
-    let (_parsed, status) = orchestrator.check_crashgen_version_for_detected_game(
+    let (_parsed, status) = executor.check_crashgen_version_for_detected_game_with_name(
         "Addictol v1.0.0 Feb 16 2026 08:02:06",
         "Fallout 4 v1.11.191",
+        None,
     );
 
     assert_eq!(status, crate::version::CrashgenVersionStatus::Outdated);
@@ -15,11 +59,13 @@ fn check_crashgen_version_for_detected_game_rejects_addictol_below_ae_floor() {
 
 #[test]
 fn check_crashgen_version_for_detected_game_rejects_buffout_below_og_floor() {
-    let config = AnalysisConfig::new("Fallout4".to_string(), "auto".to_string());
-    let orchestrator = OrchestratorCore::new(config).unwrap();
+    let executor = test_executor(test_analysis_config("Fallout4", "auto"));
 
-    let (_parsed, status) = orchestrator
-        .check_crashgen_version_for_detected_game("Buffout 4 v1.3.1", "Fallout 4 v1.10.163");
+    let (_parsed, status) = executor.check_crashgen_version_for_detected_game_with_name(
+        "Buffout 4 v1.3.1",
+        "Fallout 4 v1.10.163",
+        None,
+    );
 
     assert_eq!(status, crate::version::CrashgenVersionStatus::Outdated);
 }
@@ -63,12 +109,12 @@ fn crashgen_configs_for_name_filters_mixed_generator_entries() {
     };
 
     let buffout_versions: Vec<&str> =
-        OrchestratorCore::crashgen_configs_for_name(&version_info, "Buffout 4")
+        ScanRunExecutor::crashgen_configs_for_name(&version_info, "Buffout 4")
             .into_iter()
             .map(|config| config.version.as_str())
             .collect();
     let addictol_versions: Vec<&str> =
-        OrchestratorCore::crashgen_configs_for_name(&version_info, "Addictol")
+        ScanRunExecutor::crashgen_configs_for_name(&version_info, "Addictol")
             .into_iter()
             .map(|config| config.version.as_str())
             .collect();
@@ -79,12 +125,12 @@ fn crashgen_configs_for_name_filters_mixed_generator_entries() {
 
 #[test]
 fn resolve_effective_crashgen_name_prefers_addictol_header() {
-    let mut config = AnalysisConfig::new("Fallout4".to_string(), "auto".to_string());
+    let mut config = test_analysis_config("Fallout4", "auto");
     config.crashgen_name = "Buffout 4".to_string();
-    let orchestrator = OrchestratorCore::new(config).unwrap();
+    let executor = test_executor(config);
 
     let xse_modules = HashSet::new();
-    let resolved = orchestrator
+    let resolved = executor
         .resolve_effective_crashgen_name("Addictol v1.0.0 Feb 16 2026 08:02:06", &xse_modules);
 
     assert_eq!(resolved, "Addictol");
@@ -92,13 +138,13 @@ fn resolve_effective_crashgen_name_prefers_addictol_header() {
 
 #[test]
 fn resolve_effective_crashgen_name_uses_module_fallback_when_header_missing() {
-    let mut config = AnalysisConfig::new("Fallout4".to_string(), "auto".to_string());
+    let mut config = test_analysis_config("Fallout4", "auto");
     config.crashgen_name = "Buffout 4".to_string();
-    let orchestrator = OrchestratorCore::new(config).unwrap();
+    let executor = test_executor(config);
 
     let mut xse_modules = HashSet::new();
     xse_modules.insert("addictol.dll".to_string());
-    let resolved = orchestrator.resolve_effective_crashgen_name("", &xse_modules);
+    let resolved = executor.resolve_effective_crashgen_name("", &xse_modules);
 
     assert_eq!(resolved, "Addictol");
 }
@@ -180,14 +226,14 @@ fn scan_analysis_context_builds_from_arc_sections() {
 
 #[test]
 fn resolve_effective_crashgen_name_falls_back_for_ambiguous_modules() {
-    let mut config = AnalysisConfig::new("Fallout4".to_string(), "auto".to_string());
+    let mut config = test_analysis_config("Fallout4", "auto");
     config.crashgen_name = "Buffout 4".to_string();
-    let orchestrator = OrchestratorCore::new(config).unwrap();
+    let executor = test_executor(config);
 
     let mut xse_modules = HashSet::new();
     xse_modules.insert("addictol.dll".to_string());
     xse_modules.insert("buffout4.dll".to_string());
-    let resolved = orchestrator.resolve_effective_crashgen_name("", &xse_modules);
+    let resolved = executor.resolve_effective_crashgen_name("", &xse_modules);
 
     assert_eq!(resolved, "Buffout 4");
 }
@@ -198,7 +244,7 @@ fn fake_bot_mode_treats_buffout4ae_dll_as_real_buffout() {
     xse_modules.insert("buffout4ae.dll".to_string());
 
     assert!(
-        !OrchestratorCore::is_fake_bot_compatible_mode("Buffout 4 v1.28.6", &xse_modules),
+        !ScanRunExecutor::is_fake_bot_compatible_mode("Buffout 4 v1.28.6", &xse_modules),
         "buffout4ae.dll should count as a real Buffout module"
     );
 }
@@ -256,22 +302,18 @@ fn semantic_settings_analyzer_routes_to_addictol_rules_and_avoids_scaffold() {
         },
     );
 
-    let mut config = AnalysisConfig::new("Fallout4".to_string(), "auto".to_string());
+    let mut config = test_analysis_config("Fallout4", "auto");
     config.crashgen_name = "Buffout 4".to_string();
     config.crashgen_registry = build_crashgen_registry(&raw_registry);
-    let orchestrator = OrchestratorCore::new(config).unwrap();
+    let executor = test_executor(config);
 
     let mut xse_modules = HashSet::new();
     xse_modules.insert("addictol.dll".to_string());
-    let effective_name = orchestrator
+    let effective_name = executor
         .resolve_effective_crashgen_name("Addictol v1.0.0 Feb 16 2026 08:02:06", &xse_modules);
     assert_eq!(effective_name, "Addictol");
 
-    let analyzer = OrchestratorCore::crashgen_settings_analyzer_for_name(
-        &orchestrator.config,
-        &effective_name,
-    )
-    .unwrap();
+    let analyzer = executor.crashgen_settings_analyzer(&effective_name);
     let analysis = analyzer
         .analyze(crate::CrashgenSettingsAnalysisInput {
             settings: &classic_config_core::CrashgenSettingsSnapshot::new(),
@@ -297,32 +339,29 @@ fn semantic_settings_analyzer_routes_to_addictol_rules_and_avoids_scaffold() {
 
 #[test]
 fn derive_config_layout_returns_og_for_valid_non_vr_version() {
-    let config = AnalysisConfig::new("Fallout4".to_string(), "auto".to_string());
-    let orchestrator = OrchestratorCore::new(config).unwrap();
+    let executor = test_executor(test_analysis_config("Fallout4", "auto"));
 
-    let layout = orchestrator.derive_scanlog_config_layout("Fallout 4 v1.10.163");
+    let layout = executor.derive_scanlog_config_layout("Fallout 4 v1.10.163");
     assert_eq!(layout, classic_config_core::ConfigLayout::Og);
 }
 
 #[test]
 fn derive_config_layout_returns_og_for_valid_vr_version() {
-    let config = AnalysisConfig::new("Fallout4".to_string(), "VR".to_string());
-    let orchestrator = OrchestratorCore::new(config).unwrap();
+    let executor = test_executor(test_analysis_config("Fallout4", "VR"));
 
-    let layout = orchestrator.derive_scanlog_config_layout("Fallout 4 VR v1.2.72");
+    let layout = executor.derive_scanlog_config_layout("Fallout 4 VR v1.2.72");
     assert_eq!(layout, classic_config_core::ConfigLayout::Og);
 }
 
 #[test]
 fn derive_config_layout_returns_unknown_for_invalid_header_version() {
-    let config = AnalysisConfig::new("Fallout4".to_string(), "auto".to_string());
-    let orchestrator = OrchestratorCore::new(config).unwrap();
+    let executor = test_executor(test_analysis_config("Fallout4", "auto"));
 
-    let layout = orchestrator.derive_scanlog_config_layout("not a valid version line");
+    let layout = executor.derive_scanlog_config_layout("not a valid version line");
     assert_eq!(layout, classic_config_core::ConfigLayout::Unknown);
 }
 
-/// Parses raw log text into the named segment map the orchestrator works from.
+/// Parses raw log text into the named segment map the executor works from.
 fn segments_of(text: &str) -> HashMap<String, Vec<Arc<str>>> {
     let lines: Vec<Arc<str>> = text.lines().map(Arc::from).collect();
     LogParser::new(None)

@@ -88,12 +88,21 @@ Autoscan Report writer, concurrency-policy helper, or process-global FCX
 control. Callers that need a complete scan must not assemble those stages
 themselves.
 
-Internally, `scan_run` is organized as a strictly acyclic module DAG:
+Internally, `scan_run` is organized as a strictly acyclic five-submodule DAG
+(`types` + `intake` -> `executor` -> `engine` -> `contract`):
 `scan_run/types.rs` (public data types, vocabulary enums, cancellation,
 observer, and aliased upstream re-exports) and `scan_run/intake.rs`
-(snapshot-only intake, FormID database path resolution, and `Unsolved Logs
-Destination` validation) are private leaf modules; `scan_run/engine.rs` depends
-one-way on `types` and `intake`; and `scan_run/contract.rs` (`pub mod contract`)
+(snapshot-only intake, `AnalysisConfig` building, FormID database path
+resolution, and `Unsolved Logs Destination` validation) are private leaf
+modules; `scan_run/executor.rs` depends one-way on `types` and `intake` and
+defines one immutable per-run `ScanRunExecutor` owning Focused Semantic
+Analyzer construction, per-log parsing, Unsolved Logs detection, private
+Autoscan Report Contribution collection, Autoscan Report Assembly and
+persistence, Simplify Logs copy writing, and Standard-run Unsolved Logs
+relocation directly into terminal `LogResult` values; `scan_run/engine.rs`
+depends one-way on `types`, `intake`, and `executor` (coordinating discovery,
+setup, FormID lookup open/close lifecycle, scheduling, and Local Ignore
+recovery continuation); and `scan_run/contract.rs` (`pub mod contract`)
 re-exports `types` and exposes `PendingRecovery`, `RunResult`,
 `SettledRunResult`, and the `execute*` entry points by delegating one-way to
 `engine`.
