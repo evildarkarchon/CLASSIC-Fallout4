@@ -171,7 +171,7 @@ Common failure patterns:
 
 - a path accepted by the GUI appears under `CLASSIC_Settings.FormID Databases.{game}`; a GUI scan reads it through Crash Log Scan Launch, which reopens User Settings read-only when the scan starts
 - a relative path may look correct in YAML but resolves under `yaml_dir_data` (`CLASSIC Data`), not relative to the settings file itself
-- a missing DB file may not fail scan startup loudly because `DatabasePool::initialize()` later skips nonexistent files with a warning instead of a hard error
+- a missing DB file may not fail scan startup loudly because `FormIdValueLookup::sqlite_databases()` later skips nonexistent files with a warning (and returns a disabled lookup if none exist) instead of a hard error
 
 Practical debugging rule:
 
@@ -186,9 +186,9 @@ These details are source-backed today and matter for contributors, but they shou
 
 - `classic-scanlog-core` intake has no User Settings discovery or raw-key behavior; callers must provide configured paths explicitly
 - the native CLI consumes the typed group and the native GUI consumes the cohesive typed snapshot; every frontend projects `CrashLogScanFacts` from the game-aware Rust read
-- bridge path normalization uses `path.components().collect()`; it does not canonicalize case or resolve symlinks
-- bridge de-duplication is path-based, not content-based
-- missing files are filtered later by [`classic-database-core`](../../business-logic/classic-database-core) during `DatabasePool::initialize()`, not during settings parsing
+- intake path normalization uses `path.components().collect()`; it does not canonicalize case or resolve symlinks
+- intake de-duplication is path-based, not content-based
+- missing files are filtered later by [`classic-database-core`](../../business-logic/classic-database-core) during `FormIdValueLookup::sqlite_databases()`, not during settings parsing
 - for `Fallout4` and `Fallout4VR`, the hardcoded `FOLON FormIDs.db` path is included even when the user list is empty
 
 ---

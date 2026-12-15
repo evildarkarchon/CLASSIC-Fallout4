@@ -882,7 +882,7 @@ This crate does not replace the more specific error enums in higher layers such 
 - `SettingsError` and `YamlError` in this crate's own [`yaml`](#generic-yaml-yaml) module
 - `ConfigError` in [`classic-config-core`](../../docs/api/classic-config-core.md)
 - `FileIOError` in [`classic-file-io-core`](../../docs/api/classic-file-io-core.md)
-- `DatabaseError` in [`classic-database-core`](../../docs/api/classic-database-core.md)
+- `FormIdValueLookupError` in [`classic-database-core`](../../docs/api/classic-database-core.md)
 - `ScanLogError` in [`classic-scanlog-core`](../../docs/api/classic-scanlog-core.md)
 
 In practice, `classic-shared-core` gives the repo a common foundation error vocabulary, but higher-level crates still define richer domain-specific errors where needed.

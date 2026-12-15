@@ -1,10 +1,8 @@
 use crate::{
-    DatabasePool, FormIdValueLookup, FormIdValueLookupEntry, FormIdValueLookupInMemoryReply,
+    FormIdValueLookup, FormIdValueLookupEntry, FormIdValueLookupInMemoryReply,
     FormIdValueLookupOutcome,
 };
 use sqlx::sqlite::SqlitePoolOptions;
-use std::sync::Arc;
-use std::time::Duration;
 use tempfile::NamedTempFile;
 
 /// Creates a real SQLite fixture from trusted, static setup statements.
@@ -128,109 +126,12 @@ fn in_memory_lookup_propagates_an_operational_failure_distinctly() {
 }
 
 #[test]
-fn shared_pool_adapter_returns_sqlite_hits() {
-    classic_shared_core::get_runtime().block_on(async {
-        let (_file, path) = create_sqlite_fixture().await;
-        let pool = Arc::new(DatabasePool::new(
-            Some(1),
-            Duration::from_secs(60),
-            "Fallout4".to_string(),
-        ));
-        pool.initialize(vec![path])
-            .await
-            .expect("shared pool should initialize");
-        let lookup = FormIdValueLookup::shared_pool(Arc::clone(&pool));
-
-        let outcome = lookup
-            .lookup("000804", "SomeMod.esp")
-            .await
-            .expect("shared-pool lookup should succeed");
-
-        assert_eq!(
-            outcome,
-            FormIdValueLookupOutcome::Found("Railway Rifle".to_string())
-        );
-        pool.close().await.expect("shared pool should close");
-    });
-}
-
-#[test]
-fn shared_pool_batch_skips_databases_without_the_active_game_table() {
-    classic_shared_core::get_runtime().block_on(async {
-        let (_fallout_file, fallout_path) = create_sqlite_fixture().await;
-        let (_skyrim_file, skyrim_path) = create_skyrim_sqlite_fixture().await;
-        let pool = Arc::new(DatabasePool::new(
-            Some(2),
-            Duration::from_secs(60),
-            "Fallout4".to_string(),
-        ));
-        pool.initialize(vec![skyrim_path, fallout_path])
-            .await
-            .expect("mixed-game shared pool should initialize");
-        let lookup = FormIdValueLookup::shared_pool(Arc::clone(&pool));
-
-        let outcomes = lookup
-            .lookup_batch(vec![
-                ("000804".to_string(), "SomeMod.esp".to_string()),
-                ("000899".to_string(), "SomeMod.esp".to_string()),
-            ])
-            .await
-            .expect("databases without Fallout4 should not fail a Fallout4 batch lookup");
-
-        assert_eq!(
-            outcomes,
-            vec![
-                FormIdValueLookupOutcome::Found("Railway Rifle".to_string()),
-                FormIdValueLookupOutcome::Missing,
-            ]
-        );
-        pool.close().await.expect("shared pool should close");
-    });
-}
-
-/// Ensures an all-wrong-game shared pool fails a strict batch lookup.
-#[test]
-fn shared_pool_batch_errors_when_every_database_lacks_the_active_game_table() {
-    classic_shared_core::get_runtime().block_on(async {
-        let (_skyrim_file, skyrim_path) = create_skyrim_sqlite_fixture().await;
-        let pool = Arc::new(DatabasePool::new(
-            Some(1),
-            Duration::from_secs(60),
-            "Fallout4".to_string(),
-        ));
-        pool.initialize(vec![skyrim_path])
-            .await
-            .expect("wrong-game shared pool should initialize before schema validation");
-        let lookup = FormIdValueLookup::shared_pool(Arc::clone(&pool));
-
-        let error = lookup
-            .lookup_batch(vec![("000804".to_string(), "SomeMod.esp".to_string())])
-            .await
-            .expect_err("an all-mismatched shared pool must not report successful misses");
-
-        assert_eq!(error.code(), "operational_failure");
-        assert!(
-            error
-                .message()
-                .contains("no initialized database exposes active game table \"Fallout4\"")
-        );
-        pool.close().await.expect("shared pool should close");
-    });
-}
-
-#[test]
-fn shared_pool_adapter_never_converts_query_failure_to_a_miss() {
+fn owned_sqlite_adapter_never_converts_query_failure_to_a_miss() {
     classic_shared_core::get_runtime().block_on(async {
         let (_file, path) = create_broken_sqlite_fixture().await;
-        let pool = Arc::new(DatabasePool::new(
-            Some(1),
-            Duration::from_secs(60),
-            "Fallout4".to_string(),
-        ));
-        pool.initialize(vec![path])
+        let lookup = FormIdValueLookup::sqlite(path, "Fallout4".to_string())
             .await
-            .expect("shared pool should initialize before its malformed schema is queried");
-        let lookup = FormIdValueLookup::shared_pool(Arc::clone(&pool));
+            .expect("owned SQLite adapter should open before its malformed schema is queried");
 
         let error = lookup
             .lookup("000805", "SomeMod.esp")
@@ -239,7 +140,7 @@ fn shared_pool_adapter_never_converts_query_failure_to_a_miss() {
 
         assert_eq!(error.code(), "operational_failure");
         assert!(error.message().contains("no such column: entry"));
-        pool.close().await.expect("shared pool should close");
+        lookup.close().await.expect("lookup should close cleanly");
     });
 }
 

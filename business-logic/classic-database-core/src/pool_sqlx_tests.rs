@@ -15,10 +15,10 @@ async fn create_test_database(
     table_name: &str,
     entries: &[(&str, &str, &str)], // (formid, plugin, entry)
 ) -> Result<(NamedTempFile, PathBuf), DatabaseError> {
-    let temp_file = NamedTempFile::with_suffix(".db").map_err(DatabaseError::IoError)?;
+    let temp_file =
+        NamedTempFile::with_suffix(".db").map_err(|e| DatabaseError::OpenError(e.to_string()))?;
     let db_path = temp_file.path().to_path_buf();
 
-    // Create database with test table
     let conn_str = format!("sqlite://{}?mode=rwc", db_path.display());
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
@@ -26,7 +26,6 @@ async fn create_test_database(
         .await
         .map_err(|e| DatabaseError::OpenError(e.to_string()))?;
 
-    // Create table
     let create_table_sql = format!(
         "CREATE TABLE IF NOT EXISTS {} (
             formid TEXT NOT NULL,
@@ -41,7 +40,6 @@ async fn create_test_database(
         .await
         .map_err(|e| DatabaseError::QueryError(e.to_string()))?;
 
-    // Insert test data
     for (formid, plugin, entry) in entries {
         let insert_sql = format!(
             "INSERT OR REPLACE INTO {} (formid, plugin, entry) VALUES (?, ?, ?)",
@@ -61,7 +59,7 @@ async fn create_test_database(
 }
 
 // =========================================================================
-// Pool Lifecycle Tests
+// Pool Lifecycle & Connection Budget Allocation Tests
 // =========================================================================
 
 /// Test that Arc::strong_count correctly tracks clones of DatabasePool.
@@ -69,61 +67,28 @@ async fn create_test_database(
 fn test_database_pool_clone_arc_count() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "TestGame".to_string());
 
-    // Initially, strong count should be 1
-    assert_eq!(
-        pool.pool_registry_strong_count(),
-        1,
-        "Initial pool should have strong_count of 1"
-    );
+    assert_eq!(pool.pool_registry_strong_count(), 1);
 
-    // After cloning, strong count should be 2
     let clone1 = pool.clone();
-    assert_eq!(
-        pool.pool_registry_strong_count(),
-        2,
-        "After cloning, strong_count should be 2"
-    );
+    assert_eq!(pool.pool_registry_strong_count(), 2);
+    assert!(pool.shares_pool_registry_with(&clone1));
 
-    // Both references point to the same Arc
-    assert!(
-        pool.shares_pool_registry_with(&clone1),
-        "Clones should share the same underlying Arc"
-    );
-
-    // After another clone, strong count should be 3
     let clone2 = pool.clone();
-    assert_eq!(
-        pool.pool_registry_strong_count(),
-        3,
-        "After second clone, strong_count should be 3"
-    );
+    assert_eq!(pool.pool_registry_strong_count(), 3);
 
-    // Drop one clone - strong count should decrease to 2
     drop(clone1);
-    assert_eq!(
-        pool.pool_registry_strong_count(),
-        2,
-        "After dropping one clone, strong_count should be 2"
-    );
+    assert_eq!(pool.pool_registry_strong_count(), 2);
 
-    // Drop another clone - strong count should decrease to 1
     drop(clone2);
-    assert_eq!(
-        pool.pool_registry_strong_count(),
-        1,
-        "After dropping all clones, strong_count should be 1"
-    );
+    assert_eq!(pool.pool_registry_strong_count(), 1);
 }
 
-/// Test pool creation with default max connections.
+/// Test pool creation with default adaptive connection budget.
 #[test]
 fn test_pool_creation_default_connections() {
     let pool = DatabasePool::new(None, Duration::from_secs(300), "Fallout4".to_string());
 
-    // Should use calculated max connections (based on CPU cores)
-    let max_conn = pool.get_max_connections();
-    assert!(max_conn.is_some(), "max_connections should be set");
-    let value = max_conn.unwrap();
+    let value = pool.registry.configured_budget;
     assert!(
         (8..=64).contains(&value),
         "max_connections should be clamped between 8 and 64, got {}",
@@ -131,26 +96,22 @@ fn test_pool_creation_default_connections() {
     );
 }
 
-/// Test pool creation with custom max connections.
+/// Test pool creation with custom connection budget and immutable table name.
 #[test]
 fn test_pool_creation_custom_connections() {
     let pool = DatabasePool::new(Some(16), Duration::from_secs(600), "Skyrim".to_string());
 
-    assert_eq!(pool.get_max_connections(), Some(16));
-    assert_eq!(pool.get_game_table(), "Skyrim");
+    assert_eq!(pool.registry.configured_budget, 16);
+    assert_eq!(pool.game_table, "Skyrim");
 }
 
-/// Test pool creation with in-memory cache initialization.
+/// Test pool creation with empty cache and no initial connections.
 #[test]
 fn test_pool_creation_cache_initialized() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "TestGame".to_string());
 
-    // Cache should be empty initially
-    assert_eq!(pool.cache_size(), 0, "Cache should be empty on creation");
-    assert!(
-        !pool.is_available(),
-        "Pool should have no connections initially"
-    );
+    assert_eq!(pool.cache_size(), 0);
+    assert!(!pool.is_available());
 }
 
 /// Test pool initialization with valid database file.
@@ -163,18 +124,12 @@ async fn test_pool_initialization_with_file() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), table_name.to_string());
     let result = pool.initialize(vec![db_path]).await;
 
-    assert!(
-        result.is_ok(),
-        "Initialization should succeed: {:?}",
-        result.err()
-    );
-    assert!(
-        pool.is_available(),
-        "Pool should be available after initialization"
-    );
+    assert!(result.is_ok(), "Initialization should succeed: {result:?}");
+    assert!(pool.is_available());
+    pool.close().await.unwrap();
 }
 
-/// Test pool statistics tracking.
+/// Test pool statistics tracking across strict queries.
 #[tokio::test]
 async fn test_pool_statistics_tracking() {
     let table_name = "StatsTable";
@@ -184,32 +139,27 @@ async fn test_pool_statistics_tracking() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), table_name.to_string());
     pool.initialize(vec![db_path]).await.unwrap();
 
-    // Initial stats
     let stats = pool.get_stats().unwrap();
-    assert_eq!(stats.total_queries, 0, "Initial queries should be 0");
-    assert_eq!(stats.cache_hits, 0, "Initial cache hits should be 0");
-    assert_eq!(stats.cache_misses, 0, "Initial cache misses should be 0");
-    assert_eq!(stats.cache_evictions, 0, "Initial evictions should be 0");
-    assert_eq!(stats.cleanup_runs, 0, "Initial cleanup runs should be 0");
-    assert_eq!(
-        stats.cleanup_removed, 0,
-        "Initial cleanup removed should be 0"
-    );
+    assert_eq!(stats.total_queries, 0);
+    assert_eq!(stats.cache_hits, 0);
+    assert_eq!(stats.cache_misses, 0);
+    assert_eq!(stats.cache_evictions, 0);
+    assert_eq!(stats.cleanup_runs, 0);
+    assert_eq!(stats.cleanup_removed, 0);
     assert_eq!(stats.cleanup_elapsed_total_ns, 0);
     assert_eq!(stats.cleanup_elapsed_max_ns, 0);
     assert_eq!(stats.eviction_elapsed_total_ns, 0);
     assert_eq!(stats.eviction_elapsed_max_ns, 0);
 
-    // Perform a query
-    let _ = pool.get_entry("AABBCCDD", "Stats.esp", None).await;
+    let value = pool
+        .get_entry_strict("AABBCCDD", "Stats.esp")
+        .await
+        .unwrap();
+    assert_eq!(value, Some("Stats Entry".to_string()));
 
-    // Stats should be updated
     let stats_after = pool.get_stats().unwrap();
-    assert_eq!(stats_after.total_queries, 1, "Should have 1 query");
-    assert_eq!(
-        stats_after.cache_misses, 1,
-        "First query should be a cache miss"
-    );
+    assert_eq!(stats_after.total_queries, 1);
+    assert_eq!(stats_after.cache_misses, 1);
     assert_eq!(stats_after.cache_evictions, 0);
     assert_eq!(stats_after.cleanup_runs, 0);
     assert_eq!(stats_after.cleanup_removed, 0);
@@ -227,47 +177,18 @@ async fn test_pool_close_and_cleanup() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), table_name.to_string());
     pool.initialize(vec![db_path]).await.unwrap();
 
-    // Add something to cache
-    let _ = pool.get_entry("11111111", "Close.esp", None).await;
-    assert!(pool.cache_size() > 0, "Cache should have entries");
+    let _ = pool
+        .get_entry_strict("11111111", "Close.esp")
+        .await
+        .unwrap();
+    assert!(pool.cache_size() > 0);
 
-    // Close the pool
-    let result = pool.close().await;
-    assert!(result.is_ok(), "Close should succeed");
-    assert!(
-        !pool.is_available(),
-        "Pool should not be available after close"
-    );
-    assert_eq!(pool.cache_size(), 0, "Cache should be cleared after close");
+    pool.close().await.unwrap();
+    assert!(!pool.is_available());
+    assert_eq!(pool.cache_size(), 0);
 }
 
-/// Test max connections recalculation.
-#[test]
-fn test_recalculate_max_connections() {
-    let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "TestGame".to_string());
-    assert_eq!(pool.get_max_connections(), Some(4));
-
-    pool.recalculate_max_connections();
-
-    let new_max = pool.get_max_connections().unwrap();
-    // Should be recalculated based on CPU cores (clamped 8-64)
-    assert!(
-        (8..=64).contains(&new_max),
-        "Recalculated max should be clamped"
-    );
-}
-
-/// Test set_max_connections updates the value.
-#[test]
-fn test_set_max_connections() {
-    let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "TestGame".to_string());
-    assert_eq!(pool.get_max_connections(), Some(4));
-
-    pool.set_max_connections(32);
-    assert_eq!(pool.get_max_connections(), Some(32));
-}
-
-/// Test global budget distribution with deterministic split.
+/// Test global budget distribution with deterministic split across multiple DBs.
 #[tokio::test]
 async fn test_global_budget_distribution_multi_db() {
     let table_name = "BudgetTable";
@@ -288,6 +209,8 @@ async fn test_global_budget_distribution_multi_db() {
     assert_eq!(stats.min_pool_allocation, 2);
     assert_eq!(stats.max_pool_allocation, 3);
     assert_eq!(stats.allocation_spread, 1);
+
+    pool.close().await.unwrap();
 }
 
 /// Test low-budget clamp keeps allocations non-zero per active DB.
@@ -311,43 +234,12 @@ async fn test_low_budget_clamp_distribution() {
     assert_eq!(stats.min_pool_allocation, 1);
     assert_eq!(stats.max_pool_allocation, 1);
     assert_eq!(stats.allocation_spread, 0);
-}
 
-/// Test set_max_connections is config-only until explicit rebalance.
-#[tokio::test]
-async fn test_set_max_connections_requires_explicit_rebalance() {
-    let table_name = "RebalanceTable";
-    let entries = [("REBAL001", "Budget.esp", "Budget Entry")];
-    let (_temp_file1, db_path1) = create_test_database(table_name, &entries).await.unwrap();
-    let (_temp_file2, db_path2) = create_test_database(table_name, &entries).await.unwrap();
-
-    let pool = DatabasePool::new(Some(6), Duration::from_secs(60), table_name.to_string());
-    pool.initialize(vec![db_path1, db_path2]).await.unwrap();
-
-    let before = pool.get_stats().unwrap();
-    assert_eq!(before.effective_connection_budget, 6);
-    assert_eq!(before.min_pool_allocation, 3);
-    assert_eq!(before.max_pool_allocation, 3);
-
-    pool.set_max_connections(10);
-    let after_set_only = pool.get_stats().unwrap();
-    assert_eq!(
-        after_set_only.effective_connection_budget, 6,
-        "set_max_connections should not immediately rebuild active pools"
-    );
-    assert_eq!(after_set_only.min_pool_allocation, 3);
-    assert_eq!(after_set_only.max_pool_allocation, 3);
-
-    pool.rebalance_connections().await.unwrap();
-    let after_rebalance = pool.get_stats().unwrap();
-    assert_eq!(after_rebalance.configured_connection_budget, 10);
-    assert_eq!(after_rebalance.effective_connection_budget, 10);
-    assert_eq!(after_rebalance.min_pool_allocation, 5);
-    assert_eq!(after_rebalance.max_pool_allocation, 5);
+    pool.close().await.unwrap();
 }
 
 // =========================================================================
-// Caching Tests
+// Caching, Eviction & Proactive Cleanup Tests
 // =========================================================================
 
 /// Test CacheEntry creation and expiration.
@@ -355,29 +247,24 @@ async fn test_set_max_connections_requires_explicit_rebalance() {
 fn test_cache_entry_creation() {
     let entry = CacheEntry::new("test_value".to_string(), Duration::from_secs(60));
     assert_eq!(entry.value, "test_value");
-    assert!(!entry.is_expired(), "Fresh entry should not be expired");
+    assert!(!entry.is_expired());
 }
 
 /// Test CacheEntry expiration after TTL.
 #[test]
 fn test_cache_entry_expiration() {
-    // Create entry with very short TTL
     let entry = CacheEntry::new("test_value".to_string(), Duration::from_millis(1));
-
-    // Wait for expiration
     std::thread::sleep(Duration::from_millis(10));
-
-    assert!(entry.is_expired(), "Entry should be expired after TTL");
+    assert!(entry.is_expired());
 }
 
-/// Test CacheKey creation and hashing.
+/// Test CacheKey creation and lowercase plugin normalization.
 #[test]
 fn test_cache_key_creation() {
     let key = CacheKey::new("Fallout4", "12345678", "TestMod.esp");
-
     assert_eq!(key.game_table, "Fallout4");
     assert_eq!(key.formid, "12345678");
-    assert_eq!(key.plugin, "testmod.esp"); // Should be lowercase
+    assert_eq!(key.plugin, "testmod.esp");
 }
 
 /// Test CacheKey case-insensitive plugin matching.
@@ -387,15 +274,10 @@ fn test_cache_key_case_insensitive_plugin() {
     let key2 = CacheKey::new("Fallout4", "12345678", "testmod.esp");
     let key3 = CacheKey::new("Fallout4", "12345678", "TESTMOD.ESP");
 
-    // All should have same plugin (lowercase)
     assert_eq!(key1.plugin, key2.plugin);
     assert_eq!(key2.plugin, key3.plugin);
-
-    // All should have same hash
     assert_eq!(key1.hash, key2.hash);
     assert_eq!(key2.hash, key3.hash);
-
-    // Fully equivalent keys should compare equal
     assert_eq!(key1, key2);
     assert_eq!(key2, key3);
 }
@@ -413,7 +295,7 @@ fn test_cache_key_distinct_components_are_not_equal() {
     assert_ne!(base, different_plugin);
 }
 
-/// Test cache hit on second lookup.
+/// Test cache hit on second strict lookup.
 #[tokio::test]
 async fn test_cache_hit_on_second_lookup() {
     let table_name = "CacheHitTable";
@@ -423,9 +305,8 @@ async fn test_cache_hit_on_second_lookup() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(300), table_name.to_string());
     pool.initialize(vec![db_path]).await.unwrap();
 
-    // First lookup - cache miss
     let result1 = pool
-        .get_entry("DEADBEEF", "CacheTest.esp", None)
+        .get_entry_strict("DEADBEEF", "CacheTest.esp")
         .await
         .unwrap();
     assert_eq!(result1, Some("Cache Test Entry".to_string()));
@@ -434,9 +315,8 @@ async fn test_cache_hit_on_second_lookup() {
     assert_eq!(stats1.cache_misses, 1);
     assert_eq!(stats1.cache_hits, 0);
 
-    // Second lookup - cache hit
     let result2 = pool
-        .get_entry("DEADBEEF", "CacheTest.esp", None)
+        .get_entry_strict("DEADBEEF", "CacheTest.esp")
         .await
         .unwrap();
     assert_eq!(result2, Some("Cache Test Entry".to_string()));
@@ -447,7 +327,7 @@ async fn test_cache_hit_on_second_lookup() {
     pool.close().await.unwrap();
 }
 
-/// Verify equivalent hit/miss behavior between single and batch lookups.
+/// Verify equivalent hit/miss behavior between single and batch strict lookups.
 #[tokio::test]
 async fn test_single_and_batch_cache_hit_miss_parity() {
     let table_name = "SingleBatchParityTable";
@@ -458,14 +338,14 @@ async fn test_single_and_batch_cache_hit_miss_parity() {
     single_pool.initialize(vec![db_path.clone()]).await.unwrap();
     assert_eq!(
         single_pool
-            .get_entry("PARITY01", "ParityCase.esp", None)
+            .get_entry_strict("PARITY01", "ParityCase.esp")
             .await
             .unwrap(),
         Some("Parity Value".to_string())
     );
     assert_eq!(
         single_pool
-            .get_entry("PARITY01", "PARITYCASE.ESP", None)
+            .get_entry_strict("PARITY01", "PARITYCASE.ESP")
             .await
             .unwrap(),
         Some("Parity Value".to_string())
@@ -480,9 +360,8 @@ async fn test_single_and_batch_cache_hit_miss_parity() {
     batch_pool.initialize(vec![db_path]).await.unwrap();
 
     let first_batch = batch_pool
-        .get_entries_batch(
+        .get_entries_batch_strict(
             vec![("PARITY01".to_string(), "ParityCase.esp".to_string())],
-            None,
             100,
         )
         .await
@@ -493,9 +372,8 @@ async fn test_single_and_batch_cache_hit_miss_parity() {
     );
 
     let second_batch = batch_pool
-        .get_entries_batch(
+        .get_entries_batch_strict(
             vec![("PARITY01".to_string(), "PARITYCASE.ESP".to_string())],
-            None,
             100,
         )
         .await
@@ -524,15 +402,13 @@ async fn test_cache_clear_all() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(300), table_name.to_string());
     pool.initialize(vec![db_path]).await.unwrap();
 
-    // Populate cache
-    let _ = pool.get_entry("00000001", "Test1.esp", None).await;
-    let _ = pool.get_entry("00000002", "Test2.esp", None).await;
-    assert!(pool.cache_size() >= 2, "Cache should have entries");
+    let _ = pool.get_entry_strict("00000001", "Test1.esp").await.unwrap();
+    let _ = pool.get_entry_strict("00000002", "Test2.esp").await.unwrap();
+    assert!(pool.cache_size() >= 2);
 
-    // Clear all
     let removed = pool.clear_cache(false);
-    assert!(removed >= 2, "Should have removed at least 2 entries");
-    assert_eq!(pool.cache_size(), 0, "Cache should be empty");
+    assert!(removed >= 2);
+    assert_eq!(pool.cache_size(), 0);
 
     pool.close().await.unwrap();
 }
@@ -542,7 +418,6 @@ async fn test_cache_clear_all() {
 async fn test_cache_clear_expired_only() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(300), "TestTable".to_string());
 
-    // Manually insert entries with different TTLs
     let expired_key = CacheKey::new("TestTable", "expired", "plugin");
     let fresh_key = CacheKey::new("TestTable", "fresh", "plugin");
 
@@ -555,60 +430,49 @@ async fn test_cache_clear_expired_only() {
         CacheEntry::new("fresh_value".to_string(), Duration::from_secs(300)),
     );
 
-    // Wait for expiration
     std::thread::sleep(Duration::from_millis(10));
 
-    assert_eq!(pool.cache_size(), 2, "Should have 2 entries before clear");
+    assert_eq!(pool.cache_size(), 2);
 
-    // Clear expired only
     let removed = pool.clear_cache(true);
-    assert_eq!(removed, 1, "Should have removed 1 expired entry");
-    assert_eq!(pool.cache_size(), 1, "Should have 1 entry remaining");
-
-    // Verify fresh entry is still there
-    assert!(
-        pool.cache_contains_key(&fresh_key),
-        "Fresh entry should remain"
-    );
+    assert_eq!(removed, 1);
+    assert_eq!(pool.cache_size(), 1);
+    assert!(pool.cache_contains_key(&fresh_key));
 }
 
-/// Test set_cache_ttl updates TTL for new entries.
+/// Test short cache TTL expires cached lookup entries.
 #[tokio::test]
-async fn test_set_cache_ttl() {
+async fn test_cache_ttl_expiration_with_short_ttl() {
     let table_name = "TtlTable";
     let entries = [("TTLTEST1", "Ttl.esp", "TTL Entry")];
     let (_temp_file, db_path) = create_test_database(table_name, &entries).await.unwrap();
 
-    let pool = DatabasePool::new(Some(4), Duration::from_secs(300), table_name.to_string());
+    let pool = DatabasePool::new(Some(4), Duration::from_millis(10), table_name.to_string());
     pool.initialize(vec![db_path]).await.unwrap();
 
-    // Change TTL to very short
-    pool.set_cache_ttl(Duration::from_millis(10));
-    assert_eq!(
-        pool.get_cache_ttl(),
-        Duration::from_millis(10),
-        "get_cache_ttl should reflect updated value"
-    );
-
-    // Lookup to populate cache
-    let _ = pool.get_entry("TTLTEST1", "Ttl.esp", None).await;
+    let _ = pool.get_entry_strict("TTLTEST1", "Ttl.esp").await.unwrap();
     assert_eq!(pool.cache_size(), 1);
 
-    // Wait for expiration
     std::thread::sleep(Duration::from_millis(20));
 
-    // Clear expired
     let removed = pool.clear_cache(true);
-    assert_eq!(removed, 1, "Entry should have expired with new TTL");
+    assert_eq!(removed, 1);
+    assert_eq!(pool.cache_size(), 0);
 
     pool.close().await.unwrap();
 }
 
-/// Test deterministic eviction order when cache exceeds capacity.
+/// Test deterministic oldest-first eviction when cache exceeds capacity.
 #[test]
 fn test_cache_eviction_deterministic_oldest_first() {
-    let pool = DatabasePool::new(Some(4), Duration::from_secs(300), "TestTable".to_string());
-    pool.set_cache_capacity(2);
+    let pool = DatabasePool::with_cache_config(
+        Some(4),
+        QueryCacheConfig {
+            capacity: 2,
+            ..QueryCacheConfig::default_with_ttl(Duration::from_secs(300))
+        },
+        "TestTable".to_string(),
+    );
 
     pool.insert_with_eviction(
         CacheKey::new("TestTable", "00000001", "plugin.esp"),
@@ -626,20 +490,13 @@ fn test_cache_eviction_deterministic_oldest_first() {
         Duration::from_secs(300),
     );
 
-    assert_eq!(
-        pool.cache_size(),
-        2,
-        "Cache size must respect configured cap"
-    );
-    assert!(
-        !pool.cache_contains_key(&CacheKey::new("TestTable", "00000001", "plugin.esp")),
-        "Oldest key should be evicted first"
-    );
+    assert_eq!(pool.cache_size(), 2);
+    assert!(!pool.cache_contains_key(&CacheKey::new("TestTable", "00000001", "plugin.esp")));
     assert!(pool.cache_contains_key(&CacheKey::new("TestTable", "00000002", "plugin.esp")));
     assert!(pool.cache_contains_key(&CacheKey::new("TestTable", "00000003", "plugin.esp")));
 
     let stats = pool.get_stats().unwrap();
-    assert_eq!(stats.cache_evictions, 1, "Should record one eviction");
+    assert_eq!(stats.cache_evictions, 1);
 }
 
 /// Test capacity bound enforcement under sustained inserts.
@@ -663,24 +520,24 @@ async fn test_cache_capacity_bound_under_sustained_inserts() {
         .await
         .unwrap();
 
-    let pool = DatabasePool::new(Some(4), Duration::from_secs(300), table_name.to_string());
-    pool.set_cache_capacity(5);
+    let pool = DatabasePool::with_cache_config(
+        Some(4),
+        QueryCacheConfig {
+            capacity: 5,
+            ..QueryCacheConfig::default_with_ttl(Duration::from_secs(300))
+        },
+        table_name.to_string(),
+    );
     pool.initialize(vec![db_path]).await.unwrap();
 
     for (formid, plugin, _) in &entries {
-        let _ = pool.get_entry(formid, plugin, None).await.unwrap();
+        let _ = pool.get_entry_strict(formid, plugin).await.unwrap();
     }
 
-    assert!(
-        pool.cache_size() <= 5,
-        "Cache should stay within configured capacity"
-    );
+    assert!(pool.cache_size() <= 5);
 
     let stats = pool.get_stats().unwrap();
-    assert!(
-        stats.cache_evictions >= 15,
-        "Eviction count should increase under sustained inserts"
-    );
+    assert!(stats.cache_evictions >= 15);
 
     pool.close().await.unwrap();
 }
@@ -688,9 +545,15 @@ async fn test_cache_capacity_bound_under_sustained_inserts() {
 /// Test hybrid proactive cleanup trigger uses threshold and interval gate.
 #[test]
 fn test_hybrid_proactive_cleanup_threshold_and_interval() {
-    let pool = DatabasePool::new(Some(4), Duration::from_secs(300), "TestTable".to_string());
-    pool.set_cache_cleanup_threshold(3);
-    pool.set_cache_cleanup_interval(Duration::from_secs(1));
+    let pool = DatabasePool::with_cache_config(
+        Some(4),
+        QueryCacheConfig {
+            cleanup_threshold: 3,
+            cleanup_interval: Duration::from_secs(1),
+            ..QueryCacheConfig::default_with_ttl(Duration::from_secs(300))
+        },
+        "TestTable".to_string(),
+    );
 
     pool.insert_cache_entry(
         CacheKey::new("TestTable", "expired1", "plugin"),
@@ -704,38 +567,33 @@ fn test_hybrid_proactive_cleanup_threshold_and_interval() {
 
     // Below threshold: should not run.
     pool.maybe_run_proactive_cleanup(2);
-    let stats_before = pool.get_stats().unwrap();
-    assert_eq!(stats_before.cleanup_runs, 0);
+    assert_eq!(pool.get_stats().unwrap().cleanup_runs, 0);
 
     // Meets threshold but interval gate has not elapsed yet.
     pool.maybe_run_proactive_cleanup(1);
-    let stats_interval_blocked = pool.get_stats().unwrap();
-    assert_eq!(stats_interval_blocked.cleanup_runs, 0);
+    assert_eq!(pool.get_stats().unwrap().cleanup_runs, 0);
 
     // Once interval elapsed, cleanup should execute and remove expired entries.
     std::thread::sleep(Duration::from_millis(1_100));
     pool.maybe_run_proactive_cleanup(1);
     let stats_after = pool.get_stats().unwrap();
     assert_eq!(stats_after.cleanup_runs, 1);
-    assert!(
-        stats_after.cleanup_removed >= 2,
-        "Cleanup should remove expired entries"
-    );
-    assert!(
-        stats_after.cleanup_elapsed_total_ns > 0,
-        "Cleanup timing should be recorded when proactive cleanup runs"
-    );
-    assert!(
-        stats_after.cleanup_elapsed_max_ns > 0,
-        "Cleanup max timing should be recorded when proactive cleanup runs"
-    );
+    assert!(stats_after.cleanup_removed >= 2);
+    assert!(stats_after.cleanup_elapsed_total_ns > 0);
+    assert!(stats_after.cleanup_elapsed_max_ns > 0);
+}
+
+#[test]
+fn test_preferred_eviction_target_for_large_capacity() {
+    assert_eq!(DatabasePool::preferred_eviction_target(2048), 2048);
+    assert_eq!(DatabasePool::preferred_eviction_target(30_000), 28_125);
 }
 
 // =========================================================================
-// Query Tests
+// Strict Query, Stable Batch Bucket & SQL Template Tests
 // =========================================================================
 
-/// Test get_entry returns correct value for existing FormID.
+/// Test get_entry_strict returns correct value for existing FormID.
 #[tokio::test]
 async fn test_formid_lookup_hit() {
     let table_name = "LookupTable";
@@ -750,7 +608,7 @@ async fn test_formid_lookup_hit() {
     pool.initialize(vec![db_path]).await.unwrap();
 
     let result = pool
-        .get_entry("ABCD1234", "TestMod.esp", None)
+        .get_entry_strict("ABCD1234", "TestMod.esp")
         .await
         .unwrap();
     assert_eq!(
@@ -761,7 +619,7 @@ async fn test_formid_lookup_hit() {
     pool.close().await.unwrap();
 }
 
-/// Test get_entry returns None for non-existent FormID.
+/// Test get_entry_strict returns None for non-existent FormID.
 #[tokio::test]
 async fn test_formid_lookup_miss() {
     let table_name = "MissTable";
@@ -772,7 +630,7 @@ async fn test_formid_lookup_miss() {
     pool.initialize(vec![db_path]).await.unwrap();
 
     let result = pool
-        .get_entry("99999999", "NonExistent.esp", None)
+        .get_entry_strict("99999999", "NonExistent.esp")
         .await
         .unwrap();
     assert_eq!(result, None);
@@ -780,28 +638,7 @@ async fn test_formid_lookup_miss() {
     pool.close().await.unwrap();
 }
 
-/// Test get_entry with table override.
-#[tokio::test]
-async fn test_get_entry_with_table_override() {
-    let table_name = "OverrideTable";
-    let entries = [("OVERRIDE1", "Override.esp", "Override Entry")];
-    let (_temp_file, db_path) = create_test_database(table_name, &entries).await.unwrap();
-
-    // Create pool with different default table
-    let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "WrongTable".to_string());
-    pool.initialize(vec![db_path]).await.unwrap();
-
-    // Use table override to query correct table
-    let result = pool
-        .get_entry("OVERRIDE1", "Override.esp", Some(table_name))
-        .await
-        .unwrap();
-    assert_eq!(result, Some("Override Entry".to_string()));
-
-    pool.close().await.unwrap();
-}
-
-/// Test batch FormID query.
+/// Test strict batch FormID query.
 #[tokio::test]
 async fn test_batch_formid_query() {
     let table_name = "BatchTable";
@@ -824,9 +661,9 @@ async fn test_batch_formid_query() {
         ("NOTEXIST".to_string(), "Missing.esp".to_string()),
     ];
 
-    let results = pool.get_entries_batch(pairs, None, 100).await.unwrap();
+    let results = pool.get_entries_batch_strict(pairs, 100).await.unwrap();
 
-    assert_eq!(results.len(), 4, "Should find 4 entries");
+    assert_eq!(results.len(), 4);
     assert_eq!(
         results.get("BATCH001:Batch.esp"),
         Some(&"Entry 1".to_string())
@@ -858,13 +695,10 @@ async fn test_batch_query_case_insensitive_plugin() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), table_name.to_string());
     pool.initialize(vec![db_path]).await.unwrap();
 
-    // Query with different case
     let pairs = vec![("CASE0001".to_string(), "TESTMOD.ESP".to_string())];
+    let results = pool.get_entries_batch_strict(pairs, 100).await.unwrap();
 
-    let results = pool.get_entries_batch(pairs, None, 100).await.unwrap();
-
-    // Should find entry despite case difference
-    assert_eq!(results.len(), 1, "Should find entry with different case");
+    assert_eq!(results.len(), 1);
     assert_eq!(
         results.get("CASE0001:TESTMOD.ESP"),
         Some(&"Case Test Entry".to_string())
@@ -877,48 +711,8 @@ async fn test_batch_query_case_insensitive_plugin() {
 #[tokio::test]
 async fn test_batch_query_empty_input() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "TestTable".to_string());
-
-    let results = pool.get_entries_batch(vec![], None, 100).await.unwrap();
-    assert!(
-        results.is_empty(),
-        "Empty input should return empty results"
-    );
-}
-
-/// Test batch query adaptive batch sizing.
-#[tokio::test]
-async fn test_batch_query_adaptive_sizing() {
-    let table_name = "AdaptiveTable";
-    let mut entries = Vec::new();
-    for i in 0..10 {
-        entries.push((
-            format!("ADAPT{:03}", i),
-            "Adaptive.esp".to_string(),
-            format!("Entry {}", i),
-        ));
-    }
-
-    let entries_refs: Vec<(&str, &str, &str)> = entries
-        .iter()
-        .map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str()))
-        .collect();
-    let (_temp_file, db_path) = create_test_database(table_name, &entries_refs)
-        .await
-        .unwrap();
-
-    let pool = DatabasePool::new(Some(4), Duration::from_secs(60), table_name.to_string());
-    pool.initialize(vec![db_path]).await.unwrap();
-
-    // Small batch - should use adaptive sizing
-    let pairs: Vec<(String, String)> = entries
-        .iter()
-        .map(|(f, p, _)| (f.clone(), p.clone()))
-        .collect();
-
-    let results = pool.get_entries_batch(pairs, None, 100).await.unwrap();
-    assert_eq!(results.len(), 10, "Should find all 10 entries");
-
-    pool.close().await.unwrap();
+    let results = pool.get_entries_batch_strict(vec![], 100).await.unwrap();
+    assert!(results.is_empty());
 }
 
 /// Test stable-shape padding for partial/final chunks.
@@ -949,23 +743,14 @@ async fn test_batch_query_partial_final_chunk_padding_stats() {
         .iter()
         .map(|(formid, plugin, _)| (formid.clone(), plugin.clone()))
         .collect();
-    let results = pool.get_entries_batch(pairs, None, 10).await.unwrap();
-    assert_eq!(results.len(), 17, "all entries should be returned");
+    let results = pool.get_entries_batch_strict(pairs, 10).await.unwrap();
+    assert_eq!(results.len(), 17);
 
     let stats = pool.get_stats().unwrap();
     assert_eq!(stats.stable_shape_selections, 2);
-    assert_eq!(
-        stats.stable_shape_bucket_16, 1,
-        "first 10-item chunk -> 16 bucket"
-    );
-    assert_eq!(
-        stats.stable_shape_bucket_8, 1,
-        "final 7-item chunk -> 8 bucket"
-    );
-    assert_eq!(
-        stats.stable_shape_padding_pairs, 7,
-        "10->16 pads 6 plus 7->8 pads 1"
-    );
+    assert_eq!(stats.stable_shape_bucket_16, 1);
+    assert_eq!(stats.stable_shape_bucket_8, 1);
+    assert_eq!(stats.stable_shape_padding_pairs, 7);
 
     pool.close().await.unwrap();
 }
@@ -985,9 +770,9 @@ async fn test_batch_query_mixed_hit_miss_preserves_output_keys() {
         ("MIX0001".to_string(), "mix.esp".to_string()),
         ("MISSING".to_string(), "Mix.esp".to_string()),
     ];
-    let results = pool.get_entries_batch(pairs, None, 10).await.unwrap();
+    let results = pool.get_entries_batch_strict(pairs, 10).await.unwrap();
 
-    assert_eq!(results.len(), 2, "only hit keys should be present");
+    assert_eq!(results.len(), 2);
     assert_eq!(
         results.get("MIX0001:MIX.ESP"),
         Some(&"Mixed Entry".to_string())
@@ -996,10 +781,7 @@ async fn test_batch_query_mixed_hit_miss_preserves_output_keys() {
         results.get("MIX0001:mix.esp"),
         Some(&"Mixed Entry".to_string())
     );
-    assert!(
-        !results.contains_key("MISSING:Mix.esp"),
-        "miss key should remain absent"
-    );
+    assert!(!results.contains_key("MISSING:Mix.esp"));
 
     pool.close().await.unwrap();
 }
@@ -1007,39 +789,22 @@ async fn test_batch_query_mixed_hit_miss_preserves_output_keys() {
 /// Test UNION ALL query builder.
 #[test]
 fn test_build_union_all_query() {
-    // Empty batch
     let query_empty = DatabasePool::build_union_all_query("TestTable", 0, false);
-    assert!(
-        query_empty.is_empty(),
-        "Empty batch should produce empty query"
-    );
+    assert!(query_empty.is_empty());
 
-    // Single item
     let query_single = DatabasePool::build_union_all_query("Fallout4", 1, false);
     assert!(query_single.contains("SELECT formid, plugin, entry FROM Fallout4"));
-    assert!(
-        !query_single.contains("UNION ALL"),
-        "Single item should not have UNION ALL"
-    );
-    assert!(
-        !query_single.contains("COLLATE nocase"),
-        "Exact-case template should not include nocase collation"
-    );
+    assert!(!query_single.contains("UNION ALL"));
+    assert!(!query_single.contains("COLLATE nocase"));
 
-    // Multiple items
     let query_multi = DatabasePool::build_union_all_query("Skyrim", 3, true);
-    let union_count = query_multi.matches("UNION ALL").count();
-    assert_eq!(union_count, 2, "3 items should have 2 UNION ALL clauses");
+    assert_eq!(query_multi.matches("UNION ALL").count(), 2);
     assert!(query_multi.contains("SELECT formid, plugin, entry FROM Skyrim"));
-    assert!(
-        query_multi.contains("COLLATE nocase"),
-        "Case-insensitive template should include nocase collation"
-    );
+    assert!(query_multi.contains("COLLATE nocase"));
 }
 
 /// Game table names must be safe unquoted SQLite identifiers because they are
-/// interpolated into SQL strings. Anything outside `[A-Za-z_][A-Za-z0-9_]*` is
-/// rejected to block SQL injection via the `set_game_table` bindings.
+/// interpolated into SQL strings.
 #[test]
 fn test_validate_table_identifier() {
     let valid = [
@@ -1134,11 +899,7 @@ fn test_pad_batch_to_bucket_partial_chunk() {
     assert_eq!(padded[0], batch[0]);
     assert_eq!(padded[1], batch[1]);
     assert_eq!(padded[2], batch[2]);
-    assert_eq!(
-        padded.last(),
-        Some(&batch[2]),
-        "Padding should duplicate the last real pair"
-    );
+    assert_eq!(padded.last(), Some(&batch[2]));
 }
 
 #[test]
@@ -1149,27 +910,17 @@ fn test_query_template_reuse_by_bucket_and_table() {
     let third = pool.get_or_build_stable_query_template("Skyrim", 16, false);
     let fourth = pool.get_or_build_stable_query_template("Fallout4", 16, true);
 
-    assert_eq!(first, second, "same table + bucket should reuse query text");
-    assert_ne!(
-        first, third,
-        "different table should produce different query text"
-    );
-    assert_ne!(
-        first, fourth,
-        "different collation mode should produce different query text"
-    );
-    assert_eq!(
-        pool.query_template_cache_size(),
-        3,
-        "cache should contain one template per (table, bucket, collation mode)"
-    );
+    assert_eq!(first, second);
+    assert_ne!(first, third);
+    assert_ne!(first, fourth);
+    assert_eq!(pool.query_template_cache_size(), 3);
 }
 
 // =========================================================================
-// Error Handling Tests
+// Strict Error Handling & Lifecycle Edge Cases
 // =========================================================================
 
-/// Test initialization with missing database file.
+/// Test initialization skips missing database files.
 #[tokio::test]
 async fn test_init_missing_database_file() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "TestTable".to_string());
@@ -1177,107 +928,49 @@ async fn test_init_missing_database_file() {
         .initialize(vec![PathBuf::from("/nonexistent/path/database.db")])
         .await;
 
-    // Should succeed but with no pools added (missing file is warned, not errored)
-    assert!(result.is_ok(), "Should not error on missing file");
-    assert!(
-        !pool.is_available(),
-        "Pool should not be available with missing file"
-    );
+    assert!(result.is_ok());
+    assert!(!pool.is_available());
 }
 
-/// Test get_entry on uninitialized pool.
+/// Test strict query on uninitialized pool fails rather than returning None.
 #[tokio::test]
-async fn test_query_on_uninitialized_pool() {
+async fn test_strict_query_on_uninitialized_pool_errors() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "TestTable".to_string());
 
-    // Query without initialization
-    let result = pool.get_entry("12345678", "Test.esp", None).await;
-
-    // Should return Ok(None) - no pools to query
-    assert!(result.is_ok(), "Should not error on uninitialized pool");
-    assert_eq!(result.unwrap(), None, "Should return None");
+    let result = pool.get_entry_strict("12345678", "Test.esp").await;
+    assert!(matches!(result, Err(DatabaseError::QueryError(_))));
 }
 
-/// Test query after pool close.
+/// Test strict query after pool close fails rather than returning None.
 #[tokio::test]
-async fn test_query_on_closed_pool() {
+async fn test_strict_query_on_closed_pool_errors() {
     let table_name = "ClosedTable";
     let entries = [("CLOSED01", "Closed.esp", "Closed Entry")];
     let (_temp_file, db_path) = create_test_database(table_name, &entries).await.unwrap();
 
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), table_name.to_string());
     pool.initialize(vec![db_path]).await.unwrap();
-
-    // Close the pool
     pool.close().await.unwrap();
 
-    // Query after close - should return None (no pools available)
-    let result = pool.get_entry("CLOSED01", "Closed.esp", None).await;
-    assert!(result.is_ok());
-    assert_eq!(result.unwrap(), None);
+    let result = pool.get_entry_strict("CLOSED01", "Closed.esp").await;
+    assert!(matches!(result, Err(DatabaseError::QueryError(_))));
 }
 
 // =========================================================================
-// Game Table Tests
+// Constants, Error Types, Multi-DB & Cached Table Presence Tests
 // =========================================================================
 
-/// Test set_game_table and get_game_table.
-#[test]
-fn test_set_get_game_table() {
-    let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "Fallout4".to_string());
-    assert_eq!(pool.get_game_table(), "Fallout4");
-
-    pool.set_game_table("Skyrim");
-    assert_eq!(pool.get_game_table(), "Skyrim");
-
-    pool.set_game_table("FalloutNewVegas");
-    assert_eq!(pool.get_game_table(), "FalloutNewVegas");
-}
-
-// =========================================================================
-// Database Optimization Tests
-// =========================================================================
-
-/// Test optimize on database.
-#[tokio::test]
-async fn test_database_optimize() {
-    let table_name = "OptTable";
-    let entries = [("OPT00001", "Optimize.esp", "Optimize Entry")];
-    let (_temp_file, db_path) = create_test_database(table_name, &entries).await.unwrap();
-
-    let pool = DatabasePool::new(Some(4), Duration::from_secs(60), table_name.to_string());
-    pool.initialize(vec![db_path]).await.unwrap();
-
-    // Optimize should succeed (runs ANALYZE)
-    let result = pool.optimize().await;
-    assert!(
-        result.is_ok(),
-        "Optimize should succeed: {:?}",
-        result.err()
-    );
-
-    pool.close().await.unwrap();
-}
-
-// =========================================================================
-// TTL Constants Tests
-// =========================================================================
-
-/// Test TTL constant values.
+/// Test internal tuning constant values and ordering.
 #[test]
 fn test_ttl_constants() {
-    assert_eq!(
-        DEFAULT_CACHE_TTL_SECS, 300,
-        "Default TTL should be 5 minutes"
-    );
-    assert_eq!(BATCH_CACHE_TTL_SECS, 1800, "Batch TTL should be 30 minutes");
-    assert_eq!(MAX_CACHE_TTL_SECS, 3600, "Max TTL should be 60 minutes");
+    assert_eq!(DEFAULT_CACHE_TTL_SECS, 300);
+    assert_eq!(BATCH_CACHE_TTL_SECS, 1800);
+    assert_eq!(MAX_CACHE_TTL_SECS, 3600);
     assert_eq!(DEFAULT_QUERY_CACHE_CAPACITY, 20_000);
     assert_eq!(MIN_QUERY_CACHE_CAPACITY, 1);
     assert_eq!(DEFAULT_CACHE_CLEANUP_OP_THRESHOLD, 2048);
     assert_eq!(DEFAULT_CACHE_CLEANUP_INTERVAL_SECS, 30);
 
-    // Verify ordering (compile-time assertions)
     const _: () = assert!(DEFAULT_CACHE_TTL_SECS < BATCH_CACHE_TTL_SECS);
     const _: () = assert!(BATCH_CACHE_TTL_SECS < MAX_CACHE_TTL_SECS);
     const _: () = assert!(MIN_QUERY_CACHE_CAPACITY < DEFAULT_QUERY_CACHE_CAPACITY);
@@ -1288,17 +981,7 @@ fn test_ttl_constants() {
     const _: () = assert!(DEFAULT_CACHE_CLEANUP_INTERVAL_SECS < MAX_CACHE_CLEANUP_INTERVAL_SECS);
 }
 
-#[test]
-fn test_preferred_eviction_target_for_large_capacity() {
-    assert_eq!(DatabasePool::preferred_eviction_target(2048), 2048);
-    assert_eq!(DatabasePool::preferred_eviction_target(30_000), 28_125);
-}
-
-// =========================================================================
-// Error Type Tests
-// =========================================================================
-
-/// Test DatabaseError variants.
+/// Test DatabaseError display strings.
 #[test]
 fn test_database_error_display() {
     let open_err = DatabaseError::OpenError("connection failed".to_string());
@@ -1307,17 +990,17 @@ fn test_database_error_display() {
     let query_err = DatabaseError::QueryError("syntax error".to_string());
     assert!(query_err.to_string().contains("Query execution failed"));
 
-    let not_found = DatabaseError::NotFound("/path/to/db.sqlite".to_string());
-    assert!(not_found.to_string().contains("Database file not found"));
+    let invalid_table = DatabaseError::InvalidTableIdentifier("bad table".to_string());
+    assert!(
+        invalid_table
+            .to_string()
+            .contains("Invalid game table identifier")
+    );
 }
 
-// =========================================================================
-// PoolStatistics Tests
-// =========================================================================
-
-/// Test PoolStatistics default values.
+/// Test PoolStatistics default and clone.
 #[test]
-fn test_pool_statistics_default() {
+fn test_pool_statistics_default_and_clone() {
     let stats = PoolStatistics::default();
     assert_eq!(stats.total_queries, 0);
     assert_eq!(stats.cache_hits, 0);
@@ -1347,41 +1030,30 @@ fn test_pool_statistics_default() {
     assert_eq!(stats.stable_shape_bucket_256, 0);
     assert_eq!(stats.stable_shape_bucket_512, 0);
     assert_eq!(stats.stable_shape_bucket_1024, 0);
-}
 
-/// Test PoolStatistics clone.
-#[test]
-fn test_pool_statistics_clone() {
-    let stats = PoolStatistics {
+    let populated = PoolStatistics {
         total_queries: 100,
         cache_hits: 75,
         cache_evictions: 2,
         ..Default::default()
     };
-
-    let cloned = stats.clone();
+    let cloned = populated.clone();
     assert_eq!(cloned.total_queries, 100);
     assert_eq!(cloned.cache_hits, 75);
     assert_eq!(cloned.cache_evictions, 2);
 }
-
-// =========================================================================
-// Multi-Database Tests
-// =========================================================================
 
 /// Test querying across multiple database files.
 #[tokio::test]
 async fn test_multi_database_query() {
     let table_name = "MultiTable";
 
-    // Create first database with some entries
     let entries1 = [
         ("MULTI001", "Multi.esp", "Entry from DB1"),
         ("MULTI002", "Multi.esp", "Entry 2 from DB1"),
     ];
     let (_temp_file1, db_path1) = create_test_database(table_name, &entries1).await.unwrap();
 
-    // Create second database with different entries
     let entries2 = [
         ("MULTI003", "Multi.esp", "Entry from DB2"),
         ("MULTI004", "Multi.esp", "Entry 2 from DB2"),
@@ -1391,12 +1063,18 @@ async fn test_multi_database_query() {
     let pool = DatabasePool::new(Some(4), Duration::from_secs(60), table_name.to_string());
     pool.initialize(vec![db_path1, db_path2]).await.unwrap();
 
-    // Should find entries from both databases
-    let result1 = pool.get_entry("MULTI001", "Multi.esp", None).await.unwrap();
-    assert_eq!(result1, Some("Entry from DB1".to_string()));
-
-    let result2 = pool.get_entry("MULTI003", "Multi.esp", None).await.unwrap();
-    assert_eq!(result2, Some("Entry from DB2".to_string()));
+    assert_eq!(
+        pool.get_entry_strict("MULTI001", "Multi.esp")
+            .await
+            .unwrap(),
+        Some("Entry from DB1".to_string())
+    );
+    assert_eq!(
+        pool.get_entry_strict("MULTI003", "Multi.esp")
+            .await
+            .unwrap(),
+        Some("Entry from DB2".to_string())
+    );
 
     pool.close().await.unwrap();
 }
@@ -1407,12 +1085,12 @@ fn test_scan_workload_pool_defaults() {
     let pool = DatabasePool::new_scan_workload("Fallout4".to_string());
     let expected_budget = (num_cpus::get() * 4).clamp(8, 64);
 
-    assert_eq!(pool.get_max_connections(), Some(expected_budget));
-    assert_eq!(pool.get_cache_capacity(), 30_000);
-    assert_eq!(pool.get_cache_ttl(), Duration::from_secs(1800));
-    assert_eq!(pool.get_cache_cleanup_threshold(), 4_096);
-    assert_eq!(pool.get_cache_cleanup_interval(), Duration::from_secs(300));
-    assert_eq!(pool.get_game_table(), "Fallout4");
+    assert_eq!(pool.registry.configured_budget, expected_budget);
+    assert_eq!(pool.query_cache.capacity, 30_000);
+    assert_eq!(pool.query_cache.ttl, Duration::from_secs(1800));
+    assert_eq!(pool.query_cache.cleanup_threshold, 4_096);
+    assert_eq!(pool.query_cache.cleanup_interval, Duration::from_secs(300));
+    assert_eq!(pool.game_table, "Fallout4");
 }
 
 /// Verify read-only sqlite_schema table presence is cached per pool during initialize().

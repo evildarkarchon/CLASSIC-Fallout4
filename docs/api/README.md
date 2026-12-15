@@ -27,11 +27,11 @@ Use this directory in this order:
 17. [`formid-settings-boundary.md`](formid-settings-boundary.md) - current split between Rust config serialization and scan-time FormID DB path consumption
 18. [`classic-file-io-core.md`](classic-file-io-core.md) - shared file I/O, traversal, and SHA256 hashing (`FileHasher` over a process-global bounded hash cache); Crash Log collection moved to scanlog core; game-target DDS rules, game-target backup, and game-file operations moved to resource core; YAML Data install/rollback/self-heal and Ignore/Local YAML generation moved to config core
 19. [`classic-resource-core.md`](classic-resource-core.md) - lightweight resource classification, enumeration, and per-file validation helpers, plus game-target DDS rules (`DDSAnalyzer`), the game-target backup, game-file operations, and the version-labelled backup (`VersionBackupManager`)
-20. [`classic-database-core.md`](classic-database-core.md) - SQLite/FormID lookup pool used by analysis paths
+20. [`classic-database-core.md`](classic-database-core.md) - strict FormID Value Lookup facade over internal async SQLite pools
 21. [`formid-sqlite-conventions.md`](formid-sqlite-conventions.md) - practical fixture/schema/path rules for contributor FormID DB work
 22. [`classic-scangame-core.md`](classic-scangame-core.md) - game-installation, archive, loose-file, and setup validation workflows
 23. [`classic-cpp-bridge-game-entrypoints.md`](classic-cpp-bridge-game-entrypoints.md) - active C++ bridge entry points for path, XSE, and scangame workflows
-24. [`classic-cpp-bridge-data-entrypoints.md`](classic-cpp-bridge-data-entrypoints.md) - active C++ bridge entry points for config, file I/O, database, and scanlog workflows
+24. [`classic-cpp-bridge-data-entrypoints.md`](classic-cpp-bridge-data-entrypoints.md) - active C++ bridge entry points for settings, config, file I/O, markdown, update, and scanlog workflows
 25. [`classic-cpp-bridge-scan-progress-callback.md`](classic-cpp-bridge-scan-progress-callback.md) - final serialized Crash Log Scan Run observer contract for `classic::scanner`
 26. [`classic-gui-scan-progress-consumer.md`](classic-gui-scan-progress-consumer.md) - how `classic-gui` consumes final `ScanRunObserver` events and bridge-computed `progress_percent` through `ScanWorker`, `GuiScanRunObserver`, `ScanController`, and `MainWindow`
 27. [`classic-gui-scan-result-ordering.md`](classic-gui-scan-result-ordering.md) - current Qt-side behavior for discovery-ordered terminal outcomes, `discovery_index` event correlation, and Results-tab ordering boundaries
@@ -66,11 +66,11 @@ That order matches the current repo-root layering across `foundation/`, `busines
 - `formid-settings-boundary.md` documents the typed FormID settings boundary shared by scan callers and the C++ bridge
 - `classic-file-io-core` provides shared file-system, decoding, and hashing helpers used by higher layers (Crash Log collection and Targeted input resolution belong to `classic-scanlog-core`; the game-target backup and game-file operations belong to `classic-resource-core`); `FileHasher` hashes files through a single private process-global bounded `quick_cache` store (1024-entry capacity, keyed by path) with `hash_file` and `clear_cache`
 - `classic-resource-core` provides lightweight resource classification and enumeration helpers used alongside broader file and scan workflows, owns the game-target DDS rules applied to file I/O's neutral `DDSHeader`, and owns the game-target backup and game-file operations (built on `classic-file-io-core`, never the reverse), plus the version-labelled backup (`VersionBackupManager`) that left `classic-path-core` in #251
-- `classic-database-core` manages async SQLite pools and FormID lookups for analysis consumers
+- `classic-database-core` exposes the strict `FormIdValueLookup` facade over internal async SQLite pools for analysis consumers
 - `formid-sqlite-conventions.md` captures the current source-backed fixture/schema/path assumptions around FormID databases
 - `classic-scangame-core` handles game setup validation, archive/loose-file checks, and related install-scanning workflows
 - `classic-cpp-bridge-game-entrypoints.md` documents how the active C++ bridge narrows and forwards path/XSE/scangame Rust APIs
-- `classic-cpp-bridge-data-entrypoints.md` documents how the active C++ bridge narrows and forwards config/file/database/scanner Rust APIs plus bridge-local helper behavior
+- `classic-cpp-bridge-data-entrypoints.md` documents how the active C++ bridge narrows and forwards settings/config/file/markdown/update/scanner Rust APIs plus bridge-local helper behavior
 - `classic-cpp-bridge-scan-progress-callback.md` documents the final serialized `ScanRunObserver` contract
 - `classic-gui-scan-progress-consumer.md` documents how the active Qt frontend consumes final discovery, concurrency, and per-log observer events and turns them into visible progress and status-bar state
 - `classic-gui-scan-result-ordering.md` documents how the active Qt frontend preserves discovery-ordered terminal outcomes, correlates events by `discovery_index`, and keeps Results-tab ordering separate from scan ordering

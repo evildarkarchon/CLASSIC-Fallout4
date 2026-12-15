@@ -52,7 +52,7 @@ their own terminal outcomes. See
 
 - `FormIdValueLookup` is Rust-only (`classic-database-core`); the CXX bridge has no database module ([`cxx-bridge-policy.md`](cxx-bridge-policy.md)).
 
-These strict facade rules are additive. The older raw `DatabasePool` Rust methods retain their documented fail-soft sentinel behavior for compatibility.
+`FormIdValueLookup` is the sole public API of `classic-database-core` ([ADR-0015](../adr/0015-formid-value-lookup-owns-database-pool.md)); the underlying SQLite pool and legacy fail-soft query methods are private or retired.
 
 ---
 

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
 
-use crate::{DEFAULT_CACHE_TTL_SECS, DatabasePool};
+use crate::pool_sqlx::{DEFAULT_CACHE_TTL_SECS, DatabasePool};
 
 const DEFAULT_LOOKUP_BATCH_SIZE: usize = 128;
 
@@ -158,15 +158,12 @@ enum FormIdValueLookupAdapter {
     Disabled,
     InMemory(Arc<HashMap<LookupKey, FormIdValueLookupInMemoryReply>>),
     Sqlite(Arc<DatabasePool>),
-    SharedPool(Arc<DatabasePool>),
 }
 
 impl FormIdValueLookupAdapter {
-    /// Returns the common database seam for either owned or shared-pool adapters.
     fn database_pool(&self) -> Option<&DatabasePool> {
         match self {
             Self::Sqlite(pool) => Some(pool.as_ref()),
-            Self::SharedPool(pool) => Some(pool.as_ref()),
             Self::Disabled | Self::InMemory(_) => None,
         }
     }
@@ -208,13 +205,6 @@ impl FormIdValueLookup {
             .collect();
         Self {
             adapter: FormIdValueLookupAdapter::InMemory(Arc::new(replies)),
-        }
-    }
-
-    /// Creates an adapter over an existing shared database pool.
-    pub fn shared_pool(pool: Arc<DatabasePool>) -> Self {
-        Self {
-            adapter: FormIdValueLookupAdapter::SharedPool(pool),
         }
     }
 
@@ -292,11 +282,10 @@ impl FormIdValueLookup {
         formid: &str,
         plugin: &str,
     ) -> Result<FormIdValueLookupOutcome, FormIdValueLookupError> {
-        if let Some(pool) = self.adapter.database_pool() {
-            return lookup_database(pool, formid, plugin).await;
-        }
-
         match &self.adapter {
+            FormIdValueLookupAdapter::Sqlite(pool) => {
+                lookup_database(pool.as_ref(), formid, plugin).await
+            }
             FormIdValueLookupAdapter::Disabled => Ok(FormIdValueLookupOutcome::Disabled),
             FormIdValueLookupAdapter::InMemory(replies) => {
                 let reply = replies.get(&LookupKey::new(formid, plugin));
@@ -317,9 +306,6 @@ impl FormIdValueLookup {
                     ),
                 }
             }
-            _ => {
-                unreachable!("database-backed adapters return through the common pool seam")
-            }
         }
     }
 
@@ -331,20 +317,16 @@ impl FormIdValueLookup {
         &self,
         pairs: Vec<(String, String)>,
     ) -> Result<Vec<FormIdValueLookupOutcome>, FormIdValueLookupError> {
-        if let Some(pool) = self.adapter.database_pool() {
-            return lookup_database_batch(pool, pairs).await;
-        }
-
         match &self.adapter {
+            FormIdValueLookupAdapter::Sqlite(pool) => {
+                lookup_database_batch(pool.as_ref(), pairs).await
+            }
             FormIdValueLookupAdapter::Disabled | FormIdValueLookupAdapter::InMemory(_) => {
                 let mut outcomes = Vec::with_capacity(pairs.len());
                 for (formid, plugin) in pairs {
                     outcomes.push(self.lookup(&formid, &plugin).await?);
                 }
                 Ok(outcomes)
-            }
-            _ => {
-                unreachable!("database-backed adapters return through the common pool seam")
             }
         }
     }
@@ -380,7 +362,7 @@ async fn lookup_database(
     formid: &str,
     plugin: &str,
 ) -> Result<FormIdValueLookupOutcome, FormIdValueLookupError> {
-    pool.get_entry_strict(formid, plugin, None)
+    pool.get_entry_strict(formid, plugin)
         .await
         .map_err(|error| {
             FormIdValueLookupError::operational_failure(formid, plugin, error.to_string())
@@ -406,7 +388,7 @@ async fn lookup_database_batch(
         return Ok(Vec::new());
     };
     let results = pool
-        .get_entries_batch_strict(pairs.clone(), None, DEFAULT_LOOKUP_BATCH_SIZE)
+        .get_entries_batch_strict(pairs.clone(), DEFAULT_LOOKUP_BATCH_SIZE)
         .await
         .map_err(|error| {
             FormIdValueLookupError::operational_failure(

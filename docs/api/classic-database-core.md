@@ -7,7 +7,7 @@ Crate metadata:
 - Crate: `classic-database-core`
 - Description: `Pure Rust database operations for CLASSIC`
 
-This crate is the Rust-side FormID database access layer for CLASSIC. It manages SQLite connection pools, cached lookup results, and multi-database query flow for consumers that need entry text for `(formid, plugin)` pairs.
+This crate is the Rust-side FormID Value Lookup layer for CLASSIC. It exposes a single strict, owned [`FormIdValueLookup`](#formidvaluelookup) facade over crate-private async SQLite connection pools, bounded TTL caching, and multi-database query flow for consumers that need entry text for `(formid, plugin)` pairs (see [ADR-0015](../adr/0015-formid-value-lookup-owns-database-pool.md)).
 
 It is a pure Rust business-logic crate. It does not own a UI surface, CXX bridge layer, or Tokio runtime.
 
@@ -19,356 +19,239 @@ Reference: [`AGENTS.md`](../../AGENTS.md).
 
 Use this crate when you need to:
 
-- open one or more SQLite FormID databases for read-heavy lookup workloads
-- look up a single `(formid, plugin)` pair or batch many pairs efficiently
-- cache lookup results with TTL and bounded-capacity eviction
-- tune connection-budget, cache, and cleanup behavior for scan workloads
-- attach a shared database pool to downstream crates such as [`classic-scanlog-core`](../../business-logic/classic-scanlog-core)
+- open one or more SQLite FormID databases for read-heavy lookup workloads through `FormIdValueLookup`
+- look up a single `(formid, plugin)` pair or batch many pairs with strict error semantics
+- supply deterministic, callback-free in-memory lookup replies or an explicit disabled lookup handle in tests and analyzers
+- clear cached lookup results or explicitly close underlying SQLite pools at run end
 
 Do not use this crate for:
 
 - creating or owning a Tokio runtime
 - general-purpose SQL write workflows
 - schema migration tooling
-- CXX-bridge-specific wrapper APIs
+- CXX-bridge-specific wrapper APIs (the CXX bridge has no database module and no `classic-database-core` dependency)
 - crash-log analysis itself
 
-Those concerns live in related crates such as [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) and [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge).
+Those concerns live in downstream crates such as [`classic-scanlog-core`](../../business-logic/classic-scanlog-core).
 
 ---
 
 ## API Map
 
-This crate does not expose modules directly. `lib.rs` re-exports the public surface from the internal `formid_value_lookup` and `pool_sqlx` modules.
+This crate does not expose modules directly. `src/lib.rs` publicly re-exports exactly five items from the internal `formid_value_lookup` module:
 
-## Strict owned lookup API
-
-- `FormIdValueLookup` - opaque cloneable facade over disabled, deterministic in-memory, owned SQLite, and existing shared-pool backends
+- `FormIdValueLookup` - opaque cloneable facade over disabled, deterministic in-memory, single-file SQLite, and multi-database SQLite backends
 - `FormIdValueLookupOutcome` - successful `Disabled`, `Missing`, or `Found(String)` semantic outcome
-- `FormIdValueLookupError` - typed `malformed_result` or `operational_failure` with optional lookup-key context
-- `FormIdValueLookupEntry` / `FormIdValueLookupInMemoryReply` - owned callback-free deterministic lookup input
+- `FormIdValueLookupError` - typed `malformed_result` or `operational_failure` with optional `(formid, plugin)` context
+- `FormIdValueLookupEntry` - one owned `(formid, plugin, reply)` entry for the in-memory adapter
+- `FormIdValueLookupInMemoryReply` - `Value(Option<String>)` or `OperationalFailure(String)` deterministic reply
 
-## Core pool API
-
-- `DatabasePool` - main async lookup and pool-management type
-- `DatabaseError` - typed error enum for pool open/query failures
-- `PoolStatistics` - observability snapshot for cache, cleanup, and connection-budget state
-
-## Cache helpers and tuning constants
-
-- `CacheEntry` - cached value plus timestamps
-- `CacheKey` - normalized cache key for `(table, formid, plugin)`
-- `DEFAULT_CACHE_TTL_SECS`, `BATCH_CACHE_TTL_SECS`, `MAX_CACHE_TTL_SECS`
-- `DEFAULT_QUERY_CACHE_CAPACITY`, `MIN_QUERY_CACHE_CAPACITY`, `MAX_QUERY_CACHE_CAPACITY`
-- `DEFAULT_CACHE_CLEANUP_OP_THRESHOLD`, `MIN_CACHE_CLEANUP_OP_THRESHOLD`, `MAX_CACHE_CLEANUP_OP_THRESHOLD`
-- `DEFAULT_CACHE_CLEANUP_INTERVAL_SECS`, `MIN_CACHE_CLEANUP_INTERVAL_SECS`, `MAX_CACHE_CLEANUP_INTERVAL_SECS`
+All SQLite pooling, cache entry/key types, cache tuning constants, internal error variants, and pool statistics live in the crate-private `pool_sqlx` module and are not part of the public API (ADR-0015).
 
 ---
 
 ## Public API Surface
 
-## `FormIdValueLookup`
+### `FormIdValueLookup`
 
-`FormIdValueLookup` is the strict public interface for callers that must not conflate absence with failure. Backend selection stays private behind one immutable, cloneable handle:
+`FormIdValueLookup` is the sole public interface for callers that must not conflate absence with failure. Backend selection stays private behind one immutable, cloneable (`Clone + Send + Sync`) handle:
 
-- `disabled()` records that lookup was intentionally not performed
-- `in_memory(entries)` owns deterministic hit, miss, malformed-value, and operational-failure replies without accepting callbacks
-- `sqlite(database_path, game_table)` asynchronously opens one owned SQLite backend and rejects a missing path instead of constructing an empty pool
-- `shared_pool(Arc<DatabasePool>)` reuses the existing shared pool, cache, and connection allocation
+Constructors:
 
-`lookup(formid, plugin)` returns one `FormIdValueLookupOutcome`. `lookup_batch(pairs)` preserves input order and returns one outcome per pair. Both methods reject blank values as `malformed_result`; SQL execution and row-decoding problems are `operational_failure`. Batch failure is all-or-error, so partial rows are never presented as a completed lookup.
+- `FormIdValueLookup::disabled()` (also `Default::default()`) records that lookup was intentionally not performed
+- `FormIdValueLookup::in_memory(entries: Vec<FormIdValueLookupEntry>)` owns deterministic hit, miss, malformed-value, and operational-failure replies without accepting callbacks (plugin matching is case-insensitive)
+- `FormIdValueLookup::sqlite(database_path: PathBuf, game_table: String) -> Result<Self, FormIdValueLookupError>` asynchronously opens one owned read-only SQLite database on the caller's current async runtime; validates `game_table` upfront and strictly fails with `operational_failure` if the file is missing or cannot be opened
+- `FormIdValueLookup::sqlite_databases(database_paths: Vec<PathBuf>, game_table: String) -> Result<Self, FormIdValueLookupError>` asynchronously opens a multi-database scan lookup using internal scan-workload caching and adaptive connection-budget defaults; validates `game_table` upfront, logs and skips missing candidate files, returns `Ok(FormIdValueLookup::disabled())` when zero candidate files exist on disk, and fails strictly with `operational_failure` if any existing file cannot be opened
 
-All facade inputs and outputs are owned, so callers receive opaque handles and typed data rather than callbacks. The CXX bridge does not expose this facade today; it has no database module.
+Lookup and lifecycle methods:
 
-## `DatabasePool`
+- `lookup(&self, formid: &str, plugin: &str) -> Result<FormIdValueLookupOutcome, FormIdValueLookupError>` resolves one `(formid, plugin)` pair
+- `lookup_batch(&self, pairs: Vec<(String, String)>) -> Result<Vec<FormIdValueLookupOutcome>, FormIdValueLookupError>` preserves input order and returns one positional outcome per pair with all-or-error semantics
+- `clear_cache(&self)` clears cached query results while keeping underlying SQLite pools open (no-op on `disabled` and `in_memory` handles)
+- `close(&self) -> Result<(), FormIdValueLookupError>` asynchronously closes underlying SQLite connection pools and clears cached entries; idempotent on SQLite-backed handles and a no-op on `disabled` and `in_memory` handles
 
-`DatabasePool` is the main contributor-facing integration point.
+All facade inputs and outputs are owned, so callers receive opaque handles and typed data rather than callbacks. The CXX bridge does not expose this facade; it has no database module.
 
-Important lifecycle methods:
+### `FormIdValueLookupOutcome`
 
-- `DatabasePool::new(max_connections, cache_ttl, game_table)`
-- `initialize(db_paths) -> Result<(), DatabaseError>`
-- `close() -> Result<(), DatabaseError>`
-- `optimize() -> Result<(), DatabaseError>`
+Successful semantic outcomes returned by `lookup()` and `lookup_batch()`:
 
-Lookup methods:
+- `Disabled` - lookup was explicitly disabled (including `sqlite_databases` when zero candidate files exist on disk)
+- `Missing` - the adapter completed successfully without finding a matching value
+- `Found(String)` - the adapter returned a non-blank owned FormID description
 
-- `get_entry(formid, plugin, table) -> Result<Option<String>, DatabaseError>`
-- `get_entries_batch(formid_plugin_pairs, table, batch_size) -> Result<HashMap<String, String>, DatabaseError>`
+### `FormIdValueLookupError`
 
-Configuration and introspection methods:
+Typed failure returned by constructors, queries, and `close()`:
 
-- `set_game_table()` / `get_game_table()`
-- `set_cache_ttl()` / `get_cache_ttl()`
-- `set_cache_capacity()` / `get_cache_capacity()`
-- `set_cache_cleanup_threshold()` / `get_cache_cleanup_threshold()`
-- `set_cache_cleanup_interval()` / `get_cache_cleanup_interval()`
-- `set_max_connections()` / `get_max_connections()` / `recalculate_max_connections()`
-- `rebalance_connections() -> Result<(), DatabaseError>`
-- `clear_cache(expired_only) -> usize`
-- `cache_size() -> usize`
-- `is_available() -> bool`
-- `get_stats() -> Result<PoolStatistics, DatabaseError>`
+- `code(&self) -> &'static str` - stable machine-readable token:
+  - `"malformed_result"` - adapter returned a blank/whitespace-only value
+  - `"operational_failure"` - initialization failure, invalid table identifier, absence of the active game table across all opened databases, SQL execution/decoding error, query after `close()`, or scripted in-memory operational failure
+- `formid(&self) -> Option<&str>` - associated FormID suffix when a lookup had started (`None` for initialization and close errors)
+- `plugin(&self) -> Option<&str>` - associated plugin name when a lookup had started (`None` for initialization and close errors)
+- `message(&self) -> &str` - human-readable diagnostic (also used by `Display`)
 
-Behavior worth knowing from the source:
+### `FormIdValueLookupEntry` and `FormIdValueLookupInMemoryReply`
 
-- `new(None, ...)` computes a default global connection budget as `num_cpus * 4`, clamped to `8..=64`
-- `initialize()` filters out nonexistent database paths with a warning instead of returning `NotFound`
-- pools are opened read-only with SQLite pragmas tuned for read-heavy access (`synchronous=NORMAL`, `temp_store=MEMORY`, `mmap_size`, and `cache_size`)
-- `initialize()` and `rebalance_connections()` rebuild active pools and clear the query cache
-- `set_max_connections()` and `recalculate_max_connections()` are config-only until the next `initialize()` or `rebalance_connections()` call
-- `close()` clears pools and caches, but preserves cumulative query counters for later inspection
-- `DatabasePool` derives `Clone`; clones share the same underlying pools, cache, and statistics via `Arc`
+Deterministic owned inputs for `FormIdValueLookup::in_memory(...)`:
 
-## `DatabaseError`
-
-Public error enum for pool and query operations.
-
-Variants:
-
-- `OpenError(String)`
-- `QueryError(String)`
-- `NotFound(String)`
-- `IoError(std::io::Error)`
-- `SqlxError(sqlx::Error)`
-- `InvalidTableIdentifier(String)` - resolved table name failed SQL-identifier validation and was rejected to prevent SQL injection (see [Table identifier validation](#table-identifier-validation))
-
-Contributor notes:
-
-- `DatabasePool` production code mainly surfaces `OpenError` and `SqlxError`
-- `QueryError` is used by strict facade queries when sqlx cannot execute a single or batch statement
-- `InvalidTableIdentifier` is returned by `get_entry()` and `get_entries_batch()` when the resolved table name is not a safe unquoted SQLite identifier; it is the only variant that is a deliberate injection-prevention rejection rather than an I/O or driver failure
-- missing database files during `initialize()` do not currently raise `NotFound`; they are skipped
-
-## `PoolStatistics`
-
-`PoolStatistics` is a read-only snapshot returned by `get_stats()`.
-
-Field groups include:
-
-- query counters: `total_queries`, `cache_hits`, `cache_misses`
-- lifecycle counters: `total_connections`, `active_connections`
-- cache maintenance: `cache_evictions`, `cleanup_runs`, `cleanup_removed`
-- timing metrics: cleanup and eviction total/max nanoseconds
-- connection-budget observability: `configured_connection_budget`, `effective_connection_budget`, `active_pool_count`, `min_pool_allocation`, `max_pool_allocation`, `allocation_spread`
-- batch-shape counters: `stable_shape_selections`, `stable_shape_padding_pairs`, and per-bucket counters for `8` through `1024`
-
-This struct is useful when tuning scan-time profiles or verifying that cache and batch optimizations behave as expected.
-
-## `CacheKey` and `CacheEntry`
-
-These types are public, but most consumers do not need to construct them directly.
-
-- `CacheEntry::new(value, ttl)` stores a cached value plus `created_at` and `expires_at`
-- `CacheEntry::is_expired()` checks TTL expiration
-- `CacheKey::new(game_table, formid, plugin)` normalizes plugin names to lowercase for cache matching
-- `CacheKey::from_normalized_plugin(...)` avoids repeating normalization work when the caller already has a normalized plugin string
-- `CacheKey::normalize_plugin(plugin)` exposes the cache's normalization rule
-
-These helpers matter mainly for tests, wrappers, and contributors extending cache-related behavior.
+- `FormIdValueLookupEntry::new(formid, plugin, reply)` constructs one entry with case-normalized plugin matching
+- `FormIdValueLookupInMemoryReply::Value(Some(text))` yields `Found(text)` (or `malformed_result` if `text.trim().is_empty()`)
+- `FormIdValueLookupInMemoryReply::Value(None)` yields `Missing`
+- `FormIdValueLookupInMemoryReply::OperationalFailure(detail)` yields `operational_failure`
 
 ---
 
-## Connection, Pool, And Query Flow
+## Internal Pool, Caching, And Query Flow
 
-The source-visible lifecycle is:
+The crate-private `pool_sqlx` engine implements SQLite access behind `FormIdValueLookup`:
 
-1. Construct `DatabasePool::new(...)` with a global connection budget, cache TTL, and default table name.
-2. Optionally tune cache capacity, cleanup threshold/interval, or connection budget before initialization.
-3. Call `initialize(db_paths)` with one or more SQLite files.
-4. The crate removes missing paths, sorts/deduplicates the remaining set for allocation planning, and divides the global connection budget across active database files.
-5. Each database file gets its own `sqlx::SqlitePool` opened in read-only mode.
-6. Call `get_entry()` or `get_entries_batch()` for lookup work.
-7. Optionally inspect `get_stats()`, clear cache state, rebalance connections, or run `optimize()`.
-8. Call `close()` explicitly when the shared pool is no longer needed.
+1. `FormIdValueLookup::sqlite` or `FormIdValueLookup::sqlite_databases` validates `game_table` upfront before touching the filesystem or opening pools.
+2. For `sqlite`, a missing file returns `operational_failure` immediately; the single pool opens with a 1-connection budget and a 5-minute cache TTL.
+3. For `sqlite_databases`, missing candidate paths are skipped with a warning; if none remain, `FormIdValueLookup::disabled()` is returned. Otherwise, remaining paths are sorted/deduplicated for deterministic connection-budget allocation using internal scan-workload defaults (adaptive global budget `(num_cpus * 4).clamp(8, 64)`, 30-minute cache TTL, 30,000-entry cache capacity, 4,096-op / 300-second proactive cleanup).
+4. Each database file gets its own read-only `sqlx::SqlitePool` (`synchronous=NORMAL`, `temp_store=MEMORY`, `cache_size=10000`, `mmap_size=30000000`), and `sqlite_schema` is probed **once at open time** to cache whether the active game table exists in that database.
+5. `lookup()` and `lookup_batch()` serve cache hits first, then query only opened pools whose cached table-presence metadata confirms the active game table exists.
+6. Callers await `close().await` deterministically when the lookup handle is no longer needed.
 
 ### Connection-budget model
 
-`max_connections` is a global budget for the whole `DatabasePool`, not a per-database limit.
+Inside the private pool engine, the connection budget is global across all opened database files in one handle:
 
-- if there are `N` active database files, the crate distributes the configured budget across those `N` pools
-- the effective budget is clamped upward to at least `N`, so each active pool gets at least one connection
-- allocations are deterministic for the sorted unique path set used during rebuild
-- changing the configured budget does nothing to already-open pools until `rebalance_connections()` or `initialize()` runs
+- if there are `N` opened database files, the configured global budget is split deterministically across the sorted unique path set
+- the effective budget is clamped upward to at least `N`, so every active pool receives at least one connection
 
 ### Single lookup flow
 
-`get_entry()` currently does this:
+On a SQLite-backed handle, `lookup(formid, plugin)` does the following:
 
-1. maybe run proactive cache cleanup
-2. resolve the effective table name from `table` or the pool's current `game_table`
-3. validate the resolved table name as a safe unquoted SQLite identifier, returning `InvalidTableIdentifier` otherwise
-4. check the in-memory cache using a case-normalized plugin key
-5. on cache miss, query each open database file with exact plugin case first
-6. if exact-case queries miss everywhere, retry with `COLLATE nocase`
-7. cache the first found value and return `Ok(Some(entry))`
-8. if no database returns a row, return `Ok(None)`
+1. maybe run proactive expired-entry cache cleanup
+2. check the in-memory cache using a case-normalized plugin key
+3. on cache miss, select opened pools whose cached open-time probe confirmed `game_table` exists (failing strictly if none does)
+4. query each eligible pool with exact plugin case first, then fall back to `COLLATE nocase`
+5. cache the first found value, reject blank values as `malformed_result`, and return `Ok(FormIdValueLookupOutcome::Found(entry))`
+6. if no eligible database returns a row, return `Ok(FormIdValueLookupOutcome::Missing)`
 
 ### Batch lookup flow
 
-`get_entries_batch()` adds more optimization on top of the same lookup semantics:
+On a SQLite-backed handle, `lookup_batch(pairs)` adds batch optimization while preserving positional order:
 
-1. resolve the effective table name from `table` or the pool's current `game_table`, then validate it as a safe unquoted SQLite identifier, returning `InvalidTableIdentifier` otherwise
+1. short-circuit empty inputs to `Ok(Vec::new())`
 2. pre-check the cache for every requested pair
-3. group remaining uncached pairs into caller-sized chunks, clamped to `1..=1024`
-4. round each chunk up to a stable bucket shape (`8`, `16`, `32`, `64`, `128`, `256`, `512`, `1024`) by padding with duplicate pairs
-5. build or reuse cached `UNION ALL` query templates for that bucket size
-6. query all active database pools in parallel with `join_all`
-7. run an exact-case pass first, then a `COLLATE nocase` pass only for unresolved keys
-8. merge results into a `HashMap<String, String>` keyed as `"{formid}:{plugin}"`
-9. cache found values and update stable-shape statistics
-
-Contributor-relevant detail: stable-shape padding is an internal optimization for query-template reuse. Callers still see results only for the real requested pairs.
+3. chunk remaining uncached pairs using the internal batch size (`128`)
+4. round each chunk up to a stable bucket shape (`8`, `16`, `32`, `64`, `128`, `256`, `512`, `1024`) by padding with duplicate pairs so SQLite prepared-statement/SQL templates stay stable
+5. reuse cached `UNION ALL` SQL templates for `(game_table, bucket_len, case_insensitive)`
+6. query all eligible pools in parallel with `futures::future::join_all` (exact-case pass first, then `COLLATE nocase` only for unresolved keys)
+7. cache found values with bounded-capacity bulk eviction (purging expired entries first, then deterministic oldest-first eviction)
+8. project results back into input order, returning `malformed_result` if any matched value is blank
 
 ### Table identifier validation
 
-SQLite does not support parameter placeholders for identifiers (table or column names), so the resolved game table name is interpolated directly into the SQL strings built by `get_entry()` and `get_entries_batch()`. All `(formid, plugin)` lookup values are still bound with `.bind(...)`, but the table name itself cannot be.
+SQLite does not support parameter placeholders for identifiers (table or column names), so the immutable `game_table` name is interpolated into the generated SQL statements while all `(formid, plugin)` values remain bound via `.bind(...)`.
 
-To keep that interpolation safe, both lookup methods validate the resolved table name with `DatabasePool::validate_table_identifier` before any SQL is constructed. A name is accepted only if it matches the unquoted SQLite identifier grammar `[A-Za-z_][A-Za-z0-9_]*` (non-empty, ASCII letters/underscore/digits only, and not starting with a digit). Anything else — including empty strings, spaces, punctuation, quotes, semicolons, or substrings like `x; DROP TABLE y--` — is rejected with `DatabaseError::InvalidTableIdentifier` rather than forwarded to sqlx.
-
-This guard matters because `set_game_table` accepts an arbitrary caller string. Internally set game names such as `Fallout4`, `Skyrim`, and `FalloutNewVegas` always pass validation.
+To prevent SQL injection, `FormIdValueLookup::sqlite()` and `FormIdValueLookup::sqlite_databases()` validate `game_table` upfront against `[A-Za-z_][A-Za-z0-9_]*` (non-empty ASCII letters/underscore/digits, not starting with a digit) before any pool is opened or SQL is constructed. Unsafe names — such as empty strings, spaces, punctuation, quotes, semicolons, or `x; DROP TABLE y--` — are rejected with `FormIdValueLookupError` (`code() == "operational_failure"`).
 
 ### Expected SQLite shape
 
-The public API does not expose a schema builder, but the source and tests make the expected table shape clear.
-
-Lookup queries assume a table with at least these columns:
+The crate does not expose a schema builder, but queries expect a table named `<game_table>` (matched case-insensitively during open-time `sqlite_schema` probing) with at least:
 
 - `formid TEXT`
 - `plugin TEXT`
 - `entry TEXT`
 
-Tests use a composite primary key on `(formid, plugin)`, which matches the query pattern the crate is optimized around.
+Test and benchmark fixtures use a composite primary key on `(formid, plugin)`, matching the exact-case fast path.
 
 ---
 
 ## Error Handling Model
 
-Most pool APIs use `Result<_, DatabaseError>`, but the legacy `DatabasePool` methods are intentionally fail-soft in several places. `FormIdValueLookup` is the strict alternative when absence and failure must remain observably different.
+`FormIdValueLookup` is strictly typed and never converts SQL or decode failures into misses:
 
-## Hard errors
-
-These cases can return an actual error:
-
-- invalid SQLite connection options or pool creation failures during `initialize()` / `rebalance_connections()`
-- `sqlx` row extraction failures when a query succeeds but result decoding fails
-- explicit I/O errors surfaced while creating or opening database files in tests or wrappers
-- an unsafe table name passed to `get_entry()` or `get_entries_batch()`, rejected up front as `InvalidTableIdentifier` (see [Table identifier validation](#table-identifier-validation))
-
-## Fail-soft behavior
-
-These behaviors are visible in production source today:
-
-- `initialize()` skips missing database files instead of failing
-- `get_entry()` on an uninitialized or fully closed pool returns `Ok(None)`
-- per-database query errors inside `get_entry()` are logged and the search continues in other pools
-- per-database batch query errors inside `get_entries_batch()` are logged and that database contributes no rows, but the overall batch call still returns `Ok(results)`
-- `optimize()` logs `ANALYZE` failures per database and continues
-
-That model is useful for scan workflows, but contributors should be careful not to assume that `Ok(...)` means every configured database was healthy.
-
-## Strict facade behavior
-
-`FormIdValueLookup` does not inherit the pool's log-and-continue query policy. Its private strict pool seams ignore databases for other supported games when at least one initialized database exposes the active game table, return `operational_failure` when none does, and return the first SQL execution or row-decoding failure from a matching database. A successful no-row result from at least one matching database is `FormIdValueLookupOutcome::Missing`; it is never used to encode a failure. Blank in-memory or SQLite values are rejected separately with `malformed_result`.
+- **Initialization failures**: invalid `game_table` identifiers, missing file in `sqlite()`, corrupt/unopenable existing files in `sqlite()` or `sqlite_databases()` return `Err(FormIdValueLookupError)` with `code() == "operational_failure"` and `formid() == None`, `plugin() == None`.
+- **Missing candidates in multi-database scan setup**: `sqlite_databases()` skips nonexistent candidate paths with a warning and returns `Ok(FormIdValueLookup::disabled())` when zero candidate files exist on disk, avoiding false startup failures or per-log error loops on installations without FormID DBs.
+- **Query failures**: absence of the active game table across all opened pools, SQL execution errors (e.g., missing column), row-decoding errors, or queries after `close()` return `Err(FormIdValueLookupError)` with `code() == "operational_failure"`.
+- **Malformed results**: blank or whitespace-only `entry` text from SQLite or `in_memory` returns `Err(FormIdValueLookupError)` with `code() == "malformed_result"`.
+- **All-or-error batches**: any operational failure or malformed value in `lookup_batch()` fails the entire batch call so callers never observe partial misses.
 
 ---
 
 ## Async, Runtime, And Concurrency Notes
 
-This crate exposes async APIs but does not create its own runtime.
+This crate exposes async APIs but does not create its own Tokio runtime.
 
-- async entry points include `FormIdValueLookup::sqlite()`, `lookup()`, `lookup_batch()`, `initialize()`, `get_entry()`, `get_entries_batch()`, `rebalance_connections()`, `close()`, and `optimize()`
-- production code uses `sqlx` async pools and queries directly; it does not call `spawn_blocking()` for database work
-- runtime ownership stays in higher layers, consistent with the shared-runtime rule in [`AGENTS.md`](../../AGENTS.md); no lookup backend or CXX bridge module creates another Tokio runtime
+- async entry points: `FormIdValueLookup::sqlite()`, `FormIdValueLookup::sqlite_databases()`, `lookup()`, `lookup_batch()`, and `close()`
+- production code uses `sqlx` async pools and queries directly without `spawn_blocking()`
+- runtime ownership stays in higher layers, consistent with the shared-runtime rule in [`AGENTS.md`](../../AGENTS.md)
 
-Concurrency and performance notes visible in source:
+Concurrency and caching notes:
 
-- `DatabasePool` is cloneable and designed for shared use across async tasks
-- caches and pool maps use concurrent/shared primitives (`DashMap`, atomics, `Arc`, `RwLock`)
-- batch queries run across database files in parallel with `futures::join_all`
-- single-entry lookups do not parallelize across database files; they iterate pool-by-pool
-- cache maintenance is hybrid: expired entries can be removed lazily on access, proactively by operation count plus time interval, and aggressively when capacity is exceeded
-
-Contributor rule: if you extend this crate, keep new async work compatible with the shared Tokio runtime model used elsewhere in CLASSIC.
+- `FormIdValueLookup` is `Clone + Send + Sync`; clones share the same underlying SQLite pools and query cache via `Arc`
+- internal caches and pool maps use concurrent primitives (`DashMap`, atomics, `Arc`, `RwLock`)
+- batch queries execute across eligible database files in parallel with `futures::future::join_all`
+- single-entry lookups iterate pool-by-pool
+- cache maintenance is hybrid: lazy expiration on read, proactive threshold + interval cleanup, and bounded-capacity bulk eviction
 
 ---
 
 ## Related Crates And Integration Points
 
-- [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - downstream consumer; the final scan-run engine attaches a `DatabasePool` internally for richer FormID report text
-- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - configures scan-time DB cache profiles and logs `PoolStatistics`
-- [`classic-shared-core`](../../foundation/classic-shared-core) - shared runtime policy used by higher-level callers and benchmarks
+- [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - sole active downstream consumer; opens `FormIdValueLookup::sqlite_databases()` per scan run when FormID value resolution is enabled, runs `FormIDFindingAnalyzer` against it, and awaits `close()` deterministically after per-log tasks join
+- [`classic-shared-core`](../../foundation/classic-shared-core) - shared Tokio runtime used by higher-level callers, unit tests, and Criterion benchmarks
 
-This crate sits upstream of the optional FormID-enrichment path in [`classic-scanlog-core`](../../business-logic/classic-scanlog-core). Scanlog analysis can run without it, but richer entry descriptions depend on it.
+`classic-cpp-bridge` does not depend on `classic-database-core` and exposes no database module.
 
 ---
 
 ## Usage Example
 
-This example follows the real public API used by tests and downstream crates.
-
 ```rust
-use classic_database_core::{DEFAULT_CACHE_TTL_SECS, DatabasePool};
+use classic_database_core::{FormIdValueLookup, FormIdValueLookupOutcome};
 use std::path::PathBuf;
-use std::time::Duration;
 
-# async fn example() -> Result<(), classic_database_core::DatabaseError> {
-let pool = DatabasePool::new(
-    Some(8),
-    Duration::from_secs(DEFAULT_CACHE_TTL_SECS),
+# async fn example() -> Result<(), classic_database_core::FormIdValueLookupError> {
+let lookup = FormIdValueLookup::sqlite_databases(
+    vec![
+        PathBuf::from("C:/CLASSIC/CLASSIC Data/databases/Fallout4 FormIDs Main.db"),
+        PathBuf::from("C:/CLASSIC/CLASSIC Data/databases/Fallout4 FormIDs Local.db"),
+    ],
     "Fallout4".to_string(),
-);
-
-pool.initialize(vec![
-    PathBuf::from("C:/CLASSIC/CLASSIC Data/databases/Fallout4 FormIDs Main.db"),
-    PathBuf::from("C:/CLASSIC/CLASSIC Data/databases/Fallout4 FormIDs Local.db"),
-])
+)
 .await?;
 
-if let Some(entry) = pool.get_entry("0000003C", "Fallout4.esm", None).await? {
-    println!("Found entry: {entry}");
+match lookup.lookup("00003C", "Fallout4.esm").await? {
+    FormIdValueLookupOutcome::Found(entry) => println!("Found entry: {entry}"),
+    FormIdValueLookupOutcome::Missing => println!("No entry found"),
+    FormIdValueLookupOutcome::Disabled => println!("Lookup disabled (no databases on disk)"),
 }
 
-let results = pool
-    .get_entries_batch(
-        vec![
-            ("0000003C".to_string(), "Fallout4.esm".to_string()),
-            ("02000800".to_string(), "SomeMod.esp".to_string()),
-        ],
-        None,
-        100,
-    )
+let outcomes = lookup
+    .lookup_batch(vec![
+        ("00003C".to_string(), "Fallout4.esm".to_string()),
+        ("000800".to_string(), "SomeMod.esp".to_string()),
+    ])
     .await?;
 
-println!("Resolved {} entries", results.len());
-println!("Cache size: {}", pool.cache_size());
-println!("Stats: {:?}", pool.get_stats()?);
+println!("Resolved {} positional outcomes", outcomes.len());
 
-pool.close().await?;
+lookup.close().await?;
 # Ok(())
 # }
 ```
-
-If you want to query a different table than the pool's default game table, pass `Some("OtherTable")` as the `table` argument to `get_entry()` or `get_entries_batch()`.
 
 ---
 
 ## Contributor Notes And Known Limits
 
-- The public API is entirely re-export based; changing `src/lib.rs` changes the crate surface.
-- The internal module name is `pool_sqlx`, but consumers should treat `lib.rs` re-exports as the supported surface.
-- Table names are interpolated directly into SQL strings (SQLite cannot bind identifiers as parameters), but `get_entry()` and `get_entries_batch()` validate the resolved name as a safe unquoted SQLite identifier first and reject unsafe values with `DatabaseError::InvalidTableIdentifier`; see [Table identifier validation](#table-identifier-validation). `set_game_table()` itself does not validate, so the lookup-time guard is the enforcement point.
-- Cross-database duplicate resolution is not documented as a stable priority contract. The current implementation returns the first match it encounters, and contributors should not assume a documented precedence rule between database files.
-- `initialize()` silently ignores nonexistent database files, so `is_available()` is the practical check for whether any usable pools exist.
-- `DatabaseError::NotFound` is public, but the normal initialization path does not currently use it for missing files.
-- `optimize()` currently runs `ANALYZE`; source comments note that `VACUUM` is not attempted because pools are opened read-only.
+- The public API is strictly the five re-exports in `src/lib.rs` (ADR-0015). Keep pool internals, tuning knobs, and statistics crate-private in `src/pool_sqlx.rs`.
+- `game_table` is immutable for the lifetime of a `FormIdValueLookup` handle and validated upfront in `sqlite()` and `sqlite_databases()`.
+- Read-only table presence is probed once per opened pool in `sqlite_schema` and cached for the handle's lifetime; runtime schema mutations on an already-open read-only file are intentionally not re-probed.
+- Cross-database duplicate resolution is not a stable priority contract: when duplicate `(formid, plugin)` rows exist across separate DB files, the first match returned wins.
+- `clear_cache()` exists primarily for cold-vs-warm benchmarking and testing under default Cargo features without leaking internal pool types.
 - The crate depends on `tokio`, but runtime construction belongs in higher layers, not here.
 
 If you extend this crate, update this document when you change:
 
 - re-exports in `src/lib.rs`
-- connection-budget allocation behavior
-- cache TTL, cleanup, or eviction semantics
-- single or batch lookup ordering/priority rules
-- expected SQLite table shape
+- `FormIdValueLookup` constructors, outcomes, or error codes
+- internal scan-workload cache or connection-budget defaults
+- expected SQLite table shape or cached table-presence rules
 - integration assumptions used by [`classic-scanlog-core`](../../business-logic/classic-scanlog-core)
