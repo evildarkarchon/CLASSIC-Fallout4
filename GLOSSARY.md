@@ -101,6 +101,10 @@ _Avoid_: backup path string, automatic repair, `.prev` rollback
 The first-party distribution channel through which CLASSIC clients discover, review, install, and roll back newer YAML Data. It is the maintained update path for curated YAML Data, not a generic arbitrary data feed.
 _Avoid_: YAML updater, data update constants, update feed
 
+**App Update Notification**:
+The payload-free first-party notification channel through which CLASSIC clients learn that a newer CLASSIC binary release is available or that the installed client version is deprecated. It advises the user without downloading, installing, or rolling back binary assets, and is distinct from the YAML Data Update Channel.
+_Avoid_: app updater, binary auto-update, version banner, update feed
+
 **Installation Root**:
 The directory of one CLASSIC installation that holds its CLASSIC Data, User Settings, and Local Ignore YAML Data. Every operation for that installation is anchored to the same Installation Root.
 _Avoid_: data root, CLASSIC root, app dir
