@@ -25,7 +25,7 @@ use crate::plugin_analyzer::PluginAnalyzer;
 use crate::plugin_evidence_analyzer::PluginEvidenceAnalyzer;
 use crate::record_scanner::RecordScanner;
 use crate::report::{AutoscanReportAssembler, AutoscanReportFacts, write_autoscan_report};
-use crate::scan_run::CrashLogScanSetupResult;
+use crate::scan_run::{CrashLogScanSetupResult, ScanProgressPhase};
 use crate::segment_key;
 use crate::version::{
     CrashgenVersion, CrashgenVersionStatus, check_crashgen_version_status,
@@ -41,70 +41,11 @@ use classic_file_io_core::FileIOCore;
 use classic_version_registry_core::{
     CrashgenConfig, GameVersion as RegistryGameVersion, VersionInfo, get_version_registry,
 };
-use classic_vocabulary::Vocabulary;
 use indexmap::IndexMap;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
-
-/// Coarse-grained scan progress phases emitted at orchestration boundaries.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum ScanProgressPhase {
-    /// File read and initial setup work.
-    Setup,
-    /// Log parsing and shared context construction.
-    Parse,
-    /// Analyzer execution over prepared shared data.
-    Analyze,
-    /// Report composition and result finalization.
-    Finalize,
-}
-
-impl Vocabulary for ScanProgressPhase {
-    const VARIANTS: &'static [Self] = &[Self::Setup, Self::Parse, Self::Analyze, Self::Finalize];
-
-    /// These tokens are frozen. This type never had a token method of its own —
-    /// the Python and Node surfaces each wrote the same four strings out by hand,
-    /// and the C++ bridge maps to a mirrored enum — so these are the spellings
-    /// both string surfaces already published (before ADR-0010 retired them)
-    /// rather than new identifiers.
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Setup => "setup",
-            Self::Parse => "parse",
-            Self::Analyze => "analyze",
-            Self::Finalize => "finalize",
-        }
-    }
-
-    /// The present participle, because the only place a phase is ever shown is a
-    /// progress line describing work in flight. This settles the widest wording
-    /// divergence of the four enums adopted here: the TUI renders `Preparing`,
-    /// `Parsing`, `Analyzing`, `Finalizing`, while the Qt GUI renders `setup`,
-    /// `parse`, `analysis`, `finalization` — verb stems for the first two and
-    /// nouns for the last two. The participle wins because it is the only form
-    /// that reads grammatically in the sentence both frontends build around it:
-    /// `Parsing crash.log`, not `parse crash.log` or `analysis crash.log`.
-    ///
-    /// Lower case, like every other label in this workspace that contains no
-    /// glossary domain term. The TUI already upper-cases a sentence-initial label
-    /// at the point of use, which is where that capitalization rule belongs; it
-    /// does the same for a per-log disposition.
-    ///
-    /// `Setup` is the one label that is more than a respelling of its token: the
-    /// phase covers reading the file and preparing shared context, and `preparing`
-    /// also keeps it from reading as the unrelated FCX Mode setup validation that
-    /// `CrashLogScanRunStatus::SetupFailed` names.
-    fn label(self) -> &'static str {
-        match self {
-            Self::Setup => "preparing",
-            Self::Parse => "parsing",
-            Self::Analyze => "analyzing",
-            Self::Finalize => "finalizing",
-        }
-    }
-}
 
 struct ScanAnalysisContext {
     processed_lines: Vec<String>,
@@ -1233,69 +1174,6 @@ impl OrchestratorCore {
     #[must_use]
     pub fn is_initialized(&self) -> bool {
         self.initialized
-    }
-
-    /// Asynchronously processes a single crash log file and generates an analysis report.
-    ///
-    /// This function performs a complete analysis pipeline:
-    /// 1. Reads the crash log file using async I/O
-    /// 2. Splits the content into lines
-    /// 3. Parses the log into segments using SIMD-optimized parsing
-    /// 4. Generates a basic analysis report with segment count
-    /// 5. Measures and reports processing time
-    ///
-    /// The function uses efficient async I/O and parallel processing where applicable.
-    /// The pipeline includes FormID extraction, plugin evidence, and aggregate semantic
-    /// Mod Guidance analysis before canonical report assembly.
-    ///
-    /// # Arguments
-    ///
-    /// * `log_path` - Path to the crash log file to analyze
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(AnalysisResult)` containing:
-    /// - Generated report lines
-    /// - Processing statistics
-    /// - Processing time in milliseconds
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(ScanLogError)` if:
-    /// - File cannot be read (not found, permission denied, etc.)
-    /// - File encoding cannot be detected or converted
-    /// - Parsing fails due to invalid log format
-    ///
-    /// # Performance
-    ///
-    /// - Uses async I/O for non-blocking file operations
-    /// - SIMD-optimized log segmentation (20-40x faster than Python)
-    /// - Typical processing time: 50-200ms per log file
-    ///
-    /// # Example
-    ///
-    /// ```ignore
-    /// use classic_scanlog_core::{AnalysisConfig, OrchestratorCore};
-    ///
-    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let config = AnalysisConfig::new("Fallout4".to_string(), "auto".to_string());
-    /// let orchestrator = OrchestratorCore::new(config)?;
-    ///
-    /// let result = orchestrator.process_log("crash-2024-01-01.log".to_string()).await?;
-    ///
-    /// if result.success {
-    ///     println!("Analysis completed in {}ms", result.processing_time_ms);
-    ///     for line in result.report_lines {
-    ///         print!("{}", line);
-    ///     }
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
-    // Exercised only by the sibling unit tests; there is no production caller.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub async fn process_log(&self, log_path: String) -> Result<AnalysisResult> {
-        self.process_log_with_progress(log_path, |_| {}).await
     }
 
     /// Processes a single log while reporting coarse phase transitions.
