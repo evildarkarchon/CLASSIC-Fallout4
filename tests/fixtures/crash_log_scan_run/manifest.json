@@ -234,7 +234,7 @@
     },
     {
       "category": "progress_phase",
-      "path": "business-logic/classic-scanlog-core/src/orchestrator.rs",
+      "path": "business-logic/classic-scanlog-core/src/scan_run/types.rs",
       "name": "ScanProgressPhase"
     },
     {
