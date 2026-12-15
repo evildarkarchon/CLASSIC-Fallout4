@@ -6,8 +6,8 @@
 //! `contract` consume these types directly without shadow structs or
 //! translation glue.
 
+use crate::ScanProgressPhase;
 use crate::log_collection::RejectedInput;
-use crate::{ConfigIssue, ScanProgressPhase};
 use classic_config_core::{
     InspectedYamlDataFile, InstalledYamlDataSnapshot, LocalIgnoreRecoveryPlan,
     LocalIgnoreResetConflict, LocalIgnoreResetError, LocalIgnoreResetResult,
@@ -29,11 +29,11 @@ pub use classic_config_core::InstalledYamlDataDiagnosticKind as InstalledYamlDat
 /// Structured attribution for one scan-run selection, fallback, or generation event.
 pub use classic_config_core::InstalledYamlDataDiagnostic as InstalledYamlDataRunDiagnostic;
 
-/// Typed Game Setup Intake and FCX configuration-issue Vocabulary enums owned by
+/// Typed Game Setup Intake enums and FCX configuration-issue types owned by
 /// `classic-scangame-core` and exposed directly on [`CrashLogScanSetupResult`].
 pub use classic_scangame_core::{
-    GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus, GameSetupPathUpdateKind,
-    GameSetupRequiredAction, IssueSeverity,
+    ConfigIssue, GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus,
+    GameSetupPathUpdateKind, GameSetupRequiredAction, IssueSeverity,
 };
 
 /// Typed User Settings facts supplied by a Crash Log Scan adapter.

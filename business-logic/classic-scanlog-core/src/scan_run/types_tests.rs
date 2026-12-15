@@ -126,26 +126,34 @@ fn setup_result_fields_use_the_typed_scangame_vocabulary_enums() {
             kind: GameSetupPathUpdateKind::GameRoot,
             path: PathBuf::from("detected-game"),
         }],
-        configuration_issues: vec![ConfigIssue::new(
-            "Fallout4Custom.ini".to_string(),
-            Some("Display".to_string()),
-            "iPresentInterval".to_string(),
-            "1".to_string(),
-            "0".to_string(),
-            "Disable VSync".to_string(),
-            IssueSeverity::Error,
-        )],
+        configuration_issues: vec![classic_scangame_core::ConfigIssue {
+            file_path: PathBuf::from("Fallout4Custom.ini"),
+            section: "Display".to_string(),
+            setting: "iPresentInterval".to_string(),
+            current_value: "1".to_string(),
+            recommended_value: "0".to_string(),
+            description: "Disable VSync".to_string(),
+            severity: IssueSeverity::Error,
+        }],
         actions: vec![GameSetupRequiredAction::ChooseGameVersion],
         fatal_errors: Vec::new(),
         message: Some("Game setup requires additional input".to_string()),
         rendered_report: String::new(),
     };
 
+    let unified_issue: &crate::ConfigIssue = &setup.configuration_issues[0];
+    let scangame_issue: &classic_scangame_core::ConfigIssue = unified_issue;
+
     assert_eq!(setup.status.as_str(), "action_required");
     assert_eq!(setup.checks[0].kind.as_str(), "executable_version");
     assert_eq!(setup.checks[0].state.as_str(), "failed");
     assert_eq!(setup.path_updates[0].kind.as_str(), "game_root");
-    assert_eq!(setup.configuration_issues[0].severity.as_str(), "error");
+    assert_eq!(
+        scangame_issue.file_path,
+        PathBuf::from("Fallout4Custom.ini")
+    );
+    assert_eq!(scangame_issue.section, "Display");
+    assert_eq!(scangame_issue.severity.as_str(), "error");
     assert_eq!(setup.actions[0].as_str(), "choose_game_version");
 }
 

@@ -23,7 +23,7 @@ use classic_scanlog_core::{
 };
 use classic_vocabulary::Vocabulary;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use DisplaySegment::{Emphasis, Label, Name, Path as PathSegment, Text};
 use DisplaySeverity::{Failure, Info, Notice, Success, Warning};
@@ -144,11 +144,11 @@ pub fn render_setup_result(setup: &CrashLogScanSetupResult) -> Vec<DisplayLine> 
         let mut segments = vec![
             Label(issue.severity.label()),
             Text("-"),
-            PathSegment(PathBuf::from(&issue.file_path)),
+            PathSegment(issue.file_path.clone()),
         ];
-        if let Some(section) = issue.section.as_deref() {
+        if !issue.section.trim().is_empty() {
             segments.push(Text("section"));
-            segments.push(Name(section.to_string()));
+            segments.push(Name(issue.section.clone()));
         }
         segments.extend([
             Text("setting"),
