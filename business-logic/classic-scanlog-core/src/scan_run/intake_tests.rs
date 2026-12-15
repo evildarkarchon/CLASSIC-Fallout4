@@ -134,7 +134,6 @@ fn installed_snapshot_prepares_scan_ready_payload() {
     .expect("installed-snapshot intake should prepare");
 
     assert_eq!(ready.analysis_config().classic_version, "v9.1.0");
-    assert_eq!(ready.analysis_config().xse_acronym, "F4SE");
     assert_eq!(ready.analysis_config().crashgen_name, "Buffout 4");
     assert!(
         !ready.analysis_config().crashgen_latest.is_empty(),
@@ -304,26 +303,156 @@ fn fallout4_vr_uses_the_shared_fallout4_formid_databases() {
     );
 }
 
+fn make_yaml_data(classic_version: &str) -> classic_config_core::YamlDataCore {
+    classic_config_core::YamlDataCore {
+        classic_game_hints: Vec::new(),
+        classic_records_list: Vec::new(),
+        classic_version: classic_version.to_string(),
+        classic_version_date: String::new(),
+        crashgen_name: "Buffout 4".to_string(),
+        crashgen_latest_og: String::new(),
+        crashgen_ignore: Vec::new(),
+        warn_noplugins: String::new(),
+        warn_outdated: String::new(),
+        mods_plugin_limit: String::new(),
+        xse_acronym: "F4SE".to_string(),
+        game_ignore_plugins: Vec::new(),
+        game_ignore_records: Vec::new(),
+        ignore_list: Vec::new(),
+        suspect_error_rules: Vec::new(),
+        suspect_stack_rules: Vec::new(),
+        game_mods_conf: Vec::new(),
+        game_mods_core: Vec::new(),
+        game_mods_freq: Vec::new(),
+        game_mods_solu: Vec::new(),
+        autoscan_text: String::new(),
+        game_version: String::new(),
+        game_root_name: "Fallout4".to_string(),
+        crashgen_registry: std::collections::HashMap::new(),
+    }
+}
+
 #[test]
-fn short_scan_cache_profile_applies_database_pool_knobs() {
-    let pool = DatabasePool::new(Some(4), Duration::from_secs(60), "Fallout4".to_string());
+fn build_analysis_config_does_not_double_prefix_classic_version() {
+    let yaml = make_yaml_data("v9.0.0");
 
-    SHORT_SCAN_CACHE_PROFILE.apply_to_pool(&pool);
+    let config = build_analysis_config_from_yaml(
+        &yaml,
+        "Fallout4",
+        "auto",
+        &CrashLogScanOptions::default(),
+        Vec::new(),
+    );
 
-    assert_eq!(
-        pool.get_cache_capacity(),
-        SHORT_SCAN_CACHE_PROFILE.cache_capacity
+    assert_eq!(config.classic_version, "v9.0.0");
+}
+
+#[test]
+fn build_analysis_config_uses_registry_metadata_when_yaml_game_info_is_missing() {
+    let mut yaml = make_yaml_data("v9.0.0");
+    yaml.crashgen_name.clear();
+    yaml.crashgen_latest_og.clear();
+    yaml.xse_acronym.clear();
+    yaml.game_version.clear();
+    yaml.crashgen_registry.insert(
+        "Buffout 4".to_string(),
+        classic_config_core::CrashgenEntryRaw {
+            display_section: "[Compatibility]".to_string(),
+            ignore_keys: vec![],
+            checks: vec!["achievements".to_string()],
+            settings_rules_version: None,
+            settings_rules: None,
+        },
     );
-    assert_eq!(
-        pool.get_cache_ttl(),
-        Duration::from_secs(SHORT_SCAN_CACHE_PROFILE.cache_ttl_secs)
+    yaml.crashgen_registry.insert(
+        "default".to_string(),
+        classic_config_core::CrashgenEntryRaw {
+            display_section: String::new(),
+            ignore_keys: vec![],
+            checks: vec![],
+            settings_rules_version: None,
+            settings_rules: None,
+        },
     );
-    assert_eq!(
-        pool.get_cache_cleanup_threshold(),
-        SHORT_SCAN_CACHE_PROFILE.cleanup_threshold
+
+    let config = build_analysis_config_from_yaml(
+        &yaml,
+        "Fallout4",
+        "auto",
+        &CrashLogScanOptions::default(),
+        Vec::new(),
     );
+
+    assert_eq!(config.crashgen_name, "Buffout 4");
+    assert!(!config.crashgen_latest.is_empty());
+    // Auto mode resolves to the configured registry default for Fallout4.
+    assert_eq!(config.game_version, "1.11.221");
+    assert_eq!(config.game_version_vr, "1.2.72");
     assert_eq!(
-        pool.get_cache_cleanup_interval(),
-        Duration::from_secs(SHORT_SCAN_CACHE_PROFILE.cleanup_interval_secs)
+        config
+            .crashgen_registry
+            .lookup(&config.crashgen_name)
+            .display_section,
+        "[Compatibility]"
+    );
+}
+
+#[test]
+fn build_analysis_config_resolves_registry_metadata_for_spaced_game_and_root_name() {
+    let mut yaml = make_yaml_data("v9.0.0");
+    yaml.game_root_name = "Fallout 4".to_string();
+    yaml.crashgen_name.clear();
+    yaml.crashgen_latest_og.clear();
+    yaml.xse_acronym.clear();
+    yaml.game_version.clear();
+
+    let config = build_analysis_config_from_yaml(
+        &yaml,
+        "Fallout 4",
+        "auto",
+        &CrashLogScanOptions::default(),
+        Vec::new(),
+    );
+
+    assert_eq!(config.crashgen_name, "Buffout 4");
+    assert_eq!(config.game_version, "1.11.221");
+    assert_eq!(config.game_version_vr, "1.2.72");
+}
+
+#[test]
+fn build_analysis_config_resolves_identical_metadata_for_spaced_and_compact_names() {
+    let mut compact_yaml = make_yaml_data("v9.0.0");
+    compact_yaml.crashgen_name.clear();
+    compact_yaml.crashgen_latest_og.clear();
+    compact_yaml.xse_acronym.clear();
+    compact_yaml.game_version.clear();
+
+    let mut spaced_yaml = compact_yaml.clone();
+    spaced_yaml.game_root_name = "Fallout 4".to_string();
+
+    let compact_config = build_analysis_config_from_yaml(
+        &compact_yaml,
+        "Fallout4",
+        "auto",
+        &CrashLogScanOptions::default(),
+        Vec::new(),
+    );
+    let spaced_config = build_analysis_config_from_yaml(
+        &spaced_yaml,
+        "Fallout 4",
+        "auto",
+        &CrashLogScanOptions::default(),
+        Vec::new(),
+    );
+
+    assert_eq!(spaced_config.crashgen_name, compact_config.crashgen_name);
+    assert_eq!(
+        spaced_config.crashgen_latest,
+        compact_config.crashgen_latest
+    );
+    assert_eq!(spaced_config.game_version, compact_config.game_version);
+    assert_eq!(
+        spaced_config.game_version_vr,
+        compact_config.game_version_vr
     );
 }

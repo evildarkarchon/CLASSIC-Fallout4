@@ -1,8 +1,9 @@
 use crate::ScanLogError;
+use classic_database_core::FormIdValueLookup;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier};
+use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
 
 /// Request-scoped deterministic fault controls used by final-contract behavior tests.
@@ -17,6 +18,7 @@ pub(crate) struct ScanRunTestHooks {
     movement_failure: Option<InjectedMovementFailure>,
     yaml_cache_root: Option<PathBuf>,
     local_ignore_reset_gate: Option<LocalIgnoreResetGate>,
+    captured_formid_lookup: Option<Arc<Mutex<Option<FormIdValueLookup>>>>,
 }
 
 /// Deterministic two-party gate at the scan coordinator's reset critical-section boundary.
@@ -115,6 +117,16 @@ impl ScanRunTestHooks {
         self
     }
 
+    /// Captures the run-scoped FormID Value Lookup handle constructed for this run.
+    #[must_use]
+    pub(crate) fn with_formid_lookup_capture(
+        mut self,
+        slot: Arc<Mutex<Option<FormIdValueLookup>>>,
+    ) -> Self {
+        self.captured_formid_lookup = Some(slot);
+        self
+    }
+
     /// Returns the deterministic pre-analysis delay for one Crash Log.
     pub(crate) fn analysis_delay(&self, discovery_index: usize) -> Option<Duration> {
         self.analysis_delays.get(&discovery_index).copied()
@@ -162,6 +174,15 @@ impl ScanRunTestHooks {
     pub(crate) fn enter_local_ignore_reset_critical_section(&self) {
         if let Some(gate) = &self.local_ignore_reset_gate {
             gate.enter_and_wait();
+        }
+    }
+
+    /// Records the run-scoped FormID Value Lookup handle when a test requested capture.
+    pub(crate) fn record_formid_lookup(&self, lookup: FormIdValueLookup) {
+        if let Some(slot) = &self.captured_formid_lookup {
+            *slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(lookup);
         }
     }
 }

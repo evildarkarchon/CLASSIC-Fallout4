@@ -87,7 +87,7 @@ agree.
 - `GameScanOrchestrator`, `GameScanConfig`, `GameScanResult`, `ModScanResult`
 - `detect_config_issues(game_path, game_name)`
 - `CrashgenCheckOrchestrator`, `CrashgenReport`
-- `GameSetupIntake`, `GameSetupIntakeResult`, `GameSetupCheck`, `GameSetupPathUpdate`, `GameSetupPathUpdateKind`, `GameSetupIntakeStatus`, `GameSetupCheckState`, `GameSetupCheckKind`, `GameSetupRequiredAction`, `IssueSeverity`, `game_setup_needs_path_detection()`
+- `GameSetupIntake`, `GameSetupIntakeResult`, `GameSetupCheck`, `GameSetupPathUpdate`, `GameSetupPathUpdateKind`, `GameSetupIntakeStatus`, `GameSetupCheckState`, `GameSetupCheckKind`, `GameSetupRequiredAction`, `ConfigIssue`, `IssueSeverity`, `game_setup_needs_path_detection()`
 - `WrittenGameSetupReport`, `GameSetupReportError`, `requires_attention()`, `game_setup_report_filename()`, `assemble_game_setup_report_markdown()`, `write_game_setup_report()`, `write_game_setup_report_at()`
 - `GameIntegrityChecker`, `IntegrityConfig`
 - `XseChecker`, `GameVersion`, `ValidationResult`

@@ -33,7 +33,6 @@ pub mod crashgen_registry;
 pub mod crashgen_settings_analyzer;
 pub mod custom_scan;
 pub mod error;
-pub(crate) mod fcx_handler;
 pub mod formid;
 pub mod formid_analyzer;
 pub mod formid_finding_analyzer;
@@ -41,7 +40,6 @@ pub mod gpu_detector;
 pub mod log_collection;
 pub mod mod_guidance_analyzer;
 pub mod named_record_finding_analyzer;
-pub(crate) mod orchestrator;
 pub mod papyrus;
 pub mod parser;
 pub mod patterns;
@@ -57,6 +55,7 @@ pub mod version;
 
 // Re-export key types for convenience
 pub use analyzer::{AnalyzerError, AnalyzerErrorCode, AnalyzerKind, AnalyzerResult};
+pub use classic_scangame_core::{ConfigIssue, IssueSeverity};
 pub use crash_pattern::detect_crash_pattern;
 pub use crash_suspect_analyzer::{
     CrashSuspectAnalysisInput, CrashSuspectAnalysisResult, CrashSuspectAnalyzer,
@@ -74,7 +73,6 @@ pub use custom_scan::{
     validate_custom_scan_path, validate_settings_paths,
 };
 pub use error::ScanLogError;
-pub use fcx_handler::{ConfigIssue, IssueSeverity};
 pub use formid::{FormIDAnalyzer, RustFormIDAnalyzer};
 pub use formid_analyzer::{extract_formids_batch, is_valid_formid, validate_formids_batch};
 pub use formid_finding_analyzer::{
@@ -96,8 +94,6 @@ pub use named_record_finding_analyzer::{
     NamedRecordFinding, NamedRecordFindingAnalysisInput, NamedRecordFindingAnalysisResult,
     NamedRecordFindingAnalyzer,
 };
-pub use orchestrator::ScanProgressPhase;
-pub(crate) use orchestrator::{AnalysisConfig, AnalysisResult, OrchestratorCore};
 pub use papyrus::{PapyrusAnalyzer, PapyrusError, PapyrusStats};
 pub use parser::{LogParser, StreamingIteratorParser, StreamingLogParser};
 pub use patterns::PatternMatcher;
@@ -119,8 +115,8 @@ pub use scan_run::{
     CrashLogScanOptions, CrashLogScanRejectedInput, CrashLogScanRunStatus, CrashLogScanSetupCheck,
     CrashLogScanSetupContext, CrashLogScanSetupPathUpdate, CrashLogScanSetupResult,
     GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus, GameSetupPathUpdateKind,
-    GameSetupRequiredAction, StandardCrashLogScanSource, StandardUnsolvedLogsIntent,
-    TargetedCrashLogScanSource,
+    GameSetupRequiredAction, ScanProgressPhase, StandardCrashLogScanSource,
+    StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
 };
 pub use simplified_logs::{is_inside_simplified_logs, simplified_logs_directory};
 pub use version::{

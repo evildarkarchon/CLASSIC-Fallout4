@@ -9,12 +9,14 @@ use crate::scan_run::{
     StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
 };
 use classic_config_core::YamlDataContentIdentity;
+use classic_database_core::{FormIdValueLookup, FormIdValueLookupOutcome};
 use classic_shared_core::GameId;
 use classic_shared_core::get_runtime;
 use classic_vocabulary::{
     Vocabulary, assert_twin_vocabulary_conformance, assert_vocabulary_conformance,
 };
 use serde::Deserialize;
+use sqlx::sqlite::SqlitePoolOptions;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier};
@@ -2562,7 +2564,7 @@ fn final_operation_rejects_zero_concurrency_with_typed_request_stage() {
 #[test]
 fn final_log_result_preserves_multiple_structured_failure_stages() {
     let fixture = shared_failure_fixtures().log_result;
-    let failures = super::super::engine::collect_log_failures(
+    let failures = super::super::executor::collect_log_failures(
         Some(fixture.failures[0].message.clone()),
         Some(fixture.failures[1].message.clone()),
         Some(fixture.failures[2].message.clone()),
@@ -3662,7 +3664,7 @@ fn standard_log_without_stack_trace_is_unsolved_moved_and_unreported() {
     assert!(entry.failures.is_empty(), "{:?}", entry.failures);
     assert_eq!(
         entry.message.as_deref(),
-        Some(crate::orchestrator::UNSOLVED_NO_STACK_TRACE_MESSAGE)
+        Some(super::super::executor::UNSOLVED_NO_STACK_TRACE_MESSAGE)
     );
     assert!(entry.autoscan_report.is_none());
     assert!(entry.moved_to_unsolved_logs);
@@ -4353,4 +4355,1584 @@ fn relative_unsolved_logs_destination_is_rejected_at_the_scan_run_interface() {
         "unexpected error message: {}",
         custom_error.message
     );
+}
+
+// --- End-to-end analysis behavior through scan_run::contract::execute --------
+
+const BENCH_FIXTURE_LOG_SMALL: &str = include_str!("../../benches/fixtures/crash-0DB9300.log");
+const BENCH_FIXTURE_LOG_LARGE: &str =
+    include_str!("../../benches/fixtures/crash-2022-06-05-12-58-02.log");
+const ADDICTOL_AE_GAME_VERSION_HEADER: &str = "Fallout 4 v1.11.191";
+const TEST_PLUGIN_LIMIT_NOTICE: &str = "PLUGIN LIMIT NOTICE FOR TESTS";
+
+fn write_custom_yaml_tree(
+    data: &std::path::Path,
+    main_extra: &str,
+    exclude_log_records_yaml: &str,
+    game_extra: &str,
+    crashgen_registry_yaml: Option<&str>,
+) {
+    std::fs::create_dir_all(data.join("databases")).expect("database dir should be created");
+    std::fs::write(
+        data.join("databases").join("CLASSIC Main.yaml"),
+        format!(
+            concat!(
+                "schema_version: \"2.0\"\n",
+                "CLASSIC_Info:\n",
+                "  version: \"v9.1.0\"\n",
+                "  version_date: \"2026-06-30\"\n",
+                "  default_ignorefile: |\n",
+                "    CLASSIC_Ignore_Fallout4: []\n",
+                "CLASSIC_Interface:\n",
+                "  autoscan_text_Fallout4: \"Autoscan Fallout 4\"\n",
+                "{main_extra}",
+                "catch_log_records:\n",
+                "  - TESObjectREFR\n",
+                "exclude_log_records:\n",
+                "{exclude_log_records_yaml}",
+            ),
+            main_extra = main_extra,
+            exclude_log_records_yaml = exclude_log_records_yaml,
+        ),
+    )
+    .expect("main YAML should be written");
+    let registry_section = crashgen_registry_yaml.unwrap_or(concat!(
+        "Crashgen_Registry:\n",
+        "  default:\n",
+        "    display_section: \"\"\n",
+        "    ignore_keys: []\n",
+        "    checks: []\n",
+    ));
+    std::fs::write(
+        data.join("databases").join("CLASSIC Fallout4.yaml"),
+        format!(
+            concat!(
+                "schema_version: \"1.0\"\n",
+                "Game_Info:\n",
+                "  XSE_Acronym: \"F4SE\"\n",
+                "  GameVersion: \"1.10.163\"\n",
+                "  CRASHGEN_LatestVer: \"1.28.6\"\n",
+                "  CRASHGEN_LogName: \"Buffout 4\"\n",
+                "  Main_Root_Name: \"Fallout4\"\n",
+                "Crashlog_Plugins_Exclude: []\n",
+                "Crashlog_Records_Exclude: []\n",
+                "{game_extra}",
+                "{registry_section}",
+            ),
+            game_extra = game_extra,
+            registry_section = registry_section,
+        ),
+    )
+    .expect("game YAML should be written");
+    std::fs::write(
+        data.join("CLASSIC Ignore.yaml"),
+        "CLASSIC_Ignore_Fallout4: []\n",
+    )
+    .expect("ignore YAML should be written");
+}
+
+fn run_single_targeted_log(
+    root: &std::path::Path,
+    filename: &str,
+    contents: &str,
+    options: contract::Options,
+) -> (contract::RunResult, Option<String>) {
+    let log_dir = root.join("Selected");
+    std::fs::create_dir_all(&log_dir).expect("selected directory should be created");
+    let log_path = log_dir.join(filename);
+    std::fs::write(&log_path, contents).expect("fixture crash log should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "auto".to_string(),
+            options,
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_path],
+        },
+    );
+
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("isolated-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("targeted scan run should reach a terminal result");
+    let report = result
+        .logs
+        .first()
+        .and_then(|entry| entry.autoscan_report.as_ref())
+        .map(|path| std::fs::read_to_string(path).expect("autoscan report should be readable"));
+    (result, report)
+}
+
+fn addictol_version_newer_than_ae_registry_floor() -> String {
+    let match_result = classic_version_registry_core::get_version_registry().match_version(
+        &classic_version_registry_core::GameVersion::new(1, 11, 191, 0),
+        "Fallout4",
+        false,
+    );
+    let version_info = match_result
+        .version_info
+        .as_ref()
+        .expect("Fallout 4 AE registry entry should exist");
+    let floor = version_info
+        .crashgen_versions
+        .iter()
+        .filter(|config| config.name.eq_ignore_ascii_case("Addictol"))
+        .filter(|config| !config.exact_match)
+        .filter_map(|config| crate::version::CrashgenVersion::parse(&config.version))
+        .min()
+        .expect("Addictol should have an AE registry floor");
+
+    format!("{}.{}.{}", floor.major, floor.minor, floor.patch + 1)
+}
+
+fn structured_mods_solu_log(plugins: &[(&str, &str)]) -> String {
+    let mut lines = vec![
+        "Fallout 4 v1.11.191".to_string(),
+        "Buffout 4 v1.28.6".to_string(),
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0 Fallout4.exe+0000000"
+            .to_string(),
+        String::new(),
+        "PROBABLE CALL STACK:".to_string(),
+        "stack frame".to_string(),
+        "MODULES:".to_string(),
+        "kernel32.dll v10.0.0".to_string(),
+        "F4SE PLUGINS:".to_string(),
+        "buffout4.dll v1.28.6".to_string(),
+        "PLUGINS:".to_string(),
+    ];
+
+    lines.extend(
+        plugins
+            .iter()
+            .map(|(plugin_id, plugin_name)| format!("[{plugin_id}] {plugin_name}")),
+    );
+
+    lines.extend([
+        "REGISTERS:".to_string(),
+        "RAX 0x0".to_string(),
+        "STACK:".to_string(),
+        "stack dump line".to_string(),
+    ]);
+
+    lines.join("\n")
+}
+
+fn crash_log_text(
+    game: &str,
+    crashgen: &str,
+    stack_frame: Option<&str>,
+    plugins: &[&str],
+) -> String {
+    let mut text = format!(
+        "{game}\n{crashgen}\n\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x7FF6EF4C3512 Fallout4.exe+0733512\n\n"
+    );
+    if let Some(frame) = stack_frame {
+        text.push_str(&format!("PROBABLE CALL STACK:\n    {frame}\n\n"));
+    }
+    text.push_str("MODULES:\n    Fallout4.exe v1.10.163.0\n\nPLUGINS:\n");
+    for plugin in plugins {
+        text.push_str(&format!("    {plugin}\n"));
+    }
+    text
+}
+
+#[test]
+fn targeted_run_accepts_addictol_versions_newer_than_registry_floor() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+    let addictol_version = addictol_version_newer_than_ae_registry_floor();
+    let addictol_header = format!("Addictol v{addictol_version} Feb 16 2026 08:02:06");
+    let addictol_module = format!("addictol.dll v{addictol_version}");
+
+    let log_contents = [
+        ADDICTOL_AE_GAME_VERSION_HEADER,
+        addictol_header.as_str(),
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0 Fallout4.exe+0000000",
+        "",
+        "SYSTEM SPECS:",
+        "GPU #1: NVIDIA GeForce RTX 4090",
+        "PROBABLE CALL STACK:",
+        "stack frame",
+        "MODULES:",
+        "kernel32.dll v10.0.0",
+        "F4SE PLUGINS:",
+        addictol_module.as_str(),
+        "PLUGINS:",
+        "[00] Fallout4.esm",
+        "REGISTERS:",
+        "RAX 0x0",
+        "STACK:",
+        "stack dump line",
+    ]
+    .join("\n");
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-addictol-newer-than-floor.log",
+        &log_contents,
+        contract::Options::default(),
+    );
+    let report_text = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(report_text.contains("✅ *You have a valid version of Addictol!*"));
+    assert!(!report_text.contains("OUTDATED"));
+}
+
+#[test]
+fn targeted_run_marks_og_legacy_buffout_1286_valid() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+
+    let log_contents = [
+        "Fallout 4 v1.10.163",
+        "Buffout 4 v1.28.6",
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0 Fallout4.exe+0000000",
+        "",
+        "[Compatibility]",
+        "Achievements: true",
+        "SYSTEM SPECS:",
+        "GPU #1: NVIDIA GeForce RTX 4090",
+        "PROBABLE CALL STACK:",
+        "stack frame",
+        "MODULES:",
+        "kernel32.dll v10.0.0",
+        "F4SE PLUGINS:",
+        "buffout4.dll v1.28.6",
+        "PLUGINS:",
+        "[00] Fallout4.esm",
+        "REGISTERS:",
+        "RAX 0x0",
+        "STACK:",
+        "stack dump line",
+    ]
+    .join("\n");
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-buffout-og-legacy-valid.log",
+        &log_contents,
+        contract::Options::default(),
+    );
+    let report_text = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(report_text.contains("✅ *You have a valid version of Buffout 4!*"));
+}
+
+#[test]
+fn targeted_run_marks_og_midrange_buffout_outdated() {
+    for version in ["1.30.0", "1.37.0"] {
+        let temp = tempdir().expect("tempdir should succeed");
+        let root = temp.path();
+        write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+
+        let log_contents = [
+            "Fallout 4 v1.10.163",
+            &format!("Buffout 4 v{version}"),
+            "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0 Fallout4.exe+0000000",
+            "",
+            "[Compatibility]",
+            "Achievements: true",
+            "SYSTEM SPECS:",
+            "GPU #1: NVIDIA GeForce RTX 4090",
+            "PROBABLE CALL STACK:",
+            "stack frame",
+            "MODULES:",
+            "kernel32.dll v10.0.0",
+            "F4SE PLUGINS:",
+            &format!("buffout4.dll v{version}"),
+            "PLUGINS:",
+            "[00] Fallout4.esm",
+            "REGISTERS:",
+            "RAX 0x0",
+            "STACK:",
+            "stack dump line",
+        ]
+        .join("\n");
+
+        let (result, report) = run_single_targeted_log(
+            root,
+            &format!("crash-buffout-og-outdated-{version}.log"),
+            &log_contents,
+            contract::Options::default(),
+        );
+        let report_text = report.expect("successful log should write an Autoscan Report");
+
+        assert_eq!(
+            result.logs[0].disposition,
+            contract::LogDisposition::Succeeded,
+            "Buffout {version} should still process"
+        );
+        assert!(
+            report_text.contains("***❌ WARNING: YOUR Buffout 4 IS OUTDATED!"),
+            "Buffout {version} on OG should be outdated"
+        );
+    }
+}
+
+#[test]
+fn targeted_run_does_not_validate_old_buffout_against_addictol_floor() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+
+    let log_contents = [
+        "Fallout 4 v1.10.984",
+        "Buffout 4 v1.30.0",
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0 Fallout4.exe+0000000",
+        "",
+        "[Compatibility]",
+        "Achievements: true",
+        "SYSTEM SPECS:",
+        "GPU #1: NVIDIA GeForce RTX 4090",
+        "PROBABLE CALL STACK:",
+        "stack frame",
+        "MODULES:",
+        "kernel32.dll v10.0.0",
+        "F4SE PLUGINS:",
+        "buffout4.dll v1.30.0",
+        "PLUGINS:",
+        "[00] Fallout4.esm",
+        "REGISTERS:",
+        "RAX 0x0",
+        "STACK:",
+        "stack dump line",
+    ]
+    .join("\n");
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-buffout-older-than-own-floor.log",
+        &log_contents,
+        contract::Options::default(),
+    );
+    let report_text = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(report_text.contains("***❌ WARNING: YOUR Buffout 4 IS OUTDATED!"));
+}
+
+#[test]
+fn targeted_run_promotes_placement_compatibility_notice_into_error_information() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_custom_yaml_tree(
+        &root.join("CLASSIC Data"),
+        "",
+        "  - '(void*)'\n",
+        "",
+        Some(concat!(
+            "Crashgen_Registry:\n",
+            "  Buffout 4:\n",
+            "    display_section: \"[Compatibility]\"\n",
+            "    ignore_keys: []\n",
+            "    checks: []\n",
+            "  Addictol:\n",
+            "    display_section: \"[Patches]\"\n",
+            "    ignore_keys: []\n",
+            "    checks: []\n",
+            "    settings_rules_version: 1\n",
+            "    settings_rules:\n",
+            "      preflight:\n",
+            "        - id: buffout_addictol_incompatible\n",
+            "          when:\n",
+            "            all:\n",
+            "              - plugin_any: [\"addictol.dll\"]\n",
+            "              - plugin_any: [\"buffout4.dll\"]\n",
+            "          action:\n",
+            "            kind: notice_and_skip_remaining\n",
+            "            bucket: error_information\n",
+            "            severity: warning\n",
+            "            message: \"{crashgen_name} and Buffout 4 are incompatible, remove one to avoid crashes.\"\n",
+            "      checks: []\n",
+            "  default:\n",
+            "    display_section: \"\"\n",
+            "    ignore_keys: []\n",
+            "    checks: []\n",
+        )),
+    );
+    let addictol_version = addictol_version_newer_than_ae_registry_floor();
+    let addictol_header = format!("Addictol v{addictol_version} Feb 16 2026 08:02:06");
+    let addictol_module = format!("addictol.dll v{addictol_version}");
+
+    let log_contents = [
+        ADDICTOL_AE_GAME_VERSION_HEADER,
+        addictol_header.as_str(),
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0 Fallout4.exe+0000000",
+        "",
+        "[Patches]",
+        "bThreads: true",
+        "SYSTEM SPECS:",
+        "GPU #1: NVIDIA GeForce RTX 4090",
+        "PROBABLE CALL STACK:",
+        "stack frame",
+        "MODULES:",
+        "kernel32.dll v10.0.0",
+        "F4SE PLUGINS:",
+        addictol_module.as_str(),
+        "buffout4.dll v1.28.6",
+        "PLUGINS:",
+        "[00] Fallout4.esm",
+        "REGISTERS:",
+        "RAX 0x0",
+        "STACK:",
+        "stack dump line",
+    ]
+    .join("\n");
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-placement-addictol.log",
+        &log_contents,
+        contract::Options::default(),
+    );
+    let report_text = report.expect("successful log should write an Autoscan Report");
+
+    let status_line = "✅ *You have a valid version of Addictol!*";
+    let compatibility_notice =
+        "**# ⚠️ NOTICE : Addictol and Buffout 4 are incompatible, remove one to avoid crashes. #**";
+    let suspect_header = "### Checking for Known Crash Messages, Errors and Suspects";
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(report_text.contains("### Error Information"));
+    assert!(report_text.contains(status_line));
+    assert!(report_text.contains(compatibility_notice));
+    assert!(!report_text.contains("### Checking for Settings-related Issues"));
+
+    let status_index = report_text.find(status_line).unwrap();
+    let notice_index = report_text.find(compatibility_notice).unwrap();
+    let suspect_index = report_text.find(suspect_header).unwrap();
+    assert!(status_index < notice_index);
+    assert!(notice_index < suspect_index);
+}
+
+#[test]
+fn targeted_run_skips_fake_bot_compatible_buffout_version_and_settings_checks() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+
+    let log_contents = [
+        "Fallout 4 v1.11.191",
+        "Buffout 4 v1.1.0",
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0 Fallout4.exe+0000000",
+        "",
+        "[Compatibility]",
+        "Achievements: true",
+        "MemoryManager: true",
+        "ArchiveLimit: false",
+        "SYSTEM SPECS:",
+        "GPU #1: NVIDIA GeForce RTX 4090",
+        "PROBABLE CALL STACK:",
+        "stack frame",
+        "MODULES:",
+        "kernel32.dll v10.0.0",
+        "F4SE PLUGINS:",
+        "fake-buffout.dll v1.0.0",
+        "PLUGINS:",
+        "[00] Fallout4.esm",
+        "REGISTERS:",
+        "RAX 0x0",
+        "STACK:",
+        "stack dump line",
+    ]
+    .join("\n");
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-fake-bot-compatible.log",
+        &log_contents,
+        contract::Options::default(),
+    );
+    let report_text = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(report_text.contains("Bot Compatible Mode"));
+    assert!(
+        report_text.contains("Version and Settings checks are disabled"),
+        "report should explain why checks were skipped"
+    );
+    assert!(
+        !report_text.contains("OUTDATED"),
+        "fake bot-compatible logs should not emit outdated-version warnings"
+    );
+    assert!(
+        !report_text.contains("### Checking for Settings-related Issues"),
+        "fake bot-compatible logs should skip settings validation"
+    );
+}
+
+#[test]
+fn targeted_run_skips_checks_when_buffout_header_lacks_buffout_module() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+
+    let log_contents = [
+        "Fallout 4 v1.11.191",
+        "Buffout 4 v1.28.6",
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0 Fallout4.exe+0000000",
+        "",
+        "[Compatibility]",
+        "Achievements: true",
+        "MemoryManager: true",
+        "SYSTEM SPECS:",
+        "GPU #1: NVIDIA GeForce RTX 4090",
+        "PROBABLE CALL STACK:",
+        "stack frame",
+        "MODULES:",
+        "kernel32.dll v10.0.0",
+        "F4SE PLUGINS:",
+        "addictol.dll v1.1.0",
+        "PLUGINS:",
+        "[00] Fallout4.esm",
+        "REGISTERS:",
+        "RAX 0x0",
+        "STACK:",
+        "stack dump line",
+    ]
+    .join("\n");
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-fake-bot-compatible-missing-buffout-module.log",
+        &log_contents,
+        contract::Options::default(),
+    );
+    let report_text = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(
+        report_text.contains("Bot Compatible Mode"),
+        "logs claiming Buffout 4 without buffout4.dll should be treated as bot-compatible"
+    );
+    assert!(
+        !report_text.contains("### Checking for Settings-related Issues"),
+        "missing buffout4.dll should suppress settings validation for fake Buffout logs"
+    );
+}
+
+#[test]
+fn targeted_run_does_not_treat_missing_plugin_list_alone_as_unsolved() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-no-plugins.log",
+        &crash_log_text(
+            "Fallout 4 v1.10.163",
+            "Buffout 4 v1.37.0",
+            Some("[0] Fallout4.exe+0733512"),
+            &[],
+        ),
+        contract::Options::default(),
+    );
+    let report_text = report.expect("intact log without plugins should still write a report");
+
+    assert_eq!(result.unsolved, 0);
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(!report_text.is_empty());
+}
+
+#[test]
+fn simplify_logs_rules_cannot_make_an_intact_log_unsolved() {
+    // A removal rule matching every stack frame empties the filtered call stack; the log
+    // on disk still has its trace, so it must be analyzed, not treated as Unsolved.
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_custom_yaml_tree(
+        &root.join("CLASSIC Data"),
+        "",
+        "  - 'Fallout4.exe+'\n",
+        "",
+        None,
+    );
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-simplified-stack.log",
+        &crash_log_text(
+            "Fallout 4 v1.10.163",
+            "Buffout 4 v1.37.0",
+            Some("[0] Fallout4.exe+0733512"),
+            &["[00] Fallout4.esm"],
+        ),
+        contract::Options::new(false, true),
+    );
+
+    assert_eq!(result.unsolved, 0, "{:?}", result.logs[0].message);
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded,
+        "{:?}",
+        result.logs[0].message
+    );
+    assert!(report.is_some());
+}
+
+#[test]
+fn standard_simplify_logs_writes_simplified_copy_only_when_enabled() {
+    assert!(
+        BENCH_FIXTURE_LOG_SMALL.contains("(void*)"),
+        "the fixture must contain a line Simplify Logs removes"
+    );
+
+    let temp_disabled = tempdir().expect("tempdir should succeed");
+    let disabled_root = temp_disabled.path();
+    write_minimal_yaml_tree(disabled_root, &disabled_root.join("CLASSIC Data"));
+    let disabled_log = disabled_root.join("Crash Logs").join("crash-simplify.log");
+    std::fs::create_dir_all(disabled_log.parent().unwrap()).expect("Crash Logs should be created");
+    std::fs::write(&disabled_log, BENCH_FIXTURE_LOG_SMALL).expect("fixture should be written");
+
+    let disabled_request = contract::Request::standard(
+        contract::Configuration {
+            installation_root: disabled_root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "auto".to_string(),
+            options: contract::Options::new(false, false),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        StandardCrashLogScanSource {
+            base_directory: disabled_root.to_path_buf(),
+            custom_scan_directory: None,
+            configured_documents_root: Some(disabled_root.join("Documents")),
+        },
+        StandardUnsolvedLogsIntent::LeaveInPlace,
+    );
+    let disabled_result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            disabled_request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(disabled_root.join("isolated-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("run with Simplify Logs off should complete");
+
+    assert_eq!(
+        disabled_result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(
+        !disabled_root
+            .join("Simplified Logs")
+            .join("crash-simplify-simple.log")
+            .exists(),
+        "Simplify Logs off must not write a simplified copy"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&disabled_log).expect("fixture should stay readable"),
+        BENCH_FIXTURE_LOG_SMALL,
+        "analysis must never rewrite the Crash Log"
+    );
+
+    let temp_enabled = tempdir().expect("tempdir should succeed");
+    let enabled_root = temp_enabled.path();
+    write_minimal_yaml_tree(enabled_root, &enabled_root.join("CLASSIC Data"));
+    let enabled_log = enabled_root.join("Crash Logs").join("crash-simplify.log");
+    std::fs::create_dir_all(enabled_log.parent().unwrap()).expect("Crash Logs should be created");
+    std::fs::write(&enabled_log, BENCH_FIXTURE_LOG_SMALL).expect("fixture should be written");
+
+    let enabled_result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            simplify_logs_standard_request(enabled_root, None),
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(enabled_root.join("isolated-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("run with Simplify Logs on should complete");
+
+    assert_eq!(
+        enabled_result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    let copy_text = std::fs::read_to_string(
+        enabled_root
+            .join("Simplified Logs")
+            .join("crash-simplify-simple.log"),
+    )
+    .expect("Simplify Logs on should write the reformatted copy");
+    assert!(!copy_text.is_empty());
+    assert!(copy_text.lines().all(|line| !line.contains("(void*)")));
+    assert_eq!(
+        std::fs::read_to_string(&enabled_log).expect("fixture should stay readable"),
+        BENCH_FIXTURE_LOG_SMALL,
+        "analysis must never rewrite the Crash Log"
+    );
+}
+
+#[test]
+fn targeted_run_plugin_limit_notice_leads_the_plugin_section_for_an_og_log() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_custom_yaml_tree(
+        &root.join("CLASSIC Data"),
+        &format!("Mods_Warn:\n  Mods_Plugin_Limit: \"{TEST_PLUGIN_LIMIT_NOTICE}\"\n"),
+        "  - '(void*)'\n",
+        "",
+        None,
+    );
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-plugin-limit.log",
+        &crash_log_text(
+            "Fallout 4 v1.10.163",
+            "Buffout 4 v1.37.0",
+            Some("[0] Fallout4.exe+0733512"),
+            &[
+                "[00] Fallout4.esm",
+                "[FE] FullPlugin.esp",
+                "[FF] LastPlugin.esp",
+            ],
+        ),
+        contract::Options::default(),
+    );
+    let report = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    let section = report
+        .find("Checking for Plugin-related Errors")
+        .expect("plugin section should be rendered");
+    let notice = report
+        .find(TEST_PLUGIN_LIMIT_NOTICE)
+        .expect("plugin-limit notice should be rendered");
+    assert!(
+        notice > section,
+        "notice should sit inside the plugin section"
+    );
+    assert_eq!(report.matches(TEST_PLUGIN_LIMIT_NOTICE).count(), 1);
+}
+
+#[test]
+fn targeted_run_plugin_limit_uses_the_logs_own_versions_not_the_configured_game() {
+    // The installation YAML is configured for OG, where [FF] means the limit was hit. This log
+    // was written by NG with a pre-1.37 Buffout, whose [FF] does not, so no notice.
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_custom_yaml_tree(
+        &root.join("CLASSIC Data"),
+        &format!("Mods_Warn:\n  Mods_Plugin_Limit: \"{TEST_PLUGIN_LIMIT_NOTICE}\"\n"),
+        "  - '(void*)'\n",
+        "",
+        None,
+    );
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-ng-ff.log",
+        &crash_log_text(
+            "Fallout 4 v1.10.984",
+            "Buffout 4 v1.36.0",
+            Some("[0] Fallout4.exe+0733512"),
+            &["[00] Fallout4.esm", "[FF] LastPlugin.esp"],
+        ),
+        contract::Options::default(),
+    );
+    let report = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(!report.contains(TEST_PLUGIN_LIMIT_NOTICE));
+}
+
+#[test]
+fn targeted_run_plugin_limit_notice_renders_for_a_vr_log() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_custom_yaml_tree(
+        &root.join("CLASSIC Data"),
+        &format!("Mods_Warn:\n  Mods_Plugin_Limit: \"{TEST_PLUGIN_LIMIT_NOTICE}\"\n"),
+        "  - '(void*)'\n",
+        "",
+        None,
+    );
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-vr-ff.log",
+        &crash_log_text(
+            "Fallout 4 VR v1.2.72",
+            "Buffout 4 v1.36.0",
+            Some("[0] Fallout4VR.exe+0733512"),
+            &["[00] Fallout4.esm", "[FF] PluginLimit.esp"],
+        ),
+        contract::Options::default(),
+    );
+    let report = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(report.contains(TEST_PLUGIN_LIMIT_NOTICE));
+}
+
+#[test]
+fn targeted_run_reports_monotonic_progress_phases_for_fixture() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+    let log_path = root.join("Selected").join("crash-progress-fixture.log");
+    std::fs::create_dir_all(log_path.parent().unwrap()).expect("selected dir should be created");
+    std::fs::write(&log_path, BENCH_FIXTURE_LOG_SMALL).expect("fixture should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "auto".to_string(),
+            options: contract::Options::default(),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_path],
+        },
+    );
+    let mut phases = Vec::new();
+    let mut observer = |event| {
+        if let contract::Event::LogPhase { phase, .. } = event {
+            phases.push(phase);
+        }
+    };
+
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            Some(&mut observer),
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("isolated-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("fixture run should succeed");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert_eq!(
+        phases,
+        vec![
+            contract::ScanProgressPhase::Setup,
+            contract::ScanProgressPhase::Parse,
+            contract::ScanProgressPhase::Analyze,
+            contract::ScanProgressPhase::Finalize,
+        ]
+    );
+}
+
+#[test]
+fn targeted_run_missing_log_after_discovery_fails_after_setup_phase() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+    let log_path = root.join("Selected").join("crash-vanishing-fixture.log");
+    std::fs::create_dir_all(log_path.parent().unwrap()).expect("selected dir should be created");
+    std::fs::write(&log_path, BENCH_FIXTURE_LOG_SMALL).expect("fixture should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "auto".to_string(),
+            options: contract::Options::default(),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_path.clone()],
+        },
+    );
+    let mut phases = Vec::new();
+    let mut observer = |event| match event {
+        contract::Event::LogQueued(log) => {
+            std::fs::remove_file(&log.crash_log)
+                .expect("fixture should be removable before analysis reads it");
+        }
+        contract::Event::LogPhase { phase, .. } => {
+            phases.push(phase);
+        }
+        _ => {}
+    };
+
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            Some(&mut observer),
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("isolated-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("per-log missing file should stay terminal result data");
+
+    assert_eq!(result.status, contract::RunStatus::Completed);
+    assert_eq!(result.failed, 1);
+    assert_eq!(result.logs[0].disposition, contract::LogDisposition::Failed);
+    assert_eq!(
+        result.logs[0]
+            .failures
+            .iter()
+            .map(|failure| failure.stage)
+            .collect::<Vec<_>>(),
+        vec![contract::LogFailureStage::Analysis]
+    );
+    assert_eq!(phases, vec![contract::ScanProgressPhase::Setup]);
+}
+
+#[test]
+fn targeted_run_large_fixture_preserves_basic_report_shape() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-heavy-fixture.log",
+        BENCH_FIXTURE_LOG_LARGE,
+        contract::Options::default(),
+    );
+    let report_text = report.expect("large fixture should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(report_text.contains("Generated by CLASSIC"));
+    assert!(report_text.contains("Checking for Known Crash Messages, Errors and Suspects"));
+    assert!(report_text.contains("### End of Report"));
+}
+
+#[test]
+fn targeted_run_ignores_legacy_mods_opc2_yaml_entries() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_custom_yaml_tree(
+        &root.join("CLASSIC Data"),
+        "",
+        "  - '(void*)'\n",
+        concat!("Mods_OPC2:\n", "  OpcMod: \"OPC2 mod\"\n"),
+        None,
+    );
+
+    let log_contents = [
+        "Fallout 4 v1.11.191",
+        "Buffout 4 v1.28.6",
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0 Fallout4.exe+0000000",
+        "",
+        "PROBABLE CALL STACK:",
+        "stack frame",
+        "MODULES:",
+        "kernel32.dll v10.0.0",
+        "F4SE PLUGINS:",
+        "buffout4.dll v1.28.6",
+        "PLUGINS:",
+        "[00] Fallout4.esm",
+        "[01] OpcMod.esp",
+        "REGISTERS:",
+        "RAX 0x0",
+        "STACK:",
+        "stack dump line",
+    ]
+    .join("\n");
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-legacy-opc2.log",
+        &log_contents,
+        contract::Options::default(),
+    );
+    let report_text = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(
+        !report_text.contains(
+            "### Checking For Mods That Are Outdated, Redundant, or Have Community Patches"
+        )
+    );
+}
+
+#[test]
+fn targeted_run_renders_structured_mods_solu_any_matches() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_custom_yaml_tree(
+        &root.join("CLASSIC Data"),
+        "",
+        "  - '(void*)'\n",
+        concat!(
+            "Mods_SOLU:\n",
+            "  - id: high-resolution-dlc\n",
+            "    criteria:\n",
+            "      any:\n",
+            "        - DLCUltraHighResolution\n",
+            "        - HighResPack\n",
+            "    name: High Resolution DLC\n",
+            "    description: |\n",
+            "      Disable the official texture pack.\n",
+            "      It causes crashes and stutter.\n",
+        ),
+        None,
+    );
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-mods-solu-any.log",
+        &structured_mods_solu_log(&[("01", "DLCUltraHighResolution.esp")]),
+        contract::Options::default(),
+    );
+    let report_text = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(report_text.contains("### Checking For Mods That HAVE SOLUTIONS"));
+    assert!(report_text.contains("FOUND : [01] High Resolution DLC"));
+    assert!(report_text.contains("Disable the official texture pack."));
+    assert!(report_text.contains("It causes crashes and stutter."));
+}
+
+#[test]
+fn targeted_run_requires_all_structured_mods_solu_criteria() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_custom_yaml_tree(
+        &root.join("CLASSIC Data"),
+        "",
+        "  - '(void*)'\n",
+        concat!(
+            "Mods_SOLU:\n",
+            "  - id: bodyslide-patch\n",
+            "    criteria:\n",
+            "      all:\n",
+            "        - LooksMenu\n",
+            "        - CBBE\n",
+            "    name: BodySlide Patch\n",
+            "    description: |\n",
+            "      Install the compatibility patch.\n",
+        ),
+        None,
+    );
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-mods-solu-all.log",
+        &structured_mods_solu_log(&[("02", "LooksMenu.esp")]),
+        contract::Options::default(),
+    );
+    let report_text = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(!report_text.contains("BodySlide Patch"));
+    assert!(!report_text.contains("### Checking For Mods That HAVE SOLUTIONS"));
+}
+
+#[test]
+fn targeted_run_suppresses_structured_mods_solu_exceptions() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_custom_yaml_tree(
+        &root.join("CLASSIC Data"),
+        "",
+        "  - '(void*)'\n",
+        concat!(
+            "Mods_SOLU:\n",
+            "  - id: ebf-redux\n",
+            "    criteria:\n",
+            "      any:\n",
+            "        - EveryonesBestFriend\n",
+            "    exceptions:\n",
+            "      - UFO4P\n",
+            "    name: Everyone's Best Friend\n",
+            "    description: |\n",
+            "      Install the compatibility patch.\n",
+        ),
+        None,
+    );
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-mods-solu-exception.log",
+        &structured_mods_solu_log(&[("03", "EveryonesBestFriend.esp"), ("04", "UFO4P.esp")]),
+        contract::Options::default(),
+    );
+    let report_text = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(!report_text.contains("Everyone's Best Friend"));
+    assert!(!report_text.contains("### Checking For Mods That HAVE SOLUTIONS"));
+}
+
+async fn create_formid_sqlite_db(path: &std::path::Path, entries: &[(&str, &str, &str)]) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("database parent directory should be created");
+    }
+    let connection = format!("sqlite://{}?mode=rwc", path.display());
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect(&connection)
+        .await
+        .expect("fixture FormID SQLite database should open");
+    sqlx::query(
+        "CREATE TABLE Fallout4 (\
+            formid TEXT NOT NULL, \
+            plugin TEXT NOT NULL, \
+            entry TEXT NOT NULL, \
+            PRIMARY KEY (formid, plugin)\
+        )",
+    )
+    .execute(&pool)
+    .await
+    .expect("fixture FormID table should be created");
+    for (formid, plugin, entry) in entries {
+        sqlx::query("INSERT INTO Fallout4 (formid, plugin, entry) VALUES (?, ?, ?)")
+            .bind(formid)
+            .bind(plugin)
+            .bind(entry)
+            .execute(&pool)
+            .await
+            .expect("fixture FormID row should be inserted");
+    }
+    pool.close().await;
+}
+
+fn formid_lookup_fixture_log() -> String {
+    [
+        "Fallout 4 v1.10.163",
+        "Buffout 4 v1.28.6",
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0 Fallout4.exe+0000000",
+        "",
+        "PROBABLE CALL STACK:",
+        "    [0] AlphaMod.esp Form ID: 0x01001234",
+        "    [1] BetaMod.esp Form ID: 0x02005678",
+        "MODULES:",
+        "    Fallout4.exe v1.10.163.0",
+        "F4SE PLUGINS:",
+        "    buffout4.dll v1.28.6",
+        "PLUGINS:",
+        "    [01] AlphaMod.esp",
+        "    [02] BetaMod.esp",
+    ]
+    .join("\n")
+}
+
+#[test]
+fn scan_run_formid_lookup_resolves_across_multiple_databases_and_skips_missing_candidates() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(root, &data);
+
+    let main_db = data.join("databases").join("Fallout4 FormIDs Main.db");
+    let secondary_db = data.join("databases").join("secondary.db");
+    get_runtime().block_on(async {
+        create_formid_sqlite_db(
+            &main_db,
+            &[("001234", "AlphaMod.esp", "Alpha Record Description")],
+        )
+        .await;
+        create_formid_sqlite_db(
+            &secondary_db,
+            &[("005678", "BetaMod.esp", "Beta Record Description")],
+        )
+        .await;
+    });
+
+    let log_dir = root.join("Selected");
+    std::fs::create_dir_all(&log_dir).expect("selected dir should be created");
+    let log_path = log_dir.join("crash-multi-db.log");
+    std::fs::write(&log_path, formid_lookup_fixture_log()).expect("crash log should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "Original".to_string(),
+            options: contract::Options::new(true, false),
+            scan_facts: CrashLogScanFacts {
+                formid_database_paths: vec![
+                    PathBuf::from("databases/missing-extra.db"),
+                    PathBuf::from("databases/secondary.db"),
+                ],
+                unsolved_logs_destination: None,
+            },
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_path.clone()],
+        },
+    );
+
+    let captured_lookup: Arc<std::sync::Mutex<Option<FormIdValueLookup>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default()
+                .with_yaml_cache_root(root.join("yaml-cache"))
+                .with_formid_lookup_capture(Arc::clone(&captured_lookup)),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("multi-database scan run should succeed");
+
+    assert_eq!(result.status, contract::RunStatus::Completed);
+    assert_eq!((result.total, result.succeeded, result.failed), (1, 1, 0));
+    assert_eq!(result.logs.len(), 1);
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(result.logs[0].failures.is_empty());
+    assert_eq!(result.logs[0].formid_count, 2);
+
+    let report_path = result.logs[0]
+        .autoscan_report
+        .as_ref()
+        .expect("Autoscan Report path should be recorded");
+    let report = std::fs::read_to_string(report_path).expect("Autoscan Report should be readable");
+    assert!(
+        report.contains("Alpha Record Description"),
+        "report should contain primary DB hit:\n{report}"
+    );
+    assert!(
+        report.contains("Beta Record Description"),
+        "report should contain secondary DB hit:\n{report}"
+    );
+
+    let lookup = captured_lookup
+        .lock()
+        .expect("captured lookup lock should not be poisoned")
+        .take()
+        .expect("scan run should capture its FormID Value Lookup handle");
+    let post_run_error = get_runtime()
+        .block_on(lookup.lookup("001234", "AlphaMod.esp"))
+        .expect_err("FormID Value Lookup must be closed before execute() returns");
+    assert_eq!(post_run_error.code(), "operational_failure");
+
+    // Deterministic close() releases SQLite file handles before execute() returns.
+    std::fs::remove_file(&main_db)
+        .expect("primary SQLite DB file should be removable after run closes lookup");
+    std::fs::remove_file(&secondary_db)
+        .expect("secondary SQLite DB file should be removable after run closes lookup");
+}
+
+#[test]
+fn scan_run_formid_lookup_with_all_missing_candidates_succeeds_cleanly_as_disabled() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(root, &data);
+
+    let log_dir = root.join("Selected");
+    std::fs::create_dir_all(&log_dir).expect("selected dir should be created");
+    let log_one = log_dir.join("crash-missing-db-1.log");
+    let log_two = log_dir.join("crash-missing-db-2.log");
+    std::fs::write(&log_one, formid_lookup_fixture_log()).expect("log 1 should be written");
+    std::fs::write(&log_two, formid_lookup_fixture_log()).expect("log 2 should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "Original".to_string(),
+            options: contract::Options::new(true, false),
+            scan_facts: CrashLogScanFacts {
+                formid_database_paths: vec![PathBuf::from("databases/missing-only.db")],
+                unsolved_logs_destination: None,
+            },
+            max_concurrent: Some(2),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_one, log_two],
+        },
+    );
+
+    let captured_lookup: Arc<std::sync::Mutex<Option<FormIdValueLookup>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default()
+                .with_yaml_cache_root(root.join("yaml-cache"))
+                .with_formid_lookup_capture(Arc::clone(&captured_lookup)),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("all-missing FormID candidate paths should succeed as disabled");
+
+    assert_eq!(result.status, contract::RunStatus::Completed);
+    assert_eq!((result.total, result.succeeded, result.failed), (2, 2, 0));
+    let lookup = captured_lookup
+        .lock()
+        .expect("captured lookup lock should not be poisoned")
+        .take()
+        .expect("scan run should capture its FormID Value Lookup handle");
+    assert_eq!(
+        get_runtime()
+            .block_on(lookup.lookup("001234", "AlphaMod.esp"))
+            .expect("all-missing candidates should resolve to a disabled lookup without errors"),
+        FormIdValueLookupOutcome::Disabled
+    );
+    for log in &result.logs {
+        assert_eq!(log.disposition, contract::LogDisposition::Succeeded);
+        assert!(log.failures.is_empty());
+        assert_eq!(log.formid_count, 2);
+        let report_path = log
+            .autoscan_report
+            .as_ref()
+            .expect("Autoscan Report path should be recorded");
+        let report =
+            std::fs::read_to_string(report_path).expect("Autoscan Report should be readable");
+        assert!(report.contains("01001234"));
+        assert!(report.contains("02005678"));
+        assert!(!report.contains("Alpha Record Description"));
+    }
+}
+
+#[test]
+fn scan_run_formid_lookup_corrupt_existing_database_surfaces_formid_database_access() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(root, &data);
+
+    let corrupt_secondary = data.join("databases").join("corrupt-extra.db");
+    std::fs::write(&corrupt_secondary, b"not a valid sqlite database file")
+        .expect("corrupt DB fixture should be written");
+
+    let log_dir = root.join("Selected");
+    std::fs::create_dir_all(&log_dir).expect("selected dir should be created");
+    let log_path = log_dir.join("crash-corrupt-db.log");
+    std::fs::write(&log_path, formid_lookup_fixture_log()).expect("crash log should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "Original".to_string(),
+            options: contract::Options::new(true, false),
+            scan_facts: CrashLogScanFacts {
+                formid_database_paths: vec![PathBuf::from("databases/corrupt-extra.db")],
+                unsolved_logs_destination: None,
+            },
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_path],
+        },
+    );
+
+    let error = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("yaml-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect_err("corrupt existing FormID database should fail run-wide");
+
+    assert_eq!(
+        error.stage,
+        contract::InfrastructureErrorStage::FormIdDatabaseAccess
+    );
+    assert!(error.path.is_some());
+}
+
+#[test]
+fn scan_run_formid_lookup_disabled_does_not_open_corrupt_database() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(root, &data);
+
+    let corrupt_main = data.join("databases").join("Fallout4 FormIDs Main.db");
+    std::fs::write(&corrupt_main, b"not a valid sqlite database file")
+        .expect("corrupt DB fixture should be written");
+
+    let log_dir = root.join("Selected");
+    std::fs::create_dir_all(&log_dir).expect("selected dir should be created");
+    let log_path = log_dir.join("crash-disabled-db.log");
+    std::fs::write(&log_path, formid_lookup_fixture_log()).expect("crash log should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "Original".to_string(),
+            options: contract::Options::new(false, false),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_path],
+        },
+    );
+
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("yaml-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("disabled FormID lookup should not open existing SQLite files");
+
+    assert_eq!(result.status, contract::RunStatus::Completed);
+    assert_eq!((result.total, result.succeeded, result.failed), (1, 1, 0));
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+}
+
+#[test]
+fn scan_run_closes_formid_lookup_deterministically_after_cancellation() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(root, &data);
+
+    let main_db = data.join("databases").join("Fallout4 FormIDs Main.db");
+    get_runtime().block_on(create_formid_sqlite_db(
+        &main_db,
+        &[("001234", "AlphaMod.esp", "Alpha Record Description")],
+    ));
+
+    let log_dir = root.join("Selected");
+    std::fs::create_dir_all(&log_dir).expect("selected dir should be created");
+    let log_one = log_dir.join("crash-cancel-1.log");
+    let log_two = log_dir.join("crash-cancel-2.log");
+    std::fs::write(&log_one, formid_lookup_fixture_log()).expect("log 1 should be written");
+    std::fs::write(&log_two, formid_lookup_fixture_log()).expect("log 2 should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "Original".to_string(),
+            options: contract::Options::new(true, false),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_one, log_two],
+        },
+    );
+
+    let cancellation = contract::Cancellation::new();
+    let cancel_handle = cancellation.clone();
+    let mut observer = move |event: contract::Event| {
+        if let contract::Event::LogStarted(log) = event
+            && log.discovery_index == 0
+        {
+            cancel_handle.cancel();
+        }
+    };
+
+    let captured_lookup: Arc<std::sync::Mutex<Option<FormIdValueLookup>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &cancellation,
+            Some(&mut observer),
+            ScanRunTestHooks::default()
+                .with_yaml_cache_root(root.join("yaml-cache"))
+                .with_formid_lookup_capture(Arc::clone(&captured_lookup)),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("cancelled FormID scan run should settle cleanly");
+
+    assert_eq!(result.status, contract::RunStatus::Cancelled);
+    assert_eq!(
+        (result.total, result.succeeded, result.cancelled),
+        (2, 1, 1)
+    );
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert_eq!(
+        result.logs[1].disposition,
+        contract::LogDisposition::CancelledBeforeStart
+    );
+
+    let report_path = result.logs[0]
+        .autoscan_report
+        .as_ref()
+        .expect("admitted log should write its Autoscan Report");
+    let report = std::fs::read_to_string(report_path).expect("Autoscan Report should be readable");
+    assert!(report.contains("Alpha Record Description"));
+
+    let lookup = captured_lookup
+        .lock()
+        .expect("captured lookup lock should not be poisoned")
+        .take()
+        .expect("cancelled scan run should capture its FormID Value Lookup handle");
+    let post_cancel_error = get_runtime()
+        .block_on(lookup.lookup("001234", "AlphaMod.esp"))
+        .expect_err("FormID Value Lookup must be closed even after mid-run cancellation");
+    assert_eq!(post_cancel_error.code(), "operational_failure");
+
+    // Deterministic close() after cancellation releases SQLite file handles before execute() returns.
+    std::fs::remove_file(&main_db)
+        .expect("FormID SQLite DB file should be removable after cancelled run closes lookup");
 }

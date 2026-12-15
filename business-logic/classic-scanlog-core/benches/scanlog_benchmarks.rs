@@ -21,7 +21,6 @@ use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_m
 use std::collections::HashSet;
 use std::hint::black_box;
 use std::sync::Arc;
-use std::time::Duration;
 
 // Import shared benchmark configuration from workspace benches/common/
 #[path = "../../../benches/common/mod.rs"]
@@ -30,7 +29,7 @@ mod common;
 mod db_fixtures;
 
 use classic_config_core::CoreModEntry;
-use classic_database_core::{DatabasePool, FormIdValueLookup};
+use classic_database_core::FormIdValueLookup;
 use classic_scanlog_core::{
     FormIDFindingAnalysisInput, FormIDFindingAnalyzer, FormIDPlugin, LogParser,
     NamedRecordFindingAnalysisInput, NamedRecordFindingAnalyzer, PatternMatcher, PluginAnalyzer,
@@ -282,16 +281,14 @@ fn formid_resolution_db_benchmarks(c: &mut Criterion) {
         .expect("deterministic fixture generation should succeed");
 
     let mut group = c.benchmark_group("scanlog_formid_resolution");
-    let pool = Arc::new(DatabasePool::new(
-        Some(8),
-        Duration::from_secs(900),
-        fixture.table_name.clone(),
-    ));
-    runtime
-        .block_on(pool.initialize(vec![fixture.db_paths[0].clone()]))
+    let lookup = runtime
+        .block_on(FormIdValueLookup::sqlite_databases(
+            vec![fixture.db_paths[0].clone()],
+            fixture.table_name.clone(),
+        ))
         .expect("database fixture initialization should succeed");
 
-    let analyzer = FormIDFindingAnalyzer::new(FormIdValueLookup::shared_pool(pool.clone()));
+    let analyzer = FormIDFindingAnalyzer::new(lookup.clone());
 
     let crashlog_plugins: IndexMap<String, String> =
         fixture.plugin_prefix_pairs().into_iter().collect();
@@ -313,7 +310,7 @@ fn formid_resolution_db_benchmarks(c: &mut Criterion) {
             &callstack_lines,
             |b, lines| {
                 b.iter(|| {
-                    pool.clear_cache(false);
+                    lookup.clear_cache();
                     let result = runtime
                         .block_on(analyzer.analyze(FormIDFindingAnalysisInput {
                             crash_lines: lines,
@@ -353,8 +350,8 @@ fn formid_resolution_db_benchmarks(c: &mut Criterion) {
 
     group.finish();
     runtime
-        .block_on(pool.close())
-        .expect("database pool close should succeed");
+        .block_on(lookup.close())
+        .expect("FormID value lookup close should succeed");
 }
 
 // =============================================================================

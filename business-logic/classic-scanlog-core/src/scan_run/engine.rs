@@ -1,34 +1,32 @@
 //! Private execution engine for Crash Log Scan Runs.
 //!
-//! Depends strictly one-way on `types` and `intake` (plus `test_support` under
-//! `#[cfg(test)]`), operating directly on `types::Request`, `types::Event`,
+//! Depends strictly one-way on `types`, `intake`, and `executor` (plus `test_support`
+//! under `#[cfg(test)]`), operating directly on `types::Request`, `types::Event`,
 //! `types::LogResult`, `types::SettledRunResult`, `types::InfrastructureError`,
 //! and `types::Cancellation` without shadow structs or translation glue.
 
+use super::executor::ScanRunExecutor;
 use super::intake::{CrashLogScanIntake, CrashLogScanOptions, ScanReadyAnalysis};
 use super::types::{
     Cancellation, Configuration, CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource,
     CrashLogScanRejectedInput, CrashLogScanSetupCheck, CrashLogScanSetupContext,
     CrashLogScanSetupPathUpdate, CrashLogScanSetupResult, Event, InfrastructureError,
     InfrastructureErrorStage, InstalledYamlDataRunData, LocalIgnoreRecoveryDecision,
-    LogDisposition, LogEvent, LogFailure, LogFailureStage, LogResult, Observer,
-    ObserverDeliveryFailure, ObserverFailurePolicy, Request, ResumeError, RunStatus,
-    SettledRunResult, StandardUnsolvedLogsIntent, project_local_ignore_reset_conflict,
-    project_local_ignore_reset_error,
+    LogDisposition, LogEvent, LogResult, Observer, ObserverDeliveryFailure, ObserverFailurePolicy,
+    Request, ResumeError, RunStatus, SettledRunResult, StandardUnsolvedLogsIntent,
+    project_local_ignore_reset_conflict, project_local_ignore_reset_error,
 };
 use crate::error::{Result, ScanLogError};
 use crate::log_collection::{LogCollector, resolve_targeted_inputs_excluding_simplified_logs};
-use crate::orchestrator::resolve_batch_concurrency;
-use crate::report::autoscan_report_path;
 use crate::simplified_logs::{is_inside_simplified_logs, simplified_logs_directory};
-use crate::{AnalysisResult, ConfigIssue, OrchestratorCore, ScanProgressPhase};
+use crate::{ConfigIssue, ScanProgressPhase};
 #[cfg(test)]
 use classic_config_core::{InstalledYamlDataLoadError, load_installed_yaml_data_with_env};
 use classic_config_core::{
     InstalledYamlDataLoadOutcome, InstalledYamlDataLoadRequest, LocalIgnoreRecoveryPlan,
     LocalIgnoreResetOutcome, load_installed_yaml_data,
 };
-use classic_database_core::DatabasePool;
+use classic_database_core::FormIdValueLookup;
 use classic_scangame_core::resolve_xse_folder_for_scan;
 use classic_scangame_core::{
     ConfigFileCache, GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult, ModIniScanner,
@@ -37,7 +35,6 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
@@ -652,76 +649,8 @@ struct ScheduledLogPhase {
     phase: ScanProgressPhase,
 }
 
-/// Internal engine for one admitted log's analysis and durable finalization.
-///
-/// Holds shared ownership rather than borrows so each admitted log can run as its
-/// own `'static` blocking task (audit S5): parsing and every analyzer are synchronous
-/// between awaits, so polling all logs from one task confined that CPU work to the
-/// single thread driving the run.
-#[derive(Clone)]
-struct SingleLogAnalysisEngine {
-    orchestrator: Arc<OrchestratorCore>,
-    unsolved_logs_destination: Option<Arc<Path>>,
-    /// Where Simplify Logs copies go; `None` when Simplify Logs is off.
-    simplified_logs_directory: Option<Arc<Path>>,
-    #[cfg(test)]
-    test_hooks: Arc<ScanRunTestHooks>,
-}
-
-impl SingleLogAnalysisEngine {
-    /// Analyzes and finalizes one admitted Crash Log without consulting cancellation again.
-    async fn analyze_and_finalize(
-        self,
-        discovery_index: usize,
-        crash_log: PathBuf,
-        phase_tx: mpsc::UnboundedSender<ScheduledLogPhase>,
-    ) -> LogResult {
-        let log_path = crash_log.to_string_lossy().to_string();
-        #[cfg(test)]
-        if let Some(delay) = self.test_hooks.analysis_delay(discovery_index) {
-            tokio::time::sleep(delay).await;
-        }
-        #[cfg(test)]
-        let injected_result = self
-            .test_hooks
-            .analysis_failure(discovery_index)
-            .map(|message| AnalysisResult::failure(log_path.clone(), message.to_string()));
-        #[cfg(not(test))]
-        let injected_result: Option<AnalysisResult> = None;
-        let result = if let Some(result) = injected_result {
-            result
-        } else {
-            match self
-                .orchestrator
-                .process_log_with_progress(log_path.clone(), |phase| {
-                    let _ = phase_tx.send(ScheduledLogPhase {
-                        discovery_index,
-                        crash_log: crash_log.clone(),
-                        phase,
-                    });
-                })
-                .await
-            {
-                Ok(result) => result,
-                Err(error) => AnalysisResult::failure(log_path, error.to_string()),
-            }
-        };
-
-        finalize_log_outcome(
-            discovery_index,
-            result,
-            self.unsolved_logs_destination.as_deref(),
-            self.simplified_logs_directory.as_deref(),
-            &self.orchestrator,
-            #[cfg(test)]
-            &self.test_hooks,
-        )
-        .await
-    }
-}
-
-/// Runs the scan-run-owned scheduler over the single-log engine, returning results
-/// in mandatory discovery order.
+/// Runs the scan-run-owned scheduler over one immutable [`ScanRunExecutor`], returning
+/// results in mandatory discovery order.
 #[allow(clippy::too_many_arguments)]
 async fn run_scheduled(
     ready: &ScanReadyAnalysis,
@@ -750,61 +679,62 @@ async fn run_scheduled(
         .simplify_logs
         .then(|| simplified_logs_directory(&ready.paths().yaml_dir_root));
 
-    let mut orchestrator = Arc::new(build_orchestrator(ready, setup).await?);
-    let engine = SingleLogAnalysisEngine {
-        orchestrator: Arc::clone(&orchestrator),
-        unsolved_logs_destination: unsolved_logs_destination.map(Arc::from),
-        simplified_logs_directory: simplified_logs_directory.map(Arc::from),
-        #[cfg(test)]
-        test_hooks: Arc::new(test_hooks.clone()),
+    let formid_lookup = if ready.should_initialize_formid_database() {
+        FormIdValueLookup::sqlite_databases(
+            ready.formid_readiness().database_paths.clone(),
+            ready.analysis_config().game.clone(),
+        )
+        .await
+        .map_err(|error| ScanLogError::DatabaseError(error.to_string()))?
+    } else {
+        FormIdValueLookup::disabled()
     };
-    let mut outcomes =
-        schedule_logs(engine, logs, effective_concurrency, cancellation, dispatch).await;
-    // schedule_logs consumes the engine and joins every per-log task before
-    // returning, so the engine clones they held are gone and this is the last
-    // reference again.
-    Arc::get_mut(&mut orchestrator)
-        .expect("every per-log task should have released the orchestrator")
-        .async_exit()
-        .await?;
+    #[cfg(test)]
+    test_hooks.record_formid_lookup(formid_lookup.clone());
+
+    let executor = match ScanRunExecutor::new(
+        ready.analysis_config().clone(),
+        setup,
+        formid_lookup.clone(),
+        unsolved_logs_destination,
+        simplified_logs_directory,
+        #[cfg(test)]
+        test_hooks.clone(),
+    ) {
+        Ok(executor) => Arc::new(executor),
+        Err(error) => {
+            let _ = formid_lookup.close().await;
+            return Err(error);
+        }
+    };
+
+    let mut outcomes = schedule_logs(
+        executor,
+        logs,
+        effective_concurrency,
+        cancellation,
+        dispatch,
+    )
+    .await;
+    // Deterministically close the run-scoped FormID lookup after every per-log
+    // task has joined and dropped its executor clone, including runs ending
+    // after cancellation.
+    formid_lookup
+        .close()
+        .await
+        .map_err(|error| ScanLogError::DatabaseError(error.to_string()))?;
 
     // Discovery order is mandatory in the final result contract.
     outcomes.sort_by_key(|outcome| outcome.discovery_index);
     Ok(outcomes)
 }
 
-async fn build_orchestrator(
-    ready: &ScanReadyAnalysis,
-    setup: Option<Arc<CrashLogScanSetupResult>>,
-) -> Result<OrchestratorCore> {
-    let mut orchestrator = OrchestratorCore::new(ready.analysis_config().clone())?;
-    orchestrator.set_scan_run_setup(setup);
-
-    if ready.should_initialize_formid_database() {
-        let cache_profile = ready.cache_profile();
-        let pool = Arc::new(DatabasePool::new(
-            None,
-            Duration::from_secs(cache_profile.cache_ttl_secs),
-            ready.analysis_config().game.clone(),
-        ));
-        cache_profile.apply_to_pool(&pool);
-        pool.initialize(ready.formid_readiness().database_paths.clone())
-            .await
-            .map_err(|error| ScanLogError::DatabaseError(error.to_string()))?;
-        orchestrator.attach_database_pool(pool)?;
-    }
-
-    orchestrator.async_enter(None).await?;
-    Ok(orchestrator)
-}
-
 /// Schedules discovered logs and serializes every observer call from one execution pump.
 ///
-/// Takes the per-log `engine` by value and drops it before returning, after every
-/// per-log task has been joined, so the caller again holds the only orchestrator
-/// reference.
+/// Takes `executor` by value and drops it before returning, after every per-log task
+/// has been joined, so the caller can close the run-scoped FormID lookup cleanly.
 async fn schedule_logs(
-    engine: SingleLogAnalysisEngine,
+    executor: Arc<ScanRunExecutor>,
     logs: Vec<PathBuf>,
     effective_concurrency: usize,
     cancellation: &Cancellation,
@@ -852,11 +782,20 @@ async fn schedule_logs(
                 total,
             }));
             let runtime = runtime.clone();
-            let analysis =
-                engine
-                    .clone()
-                    .analyze_and_finalize(discovery_index, crash_log, phase_tx.clone());
-            admitted.spawn_blocking(move || runtime.block_on(analysis));
+            let executor = Arc::clone(&executor);
+            let phase_tx = phase_tx.clone();
+            admitted.spawn_blocking(move || {
+                let phase_log = crash_log.clone();
+                runtime.block_on(
+                    executor.execute_log(discovery_index, crash_log, move |phase| {
+                        let _ = phase_tx.send(ScheduledLogPhase {
+                            discovery_index,
+                            crash_log: phase_log.clone(),
+                            phase,
+                        });
+                    }),
+                )
+            });
         }
 
         if admitted.is_empty() {
@@ -931,137 +870,6 @@ fn log_finished_event(result: &LogResult, completed: usize, total: usize) -> Eve
             total,
         },
         disposition: result.disposition,
-    }
-}
-
-/// Builds the ordered per-log failure list from independently captured stage errors.
-pub(super) fn collect_log_failures(
-    analysis_error: Option<String>,
-    report_write_error: Option<String>,
-    unsolved_logs_finalization_error: Option<String>,
-) -> Vec<LogFailure> {
-    [
-        analysis_error.map(|message| LogFailure {
-            stage: LogFailureStage::Analysis,
-            message,
-        }),
-        report_write_error.map(|message| LogFailure {
-            stage: LogFailureStage::ReportWrite,
-            message,
-        }),
-        unsolved_logs_finalization_error.map(|message| LogFailure {
-            stage: LogFailureStage::UnsolvedLogsFinalization,
-            message,
-        }),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
-}
-
-/// Completes report persistence, the Simplified Logs copy, and applicable Unsolved Logs
-/// movement for one admitted log.
-///
-/// This function never consults cancellation. It returns only after durable finalization
-/// resolves. Unsolved Logs destinations are claimed atomically, so overlapping runs cannot
-/// overwrite one another before their terminal events are published.
-async fn finalize_log_outcome(
-    discovery_index: usize,
-    result: AnalysisResult,
-    unsolved_logs_destination: Option<&Path>,
-    simplified_logs_directory: Option<&Path>,
-    orchestrator: &OrchestratorCore,
-    #[cfg(test)] test_hooks: &ScanRunTestHooks,
-) -> LogResult {
-    let crash_log = PathBuf::from(result.log_path.clone());
-    let mut disposition = disposition_from_analysis(&result);
-    let mut message = result.error.clone();
-    let analysis_error = if disposition == LogDisposition::Failed {
-        result.error.clone()
-    } else {
-        None
-    };
-    let mut autoscan_report = None;
-    let mut report_write_error = None;
-
-    if result.success && !result.report_lines.is_empty() {
-        match orchestrator
-            .write_autoscan_report(&crash_log, &result.report_lines)
-            .await
-        {
-            Ok(path) => autoscan_report = Some(path),
-            Err(write_error) => {
-                disposition = LogDisposition::Failed;
-                let text = write_error.to_string();
-                report_write_error = Some(text.clone());
-                message = Some(text);
-            }
-        }
-    }
-
-    // The copy is a convenience, not part of the durable unit. Failing the log over it
-    // would send a Crash Log that scanned fine to Unsolved Logs, so a failed copy is
-    // only logged.
-    if disposition == LogDisposition::Succeeded
-        && let Some(directory) = simplified_logs_directory
-        && let Some(lines) = result.simplified_log_lines.as_deref()
-        && let Err(copy_error) = orchestrator
-            .write_simplified_log(directory, &crash_log, lines)
-            .await
-    {
-        tracing::warn!(
-            "Simplify Logs could not write a copy of {}: {}",
-            crash_log.display(),
-            copy_error
-        );
-    }
-
-    let mut moved_to_unsolved_logs = false;
-    let mut unsolved_logs_finalization_error = None;
-    if matches!(
-        disposition,
-        LogDisposition::Failed | LogDisposition::Unsolved
-    ) && let Some(directory) = unsolved_logs_destination
-    {
-        let finalization = move_unsolved_artifacts(
-            &crash_log,
-            directory,
-            #[cfg(test)]
-            test_hooks,
-        )
-        .await;
-        moved_to_unsolved_logs = finalization.moved_any;
-        if let Some(move_error) = finalization.error {
-            // A move that went wrong is a real failure, so an Unsolved log reports it as
-            // Failed rather than hiding a filesystem error behind a non-error disposition.
-            disposition = LogDisposition::Failed;
-            unsolved_logs_finalization_error = Some(move_error.clone());
-            message = Some(match message {
-                Some(existing) => format!("{existing}; {move_error}"),
-                None => move_error,
-            });
-        }
-    }
-
-    let failures = collect_log_failures(
-        analysis_error,
-        report_write_error,
-        unsolved_logs_finalization_error,
-    );
-
-    LogResult {
-        discovery_index,
-        crash_log,
-        autoscan_report,
-        disposition,
-        failures,
-        message,
-        moved_to_unsolved_logs,
-        processing_time_us: result.processing_time_us,
-        processing_time_ms: result.processing_time_ms,
-        formid_count: result.formid_count,
-        plugin_count: result.plugin_count,
-        suspect_count: result.suspect_count,
     }
 }
 
@@ -1245,15 +1053,23 @@ fn normalize_scan_run_concurrency(max_concurrent: Option<usize>) -> Option<usize
     max_concurrent.filter(|value| *value != 0)
 }
 
-fn disposition_from_analysis(result: &AnalysisResult) -> LogDisposition {
-    if result.success {
-        LogDisposition::Succeeded
-    } else if result.unsolved {
-        LogDisposition::Unsolved
-    } else if result.error.as_deref() == Some(CANCELLED_BY_USER_MESSAGE) {
-        LogDisposition::CancelledBeforeStart
-    } else {
-        LogDisposition::Failed
+/// Resolves the effective concurrency for batch log processing.
+#[must_use]
+fn resolve_batch_concurrency(total_logs: usize, max_concurrent: Option<usize>) -> usize {
+    if total_logs == 0 {
+        return 1;
+    }
+
+    match max_concurrent {
+        Some(n) => n.max(1),
+        None => {
+            let num_cpus = num_cpus::get();
+            if total_logs < num_cpus {
+                total_logs.max(1)
+            } else {
+                num_cpus.max(4)
+            }
+        }
     }
 }
 
@@ -1421,11 +1237,7 @@ fn detect_config_issues_for_scan(game_root: &Path, game_name: &str) -> Result<Ve
             game_root.display()
         ))
     })?;
-    Ok(result
-        .issues
-        .into_iter()
-        .map(scangame_issue_to_scanlog_issue)
-        .collect())
+    Ok(result.issues)
 }
 
 fn setup_from_game_setup(
@@ -1468,18 +1280,6 @@ fn setup_from_game_setup(
     }
 }
 
-fn scangame_issue_to_scanlog_issue(issue: classic_scangame_core::ConfigIssue) -> ConfigIssue {
-    ConfigIssue::new(
-        issue.file_path.display().to_string(),
-        Some(issue.section),
-        issue.setting,
-        issue.current_value,
-        issue.recommended_value,
-        issue.description,
-        issue.severity,
-    )
-}
-
 fn resolve_unsolved_logs_destination(
     ready: &ScanReadyAnalysis,
     unsolved_logs: Option<&StandardUnsolvedLogsIntent>,
@@ -1496,136 +1296,4 @@ fn resolve_unsolved_logs_destination(
                 .unwrap_or_else(|| ready.paths().canonical_unsolved_logs_destination()),
         ),
     }
-}
-
-/// Complete best-effort movement state for both a Crash Log and its Autoscan Report.
-struct UnsolvedLogsFinalization {
-    moved_any: bool,
-    error: Option<String>,
-}
-
-/// Attempts both artifacts and retains partial success if either move fails.
-async fn move_unsolved_artifacts(
-    log_path: &Path,
-    destination_dir: &Path,
-    #[cfg(test)] test_hooks: &ScanRunTestHooks,
-) -> UnsolvedLogsFinalization {
-    let autoscan_path = autoscan_report_path(log_path);
-    let mut moved_any = false;
-    let mut errors = Vec::new();
-
-    for source in [log_path, autoscan_path.as_path()] {
-        #[cfg(test)]
-        if let Some(message) = test_hooks.movement_failure() {
-            errors.push(message);
-            continue;
-        }
-
-        match move_file_if_exists(source, destination_dir).await {
-            Ok(moved) => {
-                moved_any |= moved;
-                #[cfg(test)]
-                if moved {
-                    test_hooks.record_movement_success();
-                }
-            }
-            Err(error) => errors.push(error.to_string()),
-        }
-    }
-
-    UnsolvedLogsFinalization {
-        moved_any,
-        error: (!errors.is_empty()).then(|| errors.join("; ")),
-    }
-}
-
-/// Copies one existing artifact into an atomically claimed destination, syncs it, then deletes
-/// the source. Failures remove the incomplete claim on a best-effort basis and retain the source.
-async fn move_file_if_exists(source: &Path, destination_dir: &Path) -> Result<bool> {
-    match tokio::fs::metadata(source).await {
-        Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => return Ok(false),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(ScanLogError::IoError(error)),
-    }
-
-    tokio::fs::create_dir_all(destination_dir).await?;
-    let file_name = source.file_name().ok_or_else(|| {
-        ScanLogError::InvalidInput(format!(
-            "Cannot move path without file name: {}",
-            source.display()
-        ))
-    })?;
-    let destination = destination_dir.join(file_name);
-    if source == destination {
-        return Ok(false);
-    }
-
-    let mut source_file = tokio::fs::File::open(source).await?;
-    let (destination, mut destination_file) = claim_available_destination(destination).await?;
-    if let Err(error) = tokio::io::copy(&mut source_file, &mut destination_file).await {
-        drop(destination_file);
-        cleanup_incomplete_destination(&destination).await;
-        return Err(ScanLogError::IoError(error));
-    }
-    if let Err(error) = destination_file.sync_all().await {
-        drop(destination_file);
-        cleanup_incomplete_destination(&destination).await;
-        return Err(ScanLogError::IoError(error));
-    }
-    drop(destination_file);
-    drop(source_file);
-
-    if let Err(error) = tokio::fs::remove_file(source).await {
-        cleanup_incomplete_destination(&destination).await;
-        return Err(ScanLogError::IoError(error));
-    }
-    Ok(true)
-}
-
-/// Atomically reserves the first collision-safe destination without replacing existing data.
-async fn claim_available_destination(destination: PathBuf) -> Result<(PathBuf, tokio::fs::File)> {
-    let parent = destination.parent().unwrap_or_else(|| Path::new(""));
-    let stem = destination
-        .file_stem()
-        .map(|stem| stem.to_string_lossy())
-        .unwrap_or_else(|| "artifact".into());
-    let extension = destination
-        .extension()
-        .map(|extension| extension.to_string_lossy());
-
-    for suffix in 0usize.. {
-        let candidate = if suffix == 0 {
-            destination.clone()
-        } else {
-            let candidate_name = match extension.as_ref() {
-                Some(extension) if !extension.is_empty() => {
-                    format!("{stem}-{suffix}.{extension}")
-                }
-                _ => format!("{stem}-{suffix}"),
-            };
-            parent.join(candidate_name)
-        };
-        match tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-            .await
-        {
-            Ok(file) => return Ok((candidate, file)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(ScanLogError::IoError(error)),
-        }
-    }
-
-    Err(ScanLogError::Internal(format!(
-        "Could not find available Unsolved Logs destination for {}",
-        destination.display()
-    )))
-}
-
-/// Removes a destination claim when copying cannot complete, preserving the source artifact.
-async fn cleanup_incomplete_destination(destination: &Path) {
-    // The originating I/O failure is more useful than a secondary best-effort cleanup error.
-    let _ = tokio::fs::remove_file(destination).await;
 }

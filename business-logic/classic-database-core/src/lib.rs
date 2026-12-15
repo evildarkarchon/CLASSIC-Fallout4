@@ -1,15 +1,14 @@
-//! CLASSIC Database Core - Pure Rust database operations
+//! CLASSIC Database Core - Pure Rust FormID Value Lookup facade
 //!
-//! This crate provides the core database operations for CLASSIC as pure Rust.
-//! It is used directly by Rust applications (CLI/TUI) and through the C++ bridge.
+//! This crate exposes the strict [`FormIdValueLookup`] facade over internal
+//! async SQLite connection pools for CLASSIC business-logic consumers.
 //!
 //! ## Features
-//! - TRUE ASYNC connection pooling with sqlx
-//! - WAL mode for concurrent reads
-//! - TTL-based smart caching
-//! - Batch query optimization
-//! - FormID-specific operations
-//! - Multiple database file support
+//! - Strict `FormIdValueLookup` facade (`Disabled`, `Missing`, `Found`, and typed errors)
+//! - TRUE ASYNC SQLite connection pooling with sqlx (read-only, shared-runtime compatible)
+//! - TTL-based bounded query caching with proactive cleanup
+//! - Stable-shape `UNION ALL` batch query optimization
+//! - Multi-database lookup with upfront table validation and cached table presence
 
 mod formid_value_lookup;
 mod pool_sqlx;
@@ -17,11 +16,4 @@ mod pool_sqlx;
 pub use formid_value_lookup::{
     FormIdValueLookup, FormIdValueLookupEntry, FormIdValueLookupError,
     FormIdValueLookupInMemoryReply, FormIdValueLookupOutcome,
-};
-pub use pool_sqlx::{
-    BATCH_CACHE_TTL_SECS, CacheEntry, CacheKey, DEFAULT_CACHE_CLEANUP_INTERVAL_SECS,
-    DEFAULT_CACHE_CLEANUP_OP_THRESHOLD, DEFAULT_CACHE_TTL_SECS, DEFAULT_QUERY_CACHE_CAPACITY,
-    DatabaseError, DatabasePool, MAX_CACHE_CLEANUP_INTERVAL_SECS, MAX_CACHE_CLEANUP_OP_THRESHOLD,
-    MAX_CACHE_TTL_SECS, MAX_QUERY_CACHE_CAPACITY, MIN_CACHE_CLEANUP_INTERVAL_SECS,
-    MIN_CACHE_CLEANUP_OP_THRESHOLD, MIN_QUERY_CACHE_CAPACITY, PoolStatistics,
 };

@@ -1,7 +1,7 @@
 //! Segment key constants for named segment map access.
 //!
 //! These constants prevent bare string literals at call sites and provide
-//! compile-time verification of key names across the orchestrator and the
+//! compile-time verification of key names across the scan-run executor and the
 //! settings validator.
 
 /// Key for the crashgen settings section.

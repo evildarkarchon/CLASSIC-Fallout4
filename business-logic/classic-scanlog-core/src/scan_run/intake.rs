@@ -4,30 +4,23 @@
 //! combine an already-selected [`InstalledYamlDataSnapshot`], scan options,
 //! typed scan facts, FormID database path resolution, and Unsolved Logs
 //! Destination validation into a [`ScanReadyAnalysis`] payload for
-//! `OrchestratorCore`.
+//! [`super::executor::ScanRunExecutor`].
 //!
 //! Selection of Installed YAML Data is owned exclusively by
 //! `classic_config_core::load_installed_yaml_data`; intake never opens or
 //! parses YAML files itself.
 
 use super::types::CrashLogScanFacts;
-use crate::AnalysisConfig;
+use crate::crashgen_registry::{CrashgenEntry, CrashgenRegistry};
 use crate::error::{Result, ScanLogError};
-use crate::orchestrator::build_analysis_config_from_yaml;
-use classic_config_core::InstalledYamlDataSnapshot;
-use classic_database_core::{BATCH_CACHE_TTL_SECS, DatabasePool};
-use std::collections::HashSet;
+use classic_config_core::{
+    CoreModEntry, CrashgenEntryRaw, InstalledYamlDataSnapshot, ModConflictEntry, ModSolutionEntry,
+    SuspectErrorRule, SuspectStackRule, YamlDataCore,
+};
+use classic_version_registry_core::VersionInfo;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
-
-/// Cache profile used by short native CLI/GUI scan sessions.
-pub const SHORT_SCAN_CACHE_PROFILE: ShortScanCacheProfile = ShortScanCacheProfile {
-    cache_capacity: 30_000,
-    cache_ttl_secs: BATCH_CACHE_TTL_SECS,
-    cleanup_threshold: 4_096,
-    cleanup_interval_secs: 300,
-};
 
 /// User-selected scan options that affect analysis readiness.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -107,41 +100,176 @@ impl FormIdReadiness {
     }
 }
 
-/// Cache knobs chosen by scan readiness for short native scan sessions.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ShortScanCacheProfile {
-    /// Maximum number of cached FormID lookup entries.
-    pub cache_capacity: usize,
-    /// FormID lookup cache TTL in seconds.
-    pub cache_ttl_secs: u64,
-    /// Query count threshold that triggers proactive cache cleanup.
-    pub cleanup_threshold: u64,
-    /// Minimum proactive cleanup interval in seconds.
-    pub cleanup_interval_secs: u64,
+/// Prepared per-run analysis configuration derived from Installed YAML Data and Version Registry.
+#[derive(Clone)]
+pub(super) struct AnalysisConfig {
+    /// Game name (e.g., "Fallout4")
+    pub(super) game: String,
+
+    /// Registry-backed selected version metadata, if available.
+    pub(super) selected_version: Option<VersionInfo>,
+
+    /// Crashgen name (e.g., "Buffout 4")
+    pub(super) crashgen_name: String,
+
+    /// Latest crashgen version (OG/non-VR)
+    pub(super) crashgen_latest: String,
+
+    /// Game version
+    pub(super) game_version: String,
+
+    /// Game version for VR variant (if applicable)
+    pub(super) game_version_vr: String,
+
+    /// Bare SemVer string sourced from `CLASSIC_Info.version` in `CLASSIC Main.yaml`
+    /// (e.g., "v8.0.0"). Display-decorated forms like "CLASSIC v8.0.0" are constructed
+    /// by private Autoscan Report Assembly at format time.
+    pub(super) classic_version: String,
+
+    /// Ignore lists (plugins, records, general)
+    pub(super) ignore_plugins: Vec<String>,
+    /// Records to ignore during analysis (e.g., FormIDs, record types)
+    pub(super) ignore_records: Vec<String>,
+    /// General items to ignore during analysis (catch-all ignore list)
+    pub(super) ignore_list: Vec<String>,
+
+    /// Whether to show FormID values in reports (requires FormID lookup)
+    pub(super) show_formid_values: bool,
+
+    /// Whether FCX mode is enabled
+    pub(super) fcx_mode: bool,
+
+    /// Whether to simplify logs by removing specified strings
+    pub(super) simplify_logs: bool,
+
+    /// List of strings to remove from crash logs when simplify_logs is enabled
+    pub(super) remove_list: Vec<String>,
+
+    /// Authored notice rendered when a Crash Log's plugin list shows the `[FF]`
+    /// plugin-limit index for a game version where that index means the limit was hit.
+    /// Empty disables the notice.
+    pub(super) plugin_limit_notice: String,
+
+    /// Structured main-error suspect rules.
+    pub(super) suspect_error_rules: Vec<SuspectErrorRule>,
+    /// Structured stack suspect rules.
+    pub(super) suspect_stack_rules: Vec<SuspectStackRule>,
+
+    /// Structured core / important mod entries for recommended-mod checks
+    pub(super) mods_core: Vec<CoreModEntry>,
+    /// Structured frequently problematic mods database for crash analysis.
+    pub(super) mods_freq: Vec<ModSolutionEntry>,
+    /// Mod conflict entries for compatibility analysis
+    pub(super) mods_conf: Vec<ModConflictEntry>,
+    /// Structured mod solution entries for fixes and workarounds.
+    pub(super) mods_solu: Vec<ModSolutionEntry>,
+    /// Named records list for NamedRecordFindingAnalyzer
+    pub(super) classic_records_list: Vec<String>,
+
+    /// Per-crashgen settings registry loaded from YAML.
+    ///
+    /// Used by `ScanRunExecutor` to construct immutable `CrashgenSettingsAnalyzer` handles.
+    pub(super) crashgen_registry: CrashgenRegistry,
 }
 
-impl ShortScanCacheProfile {
-    /// Applies this profile to a database pool without taking ownership of the pool.
-    ///
-    /// Intake chooses the profile; `classic-database-core` still owns the pool
-    /// implementation, bounds, and cache mechanics behind these setters.
-    pub fn apply_to_pool(&self, pool: &DatabasePool) {
-        pool.set_cache_ttl(Duration::from_secs(self.cache_ttl_secs));
-        pool.set_cache_capacity(self.cache_capacity);
-        pool.set_cache_cleanup_threshold(self.cleanup_threshold);
-        pool.set_cache_cleanup_interval(Duration::from_secs(self.cleanup_interval_secs));
+/// Build an `AnalysisConfig` from a [`YamlDataCore`] instance and runtime settings.
+///
+/// Static metadata is sourced from Version Registry (single source of truth),
+/// with YAML used only as a compatibility fallback when registry data is absent.
+pub(super) fn build_analysis_config_from_yaml(
+    yaml: &YamlDataCore,
+    game: &str,
+    selected_game_version: &str,
+    options: &CrashLogScanOptions,
+    remove_list: Vec<String>,
+) -> AnalysisConfig {
+    let registry_game_id = match yaml.get_game_root_name().trim() {
+        "" => game,
+        root_name => root_name,
+    };
+    let selected_version =
+        classic_config_core::resolve_registry_version_info(registry_game_id, selected_game_version);
+    let game_version_vr =
+        classic_config_core::resolve_registry_version_info(registry_game_id, "VR")
+            .map(|info| classic_config_core::format_registry_game_version(&info.version))
+            .unwrap_or_default();
+    let registry_crashgen = selected_version
+        .as_ref()
+        .and_then(|info| info.crashgen_versions.first());
+
+    let crashgen_name = registry_crashgen
+        .map(|c| c.name.as_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| yaml.get_crashgen_name())
+        .to_string();
+    let crashgen_latest = registry_crashgen
+        .map(|c| c.version.as_str())
+        .filter(|version| !version.is_empty())
+        .unwrap_or(yaml.crashgen_latest_og.as_str())
+        .to_string();
+    let game_version = selected_version
+        .as_ref()
+        .map(|info| classic_config_core::format_registry_game_version(&info.version))
+        .unwrap_or_else(|| yaml.game_version.clone());
+
+    AnalysisConfig {
+        game: game.to_string(),
+        selected_version,
+        crashgen_name,
+        crashgen_latest,
+        game_version,
+        game_version_vr,
+        classic_version: yaml.classic_version.clone(),
+        ignore_plugins: yaml.game_ignore_plugins.clone(),
+        ignore_records: yaml.game_ignore_records.clone(),
+        ignore_list: yaml.ignore_list.clone(),
+        show_formid_values: options.show_formid_values,
+        fcx_mode: options.fcx_mode,
+        simplify_logs: options.simplify_logs,
+        remove_list,
+        plugin_limit_notice: yaml.mods_plugin_limit.clone(),
+        suspect_error_rules: yaml.suspect_error_rules.clone(),
+        suspect_stack_rules: yaml.suspect_stack_rules.clone(),
+        mods_core: yaml.game_mods_core.clone(),
+        mods_freq: yaml.game_mods_freq.clone(),
+        mods_conf: yaml.game_mods_conf.clone(),
+        mods_solu: yaml.game_mods_solu.clone(),
+        classic_records_list: yaml.classic_records_list.clone(),
+        crashgen_registry: build_crashgen_registry(&yaml.crashgen_registry),
     }
+}
+
+/// Build a `CrashgenRegistry` from raw `CrashgenEntryRaw` data loaded from YAML.
+pub(super) fn build_crashgen_registry(raw: &HashMap<String, CrashgenEntryRaw>) -> CrashgenRegistry {
+    let mut entries: HashMap<String, CrashgenEntry> = HashMap::new();
+    let mut default_entry = CrashgenEntry::default_entry();
+
+    for (name, raw_entry) in raw {
+        let ignore_keys: HashSet<String> = raw_entry.ignore_keys.iter().cloned().collect();
+
+        let entry = CrashgenEntry {
+            display_section: raw_entry.display_section.clone(),
+            ignore_keys,
+            settings_rules: raw_entry.settings_rules.clone(),
+        };
+
+        if name == "default" {
+            default_entry = entry;
+        } else {
+            entries.insert(name.clone(), entry);
+        }
+    }
+
+    CrashgenRegistry::new(entries, default_entry)
 }
 
 /// Result of preparing a Crash Log scan for analysis.
 #[derive(Clone)]
 pub(super) struct ScanReadyAnalysis {
-    /// Fully populated analysis payload for `OrchestratorCore`.
+    /// Fully populated analysis payload for `ScanRunExecutor`.
     analysis_config: AnalysisConfig,
     /// FormID database readiness selected for this scan.
     formid_readiness: FormIdReadiness,
-    /// Short-scan database cache profile selected for native callers.
-    cache_profile: ShortScanCacheProfile,
     /// Path roots derived from the installation root.
     paths: CrashLogScanIntakePaths,
     /// Persistent Unsolved Logs Destination, when configured.
@@ -161,12 +289,6 @@ impl ScanReadyAnalysis {
     #[must_use]
     pub(super) fn formid_readiness(&self) -> &FormIdReadiness {
         &self.formid_readiness
-    }
-
-    /// Returns the short-scan database cache profile.
-    #[must_use]
-    pub(super) const fn cache_profile(&self) -> ShortScanCacheProfile {
-        self.cache_profile
     }
 
     /// Returns the installation path roots for this prepared scan.
@@ -309,9 +431,7 @@ impl<'a> CrashLogScanIntake<'a> {
             snapshot.yaml_data(),
             &self.game,
             &self.selected_game_version,
-            self.options.show_formid_values,
-            self.options.fcx_mode,
-            self.options.simplify_logs,
+            &self.options,
             snapshot.simplify_remove_list().to_vec(),
         );
         let show_formid_values = analysis_config.show_formid_values;
@@ -322,7 +442,6 @@ impl<'a> CrashLogScanIntake<'a> {
                 enabled: show_formid_values,
                 database_paths: formid_database_paths,
             },
-            cache_profile: SHORT_SCAN_CACHE_PROFILE,
             paths: self.paths.clone(),
             unsolved_logs_destination,
             _installed_yaml_data_snapshot: match &self.source {

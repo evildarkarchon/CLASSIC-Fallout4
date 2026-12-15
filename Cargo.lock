@@ -664,7 +664,6 @@ name = "classic-cpp-bridge"
 version = "9.2.0"
 dependencies = [
  "classic-config-core",
- "classic-database-core",
  "classic-file-io-core",
  "classic-message-core",
  "classic-path-core",
