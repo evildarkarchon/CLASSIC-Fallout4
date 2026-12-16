@@ -117,6 +117,10 @@ _Avoid_: user config, raw settings keys, frontend settings
 A proposed change to one or more User Settings. Producing an update does not persist it; a caller accepts or rejects the update before it is committed.
 _Avoid_: implicit save, raw settings mutation, auto-persist
 
+**Frontend State Transition**:
+A replay-safe, non-bootstrapping change to one interactive frontend's remembered presentation state within **User Settings**, such as window geometry, pane layout, zoom, or active tab. It is distinct from a user-consented behavioral **User Settings Update**.
+_Avoid_: geometry save, close-time transition, presentation update
+
 **User Settings Migration Plan**:
 A deterministic, revision-anchored proposal that describes how one supported legacy User Settings document would change schema version, location, shape, or aliases. Planning is reversible in memory and never writes, backs up, or relocates files; applying or restoring a plan is a separate explicit operation.
 _Avoid_: migration write, settings cleanup
