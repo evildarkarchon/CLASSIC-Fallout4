@@ -56,7 +56,6 @@
 #include "classic_cxx_bridge/message.h"
 #include "classic_cxx_bridge/path.h"
 #include "classic_cxx_bridge/scangame.h"
-#include "classic_cxx_bridge/settings.h"
 #include "classic_cxx_bridge/xse.h"
 #include "rust/cxx.h"
 
@@ -708,23 +707,25 @@ void MainWindow::connectSignals()
         dlg.exec();
     });
 
-    // Help button -- show in-app help from YAML content
+    // Help button -- show in-app help from Installed YAML Data
     connect(m_btnHelp, &QPushButton::clicked, this, [this]() {
-        if (m_dataDir.isEmpty()) {
+        if (m_dataRoot.isEmpty()) {
             QMessageBox::warning(this, QStringLiteral("Error"), QStringLiteral("CLASSIC Data directory not found."));
             return;
         }
 
-        QString mainYamlPath = m_dataDir + QStringLiteral("/databases/CLASSIC Main.yaml");
         try {
-            auto ops = classic::settings::yaml_ops_new();
-            classic::settings::yaml_ops_load_file(*ops, std::string(mainYamlPath.toUtf8().constData()));
-            auto helpText = classic::settings::yaml_ops_get_string(*ops, "CLASSIC_Interface.help_popup_main", "");
+            const auto helpText = classic::config::load_help_popup_main(classic::toRustString(m_dataRoot));
             if (!helpText.empty()) {
                 QMessageBox::information(this, QStringLiteral("NEED HELP?"), classic::toQString(helpText));
             } else {
                 QMessageBox::warning(this, QStringLiteral("Help"), QStringLiteral("Help content not available."));
             }
+        } catch (const rust::Error& error) {
+            const QString detail = QString::fromUtf8(error.what()).trimmed();
+            QMessageBox::warning(this, QStringLiteral("Help"),
+                                 detail.isEmpty() ? QStringLiteral("Failed to load help content.")
+                                                  : QStringLiteral("Failed to load help content.\n\n%1").arg(detail));
         } catch (...) {
             QMessageBox::warning(this, QStringLiteral("Help"), QStringLiteral("Failed to load help content."));
         }

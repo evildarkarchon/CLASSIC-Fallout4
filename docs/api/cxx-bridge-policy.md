@@ -7,7 +7,7 @@ surface serving `classic-cli` and `classic-gui` (`classic-tui` links the Rust
 core crates directly). The former Python and Node bindings retired
 ([ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)),
 and with them both the one-tier parity policy and the executable conformance
-engine. This page states what the CXX bridge exposes now (143 exports across 13
+engine. This page states what the CXX bridge exposes now (140 exports across 13
 bridge modules), what it never exposes, how workspace Rust crates map onto
 bridge modules, and the gate that enforces the consumer-driven rule.
 
@@ -94,12 +94,12 @@ plus the bridge-local Markdown renderer (13 bridge modules total):
 
 | Rust Crate / Source | CXX Bridge Module (`cpp-bindings/classic-cpp-bridge/src/`) | Namespace & Current Surface |
 | --- | --- | --- |
-| `classic-shared-core` | [`runtime.rs`](../../cpp-bindings/classic-cpp-bridge/src/runtime.rs), [`shared.rs`](../../cpp-bindings/classic-cpp-bridge/src/shared.rs), [`settings.rs`](../../cpp-bindings/classic-cpp-bridge/src/settings.rs) | `classic::runtime` (`init_runtime`, `shutdown_runtime`), `classic::shared` (`GameId`, `game_id_as_str`), `classic::settings` (`YamlOps` read-only YAML string accessor over `classic_shared_core::yaml`). `performance_core` and `version` stay Rust-only. |
+| `classic-shared-core` | [`runtime.rs`](../../cpp-bindings/classic-cpp-bridge/src/runtime.rs), [`shared.rs`](../../cpp-bindings/classic-cpp-bridge/src/shared.rs) | `classic::runtime` (`init_runtime`, `shutdown_runtime`), `classic::shared` (`GameId`, `game_id_as_str`). `yaml` (`YamlOps` and `yaml_ops_*` were retired from `classic::settings` under [ADR-0017](../adr/0017-single-installed-yaml-data-selector.md) and [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)), `performance_core`, and `version` stay Rust-only. |
 | `classic-vocabulary` | None (workspace-internal) | No dedicated module; used inside `scangame.rs`, `scanner/launch.rs`, and `settings.rs` to project core-owned Vocabulary Tokens and Display Labels. |
 | `classic-durable-publication` | None (workspace-internal) | No CXX surface; consumed internally by `classic-config-core` and `classic-user-settings-core`. |
 | `classic-message-core` | [`message.rs`](../../cpp-bindings/classic-cpp-bridge/src/message.rs) | `classic::message` (`init_logging`, `log_warning`, startup contract logging helpers). |
 | `classic-user-settings-core` | [`settings.rs`](../../cpp-bindings/classic-cpp-bridge/src/settings.rs) | `classic::settings` (`user_settings_open_update_preferences`, `user_settings_migrate_if_required`, `user_settings_prepare_interactive_startup`, `user_settings_open_gui_settings`, `user_settings_gui_published_defaults`, `user_settings_commit_update`, `user_settings_commit_current`, `user_settings_commit_frontend_geometry_transition`); also opened read-only by `scangame.rs` and `scanner/launch.rs`. |
-| `classic-config-core` | [`config.rs`](../../cpp-bindings/classic-cpp-bridge/src/config.rs) | `classic::config` (`locate_installation_root`, `save_local_yaml_paths`); version-registry lookup helper also backs `path.rs`. Explicit/Installed YAML Data loaders and the main-YAML version reader stay Rust-only (frontends observe Installed YAML Data through `classic::scanner`). |
+| `classic-config-core` | [`config.rs`](../../cpp-bindings/classic-cpp-bridge/src/config.rs) | `classic::config` (`locate_installation_root`, `save_local_yaml_paths`, `load_help_popup_main`); version-registry lookup helper also backs `path.rs`. Full Explicit/Installed YAML Data loaders stay Rust-only (frontends observe Installed YAML Data through `classic::scanner`, and `classic-gui` loads Help prose through `classic::config::load_help_popup_main` under [ADR-0017](../adr/0017-single-installed-yaml-data-selector.md)). |
 | `classic-version-registry-core` | None dedicated | Fallout 4 executable name resolution (`resolve_fallout4_exe_name`) via [`path.rs`](../../cpp-bindings/classic-cpp-bridge/src/path.rs); all other registry queries stay Rust-only. |
 | `classic-web-core` | [`web.rs`](../../cpp-bindings/classic-cpp-bridge/src/web.rs) | `classic::web` (`web_get_user_agent`). |
 | `classic-update-core` | [`update.rs`](../../cpp-bindings/classic-cpp-bridge/src/update.rs) | `classic::update` (`check_app_notification`, `yaml_data_check_update`, `yaml_data_apply_update`, `yaml_data_rollback_update`). Generic manifest helpers and compat-only `GithubClient` stay Rust-only. |
@@ -178,4 +178,5 @@ For an older `ClassicLib-rs/...` instruction, use the
 
 - [`AGENTS.md`](../../AGENTS.md) -- rules 3 and 4
 - [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md) -- consumer-driven CXX bridge and retired conformance anchors
+- [ADR-0017](../adr/0017-single-installed-yaml-data-selector.md) -- single Installation Root selector for Installed YAML Data, `load_help_popup_main`, and retirement of `YamlOps`
 - [`../development/repository-gates.md`](../development/repository-gates.md) -- repository gates and CI mapping

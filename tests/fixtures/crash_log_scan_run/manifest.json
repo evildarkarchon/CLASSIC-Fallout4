@@ -484,6 +484,15 @@
           "ScanRunContinuation",
           "CrashLogScanRunContinuation"
         ]
+      },
+      {
+        "path": "cpp-bindings/classic-cpp-bridge/src/settings.rs",
+        "symbols": [
+          "YamlOps",
+          "yaml_ops_new",
+          "yaml_ops_load_file",
+          "yaml_ops_get_string"
+        ]
       }
     ]
   }

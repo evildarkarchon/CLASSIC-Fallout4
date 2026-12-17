@@ -1,14 +1,29 @@
 //! Configuration bridge for CXX FFI.
 //!
-//! Exposes the two `classic_config_core` entry points the CLI and GUI call:
-//! Installation Root discovery and Game Local YAML path persistence. YAML Data
-//! loading stays Rust-only behind the scan-run and settings surfaces.
+//! Exposes the `classic_config_core` entry points the CLI and GUI call:
+//! Installation Root discovery, Game Local YAML path persistence, and
+//! Installed YAML Data Help popup loading (`CLASSIC_Interface.help_popup_main`).
+//! Full scan YAML Data loading stays Rust-only behind the scan-run and settings surfaces.
 
 use classic_config_core::{
-    locate_installation_root as core_locate_installation_root, persist_game_local_paths,
+    load_installed_help_popup_main, locate_installation_root as core_locate_installation_root,
+    persist_game_local_paths,
 };
 use classic_shared_core::get_runtime;
 use std::path::Path;
+
+/// Load trimmed `CLASSIC_Interface.help_popup_main` prose from Installed YAML Data
+/// anchored at `installation_root`.
+///
+/// Delegates to `classic_config_core::load_installed_help_popup_main`, preserving
+/// `Updated -> absent-only read-only Previous -> Bundled` precedence and Main semantic
+/// validation with no CWD fallback. Failures are returned as formatted strings for the
+/// CXX `Result` contract.
+fn load_help_popup_main(installation_root: &str) -> Result<String, String> {
+    load_installed_help_popup_main(Path::new(installation_root))
+        .map(|help| help.text().to_string())
+        .map_err(|error| format!("{error}"))
+}
 
 /// Locate the Installation Root through config's one shared candidate search.
 ///
@@ -62,6 +77,11 @@ mod ffi {
         /// holds `CLASSIC Data`. Empty input = that input is unavailable;
         /// empty result = no Installation Root (no fallback).
         fn locate_installation_root(executable_dir: &str, working_dir: &str) -> String;
+
+        /// Trimmed `CLASSIC_Interface.help_popup_main` prose from Installed YAML Data
+        /// anchored at `installation_root` (`Updated -> absent-only read-only Previous
+        /// -> Bundled` precedence with no CWD fallback).
+        fn load_help_popup_main(installation_root: &str) -> Result<String>;
     }
 }
 
