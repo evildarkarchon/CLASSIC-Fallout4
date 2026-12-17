@@ -126,3 +126,64 @@ fn prepare_startup_settings_preserves_current_canonical_document() {
         canonical
     );
 }
+
+#[test]
+fn conflict_outcomes_log_at_warn_level() {
+    use classic_user_settings_core::Revision;
+    use std::io;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+
+    struct GuardWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for GuardWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuf {
+        type Writer = GuardWriter;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            GuardWriter(Arc::clone(&self.0))
+        }
+    }
+
+    let buffer = SharedBuf::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(buffer.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
+        .finish();
+
+    tracing::subscriber::with_default(subscriber, || {
+        log_automatic_migration(&AutomaticMigrationOutcome::Conflict {
+            expected_revision: Revision::Missing,
+            actual_revision: Revision::Missing,
+        });
+        log_automatic_bootstrap(&AutomaticBootstrapOutcome::Conflict {
+            expected_revision: Revision::Missing,
+            actual_revision: Revision::Missing,
+        });
+    });
+
+    let captured = String::from_utf8(buffer.0.lock().unwrap().clone()).expect("utf8 logs");
+    assert!(
+        captured.contains("WARN")
+            && captured.contains("Silent Startup Migration observed a concurrent update"),
+        "expected migration Conflict to log at WARN: {captured}"
+    );
+    assert!(
+        captured.contains("WARN")
+            && captured.contains("Silent Startup Bootstrap observed concurrent creation"),
+        "expected bootstrap Conflict to log at WARN: {captured}"
+    );
+}

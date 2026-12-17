@@ -17,22 +17,6 @@ struct PendingWindowGeometry {
     height: i64,
 }
 
-/// Raw remembered TUI state retained until preview validates the numeric values together.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct PendingTuiRememberedState {
-    active_tab: i64,
-    results_panel_width: i64,
-    sort_ascending: bool,
-}
-
-/// Raw remembered `classic-iced` main-window geometry retained until preview validation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct PendingIcedMainWindow {
-    maximized: bool,
-    width: u32,
-    height: u32,
-}
-
 /// Raw remembered `classic-iced` detached Papyrus Monitor dimensions retained until preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PendingIcedPapyrusWindow {
@@ -65,8 +49,8 @@ pub struct UserSettingsUpdate {
     update_source: Option<String>,
     auto_switch_after_scan: Option<bool>,
     window_geometry: BTreeMap<GuiWindow, PendingWindowGeometry>,
-    tui_remembered_state: Option<PendingTuiRememberedState>,
-    iced_main_window: Option<PendingIcedMainWindow>,
+    tui_remembered_state: Option<TuiRememberedStateTransition>,
+    iced_main_window: Option<IcedMainWindowTransition>,
     iced_papyrus_window: Option<PendingIcedPapyrusWindow>,
     iced_results_zoom_percent: Option<u16>,
     iced_results_list_width_percent: Option<u8>,
@@ -125,7 +109,7 @@ impl UserSettingsUpdate {
         results_panel_width: i64,
         sort_ascending: bool,
     ) -> Self {
-        self.tui_remembered_state = Some(PendingTuiRememberedState {
+        self.tui_remembered_state = Some(TuiRememberedStateTransition {
             active_tab,
             results_panel_width,
             sort_ascending,
@@ -413,13 +397,7 @@ impl FrontendStateTransition {
             }
             Self::Iced(iced) => {
                 let mut update = UserSettingsUpdate::new();
-                if let Some(main_window) = iced.main_window {
-                    update.iced_main_window = Some(PendingIcedMainWindow {
-                        maximized: main_window.maximized,
-                        width: main_window.width,
-                        height: main_window.height,
-                    });
-                }
+                update.iced_main_window = iced.main_window;
                 if let Some((width, height)) = iced.papyrus_window {
                     update.iced_papyrus_window = Some(PendingIcedPapyrusWindow { width, height });
                 }
@@ -427,11 +405,11 @@ impl FrontendStateTransition {
                 update.iced_results_list_width_percent = iced.results_list_width_percent;
                 update
             }
-            Self::Tui(tui) => UserSettingsUpdate::new().with_tui_remembered_state(
-                tui.active_tab,
-                tui.results_panel_width,
-                tui.sort_ascending,
-            ),
+            Self::Tui(tui) => {
+                let mut update = UserSettingsUpdate::new();
+                update.tui_remembered_state = Some(tui);
+                update
+            }
         }
     }
 }

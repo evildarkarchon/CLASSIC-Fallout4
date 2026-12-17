@@ -70,8 +70,6 @@ pub enum UserSettingsFrontendTransitionOutcome {
     Committed {
         /// Freshly reopened User Settings snapshot at the newly published revision.
         settings: Box<UserSettings>,
-        /// SHA-256 revision of the newly published document (matches `settings.revision()`).
-        revision: Revision,
     },
     /// The transition was invalid against the snapshot used by the final attempt.
     Rejected {
@@ -241,18 +239,35 @@ fn commit_observed_update(
             return Ok(UserSettingsUpdateCommitOutcome::Rejected { diagnostics });
         }
     };
-    commit_accepted_locked_and_reopen(&accepted, classic_root, &SystemPublisher::system())
+    commit_accepted_locked_and_reopen(&accepted, classic_root)
 }
 
-/// Acquires the commit lock, verifies `accepted`'s base revision, publishes the patched document,
-/// and reopens the newly published [`UserSettings`] snapshot before releasing the lock.
-fn commit_accepted_locked_and_reopen(
+/// Result of acquiring the commit lock, verifying the base revision, and publishing patched bytes.
+enum LockedPublishOutcome {
+    /// Patched bytes were durably published; the commit lock guard remains held until the caller
+    /// finishes any post-publish reopen and drops it.
+    Published {
+        revision: Revision,
+        lock: durable_publication::PublicationLock,
+    },
+    /// Another writer changed the document before the commit lock was acquired.
+    Conflict {
+        expected_revision: Revision,
+        actual_revision: Revision,
+    },
+}
+
+/// Acquires the commit lock, verifies `accepted`'s base revision, patches the latest document,
+/// and durably publishes the serialized bytes through `publisher`.
+fn publish_accepted_locked(
     accepted: &AcceptedUserSettingsUpdate,
     classic_root: &Path,
     publisher: &impl Publisher,
-) -> Result<UserSettingsUpdateCommitOutcome, UserSettingsCommitError> {
+) -> Result<LockedPublishOutcome, UserSettingsCommitError> {
     let target = classic_root.join(CANONICAL_FILENAME);
-    let _lock = acquire_commit_lock(&target)?;
+    let lock = acquire_commit_lock(&target)?;
+    // The unlocked observation cannot authorize publication: another writer may have won
+    // before this lock was acquired, so reopen and compare again while holding the lock.
     let latest = UserSettings::open(classic_root);
     if matches!(latest.revision(), Revision::Unavailable) {
         return Err(UserSettingsCommitError::new(
@@ -261,7 +276,7 @@ fn commit_accepted_locked_and_reopen(
         ));
     }
     if latest.revision() != accepted.base_revision() {
-        return Ok(UserSettingsUpdateCommitOutcome::Conflict {
+        return Ok(LockedPublishOutcome::Conflict {
             expected_revision: accepted.base_revision().clone(),
             actual_revision: latest.revision().clone(),
         });
@@ -275,17 +290,41 @@ fn commit_accepted_locked_and_reopen(
 
     publisher.publish(&target, bytes)?;
 
-    let reopened = UserSettings::open(classic_root);
-    if matches!(reopened.revision(), Revision::Unavailable) {
-        return Err(UserSettingsCommitError::new(
-            "commit_source_unavailable",
-            "User Settings could not be reopened after durable publication",
-        ));
-    }
-    Ok(UserSettingsUpdateCommitOutcome::Committed {
-        settings: Box::new(reopened),
-        diagnostics: accepted.diagnostics().to_vec(),
+    Ok(LockedPublishOutcome::Published {
+        revision: Revision::ContentSha256(Sha256::digest(bytes).into()),
+        lock,
     })
+}
+
+/// Acquires the commit lock, verifies `accepted`'s base revision, publishes the patched document,
+/// and reopens the newly published [`UserSettings`] snapshot before releasing the lock.
+fn commit_accepted_locked_and_reopen(
+    accepted: &AcceptedUserSettingsUpdate,
+    classic_root: &Path,
+) -> Result<UserSettingsUpdateCommitOutcome, UserSettingsCommitError> {
+    match publish_accepted_locked(accepted, classic_root, &SystemPublisher::system())? {
+        LockedPublishOutcome::Published { lock, .. } => {
+            let reopened = UserSettings::open(classic_root);
+            drop(lock);
+            if matches!(reopened.revision(), Revision::Unavailable) {
+                return Err(UserSettingsCommitError::new(
+                    "commit_source_unavailable",
+                    "User Settings could not be reopened after durable publication",
+                ));
+            }
+            Ok(UserSettingsUpdateCommitOutcome::Committed {
+                settings: Box::new(reopened),
+                diagnostics: accepted.diagnostics().to_vec(),
+            })
+        }
+        LockedPublishOutcome::Conflict {
+            expected_revision,
+            actual_revision,
+        } => Ok(UserSettingsUpdateCommitOutcome::Conflict {
+            expected_revision,
+            actual_revision,
+        }),
+    }
 }
 
 /// Runs one replay-safe frontend transition with at most one reopen/re-preview conflict retry.
@@ -332,10 +371,9 @@ fn commit_frontend_transition_attempt(
             return Ok(UserSettingsFrontendTransitionOutcome::Rejected { diagnostics });
         }
     };
-    match commit_accepted_locked_and_reopen(&accepted, classic_root, &SystemPublisher::system())? {
+    match commit_accepted_locked_and_reopen(&accepted, classic_root)? {
         UserSettingsUpdateCommitOutcome::Committed { settings, .. } => {
-            let revision = settings.revision().clone();
-            Ok(UserSettingsFrontendTransitionOutcome::Committed { settings, revision })
+            Ok(UserSettingsFrontendTransitionOutcome::Committed { settings })
         }
         UserSettingsUpdateCommitOutcome::Rejected { diagnostics } => {
             Ok(UserSettingsFrontendTransitionOutcome::Rejected { diagnostics })
@@ -382,39 +420,25 @@ impl AcceptedUserSettingsUpdate {
                 actual_revision: observed.revision().clone(),
             });
         }
-        let target = classic_root.join(CANONICAL_FILENAME);
-        let _lock = acquire_commit_lock(&target)?;
-        // The unlocked observation cannot authorize publication: another writer may have won
-        // before this lock was acquired, so reopen and compare again while holding the lock.
-        let latest = UserSettings::open(classic_root);
-
-        if matches!(latest.revision(), Revision::Unavailable) {
-            return Err(UserSettingsCommitError::new(
-                "commit_source_unavailable",
-                "User Settings could not be reopened while the commit lock was held",
-            ));
+        match publish_accepted_locked(self, classic_root, publisher)? {
+            LockedPublishOutcome::Published { revision, lock } => {
+                drop(lock);
+                // The preview computed these effects against `base_revision`, and publication only
+                // happens when the locked reopen still matches it, so they describe this commit
+                // exactly.
+                Ok(UserSettingsCommitOutcome::Committed {
+                    revision,
+                    diagnostics: self.diagnostics().to_vec(),
+                })
+            }
+            LockedPublishOutcome::Conflict {
+                expected_revision,
+                actual_revision,
+            } => Ok(UserSettingsCommitOutcome::Conflict {
+                expected_revision,
+                actual_revision,
+            }),
         }
-        if latest.revision() != self.base_revision() {
-            return Ok(UserSettingsCommitOutcome::Conflict {
-                expected_revision: self.base_revision().clone(),
-                actual_revision: latest.revision().clone(),
-            });
-        }
-        let document = latest_document(&latest, self.is_bootstrap())?;
-        let patched = patch_accepted_fields(document, self.fields())?;
-        let serialized = YamlOperations::new().dump_yaml(&patched).map_err(|error| {
-            UserSettingsCommitError::new("commit_serialize_failed", error.to_string())
-        })?;
-        let bytes = serialized.as_bytes();
-
-        publisher.publish(&target, bytes)?;
-
-        // The preview computed these effects against `base_revision`, and publication only
-        // happens when the locked reopen still matches it, so they describe this commit exactly.
-        Ok(UserSettingsCommitOutcome::Committed {
-            revision: Revision::ContentSha256(Sha256::digest(bytes).into()),
-            diagnostics: self.diagnostics().to_vec(),
-        })
     }
 }
 

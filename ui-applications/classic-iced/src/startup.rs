@@ -189,7 +189,7 @@ fn log_automatic_migration(outcome: &AutomaticMigrationOutcome) {
             );
         }
         AutomaticMigrationOutcome::Conflict { .. } => {
-            tracing::info!(
+            tracing::warn!(
                 "Silent Startup Migration observed a concurrent update; opening latest User Settings"
             );
         }
@@ -206,7 +206,7 @@ fn log_automatic_bootstrap(outcome: &AutomaticBootstrapOutcome) {
             tracing::info!("Silent Startup Bootstrap created canonical CLASSIC Settings.yaml");
         }
         AutomaticBootstrapOutcome::Conflict { .. } => {
-            tracing::info!(
+            tracing::warn!(
                 "Silent Startup Bootstrap observed concurrent creation; opening latest User Settings"
             );
         }

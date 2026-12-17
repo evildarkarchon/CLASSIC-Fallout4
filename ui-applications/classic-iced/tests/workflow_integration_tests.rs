@@ -710,10 +710,7 @@ fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_w
         }),
     )
     .expect("commit_frontend_state_transition should succeed");
-    let UserSettingsFrontendTransitionOutcome::Committed {
-        settings: reopened, ..
-    } = outcome
-    else {
+    let UserSettingsFrontendTransitionOutcome::Committed { settings: reopened } = outcome else {
         panic!("expected Committed outcome, got {outcome:?}");
     };
     assert_eq!(reopened.frontend_state().iced().results_zoom_percent(), 120);
@@ -978,10 +975,7 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
         }),
     )
     .expect("commit_frontend_state_transition for papyrus_window should succeed");
-    let UserSettingsFrontendTransitionOutcome::Committed {
-        settings: reopened, ..
-    } = outcome
-    else {
+    let UserSettingsFrontendTransitionOutcome::Committed { settings: reopened } = outcome else {
         panic!("expected Committed outcome, got {outcome:?}");
     };
     assert_eq!(

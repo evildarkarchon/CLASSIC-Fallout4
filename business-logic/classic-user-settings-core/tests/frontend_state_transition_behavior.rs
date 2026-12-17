@@ -69,12 +69,11 @@ fn gui_iced_and_tui_transitions_commit_reopen_snapshot_and_preserve_behavioral_f
     .unwrap();
     let UserSettingsFrontendTransitionOutcome::Committed {
         settings: after_gui,
-        revision: gui_rev,
     } = gui_outcome
     else {
         panic!("valid GUI geometry transition must commit: {gui_outcome:?}");
     };
-    assert_eq!(after_gui.revision(), &gui_rev);
+    assert_ne!(after_gui.revision(), initial.revision());
     assert_eq!(
         after_gui.revision(),
         UserSettings::open(root.path()).revision()
@@ -103,12 +102,11 @@ fn gui_iced_and_tui_transitions_commit_reopen_snapshot_and_preserve_behavioral_f
     .unwrap();
     let UserSettingsFrontendTransitionOutcome::Committed {
         settings: after_iced,
-        revision: iced_rev,
     } = iced_outcome
     else {
         panic!("valid Iced transition must commit: {iced_outcome:?}");
     };
-    assert_eq!(after_iced.revision(), &iced_rev);
+    assert_ne!(after_iced.revision(), after_gui.revision());
     assert_eq!(
         after_iced.revision(),
         UserSettings::open(root.path()).revision()
@@ -143,12 +141,11 @@ fn gui_iced_and_tui_transitions_commit_reopen_snapshot_and_preserve_behavioral_f
     .unwrap();
     let UserSettingsFrontendTransitionOutcome::Committed {
         settings: after_tui,
-        revision: tui_rev,
     } = tui_outcome
     else {
         panic!("valid TUI transition must commit: {tui_outcome:?}");
     };
-    assert_eq!(after_tui.revision(), &tui_rev);
+    assert_ne!(after_tui.revision(), after_iced.revision());
     assert_eq!(
         after_tui.revision(),
         UserSettings::open(root.path()).revision()
@@ -220,10 +217,13 @@ fn single_conflict_retry_succeeds_without_losing_concurrent_behavioral_edit() {
         }),
     )
     .unwrap();
-    let UserSettingsFrontendTransitionOutcome::Committed { settings, revision } = outcome else {
+    let UserSettingsFrontendTransitionOutcome::Committed { settings } = outcome else {
         panic!("single conflict retry must succeed: {outcome:?}");
     };
-    assert_eq!(settings.revision(), &revision);
+    assert_eq!(
+        settings.revision(),
+        UserSettings::open(root.path()).revision()
+    );
     assert!(!settings.update_preferences().update_check());
     assert!(settings.crash_log_scan_settings().simplify_logs());
     assert_eq!(settings.frontend_state().tui().active_tab(), 3);

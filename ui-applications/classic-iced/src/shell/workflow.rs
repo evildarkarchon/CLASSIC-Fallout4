@@ -167,23 +167,20 @@ where
 /// Atomically persists a scoped `UI.iced` presentation-state transition via
 /// [`UserSettings::commit_frontend_state_transition`] without mutating behavioral `User Settings`.
 ///
-/// When `reopen_on_commit` is `true` (for example, when closing the detached `Papyrus Monitor`
-/// window while the main window stays open), returns the updated [`UserSettings`] snapshot
-/// directly from the core commit outcome so subsequent commits observe the new revision.
+/// Returns the freshly reopened [`UserSettings`] snapshot from the core commit outcome so callers
+/// that stay open (such as closing the detached `Papyrus Monitor` window while the main window
+/// stays open) observe the new revision directly.
 pub fn commit_iced_state_transition_blocking(
     classic_root: &Path,
     revision: &Revision,
     transition: IcedStateTransition,
-    reopen_on_commit: bool,
-) -> Result<Option<UserSettings>, String> {
+) -> Result<UserSettings, String> {
     match UserSettings::commit_frontend_state_transition(
         classic_root,
         revision,
         FrontendStateTransition::Iced(transition),
     ) {
-        Ok(UserSettingsFrontendTransitionOutcome::Committed { settings, .. }) => {
-            Ok(reopen_on_commit.then_some(*settings))
-        }
+        Ok(UserSettingsFrontendTransitionOutcome::Committed { settings }) => Ok(*settings),
         Ok(UserSettingsFrontendTransitionOutcome::Conflict { .. }) => {
             Err("UI.iced persistence skipped due to concurrent settings edit".to_string())
         }
@@ -200,22 +197,16 @@ pub fn commit_iced_state_transition_task<M, F>(
     classic_root: PathBuf,
     revision: Revision,
     transition: IcedStateTransition,
-    reopen_on_commit: bool,
     map: F,
 ) -> Task<M>
 where
     M: Send + 'static,
-    F: FnOnce(Result<Option<UserSettings>, String>) -> M + Send + 'static,
+    F: FnOnce(Result<UserSettings, String>) -> M + Send + 'static,
 {
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
-                commit_iced_state_transition_blocking(
-                    &classic_root,
-                    &revision,
-                    transition,
-                    reopen_on_commit,
-                )
+                commit_iced_state_transition_blocking(&classic_root, &revision, transition)
             })
             .await
             .unwrap_or_else(|err| Err(format!("UI.iced persistence worker failed: {err}")))

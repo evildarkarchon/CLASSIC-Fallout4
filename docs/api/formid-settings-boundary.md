@@ -77,14 +77,14 @@ The GUI Settings dialog lists `GuiCrashLogScanSettings::scanFormIdDatabases` for
 Important contributor takeaway:
 
 - the typed map is the only persisted representation
-- `classic-user-settings-core` owns the typed canonical projection and the game-aware scan read; the native CLI copies the effective game's Rust-selected rows into `ScanRunConfigurationDto.formid_database_paths`, while the GUI projects its selected rows through its native launch request
+- `classic-user-settings-core` owns the typed canonical projection and the game-aware scan read; both native frontends (CLI and GUI) launch through Crash Log Scan Launch, which opens User Settings read-only in Rust and selects the scanned game's rows with `formid_databases_for_game`
 - `classic-cpp-bridge` converts the request vector into `CrashLogScanFacts`; scanlog-core owns path resolution, built-in ordering, and de-duplication
 
 ---
 
 ## What Crash Log Scan Intake Reads At Scan Startup Today
 
-Native CLI scan startup opens `CrashLogScanSettingsDto`, selects the `scan_formid_database_paths` rows for the effective game, and sends them through `ScanRunConfigurationDto.formid_database_paths` into a tagged final-contract request. The native GUI launches through Crash Log Scan Launch, which selects the managed game's rows in Rust when the scan starts; its settings snapshot keeps the same Rust-selected projection (`GuiCrashLogScanSettings::scanFormIdDatabases`) only for the Settings dialog. The C++ bridge creates `CrashLogScanFacts`, and the Rust-owned Crash Log Scan Run attaches those facts to `CrashLogScanIntake::from_installed_yaml_data(...).prepare()`. Intake receives the immutable snapshot selected once from the request's installation root and typed game and does not reopen selected Main, game, or Local Ignore paths.
+Both the native CLI and the native GUI launch through Crash Log Scan Launch ([`classic-scan-launch.md`](classic-scan-launch.md)), which opens User Settings read-only in Rust when the scan starts and selects the effective game's rows via `formid_databases_for_game`; the GUI's cohesive `GuiSettingsSnapshotDto` keeps the same Rust-selected projection (`GuiCrashLogScanSettings::scanFormIdDatabases`) only for the Settings dialog. Crash Log Scan Launch builds the explicit `CrashLogScanFacts`, and the Rust-owned Crash Log Scan Run attaches those facts to `CrashLogScanIntake::from_installed_yaml_data(...).prepare()`. Intake receives the immutable snapshot selected once from the request's installation root and typed game and does not reopen selected Main, game, or Local Ignore paths.
 
 Current path assembly order is:
 
@@ -102,7 +102,7 @@ Current hardcoded extras:
 Current typed-facts details:
 
 - Crash Log Scan Intake never opens or persists User Settings
-- the native CLI gets paths from the Rust-typed `CrashLogScanSettingsDto`, and the native GUI gets them from the cohesive `GuiSettingsSnapshotDto`; neither scan-launch path uses generic YAML operations
+- both native CLI and native GUI scan launches get paths from Rust-owned Crash Log Scan Launch (`formid_databases_for_game`), while the GUI Settings dialog reads the same Rust-selected projection from the cohesive `GuiSettingsSnapshotDto`; neither scan-launch path uses generic YAML operations
 - relative configured paths are resolved against `yaml_dir_data` (`CLASSIC Data`)
 - absolute configured paths are used as-is after normalization
 - existence is not checked during path assembly
@@ -185,7 +185,7 @@ Practical debugging rule:
 These details are source-backed today and matter for contributors, but they should not be treated as an implied future design.
 
 - `classic-scanlog-core` intake has no User Settings discovery or raw-key behavior; callers must provide configured paths explicitly
-- the native CLI consumes the typed group and the native GUI consumes the cohesive typed snapshot; every frontend projects `CrashLogScanFacts` from the game-aware Rust read
+- both native CLI and native GUI scan launches go through Rust-owned Crash Log Scan Launch (while the GUI Settings dialog consumes the cohesive `GuiSettingsSnapshotDto`); every frontend projects `CrashLogScanFacts` from the game-aware Rust read
 - intake path normalization uses `path.components().collect()`; it does not canonicalize case or resolve symlinks
 - intake de-duplication is path-based, not content-based
 - missing files are filtered later by [`classic-database-core`](../../business-logic/classic-database-core) during `FormIdValueLookup::sqlite_databases()`, not during settings parsing

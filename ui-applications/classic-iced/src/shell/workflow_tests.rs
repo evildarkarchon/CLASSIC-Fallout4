@@ -202,7 +202,7 @@ UI:
 }
 
 #[test]
-fn commit_iced_state_transition_persists_fields_and_optionally_reopens() {
+fn commit_iced_state_transition_persists_fields_and_returns_reopened_snapshot() {
     let temp = TempDir::new().expect("temp dir");
     let initial = prepare_interactive_startup(temp.path()).settings;
 
@@ -213,14 +213,9 @@ fn commit_iced_state_transition_persists_fields_and_optionally_reopens() {
     assert!(papyrus_transition.has_changes());
     assert!(!IcedStateTransition::default().has_changes());
 
-    let reopened = commit_iced_state_transition_blocking(
-        temp.path(),
-        initial.revision(),
-        papyrus_transition,
-        true,
-    )
-    .expect("papyrus transition should commit")
-    .expect("reopen_on_commit=true should return reopened settings");
+    let reopened =
+        commit_iced_state_transition_blocking(temp.path(), initial.revision(), papyrus_transition)
+            .expect("papyrus transition should commit");
 
     assert_ne!(
         reopened.revision(),
@@ -244,16 +239,13 @@ fn commit_iced_state_transition_persists_fields_and_optionally_reopens() {
         results_list_width_percent: Some(40),
         ..IcedStateTransition::default()
     };
-    let none = commit_iced_state_transition_blocking(
-        temp.path(),
-        reopened.revision(),
-        close_transition,
-        false,
-    )
-    .expect("close transition should commit");
-    assert!(none.is_none());
+    let after_close =
+        commit_iced_state_transition_blocking(temp.path(), reopened.revision(), close_transition)
+            .expect("close transition should commit");
+    assert_ne!(after_close.revision(), reopened.revision());
 
     let verified = reload_user_settings_blocking(temp.path());
+    assert_eq!(after_close.revision(), verified.revision());
     assert!(verified.frontend_state().iced().main_window().maximized());
     assert_eq!(verified.frontend_state().iced().main_window().width(), 1400);
     assert_eq!(verified.frontend_state().iced().results_zoom_percent(), 130);
@@ -279,7 +271,6 @@ fn commit_iced_state_transition_does_not_auto_bootstrap_missing_settings() {
             papyrus_window: Some((520, 410)),
             ..IcedStateTransition::default()
         },
-        true,
     );
     assert!(result.is_err());
     assert!(

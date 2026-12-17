@@ -503,10 +503,10 @@ fn user_settings_commit_frontend_geometry_transition(
             height: transition.height,
         },
     ) {
-        Ok(CoreUserSettingsFrontendTransitionOutcome::Committed { revision, .. }) => {
+        Ok(CoreUserSettingsFrontendTransitionOutcome::Committed { settings }) => {
             Ok(ffi::UserSettingsCommitResultDto {
                 status: "committed".to_string(),
-                revision: revision.token(),
+                revision: settings.revision().token(),
                 expected_revision: base_revision.to_string(),
                 actual_revision: String::new(),
                 diagnostics: Vec::new(),

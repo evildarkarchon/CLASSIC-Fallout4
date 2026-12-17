@@ -127,7 +127,7 @@ pub enum Message {
     },
     WindowSizePersisted {
         size: PapyrusWindowSize,
-        result: Result<Option<Box<UserSettings>>, String>,
+        result: Result<Box<UserSettings>, String>,
     },
 }
 
@@ -383,14 +383,12 @@ impl PapyrusWorkspace {
             }
             Message::WindowSizePersisted { size, result } => {
                 match result {
-                    Ok(maybe_reopened) => {
+                    Ok(reopened) => {
                         self.mark_persisted(size);
-                        if let Some(reopened) = maybe_reopened {
-                            return Outcome::with_signal(ShellSignal::UserSettingsUpdated {
-                                settings: reopened,
-                                source: SettingsUpdateSource::PapyrusClose,
-                            });
-                        }
+                        return Outcome::with_signal(ShellSignal::UserSettingsUpdated {
+                            settings: reopened,
+                            source: SettingsUpdateSource::PapyrusClose,
+                        });
                     }
                     Err(err) => {
                         tracing::warn!(

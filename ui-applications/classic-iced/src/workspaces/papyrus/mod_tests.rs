@@ -201,7 +201,7 @@ fn papyrus_workspace_reducer_handles_open_focus_settings_jump_and_close_persiste
                 width: 500,
                 height: 410,
             },
-            result: Ok(Some(Box::new(reopened))),
+            result: Ok(Box::new(reopened)),
         },
         ctx(temp.path(), &settings, false),
     );

@@ -1436,7 +1436,7 @@ impl App {
         )
         .map_err(|error| format!("User Settings presentation save failed: {error}"))?
         {
-            UserSettingsFrontendTransitionOutcome::Committed { settings, .. } => {
+            UserSettingsFrontendTransitionOutcome::Committed { settings } => {
                 self.settings = *settings;
                 Ok(())
             }

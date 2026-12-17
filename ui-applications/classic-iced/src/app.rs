@@ -846,7 +846,6 @@ impl App {
                 classic_root,
                 revision,
                 transition,
-                false,
                 |result| Message::IcedStatePersisted(result.map(|_| ())),
             ),
             Effect::Exit => iced::exit(),

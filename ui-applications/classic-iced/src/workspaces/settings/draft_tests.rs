@@ -30,23 +30,22 @@ fn published_defaults_update_preserves_ui_iced_presentation_state() {
         panic!("expected committed behavioral update");
     };
 
-    let UserSettingsFrontendTransitionOutcome::Committed {
-        settings: custom, ..
-    } = UserSettings::commit_frontend_state_transition(
-        temp.path(),
-        after_behavioral.revision(),
-        FrontendStateTransition::Iced(IcedStateTransition {
-            main_window: Some(IcedMainWindowTransition {
-                maximized: true,
-                width: 1440,
-                height: 900,
+    let UserSettingsFrontendTransitionOutcome::Committed { settings: custom } =
+        UserSettings::commit_frontend_state_transition(
+            temp.path(),
+            after_behavioral.revision(),
+            FrontendStateTransition::Iced(IcedStateTransition {
+                main_window: Some(IcedMainWindowTransition {
+                    maximized: true,
+                    width: 1440,
+                    height: 900,
+                }),
+                papyrus_window: None,
+                results_zoom_percent: Some(130),
+                results_list_width_percent: Some(45),
             }),
-            papyrus_window: None,
-            results_zoom_percent: Some(130),
-            results_list_width_percent: Some(45),
-        }),
-    )
-    .expect("iced transition should succeed")
+        )
+        .expect("iced transition should succeed")
     else {
         panic!("expected committed iced transition");
     };

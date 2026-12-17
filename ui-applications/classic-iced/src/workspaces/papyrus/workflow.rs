@@ -244,16 +244,12 @@ pub fn execute(effect: Effect) -> Task<Message> {
                 papyrus_window: Some((size.width, size.height)),
                 ..IcedStateTransition::default()
             };
-            commit_iced_state_transition_task(
-                classic_root,
-                revision,
-                transition,
-                true,
-                move |result| Message::WindowSizePersisted {
+            commit_iced_state_transition_task(classic_root, revision, transition, move |result| {
+                Message::WindowSizePersisted {
                     size,
-                    result: result.map(|opt| opt.map(Box::new)),
-                },
-            )
+                    result: result.map(Box::new),
+                }
+            })
         }
     }
 }
