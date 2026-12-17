@@ -303,7 +303,7 @@ impl PapyrusWorkspace {
         (self.current_size != self.persisted_size).then_some(self.current_size)
     }
 
-    /// Updates the persisted baseline after a successful `commit_iced_state_transition`.
+    /// Updates the persisted baseline after a successful `commit_frontend_state_transition`.
     pub fn mark_persisted(&mut self, size: PapyrusWindowSize) {
         self.persisted_size = size;
     }

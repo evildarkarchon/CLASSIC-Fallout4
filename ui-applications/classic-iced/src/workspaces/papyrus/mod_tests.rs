@@ -1,5 +1,5 @@
 use classic_user_settings_core::{
-    UserSettings, UserSettingsUpdate, UserSettingsUpdatePreview, bootstrap_if_missing,
+    UserSettings, UserSettingsUpdate, UserSettingsUpdatePreview, prepare_interactive_startup,
 };
 use tempfile::TempDir;
 
@@ -28,8 +28,7 @@ fn papyrus_window_size_clamps_to_minimum_and_tracks_persist_eligibility() {
     );
 
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
 
     let mut ws = PapyrusWorkspace::from_settings(&settings);
     assert_eq!(
@@ -70,8 +69,7 @@ fn papyrus_window_size_clamps_to_minimum_and_tracks_persist_eligibility() {
 #[test]
 fn resolve_papyrus_log_path_prefers_explicit_override_over_documents_root() {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
     assert_eq!(resolve_papyrus_log_path(&settings), None);
 
     // Configure documents_root -> derives <documents_root>/Logs/Script/Papyrus.0.log.
@@ -106,8 +104,7 @@ fn resolve_papyrus_log_path_prefers_explicit_override_over_documents_root() {
 #[test]
 fn papyrus_workspace_reducer_handles_open_focus_settings_jump_and_close_persistence() {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
 
     let mut ws = PapyrusWorkspace::from_settings(&settings);
     assert!(!ws.is_active());
@@ -238,10 +235,9 @@ fn papyrus_workspace_reducer_handles_open_focus_settings_jump_and_close_persiste
 #[test]
 fn papyrus_workspace_poll_events_and_settings_update_transitions() {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
     let docs_dir = temp.path().join("Docs");
     std::fs::create_dir_all(&docs_dir).unwrap();
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
     let UserSettingsUpdatePreview::Accepted(accepted) = settings.preview_update(
         UserSettingsUpdate::new().with_documents_root(Some(docs_dir.display().to_string())),
     ) else {

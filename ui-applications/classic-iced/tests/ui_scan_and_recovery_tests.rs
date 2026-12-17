@@ -28,7 +28,7 @@ use classic_scanlog_core::scan_run::contract::{
     LocalIgnoreRecoveryDecision, LogEvent,
 };
 use classic_shared_core::GameId;
-use classic_user_settings_core::{UserSettings, UserSettingsUpdate, bootstrap_if_missing};
+use classic_user_settings_core::{UserSettings, UserSettingsUpdate, prepare_interactive_startup};
 use classic_vocabulary::Vocabulary;
 use tempfile::TempDir;
 
@@ -36,8 +36,7 @@ use common::{build_simulator, interact_and_reduce};
 
 fn new_bootstrapped_app() -> (TempDir, App) {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
     let app = App::new_for_testing(temp.path().to_path_buf(), settings);
     (temp, app)
 }
@@ -329,8 +328,7 @@ fn two_tier_scan_summary_auto_switches_when_clean_and_opens_modal_when_warnings_
 
     // Tier 2: When auto_switch_after_scan is disabled, even clean Completed opens Scan Summary modal
     let temp2 = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp2.path());
-    let opened = UserSettings::open(temp2.path());
+    let opened = prepare_interactive_startup(temp2.path()).settings;
     if let classic_user_settings_core::UserSettingsUpdatePreview::Accepted(accepted) =
         opened.preview_update(UserSettingsUpdate::new().with_auto_switch_after_scan(false))
     {

@@ -15,7 +15,7 @@ use classic_iced::app::{App, Effect};
 use classic_iced::message::Message;
 use classic_iced::shell::modals::ActiveModal;
 use classic_iced::shell::state::Workspace;
-use classic_iced::shell::workflow::{IcedStateTransition, commit_user_settings_update_blocking};
+use classic_iced::shell::workflow::commit_user_settings_update_blocking;
 use classic_iced::workspaces::backups::{
     self, BackupOperationKind,
     workflow::{execute_backup_operation, open_backups_dir_blocking, query_all_backup_infos},
@@ -41,7 +41,9 @@ use classic_scanlog_core::scan_run::contract::{
 };
 use classic_shared_core::get_runtime;
 use classic_user_settings_core::{
-    UserSettings, UserSettingsUpdate, UserSettingsUpdatePreview, bootstrap_if_missing,
+    FrontendStateTransition, IcedStateTransition, UserSettings,
+    UserSettingsFrontendTransitionOutcome, UserSettingsUpdate, UserSettingsUpdatePreview,
+    prepare_interactive_startup,
 };
 use futures::StreamExt as _;
 use iced::window;
@@ -99,7 +101,7 @@ fn write_minimal_installation(root: &Path, ignore_yaml: &str) -> PathBuf {
     let ignore_path = data_dir.join("CLASSIC Ignore.yaml");
     std::fs::write(&ignore_path, ignore_yaml).expect("CLASSIC Ignore.yaml");
 
-    let _ = bootstrap_if_missing(root);
+    let _ = prepare_interactive_startup(root);
     let log_dir = root.join("Crash Logs");
     std::fs::create_dir_all(&log_dir).expect("Crash Logs dir");
     let crash_log = log_dir.join("crash-2026-01-01-12-00-00.log");
@@ -529,7 +531,7 @@ fn close_requested_during_open_pending_recovery_drains_via_none_settlement_befor
 #[test]
 fn game_files_scan_writes_autoscan_report_and_atomic_setup_path_commit_persists() {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
+    let initial = prepare_interactive_startup(temp.path()).settings;
 
     let game_dir = temp.path().join("FakeGame");
     let docs_dir = temp.path().join("FakeDocs");
@@ -537,7 +539,6 @@ fn game_files_scan_writes_autoscan_report_and_atomic_setup_path_commit_persists(
     std::fs::create_dir_all(&docs_dir).unwrap();
 
     // Atomic UserSettings commit for Game Setup Intake paths
-    let initial = UserSettings::open(temp.path());
     let committed = commit_user_settings_update_blocking(
         temp.path(),
         &initial,
@@ -580,7 +581,7 @@ fn game_files_scan_writes_autoscan_report_and_atomic_setup_path_commit_persists(
 #[test]
 fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_workflow() {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
 
     let crash_logs = temp.path().join("Crash Logs");
     let custom_dir = temp.path().join("Custom Scan");
@@ -596,7 +597,6 @@ fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_w
     .unwrap();
     std::fs::write(crash_logs.join("README.md"), "# Ignored non-autoscan file").unwrap();
 
-    let settings = UserSettings::open(temp.path());
     let mut app = App::new_for_testing(temp.path().to_path_buf(), settings);
 
     // 1. Initial discovery seeds baseline (pre-existing report is NOT NEW).
@@ -700,20 +700,22 @@ fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_w
         })
         .expect("CloseGeometryCollected should emit PersistIcedState for zoom & split width");
 
-    let outcome = UserSettings::commit_iced_state_transition(
+    let outcome = UserSettings::commit_frontend_state_transition(
         temp.path(),
         app.settings.revision(),
-        UserSettingsUpdate::new()
-            .with_iced_results_zoom_percent(zoom)
-            .with_iced_results_list_width_percent(width),
+        FrontendStateTransition::Iced(IcedStateTransition {
+            results_zoom_percent: Some(zoom),
+            results_list_width_percent: Some(width),
+            ..IcedStateTransition::default()
+        }),
     )
-    .expect("commit_iced_state_transition should succeed");
-    assert!(matches!(
-        outcome,
-        classic_user_settings_core::UserSettingsFrontendTransitionOutcome::Committed { .. }
-    ));
-
-    let reopened = UserSettings::open(temp.path());
+    .expect("commit_frontend_state_transition should succeed");
+    let UserSettingsFrontendTransitionOutcome::Committed {
+        settings: reopened, ..
+    } = outcome
+    else {
+        panic!("expected Committed outcome, got {outcome:?}");
+    };
     assert_eq!(reopened.frontend_state().iced().results_zoom_percent(), 120);
     assert_eq!(
         reopened
@@ -727,7 +729,7 @@ fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_w
 #[test]
 fn backups_end_to_end_create_restore_remove_and_open_backups_dir_resolution() {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
+    let initial = prepare_interactive_startup(temp.path()).settings;
 
     let game_dir = temp.path().join("Fallout4");
     std::fs::create_dir_all(&game_dir).unwrap();
@@ -735,7 +737,6 @@ fn backups_end_to_end_create_restore_remove_and_open_backups_dir_resolution() {
     std::fs::write(&xse_file, b"v1-f4se-payload").unwrap();
 
     // Configure game_root via UserSettings
-    let initial = UserSettings::open(temp.path());
     let UserSettingsUpdatePreview::Accepted(accepted) = initial.preview_update(
         UserSettingsUpdate::new().with_game_root(Some(game_dir.display().to_string())),
     ) else {
@@ -853,7 +854,7 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
     use std::io::Write as _;
 
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
+    let initial = prepare_interactive_startup(temp.path()).settings;
 
     let docs_dir = temp.path().join("Documents");
     let script_logs = docs_dir.join("Logs").join("Script");
@@ -861,7 +862,6 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
     let papyrus_log = script_logs.join("Papyrus.0.log");
 
     // Configure documents_root via UserSettings
-    let initial = UserSettings::open(temp.path());
     let UserSettingsUpdatePreview::Accepted(accepted) = initial.preview_update(
         UserSettingsUpdate::new().with_documents_root(Some(docs_dir.display().to_string())),
     ) else {
@@ -969,19 +969,21 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
         }
     );
 
-    let outcome = UserSettings::commit_iced_state_transition(
+    let outcome = UserSettings::commit_frontend_state_transition(
         temp.path(),
         app.settings.revision(),
-        UserSettingsUpdate::new()
-            .with_iced_papyrus_window(persisted_size.width, persisted_size.height),
+        FrontendStateTransition::Iced(IcedStateTransition {
+            papyrus_window: Some((persisted_size.width, persisted_size.height)),
+            ..IcedStateTransition::default()
+        }),
     )
-    .expect("commit_iced_state_transition for papyrus_window should succeed");
-    assert!(matches!(
-        outcome,
-        classic_user_settings_core::UserSettingsFrontendTransitionOutcome::Committed { .. }
-    ));
-
-    let reopened = UserSettings::open(temp.path());
+    .expect("commit_frontend_state_transition for papyrus_window should succeed");
+    let UserSettingsFrontendTransitionOutcome::Committed {
+        settings: reopened, ..
+    } = outcome
+    else {
+        panic!("expected Committed outcome, got {outcome:?}");
+    };
     assert_eq!(
         reopened.frontend_state().iced().papyrus_window().width(),
         480

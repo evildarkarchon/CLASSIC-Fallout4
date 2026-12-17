@@ -57,4 +57,72 @@ fn prepare_startup_settings_bootstraps_missing_root_silently() {
         settings.commit_eligibility(),
         classic_user_settings_core::CommitEligibility::Eligible
     );
+    assert_eq!(
+        settings.classification(),
+        classic_user_settings_core::DocumentClassification::Current
+    );
+    assert_eq!(
+        crate::shell::state::ShellState::from_settings(&settings).bottom_status_text,
+        "Ready"
+    );
+}
+
+#[test]
+fn prepare_startup_settings_migrates_legacy_flat_document_before_bootstrap() {
+    let temp = TempDir::new().expect("temp dir should be created");
+    let settings_path = temp.path().join("CLASSIC Settings.yaml");
+    fs::write(
+        &settings_path,
+        "CLASSIC_Settings:\n  FCX Mode: true\n  Simplify Logs: true\n",
+    )
+    .expect("write legacy flat settings");
+
+    let settings = prepare_startup_settings(temp.path());
+    assert_eq!(
+        settings.classification(),
+        classic_user_settings_core::DocumentClassification::Current
+    );
+    assert_eq!(
+        settings.commit_eligibility(),
+        classic_user_settings_core::CommitEligibility::Eligible
+    );
+    assert!(settings.crash_log_scan_settings().fcx_mode());
+    assert!(settings.crash_log_scan_settings().simplify_logs());
+}
+
+#[test]
+fn prepare_startup_settings_leaves_malformed_document_untouched() {
+    let temp = TempDir::new().expect("temp dir should be created");
+    let settings_path = temp.path().join("CLASSIC Settings.yaml");
+    let malformed = "CLASSIC_Settings: [unterminated";
+    fs::write(&settings_path, malformed).expect("write malformed settings");
+
+    let settings = prepare_startup_settings(temp.path());
+    assert_eq!(
+        settings.commit_eligibility(),
+        classic_user_settings_core::CommitEligibility::BlockedUntrusted
+    );
+    assert_eq!(
+        fs::read_to_string(&settings_path).expect("read malformed settings"),
+        malformed
+    );
+}
+
+#[test]
+fn prepare_startup_settings_preserves_current_canonical_document() {
+    let temp = TempDir::new().expect("temp dir should be created");
+    let settings_path = temp.path().join("CLASSIC Settings.yaml");
+    let canonical = "schema_version: \"1.0\"\nCLASSIC_Settings:\n  FCX Mode: true\n";
+    fs::write(&settings_path, canonical).expect("write canonical settings");
+
+    let settings = prepare_startup_settings(temp.path());
+    assert_eq!(
+        settings.classification(),
+        classic_user_settings_core::DocumentClassification::Current
+    );
+    assert!(settings.crash_log_scan_settings().fcx_mode());
+    assert_eq!(
+        fs::read_to_string(&settings_path).expect("read canonical settings"),
+        canonical
+    );
 }

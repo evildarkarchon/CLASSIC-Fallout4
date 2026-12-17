@@ -8,8 +8,8 @@
 //!    signal the primary instance over its per-user Windows named pipe and exit `0` silently
 //!    (falling back to a native `rfd::MessageDialog` only if signaling fails).
 //! 4. Locate `Installation Root` (fatal `rfd::MessageDialog` + exit `1` if missing).
-//! 5. Run ADR-0011 `migrate_if_required` + ADR-0014 `bootstrap_if_missing` silently, open
-//!    `UserSettings`, and launch `iced::daemon` on [`SharedTokioExecutor`].
+//! 5. Run ADR-0016 single-pass `prepare_interactive_startup` silently (migration before bootstrap)
+//!    and launch `iced::daemon` on [`SharedTokioExecutor`].
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![deny(unsafe_code)]

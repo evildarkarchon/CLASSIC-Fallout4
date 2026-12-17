@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use classic_user_settings_core::{UserSettings, bootstrap_if_missing};
+use classic_user_settings_core::{UserSettings, prepare_interactive_startup};
 use tempfile::TempDir;
 
 use crate::widgets::split_pane::{
@@ -23,8 +23,7 @@ fn sample_report(dir: &Path, filename: &str, size_bytes: u64, secs: u64) -> Disc
 
 fn setup_results() -> (TempDir, UserSettings, ResultsWorkspace) {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
     let ws = ResultsWorkspace::from_settings(&settings);
     (temp, settings, ws)
 }

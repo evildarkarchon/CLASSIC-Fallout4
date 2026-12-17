@@ -34,7 +34,7 @@ use classic_update_core::{
     describe_app_notification,
 };
 use classic_user_settings_core::{
-    UserSettings, UserSettingsUpdate, UserSettingsUpdatePreview, bootstrap_if_missing,
+    UserSettings, UserSettingsUpdate, UserSettingsUpdatePreview, prepare_interactive_startup,
 };
 use classic_web_core::curated_articles;
 use iced::{Event, Point, Size, mouse, window};
@@ -47,8 +47,7 @@ use common::{
 
 fn new_bootstrapped_app() -> (TempDir, App) {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
     let app = App::new_for_testing(temp.path().to_path_buf(), settings);
     (temp, app)
 }

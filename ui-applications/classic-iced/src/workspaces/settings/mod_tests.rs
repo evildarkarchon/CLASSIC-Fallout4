@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use classic_shared_core::GameId;
 use classic_user_settings_core::{
     DocumentClassification, GameVersionSelection, UpdateSource, UserSettings, UserSettingsUpdate,
-    UserSettingsUpdatePreview, bootstrap_if_missing,
+    UserSettingsUpdatePreview, prepare_interactive_startup,
 };
 use iced::window;
 use tempfile::TempDir;
@@ -18,8 +18,7 @@ use super::*;
 
 fn bootstrapped_settings() -> (TempDir, UserSettings) {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
     (temp, settings)
 }
 

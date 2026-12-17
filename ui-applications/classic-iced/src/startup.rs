@@ -1,13 +1,12 @@
 //! Process startup helpers: CLI probes, tracing/log rotation, Installation Root lookup,
-//! and silent ADR-0011/ADR-0014 `UserSettings` preparation.
+//! and silent ADR-0011/ADR-0016 `UserSettings` preparation.
 
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use classic_user_settings_core::{
-    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, UserSettings, bootstrap_if_missing,
-    migrate_if_required,
+    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, UserSettings, prepare_interactive_startup,
 };
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::EnvFilter;
@@ -165,15 +164,16 @@ pub fn locate_installation_root() -> Result<PathBuf, InstallationRootNotFound> {
         })
 }
 
-/// Runs ADR-0011 Silent Startup Migration and ADR-0014 Silent Startup Bootstrap, then opens
-/// `UserSettings` read-only.
+/// Runs ADR-0016 single-pass interactive startup (Silent Startup Migration before Silent Startup
+/// Bootstrap) and returns the resulting `UserSettings` snapshot.
 ///
-/// Failures and conflicts are logged via `tracing` only — never surfaced as startup modals or
-/// bottom status-bar messages.
+/// Non-`NotRequired` outcomes, failures, and conflicts are logged via `tracing` only — never
+/// surfaced as startup modals or bottom status-bar messages.
 pub fn prepare_startup_settings(classic_root: &Path) -> UserSettings {
-    log_automatic_migration(&migrate_if_required(classic_root));
-    log_automatic_bootstrap(&bootstrap_if_missing(classic_root));
-    UserSettings::open(classic_root)
+    let outcome = prepare_interactive_startup(classic_root);
+    log_automatic_migration(&outcome.migration);
+    log_automatic_bootstrap(&outcome.bootstrap);
+    outcome.settings
 }
 
 fn log_automatic_migration(outcome: &AutomaticMigrationOutcome) {

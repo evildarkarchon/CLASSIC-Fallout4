@@ -8,7 +8,7 @@
 use std::time::SystemTime;
 
 use classic_user_settings_core::{
-    CommitEligibility, DocumentClassification, Revision, UserSettings,
+    CommitEligibility, DocumentClassification, IcedMainWindowTransition, Revision, UserSettings,
 };
 use iced::window;
 
@@ -36,8 +36,8 @@ pub fn is_iced_state_persist_eligible(settings: &UserSettings) -> bool {
 }
 
 /// Returns `true` when `settings` is a defensive in-memory `Missing` fallback (e.g., if startup
-/// bootstrap failed on a previously read-only `Installation Root`) that must commit via
-/// `preview_bootstrap`.
+/// bootstrap failed on a previously read-only `Installation Root`) whose explicit save authorizes
+/// bootstrap-with-update via `UserSettings::commit_update` (ADR-0016).
 #[must_use]
 pub fn is_missing_settings_fallback(settings: &UserSettings) -> bool {
     matches!(settings.revision(), Revision::Missing)
@@ -131,6 +131,16 @@ impl MainWindowGeometry {
     }
 }
 
+impl From<MainWindowGeometry> for IcedMainWindowTransition {
+    fn from(geom: MainWindowGeometry) -> Self {
+        Self {
+            maximized: geom.maximized,
+            width: geom.width,
+            height: geom.height,
+        }
+    }
+}
+
 /// Non-blocking clipboard write outcome shown briefly in the shell footer and Results header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardFeedback {
@@ -169,7 +179,7 @@ impl ShellState {
     /// Initializes shell chrome state from the opened `User Settings`.
     ///
     /// Notice `bottom_status_text` intentionally starts idle — Silent Startup Migration
-    /// (ADR-0011) and Silent Startup Bootstrap (ADR-0014) never write to the bottom status bar.
+    /// (ADR-0011) and Silent Startup Bootstrap (ADR-0016) never write to the bottom status bar.
     #[must_use]
     pub fn from_settings(settings: &UserSettings) -> Self {
         let initial = MainWindowGeometry::from_settings(settings);
@@ -295,7 +305,7 @@ impl ShellState {
         self.main_window_geometry
     }
 
-    /// Returns whether `final_geometry` should be persisted via `commit_iced_state_transition`.
+    /// Returns whether `final_geometry` should be persisted via `commit_frontend_state_transition`.
     ///
     /// Skips persistence when the document is non-eligible (`BlockedUntrusted`,
     /// `RequiresMigration`, `Missing` / `Unavailable` revision) or when the geometry has not

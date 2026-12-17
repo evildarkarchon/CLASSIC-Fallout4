@@ -9,11 +9,12 @@ use std::process::Command;
 use classic_iced::app::{App, Effect};
 use classic_iced::message::Message;
 use classic_iced::shell::modals::{ActiveModal, HelpModalContent};
-use classic_iced::shell::state::{MainWindowGeometry, Workspace};
-use classic_iced::shell::workflow::IcedStateTransition;
+use classic_iced::shell::state::Workspace;
 use classic_iced::startup::CLASSIC_APP_VERSION;
 use classic_iced::workspaces::scan::ActiveScanKind;
-use classic_user_settings_core::{UserSettings, bootstrap_if_missing};
+use classic_user_settings_core::{
+    IcedMainWindowTransition, IcedStateTransition, UserSettings, prepare_interactive_startup,
+};
 use iced::{Event, Point, mouse};
 use tempfile::TempDir;
 
@@ -21,8 +22,7 @@ use common::{build_simulator, interact_and_reduce};
 
 fn new_bootstrapped_app() -> (TempDir, App) {
     let temp = TempDir::new().expect("temp dir should be created");
-    let _ = bootstrap_if_missing(temp.path());
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
     let app = App::new_for_testing(temp.path().to_path_buf(), settings);
     (temp, app)
 }
@@ -235,7 +235,7 @@ fn close_time_ui_iced_effect_emission_and_noop_skip() {
             classic_root: app.classic_root.clone(),
             revision: app.settings.revision().clone(),
             transition: IcedStateTransition {
-                main_window: Some(MainWindowGeometry {
+                main_window: Some(IcedMainWindowTransition {
                     maximized: true,
                     width: initial.width,
                     height: initial.height,

@@ -1,13 +1,12 @@
 use classic_user_settings_core::{
-    UserSettings, UserSettingsUpdate, UserSettingsUpdatePreview, bootstrap_if_missing,
+    UserSettings, UserSettingsUpdate, UserSettingsUpdatePreview, prepare_interactive_startup,
 };
 use tempfile::TempDir;
 
 use super::*;
 
 fn settings_with_game_root(root: &Path, game_root: Option<&Path>) -> UserSettings {
-    let _ = bootstrap_if_missing(root);
-    let settings = UserSettings::open(root);
+    let settings = prepare_interactive_startup(root).settings;
     if let Some(game_dir) = game_root {
         let UserSettingsUpdatePreview::Accepted(accepted) = settings.preview_update(
             UserSettingsUpdate::new().with_game_root(Some(game_dir.display().to_string())),
