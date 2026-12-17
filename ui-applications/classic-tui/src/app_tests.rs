@@ -188,7 +188,7 @@ fn startup_silently_bootstraps_missing_settings_while_open_stays_read_only() {
     let mut app = App::new_with_settings_root(root.path(), None);
     assert!(
         settings_path.exists(),
-        "TUI startup must silently bootstrap a missing settings document (ADR-0014)"
+        "TUI startup must silently bootstrap a missing settings document (ADR-0016)"
     );
     assert_eq!(
         app.settings.classification(),
@@ -226,7 +226,7 @@ fn explicit_save_bootstraps_missing_settings_without_creating_file_on_read() {
 
     // Simulate a session whose snapshot stayed `Missing` (for example after startup bootstrap
     // failed on an unwritable root that later became writable) to verify the defensive
-    // `Missing`-on-Save `preview_bootstrap` fallback stays intact.
+    // `Missing`-on-Save bootstrap-with-update stays intact (ADR-0016).
     let read_only = classic_user_settings_core::UserSettings::open(root.path());
     assert!(
         !settings_path.exists(),
@@ -279,6 +279,380 @@ fn startup_continues_with_in_memory_defaults_when_bootstrap_cannot_write() {
     );
     assert_eq!(app.scan_status, "Ready");
     assert!(!missing_root.exists());
+}
+
+#[derive(Clone, Default)]
+struct SharedLogBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl SharedLogBuffer {
+    fn contents(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().expect("log mutex")).into_owned()
+    }
+}
+
+struct SharedLogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for SharedLogWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("log mutex").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedLogBuffer {
+    type Writer = SharedLogWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        SharedLogWriter(std::sync::Arc::clone(&self.0))
+    }
+}
+
+fn capture_tracing<F: FnOnce() -> R, R>(action: F) -> (R, String) {
+    let buffer = SharedLogBuffer::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(buffer.clone())
+        .with_ansi(false)
+        .without_time()
+        .finish();
+    let result = tracing::subscriber::with_default(subscriber, action);
+    (result, buffer.contents())
+}
+
+#[test]
+fn startup_leaves_malformed_settings_untouched_and_continues_degraded() {
+    let malformed = "CLASSIC_Settings:\n  FCX Mode: [unterminated\n";
+    let (root, app) = app_with_settings_yaml(malformed);
+    let settings_path = root.path().join("CLASSIC Settings.yaml");
+
+    assert_eq!(std::fs::read_to_string(&settings_path).unwrap(), malformed);
+    assert_eq!(
+        app.settings.commit_eligibility(),
+        classic_user_settings_core::CommitEligibility::BlockedUntrusted
+    );
+    assert!(app.scan_status.contains("degraded"));
+}
+
+#[test]
+fn startup_migrates_legacy_location_before_bootstrap_and_logs_non_noop_outcomes() {
+    let legacy_root = tempfile::tempdir().unwrap();
+    let legacy_path = legacy_root
+        .path()
+        .join("CLASSIC Data")
+        .join("CLASSIC Settings.yaml");
+    std::fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
+    std::fs::write(&legacy_path, "CLASSIC_Settings:\n  FCX Mode: true\n").unwrap();
+
+    let (migrated_app, migrated_logs) =
+        capture_tracing(|| App::new_with_settings_root(legacy_root.path(), None));
+    assert!(migrated_app.settings.crash_log_scan_settings().fcx_mode());
+    assert_eq!(
+        migrated_app.settings.classification(),
+        classic_user_settings_core::DocumentClassification::Current
+    );
+    assert_eq!(migrated_app.scan_status, "Ready");
+    assert!(
+        migrated_logs.contains("Migration"),
+        "non-NotRequired migration must be logged via tracing: {migrated_logs}"
+    );
+
+    // Reopening the now-current canonical document must stay silent.
+    let (current_app, current_logs) =
+        capture_tracing(|| App::new_with_settings_root(legacy_root.path(), None));
+    assert_eq!(
+        current_app.settings.revision(),
+        migrated_app.settings.revision()
+    );
+    assert!(
+        current_logs.trim().is_empty(),
+        "NotRequired startup outcomes must stay silent: {current_logs}"
+    );
+
+    // Bootstrapping a fresh root logs the bootstrap outcome without blocking startup.
+    let fresh_root = tempfile::tempdir().unwrap();
+    let (bootstrapped_app, bootstrap_logs) =
+        capture_tracing(|| App::new_with_settings_root(fresh_root.path(), None));
+    assert_eq!(
+        bootstrapped_app.settings.classification(),
+        classic_user_settings_core::DocumentClassification::Current
+    );
+    assert!(
+        bootstrap_logs.contains("Bootstrap"),
+        "non-NotRequired bootstrap must be logged via tracing: {bootstrap_logs}"
+    );
+
+    // Failed bootstrap on an unwritable root logs a warning without blocking startup.
+    let missing_parent = tempfile::tempdir().unwrap();
+    let unwritable_root = missing_parent.path().join("does-not-exist");
+    let (failed_app, failed_logs) =
+        capture_tracing(|| App::new_with_settings_root(&unwritable_root, None));
+    assert_eq!(
+        failed_app.settings.revision(),
+        &classic_user_settings_core::Revision::Missing
+    );
+    assert!(
+        failed_logs.contains("bootstrap") || failed_logs.contains("Bootstrap"),
+        "failed startup bootstrap must be logged via tracing: {failed_logs}"
+    );
+}
+
+#[test]
+fn explicit_save_detects_concurrent_edit_reloads_latest_snapshot_and_allows_retry() {
+    let (root, mut app) = app_with_settings_yaml(
+        r#"schema_version: "1.0"
+CLASSIC_Settings:
+  FCX Mode: false
+  MODS Folder Path: null
+  SCAN Custom Path: null
+"#,
+    );
+    let initial_revision = app.settings.revision().clone();
+    let settings_path = root.path().join("CLASSIC Settings.yaml");
+
+    // Simulate another process editing User Settings concurrently.
+    std::fs::write(
+        &settings_path,
+        r#"schema_version: "1.0"
+CLASSIC_Settings:
+  FCX Mode: true
+  MODS Folder Path: null
+  SCAN Custom Path: null
+"#,
+    )
+    .unwrap();
+    let external_revision = classic_user_settings_core::UserSettings::open(root.path())
+        .revision()
+        .clone();
+    assert_ne!(initial_revision, external_revision);
+
+    let mods = root.path().join("concurrent-mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let mods_text = mods.to_string_lossy().into_owned();
+    app.staging_mods_input.set_value(mods_text.clone());
+
+    let conflict_error = app
+        .save_paths_from_inputs()
+        .expect_err("stale save must report conflict instead of overwriting external edits");
+    assert!(
+        conflict_error.contains("changed in another process"),
+        "unexpected conflict message: {conflict_error}"
+    );
+    assert_eq!(
+        app.settings.revision(),
+        &external_revision,
+        "conflict must reload the latest snapshot so the user can review and retry"
+    );
+    assert!(
+        app.settings.crash_log_scan_settings().fcx_mode(),
+        "reloaded snapshot must reflect the concurrent external edit"
+    );
+
+    // Retrying now commits cleanly against the reloaded revision while preserving the external edit.
+    app.save_paths_from_inputs()
+        .expect("retry after conflict reload should commit cleanly");
+    assert_ne!(app.settings.revision(), &external_revision);
+    assert_eq!(
+        app.settings.game_setup_settings().mods_root(),
+        Some(mods_text.as_str())
+    );
+    assert!(app.settings.crash_log_scan_settings().fcx_mode());
+
+    let reopened = classic_user_settings_core::UserSettings::open(root.path());
+    assert_eq!(reopened.revision(), app.settings.revision());
+    assert_eq!(
+        reopened.game_setup_settings().mods_root(),
+        Some(mods_text.as_str())
+    );
+    assert!(reopened.crash_log_scan_settings().fcx_mode());
+}
+
+#[test]
+fn explicit_save_after_external_deletion_reports_conflict_and_reloads_missing() {
+    let (root, mut app) = app_with_settings_yaml(
+        r#"schema_version: "1.0"
+CLASSIC_Settings:
+  MODS Folder Path: null
+"#,
+    );
+    let settings_path = root.path().join("CLASSIC Settings.yaml");
+    std::fs::remove_file(&settings_path).unwrap();
+
+    let mods = root.path().join("recreated-mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let mods_text = mods.to_string_lossy().into_owned();
+    app.staging_mods_input.set_value(mods_text.clone());
+
+    let error = app
+        .save_paths_from_inputs()
+        .expect_err("external deletion must report conflict before bootstrapping");
+    assert!(error.contains("changed in another process"));
+    assert_eq!(
+        app.settings.revision(),
+        &classic_user_settings_core::Revision::Missing
+    );
+    assert!(
+        !settings_path.exists(),
+        "conflict on external deletion must not recreate the file"
+    );
+
+    // Explicit retry against the reloaded Missing revision defensively bootstraps with the paths.
+    app.save_paths_from_inputs()
+        .expect("retry against reloaded Missing revision should bootstrap with update");
+    assert!(settings_path.exists());
+    assert_eq!(
+        app.settings.game_setup_settings().mods_root(),
+        Some(mods_text.as_str())
+    );
+}
+
+#[test]
+fn presentation_state_transition_advances_held_revision_for_subsequent_explicit_save() {
+    let (root, mut app) = app_with_settings_yaml(
+        r#"schema_version: "1.0"
+CLASSIC_Settings:
+  MODS Folder Path: null
+  SCAN Custom Path: null
+UI:
+  tui:
+    active_tab: 0
+    results_panel_width: 30
+    sort_ascending: false
+"#,
+    );
+    let initial_revision = app.settings.revision().clone();
+
+    app.set_active_tab(TabIndex::Results);
+    app.results_toggle_sort();
+    let after_presentation_revision = app.settings.revision().clone();
+    assert_ne!(
+        after_presentation_revision, initial_revision,
+        "presentation transition must update the session's held UserSettings snapshot"
+    );
+
+    let mods = root.path().join("after-tab-switch-mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let mods_text = mods.to_string_lossy().into_owned();
+    app.staging_mods_input.set_value(mods_text.clone());
+
+    app.save_paths_from_inputs()
+        .expect("explicit Settings save must succeed against the revision advanced by presentation transition");
+
+    let reopened = classic_user_settings_core::UserSettings::open(root.path());
+    assert_eq!(reopened.revision(), app.settings.revision());
+    assert_eq!(
+        reopened.game_setup_settings().mods_root(),
+        Some(mods_text.as_str())
+    );
+    assert_eq!(reopened.frontend_state().tui().active_tab(), 3);
+    assert!(reopened.frontend_state().tui().sort_ascending());
+}
+
+#[test]
+fn presentation_state_transition_retries_once_on_concurrent_edit_preserving_behavioral_settings() {
+    let (root, mut app) = app_with_settings_yaml(
+        r#"schema_version: "1.0"
+CLASSIC_Settings:
+  FCX Mode: false
+UI:
+  tui:
+    active_tab: 0
+    results_panel_width: 30
+    sort_ascending: false
+"#,
+    );
+    let settings_path = root.path().join("CLASSIC Settings.yaml");
+
+    // External process updates a behavioral setting while the TUI session holds the prior revision.
+    std::fs::write(
+        &settings_path,
+        r#"schema_version: "1.0"
+CLASSIC_Settings:
+  FCX Mode: true
+UI:
+  tui:
+    active_tab: 0
+    results_panel_width: 30
+    sort_ascending: false
+"#,
+    )
+    .unwrap();
+
+    app.set_active_tab(TabIndex::Results);
+    assert_eq!(app.scan_status, "Ready");
+
+    let reopened = classic_user_settings_core::UserSettings::open(root.path());
+    assert_eq!(
+        reopened.frontend_state().tui().active_tab(),
+        3,
+        "single conflict retry must persist the remembered TUI tab"
+    );
+    assert!(
+        reopened.crash_log_scan_settings().fcx_mode(),
+        "presentation transition retry must preserve concurrent behavioral edits"
+    );
+    assert_eq!(
+        app.settings.revision(),
+        reopened.revision(),
+        "held snapshot must advance to the committed retry revision"
+    );
+    assert!(app.settings.crash_log_scan_settings().fcx_mode());
+}
+
+#[test]
+fn presentation_state_persistence_does_not_auto_bootstrap_missing_settings() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("later-writable-root");
+
+    // Startup on an unwritable/nonexistent root leaves the session on Revision::Missing.
+    let mut app = App::new_with_settings_root(&root, None);
+    assert_eq!(
+        app.settings.revision(),
+        &classic_user_settings_core::Revision::Missing
+    );
+
+    // Root later becomes writable, but tab switches, sort toggles, and shutdown persistence
+    // must never auto-bootstrap CLASSIC Settings.yaml (ADR-0016).
+    std::fs::create_dir_all(&root).unwrap();
+    let settings_path = root.join("CLASSIC Settings.yaml");
+
+    let ((), logs) = capture_tracing(|| {
+        app.set_active_tab(TabIndex::Results);
+        app.results_toggle_sort();
+        app.persist_state();
+    });
+
+    assert!(
+        !settings_path.exists(),
+        "remembered presentation transitions must never auto-bootstrap a missing settings file"
+    );
+    assert_eq!(
+        app.settings.revision(),
+        &classic_user_settings_core::Revision::Missing
+    );
+    assert_eq!(
+        app.scan_status, "Ready",
+        "non-committed presentation transitions must log via tracing without clobbering scan_status"
+    );
+    assert!(
+        logs.contains("Failed to save canonical TUI remembered state"),
+        "non-committed presentation transition must be logged via tracing: {logs}"
+    );
+
+    // Explicit Settings save still triggers the defensive Missing-on-Save bootstrap-with-update.
+    let mods = root.join("explicit-save-mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let mods_text = mods.to_string_lossy().into_owned();
+    app.staging_mods_input.set_value(mods_text.clone());
+    app.save_paths_from_inputs()
+        .expect("explicit Settings save should still bootstrap a Missing settings document");
+    assert!(settings_path.exists());
+    assert_eq!(
+        app.settings.game_setup_settings().mods_root(),
+        Some(mods_text.as_str())
+    );
 }
 
 #[test]
