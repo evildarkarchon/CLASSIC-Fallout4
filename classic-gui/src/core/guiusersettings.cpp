@@ -134,15 +134,6 @@ classic::settings::UserSettingsUpdateDto updateFrom(const GuiUserSettingsChanges
         update.has_auto_switch_after_scan = true;
         update.auto_switch_after_scan = *changes.autoSwitchAfterScan;
     }
-    if (changes.windowGeometry.has_value()) {
-        const auto& selected = *changes.windowGeometry;
-        classic::settings::UserSettingsWindowGeometryUpdateDto geometry{};
-        geometry.tab = windowToken(selected.window);
-        geometry.maximized = selected.geometry.maximized;
-        geometry.width = selected.geometry.width;
-        geometry.height = selected.geometry.height;
-        update.window_geometry_updates.push_back(std::move(geometry));
-    }
     if (changes.gameVersion.has_value()) {
         update.has_game_version_selection = true;
         update.game_version_selection = toStdString(*changes.gameVersion);
@@ -153,6 +144,11 @@ classic::settings::UserSettingsUpdateDto updateFrom(const GuiUserSettingsChanges
     applySelection(changes.documentsRoot, update.has_documents_root, update.has_documents_root_value,
                    update.documents_root);
     applySelection(changes.iniFolder, update.has_ini_folder, update.has_ini_folder_value, update.ini_folder);
+    applySelection(changes.modsRoot, update.has_mods_folder, update.has_mods_folder_value, update.mods_folder);
+    applySelection(changes.customScanInput, update.has_custom_scan_input, update.has_custom_scan_input_value,
+                   update.custom_scan_input);
+    applySelection(changes.papyrusLog, update.has_papyrus_log_path, update.has_papyrus_log_path_value,
+                   update.papyrus_log_path);
     if (changes.fcxMode.has_value()) {
         update.has_fcx_mode = true;
         update.fcx_mode = *changes.fcxMode;
@@ -183,21 +179,6 @@ classic::settings::UserSettingsUpdateDto updateFrom(const GuiUserSettingsChanges
         update.max_concurrent_scans = *changes.maxConcurrentScans;
     }
     return update;
-}
-
-/// Returns a caller-visible conflict when the reopened preview no longer matches the displayed revision.
-GuiUserSettingsCommitResult revisionConflict(const QString& expectedRevision, const QString& actualRevision)
-{
-    const QString actionableActual =
-        actualRevision.isEmpty() ? QStringLiteral("unavailable (missing, malformed, or incompatible)") : actualRevision;
-    return {
-        QStringLiteral("conflict"),
-        {},
-        expectedRevision,
-        actionableActual,
-        {{QStringLiteral("user_settings_revision_conflict"),
-          QStringLiteral("User Settings changed before the GUI changes could be committed."), std::nullopt}},
-    };
 }
 
 } // namespace
@@ -272,53 +253,11 @@ GuiUserSettingsSnapshot GuiUserSettings::publishedDefaults()
     return snapshotFrom(classic::settings::user_settings_gui_published_defaults());
 }
 
-GuiUserSettingsCommitResult GuiUserSettings::bootstrap(const QString& classicRoot,
-                                                       const GuiUserSettingsChanges& changes)
-{
-    const std::string root = toStdString(classicRoot);
-    const auto update = updateFrom(changes);
-    const auto preview = classic::settings::user_settings_preview_bootstrap(root, update);
-    if (!preview.accepted) {
-        return {QStringLiteral("rejected"), {}, {}, {}, diagnosticsFrom(preview.diagnostics)};
-    }
-
-    const QString previewRevision = classic::toQString(preview.base_revision);
-    if (previewRevision != QStringLiteral("missing")) {
-        return revisionConflict(QStringLiteral("missing"), previewRevision);
-    }
-
-    const auto committed = classic::settings::user_settings_commit_bootstrap(root, preview.base_revision, update);
-    return {
-        classic::toQString(committed.status),
-        classic::toQString(committed.revision),
-        classic::toQString(committed.expected_revision),
-        classic::toQString(committed.actual_revision),
-        diagnosticsFrom(committed.diagnostics),
-    };
-}
-
 GuiUserSettingsCommitResult GuiUserSettings::commit(const QString& classicRoot, const QString& expectedRevision,
                                                     const GuiUserSettingsChanges& changes)
 {
-    const std::string root = toStdString(classicRoot);
-    const auto update = updateFrom(changes);
-    const auto preview = classic::settings::user_settings_preview_update(root, update);
-    if (!preview.accepted) {
-        // Rejected previews intentionally omit a base revision, so reopen only on this path to
-        // distinguish caller validation errors from an externally deleted or malformed document.
-        const auto current = classic::settings::user_settings_open_gui_settings(root);
-        const QString currentRevision = classic::toQString(current.update_preferences.revision);
-        if (currentRevision != expectedRevision) {
-            return revisionConflict(expectedRevision, currentRevision);
-        }
-        return {QStringLiteral("rejected"), {}, {}, {}, diagnosticsFrom(preview.diagnostics)};
-    }
-    const QString previewRevision = classic::toQString(preview.base_revision);
-    if (previewRevision != expectedRevision) {
-        return revisionConflict(expectedRevision, previewRevision);
-    }
-
-    const auto committed = classic::settings::user_settings_commit_update(root, preview.base_revision, update);
+    const auto committed = classic::settings::user_settings_commit_update(
+        toStdString(classicRoot), toStdString(expectedRevision), updateFrom(changes));
     return {
         classic::toQString(committed.status),
         classic::toQString(committed.revision),

@@ -525,9 +525,7 @@ bool SettingsDialog::saveSettings()
         changes.formIdDatabaseSave =
             classic::gui::GuiFormIdDatabaseSave{m_settingsSnapshot.gameSetup.managedGame, selectedDatabases};
 
-        const auto result = m_settingsSnapshot.revision == QStringLiteral("missing")
-                                ? classic::gui::GuiUserSettings::bootstrap(m_dataDir, changes)
-                                : classic::gui::GuiUserSettings::commit(m_dataDir, m_settingsSnapshot.revision, changes);
+        const auto result = classic::gui::GuiUserSettings::commit(m_dataDir, m_settingsSnapshot.revision, changes);
         if (result.status == QStringLiteral("conflict")) {
             QMessageBox::warning(this, QStringLiteral("User Settings Changed"),
                                  QStringLiteral("User Settings changed while the dialog was open. "

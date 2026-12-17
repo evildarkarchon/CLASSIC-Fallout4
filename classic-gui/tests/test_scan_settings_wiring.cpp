@@ -209,10 +209,11 @@ void ScanSettingsWiringTests::mainwindow_bootstraps_missing_settings_when_saving
     QVERIFY2(start >= 0 && end > start, "saveRememberedPath should be readable as one function body");
     const QString body = source.mid(start, end - start);
 
-    QVERIFY2(body.contains(QStringLiteral("m_guiSettings.revision == QStringLiteral(\"missing\")")) &&
-                 body.contains(QStringLiteral("bootstrapWithSelectedPaths")) &&
-                 body.contains(QStringLiteral("commitSelectedPaths")),
-             "Remembered-path saves should bootstrap missing settings and update existing settings");
+    QVERIFY2(body.contains(QStringLiteral("GuiUserSettings::commit(m_dataRoot, m_guiSettings.revision, changes)")) &&
+                 !body.contains(QStringLiteral("m_guiSettings.revision == QStringLiteral(\"missing\")")) &&
+                 !body.contains(QStringLiteral("bootstrapWithSelectedPaths")) &&
+                 !body.contains(QStringLiteral("commitSelectedPaths")),
+             "Remembered-path saves should route missing and existing settings through one GuiUserSettings::commit");
 }
 
 void ScanSettingsWiringTests::mainwindow_defers_setup_commit_until_manual_completion()
@@ -233,9 +234,11 @@ void ScanSettingsWiringTests::mainwindow_defers_setup_commit_until_manual_comple
     const qsizetype finalCommit = body.indexOf(QStringLiteral("commitChanges(changes)"));
     QVERIFY2(manualDialog >= 0 && finalCommit > manualDialog,
              "Accepted detected paths must wait for manual completion before the single commit");
-    QVERIFY2(body.contains(QStringLiteral("bootstrapWithSelectedPaths")) &&
-                 body.contains(QStringLiteral("commitSelectedPaths")),
-             "Missing and existing documents should use distinct explicitly named commit operations");
+    QVERIFY2(body.contains(QStringLiteral("GuiUserSettings::commit(m_dataRoot, snapshot.revision, changes)")) &&
+                 !body.contains(QStringLiteral("classification == QStringLiteral(\"missing\")")) &&
+                 !body.contains(QStringLiteral("bootstrapWithSelectedPaths")) &&
+                 !body.contains(QStringLiteral("commitSelectedPaths")),
+             "Missing and existing documents should route through one unified GuiUserSettings::commit");
 }
 
 void ScanSettingsWiringTests::mainwindow_preserves_legacy_settings_on_failed_migration()
@@ -455,7 +458,7 @@ void ScanSettingsWiringTests::mainwindow_resets_stale_game_exe_path_outside_sele
 
     const QString body = extractFunctionBody(QStringLiteral("onScanGameFiles()"));
     QVERIFY2(!body.isEmpty(), "MainWindow game-file scan slot should exist");
-    QVERIFY2(body.contains(QStringLiteral("GameSetupUserSettings::open")) &&
+    QVERIFY2(body.contains(QStringLiteral("GuiUserSettings::open")) &&
                  body.contains(QStringLiteral("startScan(m_dataRoot, xseLogPath)")),
              "MainWindow should delegate executable and path interpretation to typed Rust intake");
     QVERIFY2(!body.contains(QStringLiteral("yaml_ops")) && !body.contains(QStringLiteral("CLASSIC_Settings.")),

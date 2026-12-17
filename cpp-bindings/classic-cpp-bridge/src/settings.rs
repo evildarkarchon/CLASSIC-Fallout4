@@ -9,19 +9,18 @@
 //!    which uses the process-global path/mtime-aware YAML-file cache of this
 //!    linked library.
 //! 2. **User Settings**: Opens the deep User Settings module from an explicit
-//!    CLASSIC root, returns typed Update, Crash Log Scan, and Game Setup groups,
-//!    previews and commits caller-authored updates, and silently applies a
-//!    required migration at frontend startup.
+//!    CLASSIC root, prepares single-pass interactive startup, returns typed
+//!    Update and cohesive GUI snapshots, commits caller-authored updates and
+//!    replay-safe geometry transitions, and silently applies a required
+//!    migration for non-interactive CLI runs.
 
 use classic_shared_core::yaml::YamlOperations;
 use classic_user_settings_core::{
-    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, GuiWindow, Revision, UserSettings,
-    UserSettingsCommitOutcome as CoreUserSettingsCommitOutcome,
+    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, FrontendStateTransition, GuiWindow,
+    Revision, UserSettings,
     UserSettingsFrontendTransitionOutcome as CoreUserSettingsFrontendTransitionOutcome,
     UserSettingsUpdate as CoreUserSettingsUpdate,
-    UserSettingsUpdateCommitOutcome as CoreUserSettingsUpdateCommitOutcome,
-    UserSettingsUpdateField as CoreUserSettingsUpdateField,
-    UserSettingsUpdatePreview as CoreUserSettingsUpdatePreview, WindowGeometry,
+    UserSettingsUpdateCommitOutcome as CoreUserSettingsUpdateCommitOutcome, WindowGeometry,
     migrate_if_required, prepare_interactive_startup,
 };
 use classic_vocabulary::Vocabulary;
@@ -260,13 +259,6 @@ fn user_settings_crash_log_scan_settings_dto(
     }
 }
 
-/// Opens User Settings at an explicit CLASSIC root and returns the cohesive,
-/// preservation-aware Game Setup group with per-field provenance.
-fn user_settings_open_game_setup_settings(classic_root: &str) -> ffi::GameSetupSettingsDto {
-    let settings = UserSettings::open(Path::new(classic_root));
-    user_settings_game_setup_settings_dto(&settings)
-}
-
 /// Projects Game Setup settings from an already-opened cohesive User Settings snapshot.
 fn user_settings_game_setup_settings_dto(settings: &UserSettings) -> ffi::GameSetupSettingsDto {
     let setup = settings.game_setup_settings();
@@ -405,95 +397,65 @@ fn frontend_window_geometry_dto(tab: &str, geometry: &WindowGeometry) -> ffi::Wi
     }
 }
 
-/// Validates a caller-authored User Settings Update against the current on-disk snapshot
-/// and returns an all-or-nothing preview without persisting any changes.
-fn user_settings_preview_update(
-    classic_root: &str,
-    update: &ffi::UserSettingsUpdateDto,
-) -> ffi::UserSettingsUpdatePreviewDto {
-    let settings = UserSettings::open(Path::new(classic_root));
-    let (update, bridge_diagnostics) = core_user_settings_update(update);
-    user_settings_update_preview_dto(settings.preview_update(update), bridge_diagnostics)
-}
-
-/// Explicitly previews first-run User Settings creation from Rust-owned published defaults.
-///
-/// This operation never persists the missing document. The returned accepted preview remains
-/// revision-anchored and must be passed through the explicit bootstrap commit operation.
-fn user_settings_preview_bootstrap(
-    classic_root: &str,
-    update: &ffi::UserSettingsUpdateDto,
-) -> ffi::UserSettingsUpdatePreviewDto {
-    let settings = UserSettings::open(Path::new(classic_root));
-    let (update, bridge_diagnostics) = core_user_settings_update(update);
-    user_settings_update_preview_dto(settings.preview_bootstrap(update), bridge_diagnostics)
-}
-
-/// Flattens a core update preview into the shared CXX representation.
-fn user_settings_update_preview_dto(
-    preview: CoreUserSettingsUpdatePreview,
-    mut bridge_diagnostics: Vec<ffi::UserSettingsUpdateDiagnosticDto>,
-) -> ffi::UserSettingsUpdatePreviewDto {
-    match preview {
-        CoreUserSettingsUpdatePreview::Accepted(_) if !bridge_diagnostics.is_empty() => {
-            ffi::UserSettingsUpdatePreviewDto {
-                accepted: false,
-                base_revision: String::new(),
-                accepted_fields: Vec::new(),
-                formid_database_games: Vec::new(),
-                formid_database_paths: Vec::new(),
-                diagnostics: bridge_diagnostics,
+/// Flattens one core post-consent update commit outcome into the lightweight CXX DTO.
+fn user_settings_update_commit_outcome_dto(
+    outcome: CoreUserSettingsUpdateCommitOutcome,
+) -> ffi::UserSettingsCommitResultDto {
+    match outcome {
+        CoreUserSettingsUpdateCommitOutcome::Committed {
+            settings,
+            diagnostics,
+        } => ffi::UserSettingsCommitResultDto {
+            status: "committed".to_string(),
+            revision: settings.revision().token(),
+            expected_revision: String::new(),
+            actual_revision: String::new(),
+            diagnostics: diagnostics.iter().map(update_diagnostic_dto).collect(),
+        },
+        CoreUserSettingsUpdateCommitOutcome::Rejected { diagnostics } => {
+            ffi::UserSettingsCommitResultDto {
+                status: "rejected".to_string(),
+                revision: String::new(),
+                expected_revision: String::new(),
+                actual_revision: String::new(),
+                diagnostics: diagnostics.iter().map(update_diagnostic_dto).collect(),
             }
         }
-        CoreUserSettingsUpdatePreview::Accepted(accepted) => {
-            let databases = accepted.fields().iter().find_map(|field| match field {
-                CoreUserSettingsUpdateField::FormIdDatabases(databases) => Some(databases),
-                _ => None,
-            });
-            let (formid_database_games, formid_database_paths) =
-                databases.map(flatten_formid_databases).unwrap_or_default();
-
-            ffi::UserSettingsUpdatePreviewDto {
-                accepted: true,
-                base_revision: accepted.base_revision().token(),
-                accepted_fields: accepted
-                    .fields()
-                    .iter()
-                    .map(user_settings_update_field_dto)
-                    .collect(),
-                formid_database_games,
-                formid_database_paths,
-                diagnostics: accepted
-                    .diagnostics()
-                    .iter()
-                    .map(update_diagnostic_dto)
-                    .collect(),
-            }
-        }
-        CoreUserSettingsUpdatePreview::Rejected(diagnostics) => {
-            bridge_diagnostics.extend(diagnostics.iter().map(update_diagnostic_dto));
-            ffi::UserSettingsUpdatePreviewDto {
-                accepted: false,
-                base_revision: String::new(),
-                accepted_fields: Vec::new(),
-                formid_database_games: Vec::new(),
-                formid_database_paths: Vec::new(),
-                diagnostics: bridge_diagnostics,
-            }
-        }
+        CoreUserSettingsUpdateCommitOutcome::Conflict {
+            expected_revision,
+            actual_revision,
+        } => ffi::UserSettingsCommitResultDto {
+            status: "conflict".to_string(),
+            revision: String::new(),
+            expected_revision: expected_revision.token(),
+            actual_revision: actual_revision.token(),
+            diagnostics: Vec::new(),
+        },
     }
 }
 
-/// Commits a previously previewed User Settings Update against its accepted base revision.
+/// Validates and commits a post-consent User Settings Update against `base_revision` (ADR-0016).
 ///
-/// The request is revalidated in Rust after confirming the supplied revision still identifies
-/// the current document. The core then reopens under its commit lock to close the remaining race.
+/// Parses `base_revision` via `Revision::from_token` and forwards directly to
+/// `UserSettings::commit_update`: `"missing"` authorizes bootstrap-with-update, and any
+/// disk-revision drift (external edit, deletion, creation, or corruption) returns `"conflict"`.
 fn user_settings_commit_update(
     classic_root: &str,
     base_revision: &str,
     update: &ffi::UserSettingsUpdateDto,
 ) -> Result<ffi::UserSettingsCommitResultDto, String> {
-    commit_user_settings_update(classic_root, base_revision, update, false)
+    let Some(expected_revision) = Revision::from_token(base_revision) else {
+        return Err(format!(
+            "invalid_user_settings_revision: unrecognized revision token {base_revision:?}"
+        ));
+    };
+    let outcome = UserSettings::commit_update(
+        Path::new(classic_root),
+        &expected_revision,
+        core_user_settings_update(update),
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(user_settings_update_commit_outcome_dto(outcome))
 }
 
 /// Validates and commits one non-interactive User Settings Update against whatever current state
@@ -502,49 +464,12 @@ fn user_settings_commit_current(
     classic_root: &str,
     update: &ffi::UserSettingsUpdateDto,
 ) -> Result<ffi::UserSettingsCommitResultDto, String> {
-    let (core_update, bridge_diagnostics) = core_user_settings_update(update);
-    if !bridge_diagnostics.is_empty() {
-        return Ok(ffi::UserSettingsCommitResultDto {
-            status: "rejected".to_string(),
-            revision: String::new(),
-            expected_revision: String::new(),
-            actual_revision: String::new(),
-            diagnostics: bridge_diagnostics,
-        });
-    }
-
-    match UserSettings::commit_current_update(Path::new(classic_root), core_update) {
-        Ok(CoreUserSettingsUpdateCommitOutcome::Committed {
-            settings,
-            diagnostics,
-        }) => Ok(ffi::UserSettingsCommitResultDto {
-            status: "committed".to_string(),
-            revision: settings.revision().token(),
-            expected_revision: String::new(),
-            actual_revision: String::new(),
-            diagnostics: diagnostics.iter().map(update_diagnostic_dto).collect(),
-        }),
-        Ok(CoreUserSettingsUpdateCommitOutcome::Rejected { diagnostics }) => {
-            Ok(ffi::UserSettingsCommitResultDto {
-                status: "rejected".to_string(),
-                revision: String::new(),
-                expected_revision: String::new(),
-                actual_revision: String::new(),
-                diagnostics: diagnostics.iter().map(update_diagnostic_dto).collect(),
-            })
-        }
-        Ok(CoreUserSettingsUpdateCommitOutcome::Conflict {
-            expected_revision,
-            actual_revision,
-        }) => Ok(ffi::UserSettingsCommitResultDto {
-            status: "conflict".to_string(),
-            revision: String::new(),
-            expected_revision: expected_revision.token(),
-            actual_revision: actual_revision.token(),
-            diagnostics: Vec::new(),
-        }),
-        Err(error) => Err(error.to_string()),
-    }
+    let outcome = UserSettings::commit_current_update(
+        Path::new(classic_root),
+        core_user_settings_update(update),
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(user_settings_update_commit_outcome_dto(outcome))
 }
 
 /// Publishes one replay-safe frontend geometry transition through the Rust-owned retry policy.
@@ -568,13 +493,15 @@ fn user_settings_commit_frontend_geometry_transition(
         });
     };
 
-    match UserSettings::commit_frontend_geometry_transition(
+    match UserSettings::commit_frontend_state_transition(
         Path::new(classic_root),
         &expected_revision,
-        window,
-        transition.maximized,
-        transition.width,
-        transition.height,
+        FrontendStateTransition::GuiWindowGeometry {
+            window,
+            maximized: transition.maximized,
+            width: transition.width,
+            height: transition.height,
+        },
     ) {
         Ok(CoreUserSettingsFrontendTransitionOutcome::Committed { revision, .. }) => {
             Ok(ffi::UserSettingsCommitResultDto {
@@ -608,99 +535,6 @@ fn user_settings_commit_frontend_geometry_transition(
     }
 }
 
-/// Commits an explicitly previewed first-run bootstrap against a missing revision.
-///
-/// Keeping this operation separate prevents an ordinary CXX update commit from creating a
-/// missing document merely because the caller supplied the `missing` revision token.
-fn user_settings_commit_bootstrap(
-    classic_root: &str,
-    base_revision: &str,
-    update: &ffi::UserSettingsUpdateDto,
-) -> Result<ffi::UserSettingsCommitResultDto, String> {
-    commit_user_settings_update(classic_root, base_revision, update, true)
-}
-
-/// Reopens, revalidates, and commits one ordinary or bootstrap update request.
-fn commit_user_settings_update(
-    classic_root: &str,
-    base_revision: &str,
-    update: &ffi::UserSettingsUpdateDto,
-    bootstrap: bool,
-) -> Result<ffi::UserSettingsCommitResultDto, String> {
-    let settings = UserSettings::open(Path::new(classic_root));
-    if matches!(settings.revision(), Revision::Unavailable) {
-        return Err(
-            "commit_source_unavailable: User Settings could not be reopened before commit"
-                .to_string(),
-        );
-    }
-    let actual_revision = settings.revision().token();
-    if actual_revision != base_revision {
-        return Ok(ffi::UserSettingsCommitResultDto {
-            status: "conflict".to_string(),
-            revision: String::new(),
-            expected_revision: base_revision.to_string(),
-            actual_revision,
-            diagnostics: Vec::new(),
-        });
-    }
-
-    let (update, mut bridge_diagnostics) = core_user_settings_update(update);
-    let preview = if bootstrap {
-        settings.preview_bootstrap(update)
-    } else {
-        settings.preview_update(update)
-    };
-    let accepted = match preview {
-        CoreUserSettingsUpdatePreview::Accepted(accepted) if bridge_diagnostics.is_empty() => {
-            accepted
-        }
-        CoreUserSettingsUpdatePreview::Accepted(_) => {
-            return Ok(ffi::UserSettingsCommitResultDto {
-                status: "rejected".to_string(),
-                revision: String::new(),
-                expected_revision: base_revision.to_string(),
-                actual_revision: String::new(),
-                diagnostics: bridge_diagnostics,
-            });
-        }
-        CoreUserSettingsUpdatePreview::Rejected(diagnostics) => {
-            bridge_diagnostics.extend(diagnostics.iter().map(update_diagnostic_dto));
-            return Ok(ffi::UserSettingsCommitResultDto {
-                status: "rejected".to_string(),
-                revision: String::new(),
-                expected_revision: base_revision.to_string(),
-                actual_revision: String::new(),
-                diagnostics: bridge_diagnostics,
-            });
-        }
-    };
-
-    match accepted.commit(Path::new(classic_root)) {
-        Ok(CoreUserSettingsCommitOutcome::Committed {
-            revision,
-            diagnostics,
-        }) => Ok(ffi::UserSettingsCommitResultDto {
-            status: "committed".to_string(),
-            revision: revision.token(),
-            expected_revision: base_revision.to_string(),
-            actual_revision: String::new(),
-            diagnostics: diagnostics.iter().map(update_diagnostic_dto).collect(),
-        }),
-        Ok(CoreUserSettingsCommitOutcome::Conflict {
-            expected_revision,
-            actual_revision,
-        }) => Ok(ffi::UserSettingsCommitResultDto {
-            status: "conflict".to_string(),
-            revision: String::new(),
-            expected_revision: expected_revision.token(),
-            actual_revision: actual_revision.token(),
-            diagnostics: Vec::new(),
-        }),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
 /// Converts one update diagnostic, a rejection reason or an accepted update's non-blocking
 /// effect report, into its shared CXX representation.
 fn update_diagnostic_dto(
@@ -716,18 +550,10 @@ fn update_diagnostic_dto(
 
 /// Converts the CXX request DTO into the Rust-owned update builder without validation.
 ///
-/// Raw domain strings remain unchanged so `UserSettings::preview_update` can validate
-/// every requested field in one pass and return all diagnostics together. Geometry tab
-/// tokens are the one adapter-owned enum boundary; unknown tokens are returned alongside
-/// the core request as structured diagnostics so neither preview nor commit can accept them.
-fn core_user_settings_update(
-    update: &ffi::UserSettingsUpdateDto,
-) -> (
-    CoreUserSettingsUpdate,
-    Vec<ffi::UserSettingsUpdateDiagnosticDto>,
-) {
+/// Raw domain strings remain unchanged so `classic-user-settings-core` validates every
+/// requested field in one pass and returns all diagnostics together.
+fn core_user_settings_update(update: &ffi::UserSettingsUpdateDto) -> CoreUserSettingsUpdate {
     let mut core = CoreUserSettingsUpdate::new();
-    let mut diagnostics = Vec::new();
     if update.has_update_check {
         core = core.with_update_check(update.update_check);
     }
@@ -736,21 +562,6 @@ fn core_user_settings_update(
     }
     if update.has_auto_switch_after_scan {
         core = core.with_auto_switch_after_scan(update.auto_switch_after_scan);
-    }
-    for geometry in &update.window_geometry_updates {
-        let Some(window) = GuiWindow::parse(&geometry.tab) else {
-            diagnostics.push(invalid_gui_window_diagnostic(&geometry.tab));
-            continue;
-        };
-        core =
-            core.with_window_geometry(window, geometry.maximized, geometry.width, geometry.height);
-    }
-    if update.has_tui_remembered_state {
-        core = core.with_tui_remembered_state(
-            update.tui_active_tab,
-            update.tui_results_panel_width,
-            update.tui_sort_ascending,
-        );
     }
     if update.has_managed_game {
         core = core.with_managed_game(update.managed_game.clone());
@@ -849,7 +660,7 @@ fn core_user_settings_update(
     if update.has_max_concurrent_scans {
         core = core.with_max_concurrent_scans(update.max_concurrent_scans);
     }
-    (core, diagnostics)
+    core
 }
 
 /// Returns a structured bridge-level rejection for a geometry tab token the core cannot name.
@@ -900,78 +711,6 @@ fn scan_formid_database_paths(
                 })
         })
         .collect()
-}
-
-/// Converts one accepted typed field into a flat tagged DTO suitable for a CXX vector.
-fn user_settings_update_field_dto(
-    field: &CoreUserSettingsUpdateField,
-) -> ffi::UserSettingsUpdateFieldDto {
-    let (value_kind, bool_value, has_string_value, string_value, u32_value) = match field {
-        CoreUserSettingsUpdateField::UpdateCheck(value)
-        | CoreUserSettingsUpdateField::AutoSwitchAfterScan(value)
-        | CoreUserSettingsUpdateField::WindowMaximized(_, value)
-        | CoreUserSettingsUpdateField::TuiSortAscending(value)
-        | CoreUserSettingsUpdateField::IcedMainWindowMaximized(value)
-        | CoreUserSettingsUpdateField::FcxMode(value)
-        | CoreUserSettingsUpdateField::SimplifyLogs(value)
-        | CoreUserSettingsUpdateField::ShowStatistics(value)
-        | CoreUserSettingsUpdateField::FormIdValueLookup(value)
-        | CoreUserSettingsUpdateField::MoveUnsolvedLogs(value) => {
-            ("bool", *value, false, String::new(), 0)
-        }
-        CoreUserSettingsUpdateField::ManagedGame(value) => {
-            ("string", false, true, value.as_str().to_string(), 0)
-        }
-        CoreUserSettingsUpdateField::UpdateSource(value) => {
-            ("string", false, true, value.as_str().to_string(), 0)
-        }
-        CoreUserSettingsUpdateField::GameVersionSelection(value) => {
-            ("string", false, true, value.as_str().to_string(), 0)
-        }
-        CoreUserSettingsUpdateField::FormIdDatabases(_) => {
-            ("formid_databases", false, false, String::new(), 0)
-        }
-        CoreUserSettingsUpdateField::GameRoot(value)
-        | CoreUserSettingsUpdateField::GameExecutable(value)
-        | CoreUserSettingsUpdateField::DocumentsRoot(value)
-        | CoreUserSettingsUpdateField::IniFolder(value)
-        | CoreUserSettingsUpdateField::ModsFolder(value)
-        | CoreUserSettingsUpdateField::PapyrusLogPath(value)
-        | CoreUserSettingsUpdateField::UnsolvedLogsDestination(value)
-        | CoreUserSettingsUpdateField::CustomScanInput(value) => (
-            "optional_string",
-            false,
-            value.is_some(),
-            value.clone().unwrap_or_default(),
-            0,
-        ),
-        CoreUserSettingsUpdateField::MaxConcurrentScans(value)
-        | CoreUserSettingsUpdateField::WindowWidth(_, value)
-        | CoreUserSettingsUpdateField::WindowHeight(_, value)
-        | CoreUserSettingsUpdateField::IcedMainWindowWidth(value)
-        | CoreUserSettingsUpdateField::IcedMainWindowHeight(value)
-        | CoreUserSettingsUpdateField::IcedPapyrusWindowWidth(value)
-        | CoreUserSettingsUpdateField::IcedPapyrusWindowHeight(value) => {
-            ("u32", false, false, String::new(), *value)
-        }
-        CoreUserSettingsUpdateField::TuiActiveTab(value)
-        | CoreUserSettingsUpdateField::IcedResultsListWidthPercent(value) => {
-            ("u32", false, false, String::new(), u32::from(*value))
-        }
-        CoreUserSettingsUpdateField::TuiResultsPanelWidth(value)
-        | CoreUserSettingsUpdateField::IcedResultsZoomPercent(value) => {
-            ("u32", false, false, String::new(), u32::from(*value))
-        }
-    };
-
-    ffi::UserSettingsUpdateFieldDto {
-        field_path: field.canonical_path().to_string(),
-        value_kind: value_kind.to_string(),
-        bool_value,
-        has_string_value,
-        string_value,
-        u32_value,
-    }
 }
 
 /// Converts one open-time User Settings diagnostic into the shared CXX DTO.
@@ -1245,11 +984,6 @@ mod ffi {
         update_source: String,
         has_auto_switch_after_scan: bool,
         auto_switch_after_scan: bool,
-        window_geometry_updates: Vec<UserSettingsWindowGeometryUpdateDto>,
-        has_tui_remembered_state: bool,
-        tui_active_tab: i64,
-        tui_results_panel_width: i64,
-        tui_sort_ascending: bool,
         has_managed_game: bool,
         managed_game: String,
         has_game_version_selection: bool,
@@ -1303,22 +1037,8 @@ mod ffi {
         max_concurrent_scans: i64,
     }
 
-    /// One typed canonical field in an accepted update preview.
-    ///
-    /// `value_kind` is `bool`, `string`, `optional_string`, `u32`, or
-    /// `formid_databases`. FormID mapping values live on the containing preview
-    /// so this DTO remains safe as an element of `Vec<UserSettingsUpdateFieldDto>`.
-    struct UserSettingsUpdateFieldDto {
-        field_path: String,
-        value_kind: String,
-        bool_value: bool,
-        has_string_value: bool,
-        string_value: String,
-        u32_value: u32,
-    }
-
-    /// One field-specific or preview-level update diagnostic: a rejection reason, or a
-    /// non-rejecting effect report on an accepted preview or committed result.
+    /// One field-specific or commit-level update diagnostic: a rejection reason, or a
+    /// non-rejecting effect report on a committed result.
     struct UserSettingsUpdateDiagnosticDto {
         has_field_path: bool,
         field_path: String,
@@ -1326,27 +1046,12 @@ mod ffi {
         message: String,
     }
 
-    /// All-or-nothing result of validating a User Settings Update without persistence.
-    ///
-    /// Accepted previews contain a base revision and only explicitly requested
-    /// fields. Rejected previews contain no partial fields or base revision.
-    /// `diagnostics` holds the rejection reasons when rejected, and the non-rejecting
-    /// effect diagnostics (such as `legacy_formid_databases_key_removed`) when accepted.
-    struct UserSettingsUpdatePreviewDto {
-        accepted: bool,
-        base_revision: String,
-        accepted_fields: Vec<UserSettingsUpdateFieldDto>,
-        formid_database_games: Vec<String>,
-        formid_database_paths: Vec<FormIdDatabasePathDto>,
-        diagnostics: Vec<UserSettingsUpdateDiagnosticDto>,
-    }
-
-    /// Structured result of committing a previously accepted User Settings Update.
+    /// Structured result of committing a User Settings Update or geometry transition.
     ///
     /// `status` is `committed`, `conflict`, or `rejected`; fields unrelated to the selected
-    /// status are returned empty. `diagnostics` holds rejection reasons for `rejected` and the
-    /// accepted preview's effect diagnostics for `committed`. Operational failures propagate
-    /// as `rust::Error`.
+    /// status are returned empty. `diagnostics` holds rejection reasons for `rejected` and
+    /// non-rejecting effect diagnostics (such as `legacy_formid_databases_key_removed`) for
+    /// `committed`. Operational failures propagate as `rust::Error`.
     struct UserSettingsCommitResultDto {
         status: String,
         revision: String,
@@ -1373,28 +1078,13 @@ mod ffi {
             classic_root: &str,
         ) -> InteractiveStartupSettingsDto;
 
-        /// Open User Settings and return the complete typed Game Setup group.
-        fn user_settings_open_game_setup_settings(classic_root: &str) -> GameSetupSettingsDto;
-
         /// Open every GUI-consumed typed group from one revision-cohesive snapshot.
         fn user_settings_open_gui_settings(classic_root: &str) -> GuiSettingsSnapshotDto;
 
         /// Return every GUI-consumed Rust-owned published default without filesystem access.
         fn user_settings_gui_published_defaults() -> GuiSettingsSnapshotDto;
 
-        /// Validate a multi-field User Settings Update without writing to disk.
-        fn user_settings_preview_update(
-            classic_root: &str,
-            update: &UserSettingsUpdateDto,
-        ) -> UserSettingsUpdatePreviewDto;
-
-        /// Preview explicit first-run creation from Rust-owned defaults without writing.
-        fn user_settings_preview_bootstrap(
-            classic_root: &str,
-            update: &UserSettingsUpdateDto,
-        ) -> UserSettingsUpdatePreviewDto;
-
-        /// Commit a previously accepted User Settings Update under cross-process coordination.
+        /// Validate and commit a post-consent User Settings Update against `base_revision`.
         fn user_settings_commit_update(
             classic_root: &str,
             base_revision: &str,
@@ -1413,13 +1103,6 @@ mod ffi {
             classic_root: &str,
             base_revision: &str,
             transition: &UserSettingsWindowGeometryUpdateDto,
-        ) -> Result<UserSettingsCommitResultDto>;
-
-        /// Commit an explicitly previewed missing-document bootstrap.
-        fn user_settings_commit_bootstrap(
-            classic_root: &str,
-            base_revision: &str,
-            update: &UserSettingsUpdateDto,
         ) -> Result<UserSettingsCommitResultDto>;
 
         // Construction

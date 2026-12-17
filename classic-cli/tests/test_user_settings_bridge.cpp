@@ -3,10 +3,8 @@
 // Standalone Catch2 bridge tests for the CXX User Settings surface:
 //   - user-settings.defaults (`user_settings_gui_published_defaults`)
 //   - user-settings.startup (`user_settings_prepare_interactive_startup`)
-//   - user-settings.open (`user_settings_open_gui_settings`, `user_settings_open_game_setup_settings`)
-//   - user-settings.update (`user_settings_preview_update`, `user_settings_commit_update`,
-//                           `user_settings_commit_current`, `user_settings_preview_bootstrap`,
-//                           `user_settings_commit_bootstrap`)
+//   - user-settings.open (`user_settings_open_gui_settings`)
+//   - user-settings.update (`user_settings_commit_update`, `user_settings_commit_current`)
 //   - user-settings.geometry (`user_settings_commit_frontend_geometry_transition`)
 
 #include <catch2/catch_test_macros.hpp>
@@ -310,10 +308,9 @@ TEST_CASE("CXX user_settings_open reads documents across classifications without
                     "  SCAN Custom Path: D:/Canonical Crash Logs\n"
                     "  Custom Scan Folder: E:/Alias Crash Logs\n");
         const auto conflict = settings::user_settings_open_gui_settings(temp.path().string());
-        const auto setup = settings::user_settings_open_game_setup_settings(temp.path().string());
         REQUIRE(std::string(conflict.crash_log_scan.custom_scan_input) == "D:/Canonical Crash Logs");
-        REQUIRE(setup.has_mods_root);
-        REQUIRE(std::string(setup.mods_root) == "D:/Canonical Mods");
+        REQUIRE(conflict.game_setup.has_mods_root);
+        REQUIRE(std::string(conflict.game_setup.mods_root) == "D:/Canonical Mods");
 
         write_bytes(temp.path() / "CLASSIC Settings.yaml",
                     "schema_version: \"1.0\"\n"
@@ -337,29 +334,12 @@ TEST_CASE("CXX user_settings_open reads documents across classifications without
 
 // ── user-settings.update ────────────────────────────────────────────────────
 
-TEST_CASE("CXX user_settings preview and commit enforce validation, revision conflicts, and preservation",
+TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflicts, bootstrap, and preservation",
           "[bridge][user-settings][update]") {
-    SECTION("preview_update validates multi-field changes without touching disk") {
-        TemporaryDirectory temp("classic-bridge-settings-preview-multi");
+    SECTION("commit_update applies every behavioral field kind in one update") {
+        TemporaryDirectory temp("classic-bridge-settings-commit-all");
         write_bytes(temp.path() / "CLASSIC Settings.yaml", CANONICAL_CURRENT_NESTED);
-        const auto before = snapshot_files(temp.path());
-
-        settings::UserSettingsUpdateDto update{};
-        update.has_update_check = true;
-        update.update_check = false;
-        update.has_max_concurrent_scans = true;
-        update.max_concurrent_scans = 4;
-
-        const auto preview = settings::user_settings_preview_update(temp.path().string(), update);
-        REQUIRE(preview.accepted);
-        REQUIRE(std::string(preview.base_revision).rfind("sha256:", 0) == 0);
-        REQUIRE(preview.accepted_fields.size() == 2u);
-        REQUIRE(snapshot_files(temp.path()) == before);
-    }
-
-    SECTION("preview_update accepts every typed field kind in one update") {
-        TemporaryDirectory temp("classic-bridge-settings-preview-all");
-        write_bytes(temp.path() / "CLASSIC Settings.yaml", CANONICAL_CURRENT_NESTED);
+        const auto initial = settings::user_settings_open_gui_settings(temp.path().string());
 
         settings::UserSettingsUpdateDto update{};
         update.has_update_check = true;
@@ -414,21 +394,31 @@ TEST_CASE("CXX user_settings preview and commit enforce validation, revision con
         update.papyrus_log_path = "D:/Logs/Papyrus.0.log";
         update.has_max_concurrent_scans = true;
         update.max_concurrent_scans = 4;
-        settings::UserSettingsWindowGeometryUpdateDto geom{};
-        geom.tab = "main_tab";
-        geom.maximized = false;
-        geom.width = 900;
-        geom.height = 650;
-        update.window_geometry_updates.push_back(std::move(geom));
-        update.has_tui_remembered_state = true;
-        update.tui_active_tab = 2;
-        update.tui_results_panel_width = 44;
-        update.tui_sort_ascending = true;
 
-        const auto preview = settings::user_settings_preview_update(temp.path().string(), update);
-        REQUIRE(preview.accepted);
-        REQUIRE(preview.accepted_fields.size() >= 20u);
-        REQUIRE(formid_rows_for_game(preview.formid_database_paths, "Fallout4") ==
+        const auto committed = settings::user_settings_commit_update(
+            temp.path().string(), initial.update_preferences.revision, update);
+        REQUIRE(std::string(committed.status) == "committed");
+        REQUIRE(std::string(committed.revision).rfind("sha256:", 0) == 0);
+        REQUIRE(committed.diagnostics.empty());
+
+        const auto reopened = settings::user_settings_open_gui_settings(temp.path().string());
+        REQUIRE(std::string(reopened.update_preferences.revision) == std::string(committed.revision));
+        REQUIRE_FALSE(reopened.update_preferences.update_check_enabled);
+        REQUIRE(std::string(reopened.update_preferences.update_source) == "Both");
+        REQUIRE_FALSE(reopened.frontend_state.auto_switch_after_scan);
+        REQUIRE(std::string(reopened.crash_log_scan.game_version_selection) == "NextGen");
+        REQUIRE(reopened.crash_log_scan.fcx_mode);
+        REQUIRE(reopened.crash_log_scan.simplify_logs);
+        REQUIRE(reopened.crash_log_scan.show_statistics);
+        REQUIRE(reopened.crash_log_scan.formid_value_lookup);
+        REQUIRE_FALSE(reopened.crash_log_scan.move_unsolved_logs);
+        REQUIRE(std::string(reopened.crash_log_scan.unsolved_logs_destination) == "D:/Unsolved");
+        REQUIRE(std::string(reopened.crash_log_scan.custom_scan_input) == "D:/CrashLogs");
+        REQUIRE(reopened.crash_log_scan.max_concurrent_scans == 4u);
+        REQUIRE(std::string(reopened.game_setup.game_root) == "D:/Games/Fallout4");
+        REQUIRE(std::string(reopened.game_setup.mods_root) == "D:/Mods");
+        REQUIRE(std::string(reopened.game_setup.papyrus_log) == "D:/Logs/Papyrus.0.log");
+        REQUIRE(formid_rows_for_game(reopened.crash_log_scan.formid_database_paths, "Fallout4") ==
                 std::vector<std::string>{"D:/Data/forms.db"});
     }
 
@@ -436,13 +426,13 @@ TEST_CASE("CXX user_settings preview and commit enforce validation, revision con
         TemporaryDirectory temp("classic-bridge-settings-commit-preserve");
         const auto file = temp.path() / "CLASSIC Settings.yaml";
         write_bytes(file, UNKNOWN_ENTRIES);
+        const auto initial = settings::user_settings_open_gui_settings(temp.path().string());
 
         settings::UserSettingsUpdateDto valid{};
         valid.has_update_check = true;
         valid.update_check = false;
-        const auto preview = settings::user_settings_preview_update(temp.path().string(), valid);
-        REQUIRE(preview.accepted);
-        const auto commit = settings::user_settings_commit_update(temp.path().string(), preview.base_revision, valid);
+        const auto commit =
+            settings::user_settings_commit_update(temp.path().string(), initial.update_preferences.revision, valid);
         REQUIRE(std::string(commit.status) == "committed");
         const auto written = read_bytes(file);
         REQUIRE(written.find("ThirdPartyPlugin") != std::string::npos);
@@ -454,22 +444,30 @@ TEST_CASE("CXX user_settings preview and commit enforce validation, revision con
         invalid.update_check = true;
         invalid.has_max_concurrent_scans = true;
         invalid.max_concurrent_scans = -9;
-        const auto rejected = settings::user_settings_preview_update(temp.path().string(), invalid);
-        REQUIRE_FALSE(rejected.accepted);
+        const auto rejected = settings::user_settings_commit_update(temp.path().string(), commit.revision, invalid);
+        REQUIRE(std::string(rejected.status) == "rejected");
         REQUIRE_FALSE(rejected.diagnostics.empty());
         REQUIRE(read_bytes(file) == written);
     }
 
-    SECTION("commit_update refuses stale revisions after external edit") {
+    SECTION("commit_update reports conflict on external edit, deletion, corruption, and rejects invalid tokens") {
         TemporaryDirectory temp("classic-bridge-settings-stale-revision");
         const auto file = temp.path() / "CLASSIC Settings.yaml";
         write_bytes(file, CANONICAL_CURRENT_NESTED);
+        const auto initial = settings::user_settings_open_gui_settings(temp.path().string());
 
         settings::UserSettingsUpdateDto update{};
         update.has_update_check = true;
         update.update_check = false;
-        const auto preview = settings::user_settings_preview_update(temp.path().string(), update);
-        REQUIRE(preview.accepted);
+
+        bool caught_bad_revision = false;
+        try {
+            (void)settings::user_settings_commit_update(temp.path().string(), "bogus-token", update);
+        } catch (const rust::Error& error) {
+            const std::string message(error.what());
+            caught_bad_revision = message.rfind("invalid_user_settings_revision: ", 0) == 0;
+        }
+        REQUIRE(caught_bad_revision);
 
         const std::string external =
             "schema_version: \"1.0\"\n"
@@ -480,35 +478,57 @@ TEST_CASE("CXX user_settings preview and commit enforce validation, revision con
             "  changed_after_open: true\n";
         write_bytes(file, external);
 
-        const auto conflict = settings::user_settings_commit_update(temp.path().string(), preview.base_revision, update);
-        REQUIRE(std::string(conflict.status) == "conflict");
-        REQUIRE(std::string(conflict.expected_revision) == std::string(preview.base_revision));
-        REQUIRE(std::string(conflict.actual_revision) != std::string(preview.base_revision));
+        const auto edit_conflict =
+            settings::user_settings_commit_update(temp.path().string(), initial.update_preferences.revision, update);
+        REQUIRE(std::string(edit_conflict.status) == "conflict");
+        REQUIRE(std::string(edit_conflict.expected_revision) == std::string(initial.update_preferences.revision));
+        REQUIRE(std::string(edit_conflict.actual_revision) != std::string(initial.update_preferences.revision));
         REQUIRE(read_bytes(file) == external);
+
+        write_bytes(file, "schema_version: [corrupt\n");
+        const auto corrupt_conflict =
+            settings::user_settings_commit_update(temp.path().string(), initial.update_preferences.revision, update);
+        REQUIRE(std::string(corrupt_conflict.status) == "conflict");
+        REQUIRE(std::string(corrupt_conflict.expected_revision) == std::string(initial.update_preferences.revision));
+
+        fs::remove(file);
+        const auto deleted_conflict =
+            settings::user_settings_commit_update(temp.path().string(), initial.update_preferences.revision, update);
+        REQUIRE(std::string(deleted_conflict.status) == "conflict");
+        REQUIRE(std::string(deleted_conflict.expected_revision) == std::string(initial.update_preferences.revision));
+        REQUIRE(std::string(deleted_conflict.actual_revision) == "missing");
+        REQUIRE_FALSE(fs::exists(file));
     }
 
-    SECTION("preview_update rejects malformed, newer-major, flat, and missing documents") {
-        TemporaryDirectory temp("classic-bridge-settings-reject-untrusted");
+    SECTION("commit_update rejects matching malformed, newer-major, and flat documents untouched") {
         settings::UserSettingsUpdateDto update{};
         update.has_update_check = true;
         update.update_check = true;
 
-        REQUIRE_FALSE(settings::user_settings_preview_update(temp.path().string(), update).accepted);
+        for (const std::string_view raw : {
+                 std::string_view("schema_version: \"1.0\"\nCLASSIC_Settings: [\n"),
+                 std::string_view("schema_version: \"99.0\"\nCLASSIC_Settings:\n  Update Check: true\n"),
+                 std::string_view("fcx_mode: true\nupdate_check: false\n"),
+             }) {
+            TemporaryDirectory temp("classic-bridge-settings-reject-untrusted");
+            const auto file = temp.path() / "CLASSIC Settings.yaml";
+            write_bytes(file, raw);
+            const auto opened = settings::user_settings_open_gui_settings(temp.path().string());
 
-        write_bytes(temp.path() / "CLASSIC Settings.yaml", "schema_version: \"1.0\"\nCLASSIC_Settings: [\n");
-        REQUIRE_FALSE(settings::user_settings_preview_update(temp.path().string(), update).accepted);
-
-        write_bytes(temp.path() / "CLASSIC Settings.yaml", "schema_version: \"99.0\"\nCLASSIC_Settings:\n  Update Check: true\n");
-        REQUIRE_FALSE(settings::user_settings_preview_update(temp.path().string(), update).accepted);
-
-        write_bytes(temp.path() / "CLASSIC Settings.yaml", "fcx_mode: true\nupdate_check: false\n");
-        REQUIRE_FALSE(settings::user_settings_preview_update(temp.path().string(), update).accepted);
+            const auto rejected =
+                settings::user_settings_commit_update(temp.path().string(), opened.update_preferences.revision, update);
+            REQUIRE(std::string(rejected.status) == "rejected");
+            REQUIRE_FALSE(rejected.diagnostics.empty());
+            REQUIRE(read_bytes(file) == raw);
+            REQUIRE_FALSE(fs::exists(temp.path() / "CLASSIC Settings.yaml.commit.lock"));
+        }
     }
 
-    SECTION("game-aware FormID database saves remove legacy VR key and preserve other games") {
+    SECTION("game-aware FormID database saves remove legacy VR key with diagnostic and preserve other games") {
         TemporaryDirectory temp("classic-bridge-settings-formid-save");
         const auto file = temp.path() / "CLASSIC Settings.yaml";
         write_bytes(file, VR_SHARED_AND_LEGACY);
+        const auto initial = settings::user_settings_open_gui_settings(temp.path().string());
 
         // Saving Skyrim rows preserves Fallout4 and Fallout4VR rows untouched.
         settings::UserSettingsUpdateDto skyrim_save{};
@@ -516,11 +536,10 @@ TEST_CASE("CXX user_settings preview and commit enforce validation, revision con
         skyrim_save.formid_database_save_game = "Skyrim";
         skyrim_save.formid_database_save_paths.push_back("databases/Skyrim FormIDs.db");
         skyrim_save.formid_database_save_paths.push_back("D:/Added/Skyrim Extra.db");
-        const auto skyrim_preview = settings::user_settings_preview_update(temp.path().string(), skyrim_save);
-        REQUIRE(skyrim_preview.accepted);
-        const auto skyrim_commit =
-            settings::user_settings_commit_update(temp.path().string(), skyrim_preview.base_revision, skyrim_save);
+        const auto skyrim_commit = settings::user_settings_commit_update(
+            temp.path().string(), initial.update_preferences.revision, skyrim_save);
         REQUIRE(std::string(skyrim_commit.status) == "committed");
+        REQUIRE(skyrim_commit.diagnostics.empty());
         REQUIRE(read_bytes(file).find("Fallout4VR:") != std::string::npos);
 
         // Saving Fallout4VR rows writes to shared Fallout4 key and removes legacy Fallout4VR key.
@@ -529,53 +548,56 @@ TEST_CASE("CXX user_settings preview and commit enforce validation, revision con
         vr_save.formid_database_save_game = "Fallout4VR";
         vr_save.formid_database_save_paths.push_back("databases/Fallout4 FormIDs.db");
         vr_save.formid_database_save_paths.push_back("D:/Added/VR Extra.db");
-        const auto vr_preview = settings::user_settings_preview_update(temp.path().string(), vr_save);
-        REQUIRE(vr_preview.accepted);
         const auto vr_commit =
-            settings::user_settings_commit_update(temp.path().string(), vr_preview.base_revision, vr_save);
+            settings::user_settings_commit_update(temp.path().string(), skyrim_commit.revision, vr_save);
         REQUIRE(std::string(vr_commit.status) == "committed");
+        REQUIRE(vr_commit.diagnostics.size() == 1u);
+        REQUIRE(std::string(vr_commit.diagnostics[0].code) == "legacy_formid_databases_key_removed");
         const auto after_vr = read_bytes(file);
         REQUIRE(after_vr.find("Fallout4VR:") == std::string::npos);
         REQUIRE(after_vr.find("D:/Added/VR Extra.db") != std::string::npos);
         REQUIRE(after_vr.find("D:/Added/Skyrim Extra.db") != std::string::npos);
     }
 
-    SECTION("bootstrap preview, commit, concurrent conflict, and existing-document rejection") {
+    SECTION("commit_update with missing base bootstraps, conflicts on existing documents, and preserves aliases") {
         TemporaryDirectory temp("classic-bridge-settings-bootstrap");
 
-        // Declined bootstrap preview writes nothing.
+        // Invalid bootstrap update is rejected without creating any file.
+        settings::UserSettingsUpdateDto invalid{};
+        invalid.has_max_concurrent_scans = true;
+        invalid.max_concurrent_scans = -9;
+        const auto rejected = settings::user_settings_commit_update(temp.path().string(), "missing", invalid);
+        REQUIRE(std::string(rejected.status) == "rejected");
+        REQUIRE_FALSE(rejected.diagnostics.empty());
+        REQUIRE(snapshot_files(temp.path()).empty());
+
+        // Commit bootstrap with overrides writes a current document.
         settings::UserSettingsUpdateDto overrides{};
         overrides.has_update_check = true;
         overrides.update_check = false;
         overrides.has_max_concurrent_scans = true;
         overrides.max_concurrent_scans = 4;
-        const auto preview = settings::user_settings_preview_bootstrap(temp.path().string(), overrides);
-        REQUIRE(preview.accepted);
-        REQUIRE(std::string(preview.base_revision) == "missing");
-        REQUIRE(snapshot_files(temp.path()).empty());
-
-        // Invalid bootstrap update is rejected.
-        settings::UserSettingsUpdateDto invalid{};
-        invalid.has_max_concurrent_scans = true;
-        invalid.max_concurrent_scans = -9;
-        REQUIRE_FALSE(settings::user_settings_preview_bootstrap(temp.path().string(), invalid).accepted);
-        REQUIRE(snapshot_files(temp.path()).empty());
-
-        // Commit bootstrap with overrides writes a current document.
-        const auto committed =
-            settings::user_settings_commit_bootstrap(temp.path().string(), preview.base_revision, overrides);
+        const auto committed = settings::user_settings_commit_update(temp.path().string(), "missing", overrides);
         REQUIRE(std::string(committed.status) == "committed");
         const auto opened = settings::user_settings_open_gui_settings(temp.path().string());
         REQUIRE(std::string(opened.update_preferences.classification) == "current");
         REQUIRE_FALSE(opened.update_preferences.update_check_enabled);
         REQUIRE(opened.crash_log_scan.max_concurrent_scans == 4u);
 
-        // Bootstrap against an already-existing canonical, malformed, or newer-major document is rejected.
-        REQUIRE_FALSE(settings::user_settings_preview_bootstrap(temp.path().string(), overrides).accepted);
+        // Passing "missing" against an existing canonical, malformed, or newer-major document returns conflict.
+        const auto existing_conflict =
+            settings::user_settings_commit_update(temp.path().string(), "missing", overrides);
+        REQUIRE(std::string(existing_conflict.status) == "conflict");
+        REQUIRE(std::string(existing_conflict.expected_revision) == "missing");
+        REQUIRE(std::string(existing_conflict.actual_revision) == std::string(opened.update_preferences.revision));
+
         write_bytes(temp.path() / "CLASSIC Settings.yaml", "schema_version: \"1.0\"\nCLASSIC_Settings: [\n");
-        REQUIRE_FALSE(settings::user_settings_preview_bootstrap(temp.path().string(), overrides).accepted);
-        write_bytes(temp.path() / "CLASSIC Settings.yaml", "schema_version: \"99.0\"\nCLASSIC_Settings:\n  Update Check: true\n");
-        REQUIRE_FALSE(settings::user_settings_preview_bootstrap(temp.path().string(), overrides).accepted);
+        REQUIRE(std::string(settings::user_settings_commit_update(temp.path().string(), "missing", overrides).status) ==
+                "conflict");
+        write_bytes(temp.path() / "CLASSIC Settings.yaml",
+                    "schema_version: \"99.0\"\nCLASSIC_Settings:\n  Update Check: true\n");
+        REQUIRE(std::string(settings::user_settings_commit_update(temp.path().string(), "missing", overrides).status) ==
+                "conflict");
 
         // Committing an unrelated canonical field preserves alias-only, canonical-alias conflict, and invalid known values.
         TemporaryDirectory compat_temp("classic-bridge-settings-commit-compat");
@@ -588,11 +610,10 @@ TEST_CASE("CXX user_settings preview and commit enforce validation, revision con
                     "schema_version: \"1.0\"\n"
                     "CLASSIC_Settings:\n"
                     "  Custom Scan Folder: E:/Alias Crash Logs\n");
-        auto compat_preview = settings::user_settings_preview_update(compat_temp.path().string(), touch_update_check);
-        REQUIRE(compat_preview.accepted);
-        REQUIRE(std::string(settings::user_settings_commit_update(
-                                compat_temp.path().string(), compat_preview.base_revision, touch_update_check)
-                                .status) == "committed");
+        auto rev = settings::user_settings_open_gui_settings(compat_temp.path().string()).update_preferences.revision;
+        REQUIRE(std::string(
+                    settings::user_settings_commit_update(compat_temp.path().string(), rev, touch_update_check).status) ==
+                "committed");
         const auto after_alias_commit = read_bytes(compat_file);
         REQUIRE(after_alias_commit.find("Custom Scan Folder") != std::string::npos);
         REQUIRE(after_alias_commit.find("E:/Alias Crash Logs") != std::string::npos);
@@ -604,11 +625,10 @@ TEST_CASE("CXX user_settings preview and commit enforce validation, revision con
                     "  Staging Mods Folder: E:/Alias Mods\n"
                     "  SCAN Custom Path: D:/Canonical Crash Logs\n"
                     "  Custom Scan Folder: E:/Alias Crash Logs\n");
-        compat_preview = settings::user_settings_preview_update(compat_temp.path().string(), touch_update_check);
-        REQUIRE(compat_preview.accepted);
-        REQUIRE(std::string(settings::user_settings_commit_update(
-                                compat_temp.path().string(), compat_preview.base_revision, touch_update_check)
-                                .status) == "committed");
+        rev = settings::user_settings_open_gui_settings(compat_temp.path().string()).update_preferences.revision;
+        REQUIRE(std::string(
+                    settings::user_settings_commit_update(compat_temp.path().string(), rev, touch_update_check).status) ==
+                "committed");
         const auto after_conflict_commit = read_bytes(compat_file);
         REQUIRE(after_conflict_commit.find("Staging Mods Folder") != std::string::npos);
         REQUIRE(after_conflict_commit.find("E:/Alias Mods") != std::string::npos);
@@ -621,26 +641,15 @@ TEST_CASE("CXX user_settings preview and commit enforce validation, revision con
                     "  Update Check: sometimes\n"
                     "  Game Version: Future\n"
                     "  Max Concurrent Scans: -4\n");
-        compat_preview = settings::user_settings_preview_update(compat_temp.path().string(), touch_update_check);
-        REQUIRE(compat_preview.accepted);
-        REQUIRE(std::string(settings::user_settings_commit_update(
-                                compat_temp.path().string(), compat_preview.base_revision, touch_update_check)
-                                .status) == "committed");
+        rev = settings::user_settings_open_gui_settings(compat_temp.path().string()).update_preferences.revision;
+        REQUIRE(std::string(
+                    settings::user_settings_commit_update(compat_temp.path().string(), rev, touch_update_check).status) ==
+                "committed");
         const auto after_invalid_commit = read_bytes(compat_file);
         REQUIRE(after_invalid_commit.find("Game Version") != std::string::npos);
         REQUIRE(after_invalid_commit.find("Future") != std::string::npos);
         REQUIRE(after_invalid_commit.find("Max Concurrent Scans") != std::string::npos);
         REQUIRE(after_invalid_commit.find("-4") != std::string::npos);
-
-        // Concurrent creation between preview_bootstrap and commit_bootstrap returns conflict.
-        TemporaryDirectory race_temp("classic-bridge-settings-bootstrap-race");
-        const auto race_preview = settings::user_settings_preview_bootstrap(race_temp.path().string(), overrides);
-        REQUIRE(race_preview.accepted);
-        write_bytes(race_temp.path() / "CLASSIC Settings.yaml", CANONICAL_CURRENT_NESTED);
-        const auto race_commit =
-            settings::user_settings_commit_bootstrap(race_temp.path().string(), race_preview.base_revision, overrides);
-        REQUIRE(std::string(race_commit.status) == "conflict");
-        REQUIRE(std::string(race_commit.expected_revision) == "missing");
     }
 }
 
@@ -703,6 +712,43 @@ TEST_CASE("CXX user_settings_commit_frontend_geometry_transition commits and rep
         const auto& main_tab = window_geometry_for_tab(current, "main_tab");
         REQUIRE(main_tab.width == 640u);
         REQUIRE(main_tab.height == 500u);
+    }
+
+    SECTION("rejects unknown tab token, out-of-range dimensions, and missing documents without writing") {
+        TemporaryDirectory temp("classic-bridge-settings-geom-reject");
+        const auto file = temp.path() / "CLASSIC Settings.yaml";
+        write_bytes(file, CANONICAL_CURRENT_NESTED);
+        const auto initial = settings::user_settings_open_gui_settings(temp.path().string());
+
+        settings::UserSettingsWindowGeometryUpdateDto bad_tab{};
+        bad_tab.tab = "settings_dialog";
+        bad_tab.width = 800;
+        bad_tab.height = 600;
+        const auto tab_rejected = settings::user_settings_commit_frontend_geometry_transition(
+            temp.path().string(), initial.update_preferences.revision, bad_tab);
+        REQUIRE(std::string(tab_rejected.status) == "rejected");
+        REQUIRE(tab_rejected.diagnostics.size() == 1u);
+        REQUIRE(std::string(tab_rejected.diagnostics[0].code) == "invalid_enum_gui_window");
+
+        settings::UserSettingsWindowGeometryUpdateDto bad_dims{};
+        bad_dims.tab = "main_tab";
+        bad_dims.width = 0;
+        bad_dims.height = -1;
+        const auto dims_rejected = settings::user_settings_commit_frontend_geometry_transition(
+            temp.path().string(), initial.update_preferences.revision, bad_dims);
+        REQUIRE(std::string(dims_rejected.status) == "rejected");
+        REQUIRE(dims_rejected.diagnostics.size() == 2u);
+        REQUIRE(read_bytes(file) == CANONICAL_CURRENT_NESTED);
+
+        TemporaryDirectory missing("classic-bridge-settings-geom-missing");
+        settings::UserSettingsWindowGeometryUpdateDto valid{};
+        valid.tab = "main_tab";
+        valid.width = 900;
+        valid.height = 650;
+        const auto missing_rejected =
+            settings::user_settings_commit_frontend_geometry_transition(missing.path().string(), "missing", valid);
+        REQUIRE(std::string(missing_rejected.status) == "rejected");
+        REQUIRE(snapshot_files(missing.path()).empty());
     }
 }
 

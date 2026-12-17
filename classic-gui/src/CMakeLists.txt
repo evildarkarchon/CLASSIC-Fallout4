@@ -34,8 +34,6 @@ qt_add_executable(ClassicGui WIN32
     core/threadmanager.h
     core/threadmanager.cpp
     core/gamepathutils.h
-    core/gamesetupusersettings.h
-    core/gamesetupusersettings.cpp
     core/guiusersettings.h
     core/guiusersettings.cpp
     core/reportpathkey.h

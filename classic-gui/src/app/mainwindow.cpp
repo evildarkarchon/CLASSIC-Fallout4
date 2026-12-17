@@ -40,7 +40,6 @@
 #include "controllers/resultscontroller.h"
 #include "controllers/scancontroller.h"
 #include "core/gamepathutils.h"
-#include "core/gamesetupusersettings.h"
 #include "core/guiusersettings.h"
 #include "core/rust_qt_bridge.h"
 #include "core/signalhub.h"
@@ -807,7 +806,7 @@ void MainWindow::saveRememberedPath(RememberedPath path)
     }
 
     try {
-        classic::gui::GameSetupPathChanges changes;
+        classic::gui::GuiUserSettingsChanges changes;
         if (path == RememberedPath::Staging) {
             changes.modsRoot.selected = true;
             changes.modsRoot.value =
@@ -822,10 +821,7 @@ void MainWindow::saveRememberedPath(RememberedPath path)
                     : std::optional<QString>{QDir::cleanPath(m_editCustomFolder->text().trimmed())};
         }
 
-        const auto result = m_guiSettings.revision == QStringLiteral("missing")
-                                ? classic::gui::GameSetupUserSettings::bootstrapWithSelectedPaths(m_dataRoot, changes)
-                                : classic::gui::GameSetupUserSettings::commitSelectedPaths(
-                                      m_dataRoot, m_guiSettings.revision, changes);
+        const auto result = classic::gui::GuiUserSettings::commit(m_dataRoot, m_guiSettings.revision, changes);
         if (result.status == QStringLiteral("conflict")) {
             QMessageBox::warning(this, QStringLiteral("User Settings Changed"),
                                  QStringLiteral("User Settings changed before the selected paths could be saved. "
@@ -907,19 +903,17 @@ void MainWindow::checkFirstRunPaths()
     }
 
     try {
-        auto snapshot = classic::gui::GameSetupUserSettings::open(m_dataRoot);
-        const QString configuredDocs = snapshot.documentsRoot.value_or(QString{});
-        const QString xseLogPath =
-            resolveExistingXseLogPath(m_dataDir, snapshot.managedGame, snapshot.gameVersionSelection, configuredDocs);
-        auto intake = classic::gui::GameSetupUserSettings::runIntake(m_dataRoot, xseLogPath);
-        classic::gui::GameSetupPathChanges changes;
+        auto snapshot = classic::gui::GuiUserSettings::open(m_dataRoot);
+        const QString configuredDocs = snapshot.gameSetup.documentsRoot.value_or(QString{});
+        const QString xseLogPath = resolveExistingXseLogPath(m_dataDir, snapshot.gameSetup.managedGame,
+                                                             snapshot.scan.gameVersion, configuredDocs);
+        const auto intake = classic::scangame::run_game_setup_intake_from_user_settings(
+            classic::toRustString(m_dataRoot), classic::toRustString(xseLogPath));
+        classic::gui::GuiUserSettingsChanges changes;
         bool hasAcceptedChanges = false;
 
-        const auto commitChanges = [this, &snapshot](const classic::gui::GameSetupPathChanges& changes) {
-            const auto outcome =
-                snapshot.classification == QStringLiteral("missing")
-                    ? classic::gui::GameSetupUserSettings::bootstrapWithSelectedPaths(m_dataRoot, changes)
-                    : classic::gui::GameSetupUserSettings::commitSelectedPaths(m_dataRoot, snapshot.revision, changes);
+        const auto commitChanges = [this, &snapshot](const classic::gui::GuiUserSettingsChanges& changes) {
+            const auto outcome = classic::gui::GuiUserSettings::commit(m_dataRoot, snapshot.revision, changes);
             if (outcome.status == QStringLiteral("committed")) {
                 return true;
             }
@@ -939,17 +933,20 @@ void MainWindow::checkFirstRunPaths()
             return false;
         };
 
-        if (!intake.pathUpdates.empty()) {
+        const QString intakeGameExecutable = classic::toQString(intake.game_executable);
+        if (!intake.path_updates.empty()) {
             QStringList proposals;
-            for (const auto& proposal : intake.pathUpdates) {
-                proposals.append(QStringLiteral("%1: %2").arg(proposal.kind, proposal.path));
-                if (proposal.kind == QStringLiteral("game_root")) {
-                    changes.gameRoot = {true, proposal.path};
-                    if (!intake.gameExecutable.isEmpty()) {
-                        changes.gameExecutable = {true, intake.gameExecutable};
+            for (const auto& proposal : intake.path_updates) {
+                const QString kind = classic::toQString(proposal.kind);
+                const QString path = classic::toQString(proposal.path);
+                proposals.append(QStringLiteral("%1: %2").arg(kind, path));
+                if (kind == QStringLiteral("game_root")) {
+                    changes.gameRoot = {true, path};
+                    if (!intakeGameExecutable.isEmpty()) {
+                        changes.gameExecutable = {true, intakeGameExecutable};
                     }
-                } else if (proposal.kind == QStringLiteral("docs_root")) {
-                    changes.documentsRoot = {true, proposal.path};
+                } else if (kind == QStringLiteral("docs_root")) {
+                    changes.documentsRoot = {true, path};
                 }
             }
 
@@ -965,8 +962,8 @@ void MainWindow::checkFirstRunPaths()
             hasAcceptedChanges = true;
         }
 
-        QString gamePath = intake.gameRoot;
-        QString docsPath = intake.documentsRoot;
+        QString gamePath = classic::toQString(intake.game_root);
+        QString docsPath = classic::toQString(intake.docs_root);
         const bool needsGame = gamePath.isEmpty() || !QDir(gamePath).exists();
         const bool needsDocs = docsPath.isEmpty() || !QDir(docsPath).exists();
         if (needsGame || needsDocs) {
@@ -979,7 +976,7 @@ void MainWindow::checkFirstRunPaths()
                 gamePath = dialog.gamePath();
                 changes.gameRoot = {true, gamePath};
                 const auto exeName = classic::path::resolve_fallout4_exe_name(
-                    std::string(snapshot.gameVersionSelection.toUtf8().constData()));
+                    std::string(snapshot.scan.gameVersion.toUtf8().constData()));
                 changes.gameExecutable = {true, QDir(gamePath).filePath(classic::toQString(exeName))};
             }
             if (needsDocs) {
@@ -1307,9 +1304,9 @@ void MainWindow::onScanGameFiles()
         return;
     }
 
-    const auto setup = classic::gui::GameSetupUserSettings::open(m_dataRoot);
+    const auto setup = classic::gui::GuiUserSettings::open(m_dataRoot);
     const QString xseLogPath =
-        resolveExistingXseLogPath(m_dataDir, setup.managedGame, setup.gameVersionSelection, docsPath);
+        resolveExistingXseLogPath(m_dataDir, setup.gameSetup.managedGame, setup.scan.gameVersion, docsPath);
 
     m_btnScanGameFiles->setEnabled(false);
     m_btnScanGameFiles->setText(QStringLiteral("SCANNING..."));
@@ -1788,8 +1785,8 @@ void MainWindow::onTogglePapyrusMonitor()
 
         QString papyrusLogPath;
         try {
-            const auto setup = classic::gui::GameSetupUserSettings::open(m_dataRoot);
-            papyrusLogPath = setup.papyrusLog.value_or(QString{});
+            const auto setup = classic::gui::GuiUserSettings::open(m_dataRoot);
+            papyrusLogPath = setup.gameSetup.papyrusLog.value_or(QString{});
         } catch (...) {
             // The warning below explains the unavailable typed path to the user.
         }
