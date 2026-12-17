@@ -290,11 +290,13 @@ impl SharedLogBuffer {
     }
 }
 
-struct SharedLogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+struct ThreadLocalLogWriter(Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>);
 
-impl std::io::Write for SharedLogWriter {
+impl std::io::Write for ThreadLocalLogWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("log mutex").extend_from_slice(buf);
+        if let Some(buffer) = &self.0 {
+            buffer.lock().expect("log mutex").extend_from_slice(buf);
+        }
         Ok(buf.len())
     }
 
@@ -303,22 +305,56 @@ impl std::io::Write for SharedLogWriter {
     }
 }
 
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedLogBuffer {
-    type Writer = SharedLogWriter;
+struct ThreadLocalLogMakeWriter;
+
+thread_local! {
+    static ACTIVE_LOG_BUFFER: std::cell::RefCell<Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for ThreadLocalLogMakeWriter {
+    type Writer = ThreadLocalLogWriter;
 
     fn make_writer(&'a self) -> Self::Writer {
-        SharedLogWriter(std::sync::Arc::clone(&self.0))
+        ACTIVE_LOG_BUFFER.with(|slot| ThreadLocalLogWriter(slot.borrow().clone()))
     }
 }
 
+struct ActiveLogBufferGuard {
+    previous: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
+}
+
+impl Drop for ActiveLogBufferGuard {
+    fn drop(&mut self) {
+        ACTIVE_LOG_BUFFER.with(|slot| {
+            *slot.borrow_mut() = self.previous.take();
+        });
+    }
+}
+
+fn ensure_test_tracing_subscriber() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(ThreadLocalLogMakeWriter)
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        let _ = tracing::subscriber::set_global_default(subscriber);
+    });
+    // Refresh any callsite whose interest was cached against NoSubscriber by a
+    // sibling test thread before `set_global_default` completed.
+    tracing::callsite::rebuild_interest_cache();
+}
+
 fn capture_tracing<F: FnOnce() -> R, R>(action: F) -> (R, String) {
+    ensure_test_tracing_subscriber();
     let buffer = SharedLogBuffer::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(buffer.clone())
-        .with_ansi(false)
-        .without_time()
-        .finish();
-    let result = tracing::subscriber::with_default(subscriber, action);
+    let previous =
+        ACTIVE_LOG_BUFFER.with(|slot| slot.borrow_mut().replace(std::sync::Arc::clone(&buffer.0)));
+    let _guard = ActiveLogBufferGuard { previous };
+    let result = action();
     (result, buffer.contents())
 }
 
