@@ -693,7 +693,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "yaml-rust2",
 ]
 
 [[package]]
@@ -1026,7 +1025,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sha2 0.11.1",
  "temp-env",
  "tempfile",
  "thiserror 2.0.21",

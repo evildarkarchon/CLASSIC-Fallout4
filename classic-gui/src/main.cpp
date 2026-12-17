@@ -109,16 +109,17 @@ int main(int argc, char* argv[])
     // `CLASSIC Data/databases/CLASSIC Main.yaml` — the install-immutable
     // bundled YAML is the documented single source of truth for the
     // installed binary's version (see `classic-gui/CMakeLists.txt`).
-    // Sourcing the version this way — instead of via the runtime
-    // cache-preferring `classic_config_core::load_main_yaml_version` loader
-    // (Rust-only; not on the bridge) — guarantees a per-user YAML data update cannot move
-    // `QApplication::applicationVersion()` ahead of the actual installed
-    // executable, which would otherwise misclassify stale binaries as
-    // up-to-date in the app-update notification check. Mirrors how the
-    // CLI defines `CLASSIC_CLI_VERSION` and how the TUI's `build.rs`
-    // emits `env!("CLASSIC_APP_VERSION")`. The runtime YAML loader stays
-    // available for *data* decisions (cache promotion, schema gating)
-    // but MUST NOT be the source of truth for binary identity.
+    // Sourcing the version this way — instead of via a runtime
+    // cache-preferring Main YAML loader under
+    // `classic_config_core::installed_yaml_data` — guarantees a per-user
+    // YAML data update cannot move `QApplication::applicationVersion()`
+    // ahead of the actual installed executable, which would otherwise
+    // misclassify stale binaries as up-to-date in the app-update
+    // notification check. Mirrors how the CLI defines `CLASSIC_CLI_VERSION`
+    // and how the TUI's `build.rs` emits `env!("CLASSIC_APP_VERSION")`. The
+    // runtime Installed YAML Data selector stays responsible for *data*
+    // decisions (provenance selection, schema gating) but MUST NOT be the
+    // source of truth for binary identity.
 #ifndef CLASSIC_GUI_VERSION
 #error "CLASSIC_GUI_VERSION must be defined by the build system (see classic-gui/CMakeLists.txt)"
 #endif

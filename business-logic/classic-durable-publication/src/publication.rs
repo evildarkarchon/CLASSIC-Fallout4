@@ -498,8 +498,8 @@ pub fn rollback_generation_path(target: &Path) -> PathBuf {
 /// 3. Synchronize `staged` to the durability barrier. A caller that wrote it
 ///    through an async writer has typically only drained user-space buffers,
 ///    and without this step a crash after the move can leave the canonical
-///    path holding truncated bytes — a state self-heal cannot recover from,
-///    because the target exists.
+///    path holding truncated bytes — a state absent-only `.prev` fallback
+///    cannot recover from, because the target exists.
 /// 4. Move an existing `target` aside to its rollback generation path,
 ///    replacing any older generation.
 /// 5. Move `staged` onto `target`.
@@ -510,8 +510,8 @@ pub fn rollback_generation_path(target: &Path) -> PathBuf {
 /// lock is taken before verification and held across the whole sequence, so
 /// two installs racing on one target cannot interleave their moves and leave
 /// the rollback generation pointing at a partially-installed state. Operations
-/// that move the same files without publishing — rollback and self-heal — must
-/// take the same lock through [`crate::LockPolicy::acquire`].
+/// that move the same files without publishing — such as rollback — must take
+/// the same lock through [`crate::LockPolicy::acquire`].
 ///
 /// # Errors
 ///
@@ -523,9 +523,10 @@ pub fn rollback_generation_path(target: &Path) -> PathBuf {
 /// [`PublicationError::Stage`] when synchronization or either move fails.
 ///
 /// A failure at step 5 leaves `target` absent with its previous content in the
-/// rollback generation. That is a recoverable state by design — it is exactly
-/// what self-heal promotes — and it is why the rollback generation is written
-/// before the target is replaced rather than after.
+/// rollback generation. That is a recoverable state by design — read-only
+/// `.prev` fallback and explicit `rollback` both recover it — and it is why
+/// the rollback generation is written before the target is replaced rather
+/// than after.
 pub fn install_verified(
     target: &Path,
     staged: &Path,

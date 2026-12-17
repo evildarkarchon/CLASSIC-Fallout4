@@ -1341,6 +1341,76 @@ impl InstalledYamlDataInspection {
     }
 }
 
+/// Selected `CLASSIC_Interface.help_popup_main` prose plus provenance and diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledHelpPopupMain {
+    text: String,
+    provenance: InstalledYamlDataProvenance,
+    diagnostics: Vec<InstalledYamlDataDiagnostic>,
+}
+
+impl InstalledHelpPopupMain {
+    /// Return the trimmed non-empty `CLASSIC_Interface.help_popup_main` prose.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Return which installed candidate supplied the selected help prose.
+    #[must_use]
+    pub const fn provenance(&self) -> InstalledYamlDataProvenance {
+        self.provenance
+    }
+
+    /// Return structured fallback and cache-resolution diagnostics observed during selection.
+    #[must_use]
+    pub fn diagnostics(&self) -> &[InstalledYamlDataDiagnostic] {
+        &self.diagnostics
+    }
+}
+
+/// Failures that prevent loading usable `CLASSIC_Interface.help_popup_main` prose.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum InstalledHelpPopupMainError {
+    /// Neither updated nor bundled Main YAML Data supplied usable `CLASSIC_Interface.help_popup_main` text.
+    #[error("{}", format_no_usable_help_popup_main(diagnostics))]
+    NoUsableSource {
+        /// Every actionable diagnostic observed before selection failed.
+        diagnostics: Vec<InstalledYamlDataDiagnostic>,
+    },
+}
+
+fn format_no_usable_help_popup_main(diagnostics: &[InstalledYamlDataDiagnostic]) -> String {
+    if diagnostics.is_empty() {
+        return "no usable Installed YAML Data source for Main help text".to_string();
+    }
+    let details = diagnostics
+        .iter()
+        .map(format_installed_yaml_data_diagnostic_summary)
+        .collect::<Vec<_>>()
+        .join("; ");
+    format!("no usable Installed YAML Data source for Main help text: {details}")
+}
+
+fn format_installed_yaml_data_diagnostic_summary(
+    diagnostic: &InstalledYamlDataDiagnostic,
+) -> String {
+    let kind = diagnostic.kind().label();
+    let message = diagnostic.message();
+    match (diagnostic.candidate(), diagnostic.path()) {
+        (Some(candidate), Some(path)) => {
+            format!(
+                "{} ({}): {kind}: {message}",
+                candidate.label(),
+                path.display()
+            )
+        }
+        (Some(candidate), None) => format!("{}: {kind}: {message}", candidate.label()),
+        (None, Some(path)) => format!("{} ({kind}): {message}", path.display()),
+        (None, None) => format!("{kind}: {message}"),
+    }
+}
+
 /// Failures that prevent inspection from selecting both required files.
 #[derive(Debug, Error)]
 pub enum InstalledYamlDataInspectionError {
@@ -1410,6 +1480,73 @@ pub enum InstalledYamlDataLoadError {
         /// Projection failure details.
         message: String,
     },
+}
+
+/// Load trimmed `CLASSIC_Interface.help_popup_main` prose from Installed YAML Data.
+///
+/// Selects `CLASSIC Main.yaml` using the same `Updated -> absent-only read-only Previous ->
+/// Bundled` precedence and full Main semantic validation as scans and update inspection, plus
+/// requiring `CLASSIC_Interface.help_popup_main` to be a non-empty string. Rejected candidates
+/// are never mutated or deleted, and `.prev` is never promoted.
+///
+/// There is no current-working-directory fallback: callers must provide an explicit
+/// Installation Root.
+pub fn load_installed_help_popup_main(
+    installation_root: &Path,
+) -> Result<InstalledHelpPopupMain, InstalledHelpPopupMainError> {
+    load_installed_help_popup_main_with_env(installation_root, system_env)
+}
+
+/// Testable form of [`load_installed_help_popup_main`] with injected cache environment lookup.
+///
+/// The environment callback controls only per-user cache resolution. Bundled candidates are
+/// always resolved from the explicit Installation Root, with no current-working-directory
+/// fallback.
+pub fn load_installed_help_popup_main_with_env<F>(
+    installation_root: &Path,
+    env: F,
+) -> Result<InstalledHelpPopupMain, InstalledHelpPopupMainError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    if installation_root.as_os_str().is_empty() {
+        return Err(InstalledHelpPopupMainError::NoUsableSource {
+            diagnostics: vec![InstalledYamlDataDiagnostic {
+                role: Some(InstalledYamlDataRole::Main),
+                candidate: None,
+                path: None,
+                kind: InstalledYamlDataDiagnosticKind::Missing,
+                message: "Installation Root is empty; no Installed YAML Data can be selected"
+                    .to_string(),
+            }],
+        });
+    }
+
+    let bundled_dir = installation_root.join("CLASSIC Data").join("databases");
+    let mut diagnostics = Vec::new();
+    let cache_dir = resolve_cache_dir_with_diagnostics(env, &mut diagnostics);
+
+    let (provenance, text) = select_file_with(
+        InstalledYamlDataRole::Main,
+        "CLASSIC Main.yaml",
+        client_schemas::MAIN_YAML,
+        cache_dir.as_deref(),
+        &bundled_dir,
+        &mut diagnostics,
+        |owned| {
+            let text = extract_help_popup_main(&owned.yaml)?;
+            Ok((owned.inspected.provenance(), text))
+        },
+    )
+    .map_err(|()| InstalledHelpPopupMainError::NoUsableSource {
+        diagnostics: diagnostics.clone(),
+    })?;
+
+    Ok(InstalledHelpPopupMain {
+        text,
+        provenance,
+        diagnostics,
+    })
 }
 
 /// Inspect installed Main and game YAML Data without reading or modifying Local Ignore.
@@ -1929,21 +2066,7 @@ where
         .ok_or(InstalledYamlDataInspectionError::UnsupportedGame { game })?;
     let bundled_dir = installation_root.join("CLASSIC Data").join("databases");
     let mut diagnostics = Vec::new();
-    let cache_dir = match yaml_cache_dir_with_env(env) {
-        Ok(path) => Some(path),
-        Err(source) => {
-            diagnostics.push(InstalledYamlDataDiagnostic {
-                role: None,
-                candidate: None,
-                path: None,
-                kind: InstalledYamlDataDiagnosticKind::CacheUnavailable,
-                message: format!(
-                    "updated YAML Data cache is unavailable: {source}; bundled candidates remain eligible"
-                ),
-            });
-            None
-        }
-    };
+    let cache_dir = resolve_cache_dir_with_diagnostics(env, &mut diagnostics);
 
     let main = select_file(
         InstalledYamlDataRole::Main,
@@ -1977,6 +2100,30 @@ const fn game_file_name(role: GameDataRole) -> &'static str {
     }
 }
 
+fn resolve_cache_dir_with_diagnostics<F>(
+    env: F,
+    diagnostics: &mut Vec<InstalledYamlDataDiagnostic>,
+) -> Option<PathBuf>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    match yaml_cache_dir_with_env(env) {
+        Ok(path) => Some(path),
+        Err(source) => {
+            diagnostics.push(InstalledYamlDataDiagnostic {
+                role: None,
+                candidate: None,
+                path: None,
+                kind: InstalledYamlDataDiagnosticKind::CacheUnavailable,
+                message: format!(
+                    "updated YAML Data cache is unavailable: {source}; bundled candidates remain eligible"
+                ),
+            });
+            None
+        }
+    }
+}
+
 /// Select one installed role using canonical, absent-only previous, then bundled precedence.
 ///
 /// Rejected candidates are appended to `diagnostics`; the function never mutates a candidate.
@@ -1988,22 +2135,55 @@ fn select_file(
     bundled_dir: &Path,
     diagnostics: &mut Vec<InstalledYamlDataDiagnostic>,
 ) -> Result<OwnedInstalledYamlDataFile, InstalledYamlDataInspectionError> {
+    select_file_with(
+        role,
+        file_name,
+        accepted,
+        cache_dir,
+        bundled_dir,
+        diagnostics,
+        Ok,
+    )
+    .map_err(|()| InstalledYamlDataInspectionError::NoUsableSource {
+        role,
+        diagnostics: diagnostics.clone(),
+    })
+}
+
+/// Select one installed role with an optional post-validation extraction check per candidate.
+///
+/// Rejected candidates are appended to `diagnostics`; the function never mutates or deletes a
+/// candidate and never promotes `.prev`.
+fn select_file_with<T, F>(
+    role: InstalledYamlDataRole,
+    file_name: &str,
+    accepted: SchemaCompat,
+    cache_dir: Option<&Path>,
+    bundled_dir: &Path,
+    diagnostics: &mut Vec<InstalledYamlDataDiagnostic>,
+    extra_validate: F,
+) -> Result<T, ()>
+where
+    F: Fn(OwnedInstalledYamlDataFile) -> Result<T, String>,
+{
     if let Some(cache_dir) = cache_dir {
         let canonical = cache_dir.join(file_name);
-        match inspect_candidate(
+        match inspect_candidate_with(
             role,
             InstalledYamlDataProvenance::Updated,
             &canonical,
             accepted,
+            &extra_validate,
         ) {
             CandidateAttempt::Selected(selected) => return Ok(selected),
             CandidateAttempt::Missing => {
                 let previous = cache_dir.join(format!("{file_name}.prev"));
-                match inspect_candidate(
+                match inspect_candidate_with(
                     role,
                     InstalledYamlDataProvenance::Previous,
                     &previous,
                     accepted,
+                    &extra_validate,
                 ) {
                     CandidateAttempt::Selected(selected) => return Ok(selected),
                     CandidateAttempt::Rejected(diagnostic) => diagnostics.push(diagnostic),
@@ -2015,19 +2195,17 @@ fn select_file(
     }
 
     let bundled = bundled_dir.join(file_name);
-    match inspect_candidate(
+    match inspect_candidate_with(
         role,
         InstalledYamlDataProvenance::Bundled,
         &bundled,
         accepted,
+        &extra_validate,
     ) {
         CandidateAttempt::Selected(selected) => Ok(selected),
         CandidateAttempt::Rejected(diagnostic) => {
             diagnostics.push(diagnostic);
-            Err(InstalledYamlDataInspectionError::NoUsableSource {
-                role,
-                diagnostics: diagnostics.clone(),
-            })
+            Err(())
         }
         CandidateAttempt::Missing => {
             diagnostics.push(candidate_diagnostic(
@@ -2037,16 +2215,13 @@ fn select_file(
                 InstalledYamlDataDiagnosticKind::Missing,
                 "bundled YAML Data candidate is missing",
             ));
-            Err(InstalledYamlDataInspectionError::NoUsableSource {
-                role,
-                diagnostics: diagnostics.clone(),
-            })
+            Err(())
         }
     }
 }
 
-enum CandidateAttempt {
-    Selected(OwnedInstalledYamlDataFile),
+enum CandidateAttempt<T> {
+    Selected(T),
     Missing,
     Rejected(InstalledYamlDataDiagnostic),
 }
@@ -2054,12 +2229,16 @@ enum CandidateAttempt {
 /// Read, parse, schema-gate, semantically validate, and identify one exact candidate.
 ///
 /// `Missing` is reserved for `NotFound`; every other failure retains structured attribution.
-fn inspect_candidate(
+fn inspect_candidate_with<T, F>(
     role: InstalledYamlDataRole,
     provenance: InstalledYamlDataProvenance,
     path: &Path,
     accepted: SchemaCompat,
-) -> CandidateAttempt {
+    extra_validate: &F,
+) -> CandidateAttempt<T>
+where
+    F: Fn(OwnedInstalledYamlDataFile) -> Result<T, String>,
+{
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
@@ -2124,7 +2303,7 @@ fn inspect_candidate(
         ));
     }
 
-    CandidateAttempt::Selected(OwnedInstalledYamlDataFile {
+    let owned = OwnedInstalledYamlDataFile {
         inspected: InspectedYamlDataFile {
             role,
             provenance,
@@ -2133,7 +2312,54 @@ fn inspect_candidate(
         },
         bytes: bytes.into_boxed_slice(),
         yaml,
-    })
+    };
+
+    match extra_validate(owned) {
+        Ok(value) => CandidateAttempt::Selected(value),
+        Err(reason) => CandidateAttempt::Rejected(candidate_diagnostic(
+            role,
+            provenance,
+            path,
+            InstalledYamlDataDiagnosticKind::InvalidRoleData,
+            reason,
+        )),
+    }
+}
+
+/// Extract trimmed non-empty `CLASSIC_Interface.help_popup_main` prose from a validated Main YAML document.
+fn extract_help_popup_main(yaml: &Yaml) -> Result<String, String> {
+    let Some(root) = yaml.as_hash() else {
+        return Err("required `CLASSIC_Interface.help_popup_main` string is missing".to_string());
+    };
+    let Some(interface_node) = root
+        .iter()
+        .find_map(|(k, v)| (k.as_str() == Some("CLASSIC_Interface")).then_some(v))
+    else {
+        return Err("required `CLASSIC_Interface.help_popup_main` string is missing".to_string());
+    };
+    let Some(interface) = interface_node.as_hash() else {
+        return Err("`CLASSIC_Interface` must be a mapping".to_string());
+    };
+    let Some(help_node) = interface
+        .iter()
+        .find_map(|(k, v)| (k.as_str() == Some("help_popup_main")).then_some(v))
+    else {
+        return Err("required `CLASSIC_Interface.help_popup_main` string is missing".to_string());
+    };
+    match help_node {
+        Yaml::String(text) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                Err("required `CLASSIC_Interface.help_popup_main` string is blank".to_string())
+            } else {
+                Ok(trimmed.to_string())
+            }
+        }
+        Yaml::Null | Yaml::BadValue => Err(
+            "required `CLASSIC_Interface.help_popup_main` string is missing or null".to_string(),
+        ),
+        _ => Err("required `CLASSIC_Interface.help_popup_main` must be a string".to_string()),
+    }
 }
 
 /// Parse one candidate as the mergeable YAML stream required by its installed role.

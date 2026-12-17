@@ -11,6 +11,7 @@ use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use classic_config_core::{InstalledHelpPopupMainError, load_installed_help_popup_main};
 use classic_user_settings_core::{
     FrontendStateTransition, IcedStateTransition, Revision, UpdateDiagnostic, UserSettings,
     UserSettingsFrontendTransitionOutcome, UserSettingsUpdate,
@@ -215,18 +216,33 @@ where
     )
 }
 
-/// Loads the canonical `Help` popup text from `classic-config-core` using `bundled_dir`
-/// (`<Installation Root>/CLASSIC Data/databases`).
-pub fn load_help_text_task<M, F>(bundled_dir: PathBuf, map: F) -> Task<M>
+/// Formats an [`InstalledHelpPopupMainError`] into a readable UI message derived from its
+/// structured diagnostics.
+#[must_use]
+pub fn format_help_load_error(error: &InstalledHelpPopupMainError) -> String {
+    format!("Failed to load CLASSIC Help text: {error}")
+}
+
+/// Loads the canonical `Help` popup text synchronously from `classic-config-core` using
+/// `classic_root` (the Installation Root).
+pub fn load_help_text_blocking(classic_root: &Path) -> Result<String, String> {
+    load_installed_help_popup_main(classic_root)
+        .map(|loaded| loaded.text().to_owned())
+        .map_err(|err| format_help_load_error(&err))
+}
+
+/// Loads the canonical `Help` popup text from `classic-config-core` on a blocking worker thread
+/// using `classic_root` (the Installation Root).
+pub fn load_help_text_task<M, F>(classic_root: PathBuf, map: F) -> Task<M>
 where
     M: Send + 'static,
     F: FnOnce(Result<String, String>) -> M + Send + 'static,
 {
     Task::perform(
         async move {
-            classic_config_core::load_help_popup_main_with_bundled_dir(Some(&bundled_dir))
+            tokio::task::spawn_blocking(move || load_help_text_blocking(&classic_root))
                 .await
-                .map_err(|err| err.to_string())
+                .unwrap_or_else(|err| Err(format!("Help text load worker failed: {err}")))
         },
         map,
     )

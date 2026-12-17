@@ -1862,7 +1862,7 @@ fn open_help_overlay_loads_help_popup_main_from_installed_yaml_data() {
     std::fs::create_dir_all(&databases).unwrap();
     std::fs::write(
         databases.join("CLASSIC Main.yaml"),
-        "schema_version: \"2.0\"\nCLASSIC_Interface:\n  help_popup_main: |\n    HELP BODY FROM CORE\n",
+        "schema_version: \"2.0\"\nCLASSIC_Info:\n  version: \"9.1.0\"\nCLASSIC_Interface:\n  help_popup_main: |\n    HELP BODY FROM CORE\n",
     )
     .unwrap();
 
@@ -1882,6 +1882,20 @@ fn open_help_overlay_loads_help_popup_main_from_installed_yaml_data() {
         .expect("help_popup_main should be populated from Installed YAML Data");
     assert!(!loaded.trim().is_empty());
     assert!(app.help_overlay_text().contains(loaded));
+}
+
+#[test]
+fn open_help_overlay_preserves_shortcuts_fallback_when_help_text_is_unavailable() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut app = App::new_with_settings_root(temp.path(), None);
+    app.open_help_overlay();
+    assert_eq!(app.active_overlay, Some(Overlay::Help));
+
+    app.handle_async_message(AsyncMessage::HelpPopupLoaded(None));
+    assert!(app.help_popup_main.is_none());
+    let text = app.help_overlay_text();
+    assert!(text.contains("F5: Crash Scan"));
+    assert!(text.contains("Esc: Close"));
 }
 
 #[test]

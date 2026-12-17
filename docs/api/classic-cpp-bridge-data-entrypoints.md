@@ -15,8 +15,8 @@ Reference: [`AGENTS.md`](../../AGENTS.md).
 
 | Namespace | Bridge source | Responsibility |
 |---|---|---|
-| `classic::settings` | `src/settings.rs` | typed User Settings snapshots, single-pass interactive startup, silent migration, unified post-consent and current-document commits, and frontend geometry transitions; one read-only YAML string accessor |
-| `classic::config` | `src/config.rs` | Installation Root discovery and Game Local YAML path persistence |
+| `classic::settings` | `src/settings.rs` | typed User Settings snapshots, single-pass interactive startup, silent migration, unified post-consent and current-document commits, and frontend geometry transitions |
+| `classic::config` | `src/config.rs` | Installation Root discovery, Game Local YAML path persistence, and Installed YAML Data Help popup loading |
 | `classic::files` | `src/files.rs` | game-target backup, file writing, and Autoscan Report discovery/reading (delegating to `classic_scanlog_core::report_discovery`) |
 | `classic::markdown` | `src/markdown.rs` | Qt dark-theme HTML rendering via `pulldown-cmark` (delegating report Markdown normalization to `classic_scan_presentation::normalize_report_content`) |
 | `classic::scanner` | `src/scanner.rs` | final tagged Crash Log Scan Run contract, the Crash Log Scan Launch that builds its requests, and Papyrus monitoring |
@@ -56,11 +56,16 @@ The bridge never interprets raw first-party User Settings key paths. Unknown
 content is preserved by the Rust owner, and operational failures retain stable
 core error codes in the CXX error message.
 
-The `YamlOps` handle (`yaml_ops_new`, `yaml_ops_load_file`, `yaml_ops_get_string`)
-reads one string value from a caller-chosen YAML file over the process-global
-path/mtime YAML-file cache. YAML setters, validators, the legacy TUI import, and
-in-memory plan reversal left the bridge with no frontend caller (#309) and remain
-Rust API; the generic logical-key settings cache was retired in #339.
+The raw `YamlOps` handle (`yaml_ops_new`, `yaml_ops_load_file`,
+`yaml_ops_get_string`) was retired from `classic::settings` under
+[ADR-0017](../adr/0017-single-installed-yaml-data-selector.md) and
+[ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)
+once `classic-gui`'s Help button moved onto
+`classic::config::load_help_popup_main`; those four symbols are locked out in
+`tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`). YAML
+setters, validators, the legacy TUI import, and in-memory plan reversal left the
+bridge earlier with no frontend caller (#309) and remain Rust API; the generic
+logical-key settings cache was retired in #339.
 
 ### Frontend projection into scan requests
 
@@ -72,8 +77,9 @@ returns an executable request plus a read-only view of what it decided.
 
 ## `classic::config`
 
-The namespace exposes exactly the two configuration entry points the native
-frontends call (consumer-driven bridge, #308):
+The namespace exposes the three configuration entry points the native frontends
+call (consumer-driven bridge, ADR-0013 and
+[ADR-0017](../adr/0017-single-installed-yaml-data-selector.md)):
 
 - `locate_installation_root(executable_dir, working_dir) -> String` runs
   config's one shared
@@ -85,14 +91,22 @@ frontends call (consumer-driven bridge, #308):
   game and documents folders through the standalone Game Local writer. An empty
   path argument leaves that key unchanged; failures surface as `rust::Error`.
   The GUI calls it after the user confirms the Game Setup paths.
+- `load_help_popup_main(installation_root) -> Result<String>` delegates to
+  `classic_config_core::load_installed_help_popup_main`, selecting
+  `CLASSIC Main.yaml` with the same `Updated -> absent-only read-only Previous
+  -> Bundled` precedence and full Main semantic validation as scans and update
+  inspection (with no CWD fallback). Returns trimmed non-empty
+  `CLASSIC_Interface.help_popup_main` prose or a formatted `rust::Error`.
+  `classic-gui` calls it from its Help button handler.
 
-There is no YAML Data loader on the bridge. Explicit, Installed, and Local
-Ignore recovery loading, the `YamlData` getters, the Display Label resolvers for
-the configuration enums, and the main-YAML version reader stay Rust-only: no
-frontend production code called them. Native scan
-frontends reach Installed YAML Data only through the Crash Log Scan Run, whose
-result carries the selected-file metadata and its own Display Labels (see
-[Scan-run Display Labels](#scan-run-display-labels)).
+Full YAML Data loading (Explicit, Installed, and Local Ignore recovery loading),
+the `YamlData` getters, and the Display Label resolvers for the configuration
+enums stay Rust-only: no frontend production code calls them. Native scan
+frontends reach full Installed YAML Data only through the Crash Log Scan Run,
+whose result carries the selected-file metadata and its own Display Labels (see
+[Scan-run Display Labels](#scan-run-display-labels)), while `classic-gui`'s Help
+popup reaches Installed YAML Data exclusively through
+`classic::config::load_help_popup_main`.
 
 For the YAML schema and directory contract, see
 [`classic-config-core-yaml-schema.md`](classic-config-core-yaml-schema.md).

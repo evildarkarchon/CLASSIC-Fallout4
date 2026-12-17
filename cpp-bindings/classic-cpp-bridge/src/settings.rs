@@ -1,20 +1,15 @@
 //! Settings operations bridge for CXX FFI.
 //!
-//! Bridges the surfaces the CLI and GUI call. The bridge is consumer-driven, so
-//! the rest of the YAML and User Settings surface stays Rust-only until a
+//! Bridges the typed User Settings surface the CLI and GUI call. The bridge is
+//! consumer-driven, so the rest of User Settings stays Rust-only until a
 //! frontend calls it.
 //!
-//! 1. **YAML operations**: File loading and string settings access via
-//!    dot-notation keys. Delegates to `classic_shared_core::yaml::YamlOperations`,
-//!    which uses the process-global path/mtime-aware YAML-file cache of this
-//!    linked library.
-//! 2. **User Settings**: Opens the deep User Settings module from an explicit
-//!    CLASSIC root, prepares single-pass interactive startup, returns typed
-//!    Update and cohesive GUI snapshots, commits caller-authored updates and
-//!    replay-safe geometry transitions, and silently applies a required
-//!    migration for non-interactive CLI runs.
+//! **User Settings**: Opens the deep User Settings module from an explicit
+//! CLASSIC root, prepares single-pass interactive startup, returns typed
+//! Update and cohesive GUI snapshots, commits caller-authored updates and
+//! replay-safe geometry transitions, and silently applies a required
+//! migration for non-interactive CLI runs.
 
-use classic_shared_core::yaml::YamlOperations;
 use classic_user_settings_core::{
     AutomaticBootstrapOutcome, AutomaticMigrationOutcome, FrontendStateTransition, GuiWindow,
     Revision, UserSettings,
@@ -25,13 +20,6 @@ use classic_user_settings_core::{
 };
 use classic_vocabulary::Vocabulary;
 use std::{collections::BTreeMap, path::Path};
-use yaml_rust2::Yaml;
-
-/// Opaque wrapper around `YamlOperations` + a loaded YAML document.
-pub struct YamlOps {
-    ops: YamlOperations,
-    doc: Option<Yaml>,
-}
 
 // ── Typed User Settings ─────────────────────────────────────────────
 
@@ -736,35 +724,6 @@ fn user_settings_diagnostic_dto(
 // apart). This bridge projects it without exposing the
 // Rust-only enum layout through CXX.
 
-// ── Construction ────────────────────────────────────────────────────
-
-fn yaml_ops_new() -> Box<YamlOps> {
-    Box::new(YamlOps {
-        ops: YamlOperations::new(),
-        doc: None,
-    })
-}
-
-// ── File operations ─────────────────────────────────────────────────
-
-fn yaml_ops_load_file(ops: &mut YamlOps, path: &str) -> Result<(), String> {
-    let yaml = ops
-        .ops
-        .load_yaml_file(Path::new(path))
-        .map_err(|e| format!("{e}"))?;
-    ops.doc = Some(yaml);
-    Ok(())
-}
-
-// ── Settings access ─────────────────────────────────────────────────
-
-fn yaml_ops_get_string(ops: &YamlOps, key_path: &str, default_val: &str) -> String {
-    match &ops.doc {
-        Some(doc) => ops.ops.get_string_value(doc, key_path, default_val),
-        None => default_val.to_string(),
-    }
-}
-
 #[cxx::bridge(namespace = "classic::settings")]
 mod ffi {
     /// One structured diagnostic produced while opening User Settings.
@@ -1061,8 +1020,6 @@ mod ffi {
     }
 
     extern "Rust" {
-        type YamlOps;
-
         /// Open User Settings from an explicit CLASSIC root and return the
         /// typed Update Preferences view used by native update-check policy.
         fn user_settings_open_update_preferences(classic_root: &str) -> UpdatePreferencesDto;
@@ -1104,15 +1061,6 @@ mod ffi {
             base_revision: &str,
             transition: &UserSettingsWindowGeometryUpdateDto,
         ) -> Result<UserSettingsCommitResultDto>;
-
-        // Construction
-        fn yaml_ops_new() -> Box<YamlOps>;
-
-        // File operations
-        fn yaml_ops_load_file(ops: &mut YamlOps, path: &str) -> Result<()>;
-
-        // Settings access
-        fn yaml_ops_get_string(ops: &YamlOps, key_path: &str, default_val: &str) -> String;
     }
 }
 

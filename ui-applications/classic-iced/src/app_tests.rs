@@ -413,14 +413,27 @@ fn hover_clearing_non_scan_drop_notice_help_cache_clipboard_and_focus_work() {
         [Effect::ScheduleShellNoticeClear { .. }]
     ));
 
-    // Help load + cache reuse
+    // Help load + error surfacing + cache reuse
     let load_effects = app.reduce(Message::OpenHelp);
     assert_eq!(
         load_effects,
         vec![Effect::LoadHelpText {
-            bundled_dir: app.classic_root.join("CLASSIC Data").join("databases"),
+            classic_root: app.classic_root.clone(),
         }]
     );
+    app.reduce(Message::HelpLoaded(Err(
+        "Failed to load CLASSIC Help text: missing candidate".to_string(),
+    )));
+    assert_eq!(
+        app.active_modal,
+        Some(ActiveModal::Help {
+            content: HelpModalContent::Error(
+                "Failed to load CLASSIC Help text: missing candidate".to_string()
+            ),
+        })
+    );
+    assert!(app.cached_help_text.is_none());
+
     app.reduce(Message::HelpLoaded(Ok("Help body".to_string())));
     app.reduce(Message::DismissModal);
     assert!(app.reduce(Message::OpenHelp).is_empty());

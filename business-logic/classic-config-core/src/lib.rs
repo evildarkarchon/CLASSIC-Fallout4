@@ -19,22 +19,16 @@ pub mod crashgen_rules;
 pub mod explicit_yaml_data;
 pub(crate) mod game_data;
 pub mod game_local;
-pub mod generation;
 pub mod installation_root;
 pub mod installed_yaml_data;
-// Private: shippable selection is implementation machinery owned by
-// `installed_yaml_data`. Its public diagnostics and the version reader for
-// `CLASSIC Main.yaml` are re-exported below.
-pub(crate) mod shippable;
 pub mod yaml_cache;
 pub mod yamldata;
 
-// YAML Data install, one-step rollback, and read-path self-heal (#248). These
-// write into the YAML cache location owned below and are what the YAML Data
-// Update Channel and the shippable loader drive.
-pub use atomic_install::{
-    InstallOutcome, RollbackOutcome, SelfHealOutcome, install_atomic, rollback, self_heal,
-};
+// YAML Data install and one-step rollback (#248, ADR-0017). These write into
+// the YAML cache location owned below and are what the YAML Data Update
+// Channel drives; read-time `.prev` fallback is read-only inside
+// `installed_yaml_data`.
+pub use atomic_install::{InstallOutcome, RollbackOutcome, install_atomic, rollback};
 pub use crashgen_expectation_parser::{
     CrashgenExpectationParseDiagnostic, CrashgenExpectationParseResult, parse_crashgen_expectations,
 };
@@ -47,34 +41,20 @@ pub use explicit_yaml_data::{
 pub use game_local::{
     GameLocalFacts, game_local_yaml_path, persist_game_local_paths, read_game_local_facts,
 };
-// Ignore/Local YAML first-run generation (#248).
-pub use generation::{
-    FileGenerator, FileGeneratorConfig, generate_ignore_file, generate_local_yaml,
-};
 // The one Installation Root search shared by every frontend (#275).
 pub use installation_root::locate_installation_root;
 pub use installed_yaml_data::{
-    InspectedYamlDataFile, InstalledYamlDataDiagnostic, InstalledYamlDataDiagnosticKind,
-    InstalledYamlDataInspection, InstalledYamlDataInspectionError,
-    InstalledYamlDataInspectionRequest, InstalledYamlDataLoadError, InstalledYamlDataLoadOutcome,
-    InstalledYamlDataLoadRequest, InstalledYamlDataProvenance, InstalledYamlDataRole,
-    InstalledYamlDataSnapshot, LocalIgnoreRecoveryPlan, LocalIgnoreResetConflict,
-    LocalIgnoreResetDurabilityReceipt, LocalIgnoreResetError, LocalIgnoreResetOutcome,
-    LocalIgnoreResetPublicationStage, LocalIgnoreResetResult, LocalIgnoreYamlDataState,
-    inspect_installed_yaml_data, inspect_installed_yaml_data_with_env, load_installed_yaml_data,
+    InspectedYamlDataFile, InstalledHelpPopupMain, InstalledHelpPopupMainError,
+    InstalledYamlDataDiagnostic, InstalledYamlDataDiagnosticKind, InstalledYamlDataInspection,
+    InstalledYamlDataInspectionError, InstalledYamlDataInspectionRequest,
+    InstalledYamlDataLoadError, InstalledYamlDataLoadOutcome, InstalledYamlDataLoadRequest,
+    InstalledYamlDataProvenance, InstalledYamlDataRole, InstalledYamlDataSnapshot,
+    LocalIgnoreRecoveryPlan, LocalIgnoreResetConflict, LocalIgnoreResetDurabilityReceipt,
+    LocalIgnoreResetError, LocalIgnoreResetOutcome, LocalIgnoreResetPublicationStage,
+    LocalIgnoreResetResult, LocalIgnoreYamlDataState, inspect_installed_yaml_data,
+    inspect_installed_yaml_data_with_env, load_installed_help_popup_main,
+    load_installed_help_popup_main_with_env, load_installed_yaml_data,
     load_installed_yaml_data_with_env,
-};
-// Only diagnostics and the typed version reader escape `shippable`. Its
-// low-level selection entry points, and the file-identity and
-// compatibility-range types a caller would need to drive them, are all
-// crate-private, so no consumer can select Installed YAML Data outside
-// `installed_yaml_data`'s policy. The compliance suite's `forbiddenExports`
-// audit asserts those names never reappear on this surface.
-pub use shippable::{
-    CandidateRejection, MainYamlHelpError, MainYamlVersionError, YamlLoadError,
-    load_help_popup_main, load_help_popup_main_with_bundled_dir, load_help_popup_main_with_env,
-    load_main_yaml_version, load_main_yaml_version_with_bundled_dir,
-    load_main_yaml_version_with_env,
 };
 // Per-user YAML cache location: where YAML Data updates are installed and
 // where Installed YAML Data selection looks for update candidates.

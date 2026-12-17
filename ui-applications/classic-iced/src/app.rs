@@ -102,7 +102,7 @@ pub enum Effect {
 
     // Shell help, notices, desktop & focus actions
     LoadHelpText {
-        bundled_dir: PathBuf,
+        classic_root: PathBuf,
     },
     ScheduleShellNoticeClear {
         generation: u64,
@@ -533,8 +533,9 @@ impl App {
                 self.open_modal(ActiveModal::Help {
                     content: HelpModalContent::Loading,
                 });
-                let bundled_dir = self.classic_root.join("CLASSIC Data").join("databases");
-                vec![Effect::LoadHelpText { bundled_dir }]
+                vec![Effect::LoadHelpText {
+                    classic_root: self.classic_root.clone(),
+                }]
             }
             Message::HelpLoaded(result) => {
                 match result {
@@ -885,8 +886,8 @@ impl App {
                 )
             }
 
-            Effect::LoadHelpText { bundled_dir } => {
-                shell_workflow::load_help_text_task(bundled_dir, Message::HelpLoaded)
+            Effect::LoadHelpText { classic_root } => {
+                shell_workflow::load_help_text_task(classic_root, Message::HelpLoaded)
             }
             Effect::ScheduleShellNoticeClear { generation } => shell_workflow::delay_task(
                 SHELL_NOTICE_AUTO_CLEAR_DELAY,

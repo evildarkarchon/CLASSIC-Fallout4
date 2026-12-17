@@ -62,12 +62,8 @@ use classic_config_core::{ensure_yaml_cache_dir, ensure_yaml_cache_dir_with_env}
 use classic_file_io_core::FileIOError;
 use classic_shared_core::GameId;
 use classic_shared_core::path_core::{PathError, non_empty_env_var};
-use classic_shared_core::yaml::{
-    Compatibility, SchemaCompat, SchemaVersion, extract_schema_version, parse_yaml_content,
-    schema_compat_check,
-};
+use classic_shared_core::yaml::{Compatibility, SchemaCompat, SchemaVersion, schema_compat_check};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tokio::io::AsyncWriteExt;
@@ -84,9 +80,6 @@ const LOCAL_IGNORE_YAML_FILE_NAME: &str = "CLASSIC Ignore.yaml";
 
 /// Release tag prefix owned by the first-party YAML Data Update Channel.
 const YAML_DATA_TAG_PREFIX: &str = "yaml-data-v";
-
-/// Bundled shippable-YAML location relative to a native CLASSIC executable.
-const BUNDLED_YAML_DIR: &str = "CLASSIC Data/databases";
 
 // Pages-cache constants live in [`crate::manifest_fetch`] now that two
 // channels (yaml-data and app-notification) both fetch through the shared
@@ -175,14 +168,13 @@ pub struct YamlManifest {
 /// - `accepted` is the [`SchemaCompat`] the current client binary is built
 ///   to parse (pulled from [`classic_config_core::client_schemas`] in
 ///   production callers; any [`SchemaCompat`] works in tests).
-/// - `installed` optionally names the [`SchemaVersion`] currently on disk in
-///   the per-user cache; callers pass `None` when there is no cache entry
-///   yet. Generic checks then try the compatible cache/bundled fallback named
-///   by [`UpdateCheckConfig`] before treating the entry as not installed.
+/// - `installed` optionally names the [`SchemaVersion`] currently installed.
+///   First-party callers populate it from config-owned Installed YAML Data
+///   inspection; generic callers supply it directly (passing `None` when
+///   nothing is installed or unknown, with no hidden disk probing).
 /// - `installed_sha256` is the hex-encoded SHA-256 of the currently-installed
-///   file bytes. First-party callers populate it from config inspection;
-///   generic callers can supply it directly or let fallback enrichment hash
-///   the selected on-disk source when both installed fields are absent.
+///   file bytes. First-party callers populate it from config-owned inspection;
+///   generic callers supply it directly when available.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientSchemaEntry {
     /// Compatibility range the client advertises for this file family.
@@ -1090,11 +1082,12 @@ pub async fn download_release_asset(
 /// User-visible configuration for the update subsystem.
 ///
 /// Carries the `Update Check` toggle from `CLASSIC Settings.yaml` and an
-/// optional installation layout hint. First-party YAML Data checks accept
-/// either the CLASSIC installation root or its `CLASSIC Data/databases`
-/// directory. Generic compatibility checks interpret the explicit path as the
-/// directory containing bundled YAML files and use it to enrich entries whose
-/// installed version and digest are both absent.
+/// optional explicit CLASSIC **Installation Root**. First-party YAML Data
+/// checks use `installation_root` directly for config-owned Installed YAML
+/// Data inspection (falling back to
+/// [`classic_config_core::locate_installation_root`] when omitted). Lower-level
+/// generic checks honor caller-supplied [`ClientSchemaSet`] entries strictly
+/// without probing disk and ignore `installation_root`.
 ///
 /// No longer `Copy`: `PathBuf` does not implement `Copy`, and the single
 /// current `check_yaml_update` call inside
@@ -1105,42 +1098,40 @@ pub struct UpdateCheckConfig {
     /// When `false`, [`check_yaml_update`] short-circuits with
     /// [`YamlUpdateStatus::Disabled`] without any HTTP call.
     pub enabled: bool,
-    /// Installation layout hint used to locate bundled YAML files.
+    /// Explicit CLASSIC **Installation Root** used by first-party YAML Data
+    /// helpers for config-owned Installed YAML Data inspection.
     ///
-    /// First-party helpers accept the installation root or its canonical
-    /// `CLASSIC Data/databases` child. When omitted, first-party helpers use
-    /// the native frontend candidate search for a root containing
-    /// `CLASSIC Data`. Generic helpers preserve the legacy binding contract
-    /// and expect this path to name the bundled directory itself; when
-    /// omitted, they probe that child beside `current_exe()`.
-    pub bundled_yaml_dir: Option<PathBuf>,
+    /// When omitted, first-party helpers resolve the **Installation Root**
+    /// through [`classic_config_core::locate_installation_root`]. Lower-level
+    /// generic helpers do not probe disk and ignore this field.
+    pub installation_root: Option<PathBuf>,
 }
 
 impl UpdateCheckConfig {
-    /// Shortcut for an enabled config with no explicit installation layout.
+    /// Shortcut for an enabled config with no explicit Installation Root.
     pub const fn enabled() -> Self {
         Self {
             enabled: true,
-            bundled_yaml_dir: None,
+            installation_root: None,
         }
     }
 
-    /// Shortcut for a disabled config with no installation layout.
+    /// Shortcut for a disabled config with no explicit Installation Root.
     pub const fn disabled() -> Self {
         Self {
             enabled: false,
-            bundled_yaml_dir: None,
+            installation_root: None,
         }
     }
 
-    /// Builder-style setter for the explicit installation layout hint. Pattern:
+    /// Builder-style setter for the explicit CLASSIC **Installation Root**. Pattern:
     ///
     /// ```rust,ignore
     /// UpdateCheckConfig::enabled()
-    ///     .with_bundled_yaml_dir(package_root.join("CLASSIC Data/databases"))
+    ///     .with_installation_root(installation_root)
     /// ```
-    pub fn with_bundled_yaml_dir(mut self, dir: PathBuf) -> Self {
-        self.bundled_yaml_dir = Some(dir);
+    pub fn with_installation_root(mut self, installation_root: PathBuf) -> Self {
+        self.installation_root = Some(installation_root);
         self
     }
 }
@@ -1173,8 +1164,7 @@ fn yaml_data_rollback_targets() -> Vec<String> {
 /// Builds the schema set for the first-party YAML Data Update Channel.
 ///
 /// Installed versions and exact-byte digests come exclusively from the
-/// config-owned inspection result, so the generic fallback enrichment has no
-/// missing metadata to resolve when this set reaches the shared classifier.
+/// config-owned inspection result before entering the shared classifier.
 fn yaml_data_client_schema_set(inspection: &InstalledYamlDataInspection) -> ClientSchemaSet {
     let mut set = ClientSchemaSet::new();
     set.insert_with_sha256(
@@ -1337,9 +1327,10 @@ pub async fn rollback_yaml_data_update() -> Vec<(String, Result<RollbackOutcome>
 /// the outcomes.
 ///
 /// `current` tells the orchestrator which files the client cares about and
-/// what it already has installed. Entries in the manifest that have no
-/// corresponding entry in `current` are reported under
-/// `incompatible_files` with reason `"unknown file"` so the caller can
+/// what it already has installed. Entries are honored strictly as supplied by
+/// the caller without probing cache or bundled directories on disk. Entries in
+/// the manifest that have no corresponding entry in `current` are reported
+/// under `incompatible_files` with reason `"unknown file"` so the caller can
 /// surface the diagnostic (spec scenario "no compatible files in manifest").
 pub async fn check_yaml_update(
     client: &GithubClient,
@@ -1352,22 +1343,13 @@ pub async fn check_yaml_update(
         return Ok(YamlUpdateStatus::Disabled);
     }
     let cache_dir = prepare_yaml_cache_dir(ensure_yaml_cache_dir());
-    let bundled_dir = config.bundled_yaml_dir.or_else(resolve_bundled_yaml_dir);
-    let enriched = enrich_installed(current, cache_dir.as_deref(), bundled_dir.as_deref());
-    check_yaml_update_with_cache_dir(
-        client,
-        pages_url,
-        tag_prefix,
-        &enriched,
-        cache_dir.as_deref(),
-    )
-    .await
+    check_yaml_update_with_cache_dir(client, pages_url, tag_prefix, current, cache_dir.as_deref())
+        .await
 }
 
 /// Fetch and classify a generic manifest using an already-resolved best-effort cache directory.
 ///
-/// Installed schema and digest facts come only from `current`; callers that
-/// need disk fallback enrichment perform it before entering this helper.
+/// Installed schema and digest facts come strictly from `current`.
 async fn check_yaml_update_with_cache_dir(
     client: &GithubClient,
     pages_url: &str,
@@ -1392,117 +1374,6 @@ async fn check_yaml_update_with_cache_dir(
     classify_manifest(manifest, current)
 }
 
-/// Resolve the native bundled-YAML directory beside the running executable.
-///
-/// Binding hosts such as the retired Python and Node bindings must pass an
-/// explicit directory because their executable belongs to the interpreter
-/// rather than the CLASSIC install.
-/// Resolution failure returns `None` instead of falling back to the process
-/// working directory.
-fn resolve_bundled_yaml_dir() -> Option<PathBuf> {
-    std::env::current_exe().ok().and_then(|executable| {
-        executable
-            .parent()
-            .map(|parent| parent.join(BUNDLED_YAML_DIR))
-    })
-}
-
-/// Read one installed YAML candidate, validate its basename and schema header,
-/// and return the parsed version plus exact-byte SHA-256 identity.
-///
-/// Any missing, malformed, non-UTF-8, or unhashable candidate is treated as
-/// unavailable so the caller can continue to the next fallback source.
-fn resolve_installed_from_path(
-    directory: &Path,
-    file_name: &str,
-) -> Option<(SchemaVersion, String)> {
-    if !is_valid_cache_file_name(file_name) {
-        return None;
-    }
-    let path = directory.join(file_name);
-    let bytes = std::fs::read(&path).ok()?;
-    let content = std::str::from_utf8(&bytes).ok()?;
-    let documents = parse_yaml_content(file_name.to_string(), content).ok()?;
-    let version = extract_schema_version(documents.first()?).ok()?;
-    // Hash the bytes already parsed so a concurrent replacement cannot pair
-    // one generation's schema version with another generation's digest.
-    let sha256 = Sha256::digest(&bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    Some((version, sha256))
-}
-
-/// Resolve an installed candidate only when its schema is compatible with the
-/// caller's accepted range.
-fn resolve_compatible_installed_from_path(
-    directory: &Path,
-    file_name: &str,
-    accepted: &SchemaCompat,
-) -> Option<(SchemaVersion, String)> {
-    let (version, sha256) = resolve_installed_from_path(directory, file_name)?;
-    matches!(
-        schema_compat_check(&version, accepted),
-        Compatibility::Compatible
-    )
-    .then_some((version, sha256))
-}
-
-/// Resolve the cache source the runtime would use without mutating disk.
-///
-/// A present canonical file owns the decision even when unusable. Only an
-/// absent canonical file permits the `.prev` recovery candidate.
-fn resolve_cache_installed(
-    cache_dir: &Path,
-    file_name: &str,
-    accepted: &SchemaCompat,
-) -> Option<(SchemaVersion, String)> {
-    if cache_dir.join(file_name).exists() {
-        return resolve_compatible_installed_from_path(cache_dir, file_name, accepted);
-    }
-    let previous_name = format!("{file_name}.prev");
-    resolve_compatible_installed_from_path(cache_dir, &previous_name, accepted)
-}
-
-/// Enrich generic entries that omit installed metadata using runtime-compatible
-/// cache-first, bundled-second precedence.
-///
-/// Explicit versions or digests remain authoritative. Disk lookup is
-/// best-effort and never mutates cache state; unresolved entries stay absent so
-/// [`classify_manifest`] retains its clean-install update behavior when no
-/// usable source exists.
-fn enrich_installed(
-    current: &ClientSchemaSet,
-    cache_dir: Option<&Path>,
-    bundled_dir: Option<&Path>,
-) -> ClientSchemaSet {
-    let mut enriched = ClientSchemaSet::new();
-    for (name, entry) in current.iter() {
-        let (installed, installed_sha256) =
-            if entry.installed.is_none() && entry.installed_sha256.is_none() {
-                cache_dir
-                    .and_then(|directory| resolve_cache_installed(directory, name, &entry.accepted))
-                    .or_else(|| {
-                        bundled_dir.and_then(|directory| {
-                            resolve_compatible_installed_from_path(directory, name, &entry.accepted)
-                        })
-                    })
-                    .map_or((None, None), |(version, sha256)| {
-                        (Some(version), Some(sha256))
-                    })
-            } else {
-                (entry.installed, entry.installed_sha256.clone())
-            };
-        enriched.insert_with_sha256(
-            name.to_string(),
-            entry.accepted,
-            installed,
-            installed_sha256,
-        );
-    }
-    enriched
-}
-
 /// Convert cache preparation into the updater's best-effort manifest-cache policy.
 fn prepare_yaml_cache_dir(result: std::result::Result<PathBuf, PathError>) -> Option<PathBuf> {
     match result {
@@ -1518,14 +1389,14 @@ fn prepare_yaml_cache_dir(result: std::result::Result<PathBuf, PathError>) -> Op
 
 /// Resolve one CLASSIC installation root for config-owned first-party inspection.
 ///
-/// An explicit layout hint remains authoritative. Native callers that omit it
-/// get the Installation Root from config's one shared locator
-/// ([`classic_config_core::locate_installation_root`]), fed with this process's
-/// executable folder and working directory, so update-core always agrees with
-/// the GUI and TUI on which installation it serves.
+/// An explicit [`UpdateCheckConfig::installation_root`] is used directly.
+/// Native callers that omit it get the Installation Root from config's one
+/// shared locator ([`classic_config_core::locate_installation_root`]), fed
+/// with this process's executable folder and working directory, so update-core
+/// always agrees with the GUI and TUI on which installation it serves.
 fn resolve_installation_root(config: &UpdateCheckConfig) -> Option<PathBuf> {
-    if let Some(directory) = config.bundled_yaml_dir.as_deref() {
-        return Some(installation_root_from_layout_hint(directory));
+    if let Some(root) = config.installation_root.as_ref() {
+        return Some(root.clone());
     }
 
     let executable_dir = std::env::current_exe()
@@ -1533,18 +1404,6 @@ fn resolve_installation_root(config: &UpdateCheckConfig) -> Option<PathBuf> {
         .and_then(|executable| executable.parent().map(Path::to_path_buf));
     let current_dir = std::env::current_dir().ok();
     classic_config_core::locate_installation_root(executable_dir.as_deref(), current_dir.as_deref())
-}
-
-/// Translate a binding-compatible layout hint into one installation root.
-fn installation_root_from_layout_hint(directory: &Path) -> PathBuf {
-    let is_databases = directory.file_name().and_then(|name| name.to_str()) == Some("databases");
-    let classic_data = directory
-        .parent()
-        .filter(|parent| parent.file_name().and_then(|name| name.to_str()) == Some("CLASSIC Data"));
-    if is_databases && let Some(root) = classic_data.and_then(Path::parent) {
-        return root.to_path_buf();
-    }
-    directory.to_path_buf()
 }
 
 /// Enforce the manifest's published `min_client_schema` /

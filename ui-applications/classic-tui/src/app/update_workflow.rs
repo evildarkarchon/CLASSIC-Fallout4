@@ -27,10 +27,10 @@ impl App {
         // CLI's CMake-based `CLASSIC_CLI_VERSION` and the GUI's CMake-based
         // `CLASSIC_GUI_VERSION`, so all three native frontends derive
         // their installed-binary version from the same install-immutable
-        // bytes. Sourcing the runtime cache-preferring `load_main_yaml_version`
-        // here would let a per-user YAML data update move the broadcast
-        // version ahead of the actual installed binary and make the TUI
-        // alone misclassify updates relative to the other frontends —
+        // bytes. Sourcing a runtime cache-preferring Main YAML loader here
+        // would let a per-user YAML data update move the broadcast version
+        // ahead of the actual installed binary and make the TUI alone
+        // misclassify updates relative to the other frontends —
         // the codex adversarial-review fix for the binary-identity bug.
         let installed_version = env!("CLASSIC_APP_VERSION");
         get_runtime().spawn(async move {

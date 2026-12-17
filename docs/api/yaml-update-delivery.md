@@ -5,8 +5,8 @@ Contributor-facing reference for CLASSIC's YAML data update channel: how shippab
 This page describes the cross-crate YAML data update flow. For per-crate APIs, see the page for each owner crate:
 
 - [`classic-shared-core`](classic-shared-core.md#schema-compatibility) (`yaml` module) — `SchemaVersion`, `SchemaCompat`, `extract_schema_version`, `schema_compat_check`
-- [`classic-config-core`](classic-config-core.md) — config-owned `inspect_installed_yaml_data`, compatibility metadata, exact-byte identity, semantic validation, installed candidate policy, the per-user YAML cache location (`yaml_cache_dir`, `ensure_yaml_cache_dir`), and verified install / rollback / self-heal (`install_atomic`, `rollback`, `self_heal`; moved from `classic-file-io-core` in #248, still returning `FileIOError`)
-- [`classic-durable-publication`](classic-durable-publication.md) — `install_verified`, the shared durability sequence underneath `install_atomic`, plus the `.prev` rollback generation and the install lock that `rollback` and `self_heal` serialize on
+- [`classic-config-core`](classic-config-core.md) — config-owned `inspect_installed_yaml_data`, compatibility metadata, exact-byte identity, semantic validation, installed candidate policy, the per-user YAML cache location (`yaml_cache_dir`, `ensure_yaml_cache_dir`), and verified install / rollback (`install_atomic`, `rollback`; moved from `classic-file-io-core` in #248, still returning `FileIOError`; read-path `self_heal` retired in ADR-0017)
+- [`classic-durable-publication`](classic-durable-publication.md) — `install_verified`, the shared durability sequence underneath `install_atomic`, plus the `.prev` rollback generation and the install lock that `rollback` serializes on
 - [`classic-update-core`](classic-update-core.md) — `yaml_update` module, first-party `check_yaml_data_update`, `apply_yaml_data_update_with_decision`, `rollback_yaml_data_update`, plus lower-level generic `check_yaml_update`, `apply_yaml_update_with_decision`, `rollback_yaml_update`, `ApprovedUpdate`, and Rust-owned Display Content helpers in `display` (`describe_yaml_update_status`, `describe_yaml_apply_confirmation`, `describe_yaml_apply_report`, `describe_yaml_apply_error`, `describe_yaml_rollback_confirmation`, `describe_yaml_rollback_outcomes`)
 
 ---
@@ -93,9 +93,10 @@ The lower-level generic interface remains available for tests and unusual
 hosts. Generic callers pass `pages_url`,
 `tag_prefix`, and a caller-built `ClientSchemaSet` to
 `check_yaml_update` / `apply_yaml_update_with_decision`, or a single
-`file_name` to `rollback_yaml_update`. Generic checks preserve supplied
-installed metadata; entries with neither a version nor digest are enriched
-from compatible cache bytes first and bundled bytes second.
+`file_name` to `rollback_yaml_update`. Generic checks honor the caller-supplied
+`ClientSchemaSet` strictly without probing cache or bundled directories on disk:
+entries that omit both `installed` and `installed_sha256` classify as
+not-yet-installed rather than reading on-disk YAML files.
 Native first-party callers should use the `yaml_data_*` helpers so installed
 selection and channel policy stay in Rust.
 
@@ -139,9 +140,9 @@ All generic compatibility seams still reserve `CLASSIC Ignore.yaml` case-insensi
 
 ### Installation-root resolution
 
-First-party checks identify one CLASSIC installation root. The `UpdateCheckConfig::bundled_yaml_dir` layout hint accepts either that root or its canonical `CLASSIC Data/databases` directory. When native frontends omit the hint, the first-party helper asks config's [`locate_installation_root`](classic-config-core.md#installation-root-location) (the one locator the GUI and TUI also use) for the first root containing `CLASSIC Data` among: executable directory, CWD, executable parent, executable grandparent, `<executable-parent>/install`, then `<CWD>/install`. No match is the `could not resolve the CLASSIC installation root` error; there is no fallback. Config inspection resolves bundled candidates only beneath `<installation_root>/CLASSIC Data/databases` and resolves the per-user update cache through `classic-path-core`.
+First-party checks identify one CLASSIC **Installation Root**. `UpdateCheckConfig::installation_root` (configured via `UpdateCheckConfig::with_installation_root`) accepts that **Installation Root** directly. When native frontends omit `installation_root`, the first-party helper asks config's [`locate_installation_root`](classic-config-core.md#installation-root-location) (the one locator the GUI and TUI also use) for the first root containing `CLASSIC Data` among: executable directory, CWD, executable parent, executable grandparent, `<executable-parent>/install`, then `<CWD>/install`. No match is the `could not resolve the CLASSIC installation root` error; there is no fallback. Config inspection resolves bundled candidates only beneath `<installation_root>/CLASSIC Data/databases` and resolves the per-user update cache through `classic-config-core`.
 
-First-party helpers translate a canonical `.../CLASSIC Data/databases` hint back to its installation root. Generic `check_yaml_update` preserves the legacy interpretation: an explicit hint names the bundled directory itself, while an omitted hint probes `CLASSIC Data/databases` beside `current_exe()`. The generic lookup runs only for entries whose installed version and digest are both absent.
+First-party helpers pass `UpdateCheckConfig::installation_root` straight to config-owned inspection without peeling legacy subdirectory hints. Lower-level generic `check_yaml_update` and `apply_yaml_update_with_decision` do not probe cache or bundled directories on disk and ignore `UpdateCheckConfig::installation_root`; callers must populate `ClientSchemaSet` directly with whatever installed schema version or SHA-256 digest should govern classification.
 
 ### Inspection precedence
 
@@ -160,7 +161,7 @@ If `<cache_dir>/<file>` is missing but `<cache_dir>/<file>.prev` exists, inspect
 
 ### Crash durability of the install
 
-`install_atomic` opens the temp file and calls `sync_all()` before renaming it into `<cache_dir>/<file>`. Without this step, callers that wrote the temp file via async I/O (tokio's `write_all` + `flush`) would only drain user-space buffers; a power loss between the rename and the OS writeback could leave `<file>` existing with truncated bytes while `self_heal` refused to recover (it only restores from `.prev` when the canonical target is missing, not when it is present but corrupt). The parent-directory fsync (Unix) commits rename metadata, not data — both fsyncs are needed for crash durability.
+`install_atomic` opens the temp file and calls `sync_all()` before renaming it into `<cache_dir>/<file>`. Without this step, callers that wrote the temp file via async I/O (tokio's `write_all` + `flush`) would only drain user-space buffers; a power loss between the rename and the OS writeback could leave `<file>` existing with truncated bytes while absent-only `.prev` fallback could not recover from it (`.prev` is only consulted when the canonical target is missing, not when it is present but corrupt). The parent-directory fsync (Unix) commits rename metadata, not data — both fsyncs are needed for crash durability.
 
 That sequence is implemented in [`classic-durable-publication`](classic-durable-publication.md)'s `install_verified`, not in `classic-config-core`. `install_atomic` (config-owned since #248, formerly `classic-file-io-core`) validates the same-directory precondition, calls into it, and maps its neutral failure back onto `FileIOError`; the digest verification, the staged-file sync, the `.prev` rotation, and the install lock all live in the shared module. The published error codes and the on-disk layout are unchanged by that placement.
 
@@ -262,7 +263,7 @@ No repository-level secret (`COSIGN_KEY`, `MINISIGN_KEY`, or similar) is referen
 | `client_schemas::MAIN_YAML`, `client_schemas::GAME_FALLOUT4_YAML` | [`business-logic/classic-config-core/src/client_schemas.rs`](../../business-logic/classic-config-core/src/client_schemas.rs) |
 | Installed YAML Data inspection, exact-byte identity, candidate diagnostics | [`business-logic/classic-config-core/src/installed_yaml_data.rs`](../../business-logic/classic-config-core/src/installed_yaml_data.rs) |
 | `yaml_cache_dir`, `ensure_yaml_cache_dir` | [`business-logic/classic-config-core/src/yaml_cache.rs`](../../business-logic/classic-config-core/src/yaml_cache.rs) |
-| `install_atomic`, `rollback`, `self_heal` | [`business-logic/classic-config-core/src/atomic_install.rs`](../../business-logic/classic-config-core/src/atomic_install.rs) |
+| `install_atomic`, `rollback` | [`business-logic/classic-config-core/src/atomic_install.rs`](../../business-logic/classic-config-core/src/atomic_install.rs) |
 | `install_verified` — the digest verification, staged-file sync, `.prev` rotation, and install lock underneath `install_atomic` | [`business-logic/classic-durable-publication/src/publication.rs`](../../business-logic/classic-durable-publication/src/publication.rs) |
 | First-party YAML Data Update Channel (`check_yaml_data_update`, `apply_yaml_data_update_with_decision`, `rollback_yaml_data_update`) plus generic `YamlManifest`, `fetch_yaml_manifest`, `check_yaml_update`, `apply_yaml_update`, `rollback_yaml_update` | [`business-logic/classic-update-core/src/yaml_update.rs`](../../business-logic/classic-update-core/src/yaml_update.rs) |
 | Structured Display Content for App Update Notifications and YAML Data `Check` / `Apply` / `Rollback` (`describe_yaml_*`, `describe_app_notification*`) | [`business-logic/classic-update-core/src/display.rs`](../../business-logic/classic-update-core/src/display.rs) |

@@ -1,9 +1,5 @@
 use super::*;
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
-};
-use tempfile::NamedTempFile;
+use std::path::{Path, PathBuf};
 
 /// Returns one fixture from the repository-level User Settings compatibility corpus.
 fn user_settings_fixture_path(name: &str) -> PathBuf {
@@ -60,51 +56,6 @@ fn test_user_settings_migrate_if_required_bridge_does_not_create_missing_documen
 
     assert_eq!(outcome.status, "not_required");
     assert!(!root.path().join("CLASSIC Settings.yaml").exists());
-}
-
-// ── YAML ops tests (pre-existing) ──────────────────────────────
-
-/// Writes `content` to a fresh temporary YAML file for the load-then-read tests.
-fn yaml_file(content: &str) -> NamedTempFile {
-    let mut file = tempfile::Builder::new().suffix(".yaml").tempfile().unwrap();
-    file.write_all(content.as_bytes()).unwrap();
-    file.flush().unwrap();
-    file
-}
-
-#[test]
-fn test_yaml_ops_new() {
-    let ops = yaml_ops_new();
-    assert!(ops.doc.is_none());
-}
-
-#[test]
-fn test_get_string_setting() {
-    let file = yaml_file("game: Fallout4\n");
-    let mut ops = yaml_ops_new();
-    yaml_ops_load_file(&mut ops, file.path().to_str().unwrap()).unwrap();
-    assert_eq!(yaml_ops_get_string(&ops, "game", "default"), "Fallout4");
-}
-
-#[test]
-fn test_get_string_default_when_missing() {
-    let file = yaml_file("other: value\n");
-    let mut ops = yaml_ops_new();
-    yaml_ops_load_file(&mut ops, file.path().to_str().unwrap()).unwrap();
-    assert_eq!(yaml_ops_get_string(&ops, "game", "default"), "default");
-}
-
-#[test]
-fn test_get_string_no_document() {
-    let ops = yaml_ops_new();
-    assert_eq!(yaml_ops_get_string(&ops, "game", "default"), "default");
-}
-
-#[test]
-fn test_invalid_yaml_parse() {
-    let mut ops = yaml_ops_new();
-    let result = yaml_ops_load_file(&mut ops, "nonexistent_file_12345.yaml");
-    assert!(result.is_err());
 }
 
 #[test]

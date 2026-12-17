@@ -26,7 +26,8 @@ Use this crate when you need to:
 - load three explicitly identified YAML Data files deterministically for tests and tooling
 - apply version-registry-backed metadata fallbacks while building config data
 - hand configuration data to higher layers such as scanlog orchestration or the CXX bridge
-- install, roll back, or self-heal YAML Data in the per-user YAML cache, or generate first-run Ignore/Local YAML files
+- load installed help popup text (`CLASSIC_Interface.help_popup_main`) through the single Installation Root selector
+- install or roll back YAML Data in the per-user YAML cache
 
 Do not use this crate for:
 
@@ -51,20 +52,11 @@ The per-user YAML Data cache location (`CLASSIC/yaml-cache`), owned here as YAML
 
 ### `atomic_install`
 
-YAML Data install, one-step rollback, and read-path self-heal over a `<target>.prev` rollback generation, owned here since issue #248 (formerly `classic-file-io-core`). Root re-exported. See [YAML Data install, rollback, self-heal, and generation](#yaml-data-install-rollback-self-heal-and-generation).
+YAML Data install and one-step rollback over a `<target>.prev` rollback generation, owned here since issue #248 (formerly `classic-file-io-core`; read-path `self_heal` retired in ADR-0017). Root re-exported. See [YAML Data install and rollback](#yaml-data-install-and-rollback).
 
 - `install_atomic` - digest-verified install of an already-downloaded file, preserving the replaced copy as `<target>.prev`
 - `rollback` - swap `<target>` with `<target>.prev`, or promote `.prev` when the target is missing
-- `self_heal` - strict subset of `rollback` that only promotes `.prev` when the target is missing; the shape every-read callers must use
-- `InstallOutcome`, `RollbackOutcome`, `SelfHealOutcome` - the returned outcomes
-
-### `generation`
-
-Ignore/Local YAML first-run generation, owned here since issue #248 (formerly `classic-file-io-core`). Root re-exported.
-
-- `FileGeneratorConfig` and `FileGenerator`
-- `generate_ignore_file()`
-- `generate_local_yaml()`
+- `InstallOutcome`, `RollbackOutcome` - the returned outcomes
 
 ### `game_local`
 
@@ -122,6 +114,9 @@ Config-owned selection and immutable loading of Installed YAML Data.
 - `InstalledYamlDataLoadError` - typed fatal selection, I/O, default, publication, and parsed-data failures
 - `load_installed_yaml_data()` - production installed snapshot entry point
 - `load_installed_yaml_data_with_env()` - deterministic Rust test/tooling seam for cache-environment injection
+- `InstalledHelpPopupMain` / `InstalledHelpPopupMainError` - trimmed `CLASSIC_Interface.help_popup_main` prose, provenance, and diagnostics
+- `load_installed_help_popup_main()` - synchronous Installation Root-anchored help-text loader used by interactive frontends
+- `load_installed_help_popup_main_with_env()` - deterministic Rust test/tooling seam for cache-environment injection
 
 ### Vocabulary Tokens and Display Labels
 
@@ -167,8 +162,7 @@ Changing a token is breaking for consumers; rewording a label is not. Labels nev
 - `yaml_cache_dir`, `yaml_cache_dir_with_env`, `ensure_yaml_cache_dir`, `ensure_yaml_cache_dir_with_env` from `yaml_cache`
 - `GameLocalFacts`, `read_game_local_facts`, `game_local_yaml_path`, `persist_game_local_paths` from `game_local`
 - `locate_installation_root` from `installation_root`
-- `install_atomic`, `rollback`, `self_heal`, `InstallOutcome`, `RollbackOutcome`, `SelfHealOutcome` from `atomic_install`
-- `FileGenerator`, `FileGeneratorConfig`, `generate_ignore_file`, `generate_local_yaml` from `generation`
+- `install_atomic`, `rollback`, `InstallOutcome`, `RollbackOutcome` from `atomic_install`
 
 ---
 
@@ -244,7 +238,7 @@ The two process facts are **inputs**, so callers and tests choose where the sear
 
 There is no fallback: `None` means no Installation Root, and each caller turns that into its own user-facing "CLASSIC Data not found" message. An absent or empty input skips only the candidates derived from it (an empty path would otherwise silently mean the working directory); a `CLASSIC Data` *file* does not count. The search only inspects metadata, never writes, and returns a path built verbatim from the caller's input (no canonicalization).
 
-Callers: the GUI (`MainWindow::findDataRoot()` passes `QCoreApplication::applicationDirPath()` and `QDir::currentPath()`), the TUI (`classic_tui::state::locate_installation_root()`, which refuses to start with a "CLASSIC Data not found" message instead of falling back to the executable folder), update-core's first-party YAML Data check/apply when no `bundled_yaml_dir` layout hint is supplied, and every CLI:
+Callers: the GUI (`MainWindow::findDataRoot()` passes `QCoreApplication::applicationDirPath()` and `QDir::currentPath()`), the TUI (`classic_tui::state::locate_installation_root()`, which refuses to start with a "CLASSIC Data not found" message instead of falling back to the executable folder), Iced, update-core's first-party YAML Data check/apply when no explicit `installation_root` is supplied, and every CLI:
 
 - the C++ CLI (`classic-cli/src/installation_root.cpp`) passes its `GetModuleFileNameW` folder and working directory for the scan, `--check-app-update`, `--check-yaml-updates`, and `--apply-yaml-updates` paths;
 
@@ -252,34 +246,19 @@ On no match each CLI prints a "CLASSIC Data not found" message naming both searc
 
 The C++ bridge exposes it as CXX `classic::config::locate_installation_root(executable_dir, working_dir) -> rust::String` (empty input = unavailable, empty result = not found). Unit and integration tests in `classic-config-core`, `classic-cpp-bridge`, `classic-cli`, and `classic-gui` pin each candidate position, first-match-wins, and the no-match result.
 
-## YAML Data install, rollback, self-heal, and generation
+## YAML Data install and rollback
 
-Issue #248 moved these operations here from `classic-file-io-core`, next to the YAML cache location they write into and the shippable loader that self-heals on every read. The old `classic_file_io_core::{atomic_install, generation}` modules and root re-exports ended with no forwarding re-export, because config depends on file I/O. Every operation still returns `classic_file_io_core::FileIOError`, so the published error codes and CXX projections are unchanged. Behavior is unchanged by the move.
-
-### Install, rollback, and self-heal
+Issue #248 moved YAML Data install and rollback here from `classic-file-io-core`, next to the YAML cache location they write into. The old `classic_file_io_core::{atomic_install, generation}` modules and root re-exports ended with no forwarding re-export, because config depends on file I/O. Every operation still returns `classic_file_io_core::FileIOError`, so the published error codes and CXX projections are unchanged.
 
 - `install_atomic(target, source_tmp, expected_sha256) -> Result<InstallOutcome, FileIOError>` - requires `source_tmp` in the same directory as `target` (`InvalidPath` otherwise) and to be a regular file (`NotFound` / `InvalidPath`). The durability sequence is [`classic-durable-publication`](classic-durable-publication.md)'s `install_verified`: it takes the `<target>.install.lock` lock, verifies the digest case-insensitively, deletes `source_tmp` and returns `ChecksumMismatch` on mismatch (target and any `.prev` untouched), synchronizes the staged bytes, rotates `<target>` to `<target>.prev`, and moves the staged file into place. `InstallOutcome` reports the target, whether a `.prev` was created, and the verified lowercase digest. Lock and rename failures are `WriteError`; an unreadable staged file is `IoError`.
 - `rollback(target) -> Result<RollbackOutcome, FileIOError>` - under the same lock, swaps `<target>` and `<target>.prev` (so one step remains available in the other direction), promotes `.prev` when `target` is missing, or returns `NoPreviousVersion` with no filesystem change.
-- `self_heal(target) -> Result<SelfHealOutcome, FileIOError>` - promotes `.prev` only when `target` is missing and never swaps. It checks unlocked first so steady-state reads pay no lock cost, then re-checks under the lock. The shippable loader behind Installed YAML Data uses this, never `rollback`, so an updated file is not reverted on read.
 
 The `.prev` suffix and the install lock come from Durable Publication, so the operations that consume a rollback generation cannot drift from the one that creates it. Local Ignore YAML Data never reaches `install_verified`, which is what keeps ADR-0006's ban on `.prev` state for Local Ignore structural. The YAML Data Update Channel (`classic-update-core`) drives `install_atomic` and `rollback`; release and app-notification channels do not touch these operations. See [`yaml-update-delivery.md`](yaml-update-delivery.md).
 
-### Ignore/Local YAML generation
+Retired under [ADR-0017](../adr/0017-single-installed-yaml-data-selector.md):
 
-`FileGeneratorConfig { ignore_file_content, local_yaml_content, game_name }` configures a `FileGenerator`:
-
-- `FileGenerator::new(config)`
-- `generate_ignore_file_async() -> Result<bool, FileIOError>`
-- `generate_local_yaml_async() -> Result<bool, FileIOError>`
-- `generate_all_files_async() -> Result<(bool, bool), FileIOError>`
-- `ignore_file_path()` (`CLASSIC Ignore.yaml`) and `local_yaml_path()` (`CLASSIC Data/CLASSIC {game} Local.yaml`)
-- `config()`
-
-Standalone helpers: `generate_ignore_file(content)` and `generate_local_yaml(content, game_name)`.
-
-These write relative to the current working directory, create the Local YAML parent directory when needed, and return `false` without touching an existing file. `generate_all_files_async()` uses `tokio::try_join!`, so one generation error fails the combined call. This is first-run file creation only; Local Ignore generation from selected Main defaults during Installed YAML Data loading is the separate, durably published path in `installed_yaml_data`.
-
-The CXX bridge does not project these generators; `classic-config-core` unit tests pin the Rust behavior. The YAML Data Update Channel's install/rollback APIs are projected from `classic-update-core`.
+- Read-path `.prev` mutation (`atomic_install::self_heal` and `SelfHealOutcome`) was deleted outright. `installed_yaml_data` reads `.prev` read-only when the canonical cache file is absent; only explicit `install_atomic` and `rollback` calls mutate cache generations.
+- The legacy CWD-relative `generation` module (`FileGenerator`, `FileGeneratorConfig`, `generate_ignore_file`, `generate_local_yaml`) was deleted outright. Local Ignore initialization lives exclusively in `installed_yaml_data`'s Durable Publication flow, and Game Local persistence lives exclusively in `game_local`.
 
 ## Explicit YAML Data Loading
 
@@ -401,6 +380,18 @@ Aliasing rather than redeclaring does widen what this type offers by the shared 
 `InstalledYamlDataLoadError::UnsupportedGame` is returned before cache or installation file access. `NoUsableSource { role, diagnostics }` identifies a required Main or game role after every allowed candidate is exhausted. Unrecoverable Local Ignore reads remain `LocalIgnoreRead`; malformed content is not a fatal error. `LocalIgnoreDefaultInvalid` rejects an unusable selected-Main template only when a missing Local Ignore must be generated; it does not replace a recovery-required outcome for an existing malformed file. `LocalIgnoreCreate` reports staging or no-clobber publication failure, and `InvalidSelectedData` covers an invalid final projection into `YamlDataCore`. No failure publishes a partial snapshot.
 
 `load_installed_yaml_data_with_env` injects only cache-environment lookup for isolated tests and tooling. It never consults the developer's process cache when the caller supplies an isolated environment callback; bundled and Local Ignore paths always derive from the request's one installation root.
+
+## Installed Help Popup Text
+
+`load_installed_help_popup_main(installation_root: &Path) -> Result<InstalledHelpPopupMain, InstalledHelpPopupMainError>` (and its environment-injectable test twin `load_installed_help_popup_main_with_env`) loads `CLASSIC_Interface.help_popup_main` synchronously through the same **Installation Root** selector used by scans and update inspection ([ADR-0017](../adr/0017-single-installed-yaml-data-selector.md)):
+
+- Candidate precedence is identical: `Updated` → absent-only read-only `Previous` (`.prev`, never promoted) → `Bundled` (`<installation_root>/CLASSIC Data/databases/CLASSIC Main.yaml`).
+- Every candidate passes `client_schemas::MAIN_YAML` compatibility and full `validate_main` semantic checks, plus a help-specific requirement that `CLASSIC_Interface.help_popup_main` is a non-empty string after trimming.
+- A cached candidate lacking usable help text records an `InstalledYamlDataDiagnosticKind::InvalidRoleData` diagnostic, preserves the cache file untouched on disk, and falls back to `Bundled` without making help text a scan-blocking requirement.
+- An empty `installation_root` or failure across every allowed candidate returns `InstalledHelpPopupMainError::NoUsableSource { diagnostics }`.
+- `InstalledHelpPopupMain` exposes `text() -> &str`, `provenance() -> InstalledYamlDataProvenance`, and `diagnostics() -> &[InstalledYamlDataDiagnostic]`.
+
+`classic-tui` and `classic-iced` call `load_installed_help_popup_main` directly via `spawn_blocking`, and `classic-gui` reaches it through `classic::config::load_help_popup_main(installation_root)`.
 
 ## `YamlDataCore`
 
@@ -545,7 +536,7 @@ Malformed optional substructures inside `Crashgen_Registry` are usually not fata
 
 This crate performs async file I/O and assumes the shared CLASSIC Tokio runtime model.
 
-- The crate exposes async APIs such as `load_explicit_yaml_data()` and `persist_game_local_paths()`. Installed selection (`load_installed_yaml_data`, `inspect_installed_yaml_data`) is synchronous by design so its Local Ignore critical section cannot be interleaved.
+- The crate exposes async APIs such as `load_explicit_yaml_data()` and `persist_game_local_paths()`. Installed selection (`load_installed_yaml_data`, `inspect_installed_yaml_data`, `load_installed_help_popup_main`) is synchronous by design so its Local Ignore critical section cannot be interleaved and interactive frontends can run help reads via `spawn_blocking`.
 - `lib.rs` re-exports `get_runtime` from [`classic-shared-core`](../../foundation/classic-shared-core).
 - The crate-level docs explicitly say it should use the shared global runtime rather than creating its own runtime.
 - The CXX bridge calls these async APIs via `get_runtime().block_on(...)` rather than constructing separate runtimes.
@@ -558,14 +549,13 @@ That shared-runtime rule matters for contributors: if you extend this crate, kee
 
 - [`classic-shared-core`](../../foundation/classic-shared-core) - shared Tokio runtime via `get_runtime`
 - [`classic-shared-core`](classic-shared-core.md#generic-yaml-yaml) - generic YAML loaders, document merging, the mtime-aware YAML-file cache, and `schema_version` compatibility used by YAML Data loading (the former `classic-settings-core` re-export facade over these items was retired in issue #257; import them from `classic_shared_core::yaml`)
-- [`classic-durable-publication`](classic-durable-publication.md) - staging, verified backup, and atomic publish sequence for the Local Ignore reset critical section; backup location, conflict policy, and the reset lock stay in this crate
+- [`classic-durable-publication`](classic-durable-publication.md) - staging, verified backup, and atomic publish sequence for the Local Ignore reset critical section (backup location, conflict policy, and the reset lock stay in this crate), plus the durability sequence under `install_atomic`, the `.prev` rollback generation, and the install lock that `rollback` also takes
 - [`classic-vocabulary`](classic-vocabulary.md) - the Vocabulary Token contract this crate implements for its Installed YAML Data and Local Ignore enums
 - [`classic-version-registry-core`](../../business-logic/classic-version-registry-core) - version metadata and fallback resolution
-- [`classic-file-io-core`](classic-file-io-core.md) - supplies `FileIOError`, the typed error of the install/rollback/self-heal and generation operations owned here
-- [`classic-durable-publication`](classic-durable-publication.md) - durability sequence under `install_atomic` and the Local Ignore reset, the `.prev` rollback generation, and the install lock that `rollback` and `self_heal` also take
+- [`classic-file-io-core`](classic-file-io-core.md) - supplies `FileIOError`, the typed error of the install and rollback operations owned here
 - [`classic-update-core`](classic-update-core.md) - YAML Data Update Channel; drives `install_atomic` and `rollback` against the YAML cache location owned here
 - [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - converts `YamlDataCore` and `CrashgenEntryRaw` into analysis configuration, and evaluates the crashgen rule model through `CrashgenSettingsAnalyzer`
-- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - bridges `locate_installation_root` and `persist_game_local_paths` to C++ frontends via the shared runtime
+- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - bridges `locate_installation_root` (`classic::config::locate_installation_root`), `load_installed_help_popup_main` (`classic::config::load_help_popup_main`), and `persist_game_local_paths` (`classic::config::save_local_yaml_paths`) to C++ frontends (`locate_installation_root` and `load_installed_help_popup_main` run synchronously, while `persist_game_local_paths` uses the shared runtime)
 
 In practice, `classic-config-core` is the data-loading layer between raw YAML files and higher-level analysis, frontend, and CXX bridge code.
 
@@ -1011,99 +1001,14 @@ guard reads the ranges through this loader, and the `cargo xtask yaml-data`
 publish tooling mirrors its rules, pinned by an agreement test. The loader is not
 on the C++ bridge.
 
-### The shippable selection module is private
+### Retirement of the former `shippable` module tree
 
-`classic-config-core::shippable` is `pub(crate)`. Its cache-then-bundled
-candidate loader, the file-identity type, and the caller-supplied compatibility
-argument are all crate-internal, because a caller able to pair an arbitrary
-file with an arbitrary `SchemaCompat` would be selecting Installed YAML Data
-under a policy config core does not own. Only two things escape:
+Under [ADR-0017](../adr/0017-single-installed-yaml-data-selector.md) (tightening [ADR-0006](../adr/0006-rust-owns-installed-yaml-data.md)), the former crate-private `shippable` module tree (`loader`, `main_version`, `main_help`) and all of its re-exports (`CandidateRejection`, `YamlLoadError`, `MainYamlVersionError`, `MainYamlHelpError`, `load_main_yaml_version*`, `load_help_popup_main*`) were deleted outright with no deprecated shims:
 
-- `YamlLoadError` and `CandidateRejection` — diagnostics. They describe what
-  selection rejected and cannot select anything themselves.
-- the `load_main_yaml_version*` and `load_help_popup_main*` families below —
-  typed, policy-free operations that build their own `CLASSIC Main.yaml` file
-  identity and apply `client_schemas::MAIN_YAML` internally.
-
-`cargo xtask scan-run-contract`'s `forbiddenExports` audit asserts the private
-names never reappear on the crate's public surface.
-
-## Schema-gated `CLASSIC Main.yaml` version reader
-
-The `shippable` module exports a narrow startup-path reader,
-`load_main_yaml_version`, that loads `CLASSIC Main.yaml` through the private
-shippable selection path (so both the per-user YAML cache and the bundled
-install-tree copy are candidates) and returns the trimmed
-`CLASSIC_Info.version` value. It enforces `client_schemas::MAIN_YAML`, which
-means a stale `schema_version: 1.x` payload still carrying the legacy
-`CLASSIC v…` decoration is rejected at this boundary instead of flowing
-through to `QApplication::applicationVersion()` (GUI) or the binary-release
-update-check input (CLI). Callers MUST NOT fall back to a raw `yaml_ops`
-read on failure — that reintroduces the silent-degradation behavior the
-gate exists to prevent.
-
-Entry points:
-
-- `load_main_yaml_version()` — production default; resolves the bundled
-  copy against the process working directory.
-- `load_main_yaml_version_with_bundled_dir(bundled_dir: Option<&Path>)` —
-  native-frontend variant that takes the install-tree directory discovered
-  by the caller (e.g. the GUI's `findDataDir()` result joined with
-  `/databases`). Passing `None` keeps the default relative-path behavior.
-- `load_main_yaml_version_with_env(bundled_dir, env)` — test-only variant
-  that threads an `env` closure through to `yaml_cache_dir_with_env`; used
-  by the sibling `shippable/main_version_tests.rs` to drive the reader
-  against a mocked `LOCALAPPDATA` / `XDG_CACHE_HOME` without touching process
-  env.
-
-Error type: `MainYamlVersionError` (`#[non_exhaustive]`). Variants:
-
-- `Load(YamlLoadError)` — the shippable-selection rejection. Covers
-  file missing, YAML parse failure, missing / malformed `schema_version`,
-  and incompatible-schema cases via the per-candidate
-  `CandidateRejection.reason` strings.
-- `VersionKeyMissing { source_path }` — the YAML loaded and schema-gated,
-  but `CLASSIC_Info.version` (or the `CLASSIC_Info` section) is absent or
-  explicitly `null`.
-- `VersionEmpty { source_path }` — the key is present but empty or
-  whitespace-only after trimming.
-- `VersionNotString { source_path }` — the key is present but not a YAML
-  scalar string (e.g. a sequence or mapping).
-
-Field naming note: `source_path` rather than `source` is deliberate;
-`thiserror` reserves the `source` field name for the error-chain link and
-would demand `StdError` on the field type.
-
-CXX bridge surface: none. The CXX entry point (`classic::config::load_main_yaml_version`
-and its `MainYamlVersionDto`) was removed in the consumer-driven bridge trim
-(#308) because no frontend called it; the GUI and CLI bake their version at
-configure time instead (see `classic-gui/src/main.cpp`). Rust callers receive
-the typed `MainYamlVersionError` directly.
-
-## Schema-gated `CLASSIC_Interface.help_popup_main` reader
-
-Alongside `load_main_yaml_version*`, the `shippable` module exports a typed,
-cache-aware, schema-gated reader for `CLASSIC_Interface.help_popup_main` that
-honors Installed YAML Data precedence (updated cache → bundled) and applies
-`client_schemas::MAIN_YAML`:
-
-- `load_help_popup_main()` — production default using the relative bundled path.
-- `load_help_popup_main_with_bundled_dir(bundled_dir: Option<&Path>)` — frontend
-  variant accepting `<Installation Root>/CLASSIC Data/databases`. When a
-  schema-compatible cache copy is structurally missing, empty, or non-string for
-  `CLASSIC_Interface.help_popup_main`, it logs a warning, preserves the cache
-  file on disk, and retries the bundled copy.
-- `load_help_popup_main_with_env(bundled_dir, env)` — test/tooling seam for
-  injecting cache-directory environment lookups.
-
-Error type: `MainYamlHelpError` (`#[non_exhaustive]`):
-
-- `Load(YamlLoadError)` — underlying shippable-loader / schema-gate failure.
-- `HelpKeyMissing { source_path }` — `CLASSIC_Interface` or `help_popup_main` is
-  absent or `null`.
-- `HelpEmpty { source_path }` — `help_popup_main` is empty or whitespace-only.
-- `HelpNotString { source_path }` — `CLASSIC_Interface` is not a mapping or
-  `help_popup_main` is not a YAML string.
+- `installed_yaml_data` is the sole on-disk selector for **Installed YAML Data** across the workspace, including [`load_installed_help_popup_main`](#installed-help-popup-text) for help popup prose.
+- Release-SemVer shape validation for `CLASSIC_Info.version` (`validate_release_semver_shape`) lives privately inside `explicit_yaml_data` for Main role validation.
+- `client_schemas::shippable_schema_entries()` declares canonical first-party filenames directly without `ShippableFile`.
+- `cargo xtask scan-run-contract`'s `forbiddenExports` audit locks out the retired `shippable`, `generation`, and `self_heal` symbols (`pub mod shippable`, `load_shippable_yaml`, `load_shippable_yaml_with_env`, `ShippableFile`, `LoadedShippable`, `LoadSource`, `load_main_yaml_version`, `load_help_popup_main_with_bundled_dir`, `YamlLoadError`, `FileGenerator`, and `self_heal`) so they cannot reappear on `classic-config-core`.
 
 ## Version-aware game executable name resolution
 

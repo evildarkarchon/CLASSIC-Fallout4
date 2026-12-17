@@ -13,10 +13,17 @@
 
 #include <QtTest/QtTest>
 
+#include "classic_cxx_bridge/config.h"
 #include "classic_cxx_bridge/update.h"
+#include "rust/cxx.h"
 
+#include <QDir>
+#include <QFile>
 #include <QStringList>
+#include <QTemporaryDir>
 #include <cstdint>
+#include <optional>
+#include <string>
 
 namespace {
 
@@ -24,6 +31,34 @@ namespace {
 // `cpp-bindings/classic-cpp-bridge/src/update.rs`. Keep in sync when the
 // bridge adds a new status case.
 constexpr std::uint32_t kTagDisabled = 0u;
+
+class ScopedEnvVar {
+public:
+    ScopedEnvVar(const char* name, const QByteArray& value)
+        : m_name(name)
+    {
+        if (qEnvironmentVariableIsSet(m_name)) {
+            m_previous = qgetenv(m_name);
+        }
+        qputenv(m_name, value);
+    }
+
+    ~ScopedEnvVar()
+    {
+        if (m_previous.has_value()) {
+            qputenv(m_name, *m_previous);
+        } else {
+            qunsetenv(m_name);
+        }
+    }
+
+    ScopedEnvVar(const ScopedEnvVar&) = delete;
+    ScopedEnvVar& operator=(const ScopedEnvVar&) = delete;
+
+private:
+    const char* m_name;
+    std::optional<QByteArray> m_previous;
+};
 
 } // namespace
 
@@ -42,6 +77,10 @@ private slots:
     // Verifies the first-party rollback reports every shippable file, whether or
     // not the yaml-cache holds a previous generation for it.
     void yaml_data_rollback_update_reports_first_party_files();
+
+    // Verifies `classic::config::load_help_popup_main` returns trimmed prose for a
+    // valid Installation Root and throws `rust::Error` for an empty or missing root.
+    void config_load_help_popup_main_round_trips_across_cxx_bridge();
 };
 
 void YamlUpdateBridgeTests::yaml_data_check_update_disabled_short_circuits()
@@ -88,6 +127,55 @@ void YamlUpdateBridgeTests::yaml_data_rollback_update_reports_first_party_files(
     QVERIFY2(names.contains(QStringLiteral("CLASSIC Fallout4.yaml")),
              "First-party rollback must include CLASSIC Fallout4.yaml");
     QCOMPARE(report.failed_files.size(), report.failure_reasons.size());
+}
+
+void YamlUpdateBridgeTests::config_load_help_popup_main_round_trips_across_cxx_bridge()
+{
+    QTemporaryDir cacheDir;
+    QVERIFY(cacheDir.isValid());
+    const QByteArray cachePath = cacheDir.path().toUtf8();
+    const ScopedEnvVar localAppData("LOCALAPPDATA", cachePath);
+    const ScopedEnvVar xdgCacheHome("XDG_CACHE_HOME", cachePath);
+
+    QTemporaryDir installRoot;
+    QVERIFY(installRoot.isValid());
+    const QString databasesDir = installRoot.filePath(QStringLiteral("CLASSIC Data/databases"));
+    QVERIFY(QDir().mkpath(databasesDir));
+
+    QFile mainYaml(QDir(databasesDir).filePath(QStringLiteral("CLASSIC Main.yaml")));
+    QVERIFY(mainYaml.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+    mainYaml.write("schema_version: \"2.2\"\n"
+                   "CLASSIC_Info:\n"
+                   "  version: v9.2.0\n"
+                   "CLASSIC_Interface:\n"
+                   "  help_popup_main: \"  GUI Help Line 1\\n  GUI Help Line 2  \\n\"\n");
+    mainYaml.close();
+
+    const QByteArray rootUtf8 = installRoot.path().toUtf8();
+    const auto helpText = classic::config::load_help_popup_main(
+        rust::Str(rootUtf8.constData(), static_cast<std::size_t>(rootUtf8.size())));
+    QCOMPARE(QString::fromUtf8(helpText.data(), static_cast<qsizetype>(helpText.size())),
+             QStringLiteral("GUI Help Line 1\n  GUI Help Line 2"));
+
+    bool emptyThrew = false;
+    try {
+        (void)classic::config::load_help_popup_main(rust::Str(""));
+    } catch (const rust::Error& error) {
+        emptyThrew = !std::string(error.what()).empty();
+    }
+    QVERIFY2(emptyThrew, "Empty Installation Root must throw a non-empty rust::Error");
+
+    QTemporaryDir missingRoot;
+    QVERIFY(missingRoot.isValid());
+    const QByteArray missingUtf8 = missingRoot.path().toUtf8();
+    bool missingThrew = false;
+    try {
+        (void)classic::config::load_help_popup_main(
+            rust::Str(missingUtf8.constData(), static_cast<std::size_t>(missingUtf8.size())));
+    } catch (const rust::Error& error) {
+        missingThrew = !std::string(error.what()).empty();
+    }
+    QVERIFY2(missingThrew, "Missing Installation Root must throw a non-empty rust::Error");
 }
 
 QTEST_MAIN(YamlUpdateBridgeTests)

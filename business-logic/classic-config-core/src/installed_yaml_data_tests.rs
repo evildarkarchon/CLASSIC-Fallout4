@@ -3,12 +3,13 @@ use super::{
     load_installed_yaml_data_with_env_and_io, project_publication_error, reset_fault,
 };
 use crate::{
-    InstalledYamlDataDiagnosticKind, InstalledYamlDataInspectionError,
-    InstalledYamlDataInspectionRequest, InstalledYamlDataLoadError, InstalledYamlDataLoadOutcome,
-    InstalledYamlDataLoadRequest, InstalledYamlDataProvenance, InstalledYamlDataRole,
-    LocalIgnoreResetError, LocalIgnoreResetOutcome, LocalIgnoreResetPublicationStage,
-    LocalIgnoreYamlDataState, YamlDataContentIdentity, inspect_installed_yaml_data_with_env,
-    load_installed_yaml_data_with_env,
+    InstalledHelpPopupMainError, InstalledYamlDataDiagnosticKind,
+    InstalledYamlDataInspectionError, InstalledYamlDataInspectionRequest,
+    InstalledYamlDataLoadError, InstalledYamlDataLoadOutcome, InstalledYamlDataLoadRequest,
+    InstalledYamlDataProvenance, InstalledYamlDataRole, LocalIgnoreResetError,
+    LocalIgnoreResetOutcome, LocalIgnoreResetPublicationStage, LocalIgnoreYamlDataState,
+    YamlDataContentIdentity, inspect_installed_yaml_data_with_env, load_installed_help_popup_main,
+    load_installed_help_popup_main_with_env, load_installed_yaml_data_with_env,
 };
 use classic_shared_core::GameId;
 use classic_vocabulary::{Vocabulary, assert_vocabulary_conformance, from_token};
@@ -2469,4 +2470,366 @@ fn the_installed_yaml_data_role_display_renders_the_label_not_the_token() {
     // `Display` through `as_str` instead would silently downcase `Main`.
     assert_eq!(InstalledYamlDataRole::Main.to_string(), "Main");
     assert_eq!(InstalledYamlDataRole::Game.to_string(), "game");
+}
+
+fn main_yaml_with_help(version: &str, help_yaml: Option<&str>) -> String {
+    let mut doc = format!(
+        "schema_version: \"2.0\"\nCLASSIC_Info:\n  version: \"{version}\"\n  version_date: \"2026-07-17\"\n"
+    );
+    if let Some(help) = help_yaml {
+        doc.push_str("CLASSIC_Interface:\n");
+        doc.push_str("  autoscan_text_Fallout4: \"Autoscan\"\n");
+        doc.push_str("  help_popup_main: ");
+        doc.push_str(help);
+        doc.push('\n');
+    }
+    doc.push_str("catch_log_records: []\n");
+    doc
+}
+
+#[test]
+fn load_installed_help_popup_main_selects_compatible_updated_candidate_and_trims_text() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install_with_main(
+        installation.path(),
+        &main_yaml_with_help("9.1.0", Some("\"  Bundled help prose  \"")),
+    );
+    let cache = cache_dir(cache_root.path());
+    std::fs::create_dir_all(&cache).expect("cache dir should be created");
+    std::fs::write(
+        cache.join("CLASSIC Main.yaml"),
+        main_yaml_with_help("9.2.0", Some(r#""\n  Updated help prose  \n""#)),
+    )
+    .expect("updated Main should be written");
+
+    let loaded = load_installed_help_popup_main_with_env(
+        installation.path(),
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("compatible updated Main with help text should win");
+
+    assert_eq!(loaded.text(), "Updated help prose");
+    assert_eq!(loaded.provenance(), InstalledYamlDataProvenance::Updated);
+    assert!(loaded.diagnostics().is_empty());
+}
+
+#[test]
+fn load_installed_help_popup_main_reads_previous_candidate_without_promoting_when_canonical_absent()
+{
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install_with_main(
+        installation.path(),
+        &main_yaml_with_help("9.1.0", Some("\"Bundled help\"")),
+    );
+    let cache = cache_dir(cache_root.path());
+    std::fs::create_dir_all(&cache).expect("cache dir should be created");
+    let canonical_path = cache.join("CLASSIC Main.yaml");
+    let previous_path = cache.join("CLASSIC Main.yaml.prev");
+    let previous_content = main_yaml_with_help("9.1.5", Some("\"  Previous help prose  \""));
+    std::fs::write(&previous_path, &previous_content).expect("previous Main should be written");
+
+    let loaded = load_installed_help_popup_main_with_env(
+        installation.path(),
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("valid .prev should be selected read-only when canonical is absent");
+
+    assert_eq!(loaded.text(), "Previous help prose");
+    assert_eq!(loaded.provenance(), InstalledYamlDataProvenance::Previous);
+    assert!(loaded.diagnostics().is_empty());
+    assert!(
+        !canonical_path.exists(),
+        "read-only .prev fallback must never promote .prev into canonical path"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&previous_path).expect(".prev should remain readable"),
+        previous_content,
+        ".prev bytes must remain untouched"
+    );
+}
+
+#[test]
+fn load_installed_help_popup_main_falls_back_to_bundled_when_canonical_absent_and_previous_invalid()
+{
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install_with_main(
+        installation.path(),
+        &main_yaml_with_help("9.1.0", Some("\"Bundled help after invalid prev\"")),
+    );
+    let cache = cache_dir(cache_root.path());
+    std::fs::create_dir_all(&cache).expect("cache dir should be created");
+    let canonical_path = cache.join("CLASSIC Main.yaml");
+    let previous_path = cache.join("CLASSIC Main.yaml.prev");
+    let invalid_previous = main_yaml_with_help("9.1.5", Some("\"   \\n\\t  \""));
+    std::fs::write(&previous_path, &invalid_previous).expect("invalid previous Main should be written");
+
+    let loaded = load_installed_help_popup_main_with_env(
+        installation.path(),
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("absent canonical + invalid .prev should fall back to bundled");
+
+    assert_eq!(loaded.text(), "Bundled help after invalid prev");
+    assert_eq!(loaded.provenance(), InstalledYamlDataProvenance::Bundled);
+    assert!(
+        loaded.diagnostics().iter().any(|diagnostic| {
+            diagnostic.role() == Some(InstalledYamlDataRole::Main)
+                && diagnostic.candidate() == Some(InstalledYamlDataProvenance::Previous)
+                && diagnostic.path() == Some(previous_path.as_path())
+                && diagnostic.kind() == InstalledYamlDataDiagnosticKind::InvalidRoleData
+        }),
+        "expected Previous InvalidRoleData diagnostic, got {:?}",
+        loaded.diagnostics()
+    );
+    assert!(
+        !canonical_path.exists(),
+        "fallback after invalid .prev must not create or promote canonical cache file"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&previous_path).expect("invalid .prev should remain readable"),
+        invalid_previous,
+        "rejected .prev file must remain untouched on disk"
+    );
+}
+
+#[test]
+fn load_installed_help_popup_main_falls_back_directly_to_bundled_skipping_prev_without_mutating_cache()
+{
+    let cases = [
+        (
+            "incompatible schema_version",
+            "schema_version: \"99.0\"\nCLASSIC_Info:\n  version: \"9.2.0\"\nCLASSIC_Interface:\n  help_popup_main: \"Too new\"\n".to_string(),
+            InstalledYamlDataDiagnosticKind::IncompatibleSchema,
+        ),
+        (
+            "validate_main invalid release semver",
+            main_yaml_with_help("9.2.0-rc1", Some("\"Prerelease help\"")),
+            InstalledYamlDataDiagnosticKind::InvalidRoleData,
+        ),
+        (
+            "missing CLASSIC_Interface section",
+            main_yaml_with_help("9.2.0", None),
+            InstalledYamlDataDiagnosticKind::InvalidRoleData,
+        ),
+        (
+            "missing help_popup_main key",
+            "schema_version: \"2.0\"\nCLASSIC_Info:\n  version: \"9.2.0\"\nCLASSIC_Interface:\n  autoscan_text_Fallout4: \"Autoscan\"\n".to_string(),
+            InstalledYamlDataDiagnosticKind::InvalidRoleData,
+        ),
+        (
+            "null help_popup_main",
+            main_yaml_with_help("9.2.0", Some("null")),
+            InstalledYamlDataDiagnosticKind::InvalidRoleData,
+        ),
+        (
+            "blank help_popup_main",
+            main_yaml_with_help("9.2.0", Some("\"   \\n\\t  \"")),
+            InstalledYamlDataDiagnosticKind::InvalidRoleData,
+        ),
+        (
+            "non-string help_popup_main",
+            main_yaml_with_help("9.2.0", Some("42")),
+            InstalledYamlDataDiagnosticKind::InvalidRoleData,
+        ),
+    ];
+
+    for (label, invalid_updated, expected_kind) in cases {
+        let installation = tempdir().expect("installation root should be created");
+        let cache_root = tempdir().expect("cache root should be created");
+        write_bundled_install_with_main(
+            installation.path(),
+            &main_yaml_with_help("9.1.0", Some("\"Bundled fallback help\"")),
+        );
+        let cache = cache_dir(cache_root.path());
+        std::fs::create_dir_all(&cache).expect("cache dir should be created");
+        let canonical_path = cache.join("CLASSIC Main.yaml");
+        let previous_path = cache.join("CLASSIC Main.yaml.prev");
+        let previous_content =
+            main_yaml_with_help("9.1.5", Some("\"Previous help must be skipped\""));
+        std::fs::write(&canonical_path, &invalid_updated)
+            .expect("invalid updated Main should be written");
+        std::fs::write(&previous_path, &previous_content).expect("previous Main should be written");
+
+        let loaded = load_installed_help_popup_main_with_env(
+            installation.path(),
+            isolated_cache_env(cache_root.path()),
+        )
+        .unwrap_or_else(|err| panic!("case `{label}` should fall back to bundled: {err}"));
+
+        assert_eq!(
+            loaded.text(),
+            "Bundled fallback help",
+            "case `{label}` must fall back to bundled, not .prev"
+        );
+        assert_eq!(
+            loaded.provenance(),
+            InstalledYamlDataProvenance::Bundled,
+            "case `{label}` provenance should be Bundled"
+        );
+        assert!(
+            loaded.diagnostics().iter().any(|diagnostic| {
+                diagnostic.role() == Some(InstalledYamlDataRole::Main)
+                    && diagnostic.candidate() == Some(InstalledYamlDataProvenance::Updated)
+                    && diagnostic.path() == Some(canonical_path.as_path())
+                    && diagnostic.kind() == expected_kind
+            }),
+            "case `{label}` expected candidate-attributed {expected_kind:?} diagnostic, got {:?}",
+            loaded.diagnostics()
+        );
+        assert_eq!(
+            std::fs::read_to_string(&canonical_path)
+                .expect("rejected updated file should remain readable"),
+            invalid_updated,
+            "case `{label}` must preserve rejected cache file untouched"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&previous_path).expect("previous file should remain readable"),
+            previous_content,
+            "case `{label}` must preserve .prev untouched"
+        );
+    }
+}
+
+#[test]
+fn load_installed_help_popup_main_records_cache_unavailable_and_falls_back_to_bundled() {
+    let installation = tempdir().expect("installation root should be created");
+    write_bundled_install_with_main(
+        installation.path(),
+        &main_yaml_with_help("9.1.0", Some("\"Bundled offline help\"")),
+    );
+
+    let loaded = load_installed_help_popup_main_with_env(installation.path(), |_| None)
+        .expect("unresolvable cache directory should still succeed from bundled");
+
+    assert_eq!(loaded.text(), "Bundled offline help");
+    assert_eq!(loaded.provenance(), InstalledYamlDataProvenance::Bundled);
+    assert!(loaded.diagnostics().iter().any(|diagnostic| {
+        diagnostic.role().is_none()
+            && diagnostic.candidate().is_none()
+            && diagnostic.path().is_none()
+            && diagnostic.kind() == InstalledYamlDataDiagnosticKind::CacheUnavailable
+    }));
+}
+
+#[test]
+fn load_installed_help_popup_main_returns_no_usable_source_with_accumulated_diagnostics() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    let cache = cache_dir(cache_root.path());
+    std::fs::create_dir_all(&cache).expect("cache dir should be created");
+    let canonical_path = cache.join("CLASSIC Main.yaml");
+    std::fs::write(&canonical_path, main_yaml_with_help("9.2.0", Some("\"  \"")))
+        .expect("blank updated Main should be written");
+
+    let error = load_installed_help_popup_main_with_env(
+        installation.path(),
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect_err("blank cache and missing bundled must return NoUsableSource");
+
+    let InstalledHelpPopupMainError::NoUsableSource { ref diagnostics } = error;
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.role() == Some(InstalledYamlDataRole::Main)
+            && diagnostic.candidate() == Some(InstalledYamlDataProvenance::Updated)
+            && diagnostic.path() == Some(canonical_path.as_path())
+            && diagnostic.kind() == InstalledYamlDataDiagnosticKind::InvalidRoleData
+    }));
+    let bundled_path = bundled_dir(installation.path()).join("CLASSIC Main.yaml");
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.role() == Some(InstalledYamlDataRole::Main)
+            && diagnostic.candidate() == Some(InstalledYamlDataProvenance::Bundled)
+            && diagnostic.path() == Some(bundled_path.as_path())
+            && diagnostic.kind() == InstalledYamlDataDiagnosticKind::Missing
+    }));
+    let rendered = error.to_string();
+    assert!(rendered.contains("invalid role data"));
+    assert!(rendered.contains("missing candidate"));
+}
+
+#[test]
+fn load_installed_help_popup_main_rejects_empty_installation_root_without_cwd_fallback() {
+    let cache_root = tempdir().expect("cache root should be created");
+    let cache = cache_dir(cache_root.path());
+    std::fs::create_dir_all(&cache).expect("cache dir should be created");
+    std::fs::write(
+        cache.join("CLASSIC Main.yaml"),
+        main_yaml_with_help("9.2.0", Some("\"Cache help\"")),
+    )
+    .expect("cache Main should be written");
+
+    let error = load_installed_help_popup_main_with_env(
+        Path::new(""),
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect_err("empty installation root must never fall back to CWD or cache");
+
+    let InstalledHelpPopupMainError::NoUsableSource { diagnostics } = error;
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.role() == Some(InstalledYamlDataRole::Main)
+            && diagnostic.kind() == InstalledYamlDataDiagnosticKind::Missing
+    }));
+
+    // Also verify the production entry point rejects empty Installation Root without CWD fallback.
+    assert!(matches!(
+        load_installed_help_popup_main(Path::new("")),
+        Err(InstalledHelpPopupMainError::NoUsableSource { .. })
+    ));
+}
+
+#[test]
+fn load_installed_help_popup_main_returns_no_usable_source_when_bundled_lacks_help_text() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install_with_main(installation.path(), &main_yaml_with_help("9.1.0", None));
+    let bundled_path = bundled_dir(installation.path()).join("CLASSIC Main.yaml");
+
+    let error = load_installed_help_popup_main_with_env(
+        installation.path(),
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect_err("bundled Main omitting help_popup_main must return NoUsableSource");
+
+    let InstalledHelpPopupMainError::NoUsableSource { diagnostics } = error;
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.role() == Some(InstalledYamlDataRole::Main)
+            && diagnostic.candidate() == Some(InstalledYamlDataProvenance::Bundled)
+            && diagnostic.path() == Some(bundled_path.as_path())
+            && diagnostic.kind() == InstalledYamlDataDiagnosticKind::InvalidRoleData
+    }));
+}
+
+#[test]
+fn scan_and_inspection_loaders_still_accept_valid_main_without_help_popup_main() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    let main_without_help = main_yaml_with_help("9.1.0", None);
+    write_bundled_install_with_main(installation.path(), &main_without_help);
+    write_existing_local_ignore(installation.path());
+
+    let inspected = inspect_installed_yaml_data_with_env(
+        InstalledYamlDataInspectionRequest {
+            installation_root: installation.path().to_path_buf(),
+            game: GameId::Fallout4,
+        },
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("inspection should accept valid Main YAML omitting CLASSIC_Interface.help_popup_main");
+    assert_eq!(
+        inspected.main().provenance(),
+        InstalledYamlDataProvenance::Bundled
+    );
+
+    let outcome = load_installed_yaml_data_with_env(
+        InstalledYamlDataLoadRequest {
+            installation_root: installation.path().to_path_buf(),
+            game: GameId::Fallout4,
+            selected_game_version: "1.10.163".to_string(),
+        },
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("scan load should accept valid Main YAML omitting CLASSIC_Interface.help_popup_main");
+    assert!(matches!(outcome, InstalledYamlDataLoadOutcome::Ready(_)));
 }

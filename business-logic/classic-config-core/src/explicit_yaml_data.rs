@@ -435,7 +435,7 @@ pub(crate) fn validate_main(yaml: &Yaml, path: &Path) -> Result<(), ExplicitYaml
         })
         .expect("the required non-empty string was validated above")
         .trim();
-    crate::shippable::validate_release_semver_shape(version).map_err(|reason| {
+    validate_release_semver_shape(version).map_err(|reason| {
         ExplicitYamlDataLoadError::InvalidRoleData {
             role: ExplicitYamlDataRole::Main,
             path: path.to_path_buf(),
@@ -533,6 +533,69 @@ pub(crate) fn validate_game(yaml: &Yaml, path: &Path) -> Result<(), ExplicitYaml
     validate_suspect_stack_rules(yaml, path)?;
     crate::crashgen_registry_yaml::validate_crashgen_registry(yaml)
         .map_err(|reason| game_validation_error(path, reason))
+}
+
+/// Validate that `value` matches the schema-2.0 version-field contract:
+/// an optional leading `v`/`V` followed by three non-empty all-digit
+/// components separated by `.`. Deliberately does NOT accept SemVer
+/// prerelease (`-beta.1`) or build-metadata (`+build.5`) suffixes because
+/// CLASSIC ships release-only versions. The legacy `CLASSIC v...` decoration
+/// was dropped in `schema_version: "2.0"` and is explicitly rejected here so a
+/// stale file surfaces the policy mismatch instead of leaking into update
+/// classification.
+fn validate_release_semver_shape(value: &str) -> std::result::Result<(), String> {
+    // Explicitly reject the pre-2.0 `CLASSIC v...` / `CLASSIC ...` form
+    // so the diagnostic is specific instead of the generic
+    // "missing MAJOR.MINOR.PATCH".
+    if let Some(rest) = value.strip_prefix("CLASSIC")
+        && (rest.starts_with(' ') || rest.is_empty())
+    {
+        return Err(
+            "schema-2.0 dropped the legacy `CLASSIC ` prefix; store the bare `vX.Y.Z` form".into(),
+        );
+    }
+
+    let body = value
+        .strip_prefix('v')
+        .or_else(|| value.strip_prefix('V'))
+        .unwrap_or(value);
+
+    let parts: Vec<&str> = body.split('.').collect();
+    if parts.len() != 3 {
+        return Err(format!(
+            "expected exactly three dot-separated components (MAJOR.MINOR.PATCH), got {}",
+            parts.len()
+        ));
+    }
+    for part in &parts {
+        if part.is_empty() {
+            return Err("MAJOR.MINOR.PATCH components must each be non-empty".into());
+        }
+        if !part.bytes().all(|b| b.is_ascii_digit()) {
+            // Catches prerelease (`-beta.1` → middle component would
+            // contain `-`), build metadata (`+build.5` → component
+            // contains `+`), or any non-digit garbage.
+            return Err(format!(
+                "component `{part}` contains non-digit characters; prerelease suffixes and build metadata are not allowed"
+            ));
+        }
+        // SemVer §2: numeric identifiers MUST NOT include leading zeros.
+        // Must be rejected here because `u32::parse` silently strips
+        // leading zeros, and downstream `semver::Version::parse` rejects them
+        // strictly — which would otherwise degrade update classification to
+        // `Classification::Unknown` instead of failing fast at load time.
+        if part.len() > 1 && part.starts_with('0') {
+            return Err(format!(
+                "component `{part}` has a leading zero; strict SemVer numeric identifiers must not include leading zeros"
+            ));
+        }
+        if part.parse::<u32>().is_err() {
+            return Err(format!(
+                "component `{part}` does not fit in a 32-bit version number"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Build a Main-role validation error tied to the exact requested path.

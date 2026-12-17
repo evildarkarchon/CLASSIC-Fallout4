@@ -9,14 +9,14 @@
 //!
 //! # Ownership
 //!
-//! YAML Data install, rollback, and self-heal policy belongs to config, which
-//! also owns the YAML cache location these operations write into and the
-//! shippable loader that self-heals on every read (#248). The module moved
-//! here from `classic-file-io-core`; `classic_file_io_core::install_atomic`
-//! and its siblings no longer exist, and file I/O does not re-export them
-//! because config depends on file I/O and the re-export would close a cycle.
-//! The error type stays [`FileIOError`] so the published error codes and
-//! every binding's projection of them are unchanged by the move.
+//! YAML Data install and rollback policy belongs to config, which also owns
+//! the YAML cache location these operations write into (#248, ADR-0017). The
+//! module moved here from `classic-file-io-core`;
+//! `classic_file_io_core::install_atomic` and its siblings no longer exist,
+//! and file I/O does not re-export them because config depends on file I/O
+//! and the re-export would close a cycle. The error type stays [`FileIOError`]
+//! so the published error codes and every binding's projection of them are
+//! unchanged by the move.
 //!
 //! # Flow
 //!
@@ -43,13 +43,9 @@
 //! [`rollback`] swaps `<target>` ↔ `<target>.prev` when a previous copy exists,
 //! or returns [`RollbackOutcome::NoPreviousVersion`] when none does. If `target`
 //! is missing but `<target>.prev` exists (interrupted install state), the
-//! previous file is promoted back to the canonical name.
-//!
-//! [`self_heal`] is a strict subset of [`rollback`]: it ONLY promotes `.prev`
-//! when the canonical target is missing. It never swaps. Callers that run on
-//! every load (e.g. the shippable-YAML loader) must use [`self_heal`], not
-//! [`rollback`], to avoid silently oscillating an updated file back to its
-//! previous version on steady-state reads.
+//! previous file is promoted back to the canonical name. Read-path selection
+//! in [`crate::installed_yaml_data`] never mutates `.prev`; only explicit
+//! [`install_atomic`] and [`rollback`] calls mutate cache generations.
 //!
 //! # Error surface
 //!
@@ -59,21 +55,20 @@
 //!
 //! # Concurrency
 //!
-//! [`install_atomic`], [`rollback`], and the mutating branch of
-//! [`self_heal`] acquire an exclusive OS-level lock on a `<target>.install.lock`
-//! sibling file before any rename. The lock is held for the full sequence
-//! `<target>` → `<target>.prev` → install/rollback and released when the
-//! lock handle drops (including on process crash). Two processes or two
-//! threads racing on the same target therefore serialize, so the one-step
-//! rollback invariant — `<target>.prev` always holds the content that was
-//! at `<target>` immediately before the most recent install — cannot be
-//! corrupted by interleaved renames. The lock file itself is left on disk
+//! Both [`install_atomic`] and [`rollback`] acquire an exclusive OS-level lock
+//! on a `<target>.install.lock` sibling file before any rename. The lock is
+//! held for the full sequence `<target>` → `<target>.prev` → install/rollback
+//! and released when the lock handle drops (including on process crash). Two
+//! processes or two threads racing on the same target therefore serialize, so
+//! the one-step rollback invariant — `<target>.prev` always holds the content
+//! that was at `<target>` immediately before the most recent install — cannot
+//! be corrupted by interleaved renames. The lock file itself is left on disk
 //! after release; deleting it would race with concurrent acquirers.
 //!
-//! All three take that lock through the one shared implementation in
+//! Both take that lock through the one shared implementation in
 //! `classic-durable-publication`, on the same lock filename as before. Install
-//! gets it from the [`LockPolicy`] it passes in; rollback and self-heal publish
-//! nothing but move the same files, so they acquire the same policy directly.
+//! gets it from the [`LockPolicy`] it passes in; rollback publishes nothing
+//! but moves the same files, so it acquires the same policy directly.
 
 use classic_durable_publication::{self as durable_publication, LockPolicy, PublicationLock};
 use classic_file_io_core::FileIOError;
@@ -106,22 +101,6 @@ pub enum RollbackOutcome {
     },
 }
 
-/// Outcome of a [`self_heal`] call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SelfHealOutcome {
-    /// `<target>` was missing and `<target>.prev` was promoted to canonical.
-    Promoted {
-        /// The path that was restored from `.prev`.
-        target: PathBuf,
-    },
-    /// Nothing to do — either both files exist (steady-state post-install) or
-    /// neither does. No on-disk changes were made.
-    NoAction {
-        /// The path that was queried.
-        target: PathBuf,
-    },
-}
-
 /// Suffix appended to the canonical target path to name the per-target
 /// install/rollback lock file. Chosen to be unusual enough that it will
 /// never collide with a legitimate cache file a manifest might publish.
@@ -129,8 +108,9 @@ const LOCK_SUFFIX: &str = ".install.lock";
 
 /// The lock every operation in this module serializes on.
 ///
-/// One policy value rather than three call sites spelling [`LOCK_SUFFIX`], so
-/// an install and a concurrent rollback cannot drift onto different lock files.
+/// One policy value rather than separate call sites spelling [`LOCK_SUFFIX`],
+/// so an install and a concurrent rollback cannot drift onto different lock
+/// files.
 fn install_lock_policy() -> LockPolicy {
     LockPolicy::sibling(LOCK_SUFFIX)
 }
@@ -140,19 +120,19 @@ fn install_lock_policy() -> LockPolicy {
 /// for the duration of the multi-step rename sequence; dropping it
 /// releases the lock (including on panic / process termination).
 ///
-/// This is for the operations that move the rollback generation without
-/// publishing anything — [`rollback`] and [`self_heal`]. [`install_atomic`]
-/// does not call it: it passes [`install_lock_policy`] into the shared module,
-/// which takes the same lock on the same path for the whole install sequence.
+/// This is for [`rollback`], which moves the rollback generation without
+/// publishing anything. [`install_atomic`] does not call it: it passes
+/// [`install_lock_policy`] into the shared module, which takes the same lock
+/// on the same path for the whole install sequence.
 ///
 /// The lock file is intentionally left on disk after release; removing it
 /// would race with subsequent acquirers that could obtain a handle on the
 /// about-to-be-deleted path.
 ///
-/// A policy that yields no lock is refused rather than tolerated. Both callers
-/// move the rollback generation, so running unlocked would silently reintroduce
-/// the interleaving the lock exists to prevent — and a discarded `None` would
-/// look exactly like a held lock at the call site.
+/// A policy that yields no lock is refused rather than tolerated. Running
+/// rollback unlocked would silently reintroduce the interleaving the lock
+/// exists to prevent — and a discarded `None` would look exactly like a held
+/// lock at the call site.
 fn acquire_install_lock(target: &Path) -> Result<PublicationLock, FileIOError> {
     install_lock_policy()
         .acquire(target)
@@ -318,8 +298,8 @@ pub fn install_atomic(
 /// - If `<target>.prev` exists and `target` also exists: the two are swapped,
 ///   so the caller retains one rollback step in the other direction.
 /// - If `<target>.prev` exists but `target` does not (interrupted-install
-///   recovery / self-heal): the previous copy is promoted to the canonical
-///   path without swapping.
+///   recovery): the previous copy is promoted to the canonical path without
+///   swapping.
 pub fn rollback(target: &Path) -> Result<RollbackOutcome, FileIOError> {
     let parent = target.parent().ok_or_else(|| {
         FileIOError::InvalidPath(format!(
@@ -344,7 +324,8 @@ pub fn rollback(target: &Path) -> Result<RollbackOutcome, FileIOError> {
     if target.exists() {
         // Three-step swap: we can't atomically swap two files on Windows
         // without advanced Win32 APIs, so stage through a sibling temp path.
-        // If interrupted mid-swap, the loader's self-heal will recover.
+        // If interrupted mid-swap, `installed_yaml_data` falls back read-only
+        // to `.prev` or bundled data until a subsequent install or rollback.
         let scratch = scratch_path_for(target);
         if scratch.exists() {
             std::fs::remove_file(&scratch).map_err(|source| FileIOError::WriteError {
@@ -365,7 +346,7 @@ pub fn rollback(target: &Path) -> Result<RollbackOutcome, FileIOError> {
             source,
         })?;
     } else {
-        // Self-heal: promote .prev to the canonical name.
+        // Interrupted-install recovery: promote .prev to the canonical name.
         std::fs::rename(&prev_path, target).map_err(|source| FileIOError::WriteError {
             path: target.to_path_buf(),
             source,
@@ -375,72 +356,6 @@ pub fn rollback(target: &Path) -> Result<RollbackOutcome, FileIOError> {
     fsync_directory(parent);
 
     Ok(RollbackOutcome::RolledBack {
-        target: target.to_path_buf(),
-    })
-}
-
-/// Safe self-heal: promote `<target>.prev` to `target` ONLY when the canonical
-/// target is missing. Never swaps.
-///
-/// Intended for callers that run on every read (e.g. the shippable-YAML
-/// loader). Using [`rollback`] in that position is unsafe: when both `target`
-/// and `<target>.prev` exist (the normal post-install state), `rollback` will
-/// swap them and silently revert the just-installed file.
-///
-/// # Semantics
-///
-/// - `target` exists: [`SelfHealOutcome::NoAction`], regardless of whether
-///   `<target>.prev` exists.
-/// - `target` missing, `<target>.prev` missing: [`SelfHealOutcome::NoAction`].
-/// - `target` missing, `<target>.prev` exists: rename `.prev` → `target` and
-///   return [`SelfHealOutcome::Promoted`].
-pub fn self_heal(target: &Path) -> Result<SelfHealOutcome, FileIOError> {
-    // Fast-path unlocked: steady-state reads hit this branch and must not
-    // pay the lock cost. A concurrent install always ends with `target`
-    // existing, so this can only miss during the brief rename window —
-    // the double-check under the lock below handles that race.
-    if target.exists() {
-        return Ok(SelfHealOutcome::NoAction {
-            target: target.to_path_buf(),
-        });
-    }
-
-    let parent = target.parent().ok_or_else(|| {
-        FileIOError::InvalidPath(format!(
-            "target has no parent directory: {}",
-            target.display()
-        ))
-    })?;
-
-    // Acquire the install lock BEFORE mutating. A concurrent install may
-    // be partway through the `target -> target.prev -> target` rename
-    // sequence right now; without the lock we could race that install's
-    // mid-flight state and promote its in-progress `.prev` back.
-    let _lock = acquire_install_lock(target)?;
-
-    // Re-check under the lock: the concurrent install may have finished
-    // while we were waiting, in which case there is nothing to heal.
-    if target.exists() {
-        return Ok(SelfHealOutcome::NoAction {
-            target: target.to_path_buf(),
-        });
-    }
-
-    let prev_path = prev_path_for(target);
-    if !prev_path.exists() {
-        return Ok(SelfHealOutcome::NoAction {
-            target: target.to_path_buf(),
-        });
-    }
-
-    std::fs::rename(&prev_path, target).map_err(|source| FileIOError::WriteError {
-        path: target.to_path_buf(),
-        source,
-    })?;
-
-    fsync_directory(parent);
-
-    Ok(SelfHealOutcome::Promoted {
         target: target.to_path_buf(),
     })
 }

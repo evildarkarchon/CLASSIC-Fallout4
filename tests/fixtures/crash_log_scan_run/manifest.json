@@ -408,7 +408,12 @@
           "load_shippable_yaml_with_env",
           "ShippableFile",
           "LoadedShippable",
-          "LoadSource"
+          "LoadSource",
+          "load_main_yaml_version",
+          "load_help_popup_main_with_bundled_dir",
+          "YamlLoadError",
+          "FileGenerator",
+          "self_heal"
         ]
       },
       {
@@ -483,6 +488,15 @@
           "scan_run_contract_execution_take_continuation",
           "ScanRunContinuation",
           "CrashLogScanRunContinuation"
+        ]
+      },
+      {
+        "path": "cpp-bindings/classic-cpp-bridge/src/settings.rs",
+        "symbols": [
+          "YamlOps",
+          "yaml_ops_new",
+          "yaml_ops_load_file",
+          "yaml_ops_get_string"
         ]
       }
     ]

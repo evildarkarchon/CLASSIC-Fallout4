@@ -47,10 +47,10 @@ fn file_io_core_has_no_xse_dependency() {
     );
 }
 
-/// YAML Data install, rollback, and self-heal moved to `classic-config-core`
-/// (#248). That path was file I/O's only reason to depend on
-/// `classic-durable-publication`; config consumes Durable Publication
-/// directly, so the edge must not come back with a stray helper.
+/// YAML Data install and rollback moved to `classic-config-core` (#248). That
+/// path was file I/O's only reason to depend on `classic-durable-publication`;
+/// config consumes Durable Publication directly, so the edge must not come
+/// back with a stray helper.
 #[test]
 fn file_io_core_has_no_durable_publication_dependency() {
     let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
@@ -66,6 +66,6 @@ fn file_io_core_has_no_durable_publication_dependency() {
         !names
             .iter()
             .any(|name| name == "classic-durable-publication"),
-        "classic-file-io-core must not depend on classic-durable-publication; YAML Data install/rollback/self-heal is owned by classic-config-core"
+        "classic-file-io-core must not depend on classic-durable-publication; YAML Data install/rollback is owned by classic-config-core"
     );
 }

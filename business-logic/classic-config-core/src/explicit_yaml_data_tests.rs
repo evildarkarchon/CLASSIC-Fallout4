@@ -570,33 +570,215 @@ async fn invalid_utf8_is_attributed_to_the_exact_role_and_path() {
 
 #[tokio::test]
 async fn main_file_requires_the_schema_two_release_semver_shape() {
-    let temp = tempdir().expect("temporary directory should be created");
-    let decorated_main = MAIN_YAML.replace("version: \"9.1.0\"", "version: \"CLASSIC v9.1.0\"");
-    let (main_path, game_path, ignore_path) = write_explicit_files(
-        temp.path(),
-        decorated_main.as_bytes(),
-        GAME_YAML.as_bytes(),
-        EMPTY_IGNORE_YAML.as_bytes(),
-    );
+    for legacy in ["CLASSIC v9.1.0", "CLASSIC 9.1.0", "CLASSIC"] {
+        let temp = tempdir().expect("temporary directory should be created");
+        let decorated_main =
+            MAIN_YAML.replace("version: \"9.1.0\"", &format!("version: \"{legacy}\""));
+        let (main_path, game_path, ignore_path) = write_explicit_files(
+            temp.path(),
+            decorated_main.as_bytes(),
+            GAME_YAML.as_bytes(),
+            EMPTY_IGNORE_YAML.as_bytes(),
+        );
 
-    let error = load_explicit_yaml_data(ExplicitYamlDataRequest {
-        main_path: main_path.clone(),
-        game_path,
-        ignore_path,
-        game: GameId::Fallout4,
-        selected_game_version: "Original".to_string(),
-    })
-    .await
-    .expect_err("decorated legacy version text must fail strict Main semantics");
+        let error = load_explicit_yaml_data(ExplicitYamlDataRequest {
+            main_path: main_path.clone(),
+            game_path,
+            ignore_path,
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        })
+        .await
+        .expect_err("decorated legacy version text must fail strict Main semantics");
 
-    assert!(matches!(
-        error,
-        ExplicitYamlDataLoadError::InvalidRoleData {
-            role: ExplicitYamlDataRole::Main,
-            path,
-            ..
-        } if path == main_path
-    ));
+        match error {
+            ExplicitYamlDataLoadError::InvalidRoleData {
+                role: ExplicitYamlDataRole::Main,
+                path,
+                reason,
+            } => {
+                assert_eq!(path, main_path);
+                assert!(
+                    reason.contains("legacy `CLASSIC `"),
+                    "reason must name the legacy prefix for `{legacy}`, got: {reason}",
+                );
+            }
+            other => panic!("expected InvalidRoleData(Main) for `{legacy}`, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn main_version_rejects_prerelease_and_build_metadata_suffixes() {
+    for bad in [
+        "v9.2.0-beta.1",
+        "v9.2.0-beta",
+        "9.2.0-rc.1",
+        "v9.2.0+build.5",
+        "9.1.0+build.5",
+        "v9.2.0+build",
+    ] {
+        let temp = tempdir().expect("temporary directory should be created");
+        let bad_main = MAIN_YAML.replace("version: \"9.1.0\"", &format!("version: \"{bad}\""));
+        let (main_path, game_path, ignore_path) = write_explicit_files(
+            temp.path(),
+            bad_main.as_bytes(),
+            GAME_YAML.as_bytes(),
+            EMPTY_IGNORE_YAML.as_bytes(),
+        );
+
+        let error = load_explicit_yaml_data(ExplicitYamlDataRequest {
+            main_path: main_path.clone(),
+            game_path,
+            ignore_path,
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        })
+        .await
+        .expect_err("prerelease and build metadata suffixes must fail Main validation");
+
+        match error {
+            ExplicitYamlDataLoadError::InvalidRoleData {
+                role: ExplicitYamlDataRole::Main,
+                path,
+                reason,
+            } => {
+                assert_eq!(path, main_path);
+                assert!(
+                    reason.contains("three dot-separated")
+                        || reason.contains("non-digit")
+                        || reason.contains("prerelease")
+                        || reason.contains("build metadata"),
+                    "reason must explain the suffix/arity violation for `{bad}`, got: {reason}",
+                );
+            }
+            other => panic!("expected InvalidRoleData(Main) for `{bad}`, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn main_version_rejects_leading_zeros_and_accepts_single_digit_zeros() {
+    for bad in [
+        "v01.2.3", "v1.02.3", "v1.2.03", "01.2.3", "1.02.3", "1.2.03",
+    ] {
+        let temp = tempdir().expect("temporary directory should be created");
+        let bad_main = MAIN_YAML.replace("version: \"9.1.0\"", &format!("version: \"{bad}\""));
+        let (main_path, game_path, ignore_path) = write_explicit_files(
+            temp.path(),
+            bad_main.as_bytes(),
+            GAME_YAML.as_bytes(),
+            EMPTY_IGNORE_YAML.as_bytes(),
+        );
+
+        let error = load_explicit_yaml_data(ExplicitYamlDataRequest {
+            main_path: main_path.clone(),
+            game_path,
+            ignore_path,
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        })
+        .await
+        .expect_err("leading-zero numeric identifiers must fail Main validation");
+
+        match error {
+            ExplicitYamlDataLoadError::InvalidRoleData {
+                role: ExplicitYamlDataRole::Main,
+                path,
+                reason,
+            } => {
+                assert_eq!(path, main_path);
+                assert!(
+                    reason.contains("leading zero"),
+                    "reason must name the leading-zero rule for `{bad}`, got: {reason}",
+                );
+            }
+            other => panic!("expected InvalidRoleData(Main) for `{bad}`, got {other:?}"),
+        }
+    }
+
+    for good in [
+        "0.0.0",
+        "v0.1.0",
+        "V9.0.1",
+        "v9.1.0",
+        "0.99.0",
+        "4294967295.0.0",
+    ] {
+        let temp = tempdir().expect("temporary directory should be created");
+        let good_main = MAIN_YAML.replace("version: \"9.1.0\"", &format!("version: \"{good}\""));
+        let (main_path, game_path, ignore_path) = write_explicit_files(
+            temp.path(),
+            good_main.as_bytes(),
+            GAME_YAML.as_bytes(),
+            EMPTY_IGNORE_YAML.as_bytes(),
+        );
+
+        let snapshot = load_explicit_yaml_data(ExplicitYamlDataRequest {
+            main_path,
+            game_path,
+            ignore_path,
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        })
+        .await
+        .unwrap_or_else(|err| panic!("valid release SemVer `{good}` must load: {err:?}"));
+        assert_eq!(snapshot.yaml_data().classic_version, good);
+    }
+}
+
+#[tokio::test]
+async fn main_version_rejects_wrong_arity_empty_nonnumeric_and_u32_overflow() {
+    for (bad, expected_fragment) in [
+        ("9.1", "three dot-separated"),
+        ("v9.1", "three dot-separated"),
+        ("9.1.2.3", "three dot-separated"),
+        ("garbage", "three dot-separated"),
+        ("v", "three dot-separated"),
+        ("1..2", "non-empty"),
+        (".1.2", "non-empty"),
+        ("1.2.", "non-empty"),
+        ("1.2.a", "non-digit"),
+        ("v1.x.0", "non-digit"),
+        ("4294967296.0.0", "32-bit"),
+        ("0.4294967296.0", "32-bit"),
+        ("0.0.4294967296", "32-bit"),
+        ("99999999999.0.0", "32-bit"),
+    ] {
+        let temp = tempdir().expect("temporary directory should be created");
+        let bad_main = MAIN_YAML.replace("version: \"9.1.0\"", &format!("version: \"{bad}\""));
+        let (main_path, game_path, ignore_path) = write_explicit_files(
+            temp.path(),
+            bad_main.as_bytes(),
+            GAME_YAML.as_bytes(),
+            EMPTY_IGNORE_YAML.as_bytes(),
+        );
+
+        let error = load_explicit_yaml_data(ExplicitYamlDataRequest {
+            main_path: main_path.clone(),
+            game_path,
+            ignore_path,
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        })
+        .await
+        .expect_err("malformed or overflowing version must fail Main validation");
+
+        match error {
+            ExplicitYamlDataLoadError::InvalidRoleData {
+                role: ExplicitYamlDataRole::Main,
+                path,
+                reason,
+            } => {
+                assert_eq!(path, main_path);
+                assert!(
+                    reason.contains(expected_fragment),
+                    "expected `{expected_fragment}` in reason for `{bad}`, got: {reason}",
+                );
+            }
+            other => panic!("expected InvalidRoleData(Main) for `{bad}`, got {other:?}"),
+        }
+    }
 }
 
 #[tokio::test]
