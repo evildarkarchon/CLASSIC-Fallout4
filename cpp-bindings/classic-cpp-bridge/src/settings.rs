@@ -19,6 +19,7 @@ use classic_user_settings_core::{
     UserSettingsCommitOutcome as CoreUserSettingsCommitOutcome,
     UserSettingsFrontendTransitionOutcome as CoreUserSettingsFrontendTransitionOutcome,
     UserSettingsUpdate as CoreUserSettingsUpdate,
+    UserSettingsUpdateCommitOutcome as CoreUserSettingsUpdateCommitOutcome,
     UserSettingsUpdateField as CoreUserSettingsUpdateField,
     UserSettingsUpdatePreview as CoreUserSettingsUpdatePreview, WindowGeometry,
     migrate_if_required,
@@ -146,13 +147,6 @@ fn user_settings_migrate_if_required(classic_root: &str) -> ffi::UserSettingsAut
         backup_path,
         diagnostics,
     }
-}
-
-/// Opens User Settings at an explicit CLASSIC root and returns the safety-adjusted
-/// Crash Log Scan settings group without exposing or reinterpreting raw YAML.
-fn user_settings_open_crash_log_scan_settings(classic_root: &str) -> ffi::CrashLogScanSettingsDto {
-    let settings = UserSettings::open(Path::new(classic_root));
-    user_settings_crash_log_scan_settings_dto(&settings)
 }
 
 /// Projects Crash Log Scan settings from an already-opened cohesive User Settings snapshot.
@@ -442,6 +436,57 @@ fn user_settings_commit_update(
     update: &ffi::UserSettingsUpdateDto,
 ) -> Result<ffi::UserSettingsCommitResultDto, String> {
     commit_user_settings_update(classic_root, base_revision, update, false)
+}
+
+/// Validates and commits one non-interactive User Settings Update against whatever current state
+/// is on disk, bootstrapping from published defaults when the canonical document is missing.
+fn user_settings_commit_current(
+    classic_root: &str,
+    update: &ffi::UserSettingsUpdateDto,
+) -> Result<ffi::UserSettingsCommitResultDto, String> {
+    let (core_update, bridge_diagnostics) = core_user_settings_update(update);
+    if !bridge_diagnostics.is_empty() {
+        return Ok(ffi::UserSettingsCommitResultDto {
+            status: "rejected".to_string(),
+            revision: String::new(),
+            expected_revision: String::new(),
+            actual_revision: String::new(),
+            diagnostics: bridge_diagnostics,
+        });
+    }
+
+    match UserSettings::commit_current_update(Path::new(classic_root), core_update) {
+        Ok(CoreUserSettingsUpdateCommitOutcome::Committed {
+            settings,
+            diagnostics,
+        }) => Ok(ffi::UserSettingsCommitResultDto {
+            status: "committed".to_string(),
+            revision: settings.revision().token(),
+            expected_revision: String::new(),
+            actual_revision: String::new(),
+            diagnostics: diagnostics.iter().map(update_diagnostic_dto).collect(),
+        }),
+        Ok(CoreUserSettingsUpdateCommitOutcome::Rejected { diagnostics }) => {
+            Ok(ffi::UserSettingsCommitResultDto {
+                status: "rejected".to_string(),
+                revision: String::new(),
+                expected_revision: String::new(),
+                actual_revision: String::new(),
+                diagnostics: diagnostics.iter().map(update_diagnostic_dto).collect(),
+            })
+        }
+        Ok(CoreUserSettingsUpdateCommitOutcome::Conflict {
+            expected_revision,
+            actual_revision,
+        }) => Ok(ffi::UserSettingsCommitResultDto {
+            status: "conflict".to_string(),
+            revision: String::new(),
+            expected_revision: expected_revision.token(),
+            actual_revision: actual_revision.token(),
+            diagnostics: Vec::new(),
+        }),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// Publishes one replay-safe frontend geometry transition through the Rust-owned retry policy.
@@ -1248,11 +1293,6 @@ mod ffi {
             classic_root: &str,
         ) -> UserSettingsAutomaticMigrationDto;
 
-        /// Open User Settings and return the complete typed Crash Log Scan group.
-        fn user_settings_open_crash_log_scan_settings(
-            classic_root: &str,
-        ) -> CrashLogScanSettingsDto;
-
         /// Open User Settings and return the complete typed Game Setup group.
         fn user_settings_open_game_setup_settings(classic_root: &str) -> GameSetupSettingsDto;
 
@@ -1278,6 +1318,13 @@ mod ffi {
         fn user_settings_commit_update(
             classic_root: &str,
             base_revision: &str,
+            update: &UserSettingsUpdateDto,
+        ) -> Result<UserSettingsCommitResultDto>;
+
+        /// Validate and commit a one-shot non-interactive User Settings Update against whatever
+        /// current document state is on disk (bootstrapping from defaults when missing).
+        fn user_settings_commit_current(
+            classic_root: &str,
             update: &UserSettingsUpdateDto,
         ) -> Result<UserSettingsCommitResultDto>;
 

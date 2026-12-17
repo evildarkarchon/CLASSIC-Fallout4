@@ -276,7 +276,7 @@ TEST_CASE("CLI saves --unsolved-logs-destination before the launch reads User Se
     // The launch read the destination the explicit User Settings Update had just committed.
     REQUIRE(view.configuration.has_configured_unsolved_logs_destination);
     REQUIRE(std::string(view.configuration.configured_unsolved_logs_destination) == "D:/CLASSIC/Unsolved");
-    const auto saved = classic::settings::user_settings_open_crash_log_scan_settings(root.path().string());
+    const auto saved = classic::settings::user_settings_open_gui_settings(root.path().string()).crash_log_scan;
     REQUIRE(std::string(saved.unsolved_logs_destination) == "D:/CLASSIC/Unsolved");
 
     CliArgs reset{};

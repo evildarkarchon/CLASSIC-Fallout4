@@ -4,7 +4,8 @@
 //   - user-settings.defaults (`user_settings_gui_published_defaults`)
 //   - user-settings.open (`user_settings_open_gui_settings`, `user_settings_open_game_setup_settings`)
 //   - user-settings.update (`user_settings_preview_update`, `user_settings_commit_update`,
-//                           `user_settings_preview_bootstrap`, `user_settings_commit_bootstrap`)
+//                           `user_settings_commit_current`, `user_settings_preview_bootstrap`,
+//                           `user_settings_commit_bootstrap`)
 //   - user-settings.geometry (`user_settings_commit_frontend_geometry_transition`)
 
 #include <catch2/catch_test_macros.hpp>
@@ -701,5 +702,105 @@ TEST_CASE("CXX user_settings_commit_frontend_geometry_transition commits and rep
         const auto& main_tab = window_geometry_for_tab(current, "main_tab");
         REQUIRE(main_tab.width == 640u);
         REQUIRE(main_tab.height == 500u);
+    }
+}
+
+// ── user-settings.commit_current ────────────────────────────────────────────
+
+TEST_CASE("CXX user_settings_commit_current handles one-shot bootstrap, patch, rejection, and lock failures",
+          "[bridge][user-settings][commit-current]") {
+    SECTION("bootstraps missing document and patches current document while preserving unknown entries") {
+        TemporaryDirectory missing("classic-bridge-settings-commit-current-missing");
+        settings::UserSettingsUpdateDto set_dest{};
+        set_dest.has_unsolved_logs_destination = true;
+        set_dest.has_unsolved_logs_destination_value = true;
+        set_dest.unsolved_logs_destination = "D:/CLASSIC/OneShot";
+
+        const auto bootstrapped = settings::user_settings_commit_current(missing.path().string(), set_dest);
+        REQUIRE(std::string(bootstrapped.status) == "committed");
+        REQUIRE(std::string(bootstrapped.revision).rfind("sha256:", 0) == 0);
+        REQUIRE(bootstrapped.diagnostics.empty());
+
+        const auto opened_bootstrap = settings::user_settings_open_gui_settings(missing.path().string());
+        REQUIRE(std::string(opened_bootstrap.crash_log_scan.classification) == "current");
+        REQUIRE(std::string(opened_bootstrap.crash_log_scan.revision) == std::string(bootstrapped.revision));
+        REQUIRE(opened_bootstrap.crash_log_scan.has_unsolved_logs_destination);
+        REQUIRE(std::string(opened_bootstrap.crash_log_scan.unsolved_logs_destination) == "D:/CLASSIC/OneShot");
+
+        TemporaryDirectory existing("classic-bridge-settings-commit-current-existing");
+        const auto file = existing.path() / "CLASSIC Settings.yaml";
+        write_bytes(file, UNKNOWN_ENTRIES);
+
+        const auto patched = settings::user_settings_commit_current(existing.path().string(), set_dest);
+        REQUIRE(std::string(patched.status) == "committed");
+        const auto after_patch = read_bytes(file);
+        REQUIRE(after_patch.find("ThirdPartyPlugin") != std::string::npos);
+        REQUIRE(after_patch.find("Future Scan Knob") != std::string::npos);
+        REQUIRE(after_patch.find("future_flag") != std::string::npos);
+
+        settings::UserSettingsUpdateDto reset_dest{};
+        reset_dest.has_unsolved_logs_destination = true;
+        reset_dest.has_unsolved_logs_destination_value = false;
+        const auto cleared = settings::user_settings_commit_current(existing.path().string(), reset_dest);
+        REQUIRE(std::string(cleared.status) == "committed");
+        const auto opened_cleared = settings::user_settings_open_gui_settings(existing.path().string());
+        REQUIRE_FALSE(opened_cleared.crash_log_scan.has_unsolved_logs_destination);
+    }
+
+    SECTION("rejects invalid fields and non-eligible bases without writing or creating lock files") {
+        TemporaryDirectory invalid_dir("classic-bridge-settings-commit-current-invalid");
+        settings::UserSettingsUpdateDto invalid_dest{};
+        invalid_dest.has_unsolved_logs_destination = true;
+        invalid_dest.has_unsolved_logs_destination_value = true;
+        invalid_dest.unsolved_logs_destination = "relative/unsolved";
+
+        const auto rejected = settings::user_settings_commit_current(invalid_dir.path().string(), invalid_dest);
+        REQUIRE(std::string(rejected.status) == "rejected");
+        REQUIRE_FALSE(rejected.diagnostics.empty());
+        REQUIRE(snapshot_files(invalid_dir.path()).empty());
+
+        settings::UserSettingsUpdateDto valid_dest{};
+        valid_dest.has_unsolved_logs_destination = true;
+        valid_dest.has_unsolved_logs_destination_value = true;
+        valid_dest.unsolved_logs_destination = "D:/CLASSIC/Unsolved";
+
+        for (const std::string_view raw : {
+                 std::string_view("schema_version: \"1.0\"\nCLASSIC_Settings: [\n"),
+                 std::string_view("schema_version: \"99.0\"\nCLASSIC_Settings:\n  Update Check: true\n"),
+                 std::string_view("fcx_mode: true\nupdate_check: false\n"),
+             }) {
+            TemporaryDirectory base_dir("classic-bridge-settings-commit-current-base");
+            const auto file = base_dir.path() / "CLASSIC Settings.yaml";
+            write_bytes(file, raw);
+
+            const auto outcome = settings::user_settings_commit_current(base_dir.path().string(), valid_dest);
+            REQUIRE(std::string(outcome.status) == "rejected");
+            REQUIRE_FALSE(outcome.diagnostics.empty());
+            REQUIRE(read_bytes(file) == raw);
+            REQUIRE_FALSE(fs::exists(base_dir.path() / "CLASSIC Settings.yaml.commit.lock"));
+        }
+    }
+
+    SECTION("lock directory blocker raises rust::Error with commit_lock_open_failed prefix") {
+        TemporaryDirectory temp("classic-bridge-settings-commit-current-lock");
+        write_bytes(temp.path() / "CLASSIC Settings.yaml", CANONICAL_CURRENT_NESTED);
+        fs::create_directory(temp.path() / "CLASSIC Settings.yaml.commit.lock");
+
+        settings::UserSettingsUpdateDto update{};
+        update.has_unsolved_logs_destination = true;
+        update.has_unsolved_logs_destination_value = true;
+        update.unsolved_logs_destination = "D:/CLASSIC/Unsolved";
+
+        bool caught_lock_error = false;
+        try {
+            (void)settings::user_settings_commit_current(temp.path().string(), update);
+        } catch (const rust::Error& error) {
+            const std::string message(error.what());
+            const auto split = message.find(": ");
+            caught_lock_error = split != std::string::npos &&
+                                message.substr(0, split) == "commit_lock_open_failed" &&
+                                message.size() > split + 2;
+        }
+        REQUIRE(caught_lock_error);
     }
 }
