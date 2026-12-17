@@ -31,6 +31,17 @@ impl Drop for EnvVarGuard {
 }
 
 #[test]
+fn build_yaml_config_preserves_enabled_flag_with_default_installation_root() {
+    let enabled = build_yaml_config(true);
+    assert!(enabled.enabled);
+    assert!(enabled.installation_root.is_none());
+
+    let disabled = build_yaml_config(false);
+    assert!(!disabled.enabled);
+    assert!(disabled.installation_root.is_none());
+}
+
+#[test]
 fn yaml_data_check_update_disabled_short_circuits() {
     let dto = yaml_data_check_update(false);
     assert_eq!(dto.tag, TAG_DISABLED);

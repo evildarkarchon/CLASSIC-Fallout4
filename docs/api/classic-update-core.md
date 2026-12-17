@@ -144,8 +144,8 @@ Rust-only rule helper (not on the C++ bridge):
 
 Contributor note:
 
-- the first-party helpers derive the Pages URL from `GithubClient`; `classic-config-core` inspection supplies the selected Main/game schema versions and exact-byte SHA-256 identities under config-owned compatibility, semantic-validation, fallback, and `.prev` policy
-- generic `check_yaml_update` preserves caller-provided installed metadata and enriches only entries with both version and digest absent, using compatible cache bytes first and the configured/native bundled directory second
+- the first-party helpers derive the Pages URL from `GithubClient` and anchor `classic-config-core` inspection on `UpdateCheckConfig::installation_root` (or `classic_config_core::locate_installation_root` when omitted), supplying the selected Main/game schema versions and exact-byte SHA-256 identities under config-owned compatibility, semantic-validation, fallback, and `.prev` policy
+- generic `check_yaml_update` and `apply_yaml_update_with_decision` honor caller-supplied `ClientSchemaSet` entries strictly without probing cache or bundled directories on disk (ignoring `UpdateCheckConfig::installation_root`)
 - Local Ignore remains reserved user-owned state even on generic seams: classification, installation, and direct rollback refuse `CLASSIC Ignore.yaml` case-insensitively
 - native C++ callers should use the first-party CXX helpers backed by these Rust functions; do not duplicate the Pages URL, `yaml-data-v*` tag prefix, shippable file list, or schema ranges in CLI/GUI code
 

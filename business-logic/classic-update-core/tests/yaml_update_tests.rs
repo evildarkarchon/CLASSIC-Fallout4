@@ -26,7 +26,8 @@
 
 use classic_shared_core::yaml::{SchemaCompat, SchemaVersion};
 use classic_update_core::yaml_update::{
-    apply_yaml_data_update_with_decision, check_yaml_data_update, check_yaml_data_update_with_env,
+    apply_yaml_data_update_with_decision, apply_yaml_data_update_with_decision_with,
+    check_yaml_data_update, check_yaml_data_update_with_env,
 };
 use classic_update_core::{
     ApprovedUpdate, ClientSchemaSet, FileInstallOutcome, GithubClient, MAX_MANIFEST_VERSION,
@@ -173,7 +174,7 @@ async fn check_first_party_main_fixture(
     check_yaml_data_update_with_env(
         &tokenless_client(&server.url()),
         &pages_url,
-        UpdateCheckConfig::enabled().with_bundled_yaml_dir(installation_root.to_path_buf()),
+        UpdateCheckConfig::enabled().with_installation_root(installation_root.to_path_buf()),
         env,
     )
     .await
@@ -593,7 +594,7 @@ async fn check_yaml_data_update_with_uses_first_party_schema_entries() {
     let status = check_yaml_data_update_with_env(
         &client,
         &pages_url,
-        UpdateCheckConfig::enabled().with_bundled_yaml_dir(installation.path().to_path_buf()),
+        UpdateCheckConfig::enabled().with_installation_root(installation.path().to_path_buf()),
         first_party_cache_env(cache_root.path()),
     )
     .await
@@ -650,7 +651,7 @@ async fn first_party_check_uses_config_inspection_selected_cache_digest() {
 
     let client = tokenless_client(&server.url());
     let config =
-        UpdateCheckConfig::enabled().with_bundled_yaml_dir(installation.path().to_path_buf());
+        UpdateCheckConfig::enabled().with_installation_root(installation.path().to_path_buf());
     let status = check_yaml_data_update_with_env(
         &client,
         &pages_url,
@@ -870,7 +871,7 @@ async fn first_party_check_never_classifies_local_ignore_as_installable() {
     let status = check_yaml_data_update_with_env(
         &tokenless_client(&server.url()),
         &pages_url,
-        UpdateCheckConfig::enabled().with_bundled_yaml_dir(installation.path().to_path_buf()),
+        UpdateCheckConfig::enabled().with_installation_root(installation.path().to_path_buf()),
         first_party_cache_env(cache_root.path()),
     )
     .await
@@ -2146,7 +2147,7 @@ fn first_party_check_and_apply_short_circuit_when_disabled() {
         let client = tokenless_client("http://127.0.0.1:1");
         let bundled = TempDir::new().unwrap();
         let disabled =
-            UpdateCheckConfig::disabled().with_bundled_yaml_dir(bundled.path().to_path_buf());
+            UpdateCheckConfig::disabled().with_installation_root(bundled.path().to_path_buf());
 
         let status = check_yaml_data_update(&client, disabled.clone())
             .await
@@ -2193,7 +2194,7 @@ fn apply_with_decision_empty_consent_installs_nothing_for_available_update() {
         let client = tokenless_client(&server.url());
         let set = client_set("CLASSIC Main.yaml", SchemaCompat::new(1, 0), None);
         let config =
-            UpdateCheckConfig::enabled().with_bundled_yaml_dir(bundled.path().to_path_buf());
+            UpdateCheckConfig::enabled().with_installation_root(bundled.path().to_path_buf());
 
         let check = check_yaml_update(&client, &pages_url, "yaml-data-v", &set, config.clone())
             .await
@@ -2624,29 +2625,109 @@ async fn apply_with_decision_rejects_duplicate_approved_names() {
 }
 
 // ---------------------------------------------------------------------------
-// check_yaml_update: explicit bundled-YAML override (Node/Python host fix).
+// First-party Installation Root anchoring & strict generic ClientSchemaSet
 // ---------------------------------------------------------------------------
 
-/// Regression for generic binding callers that supply no installed metadata on
-/// a clean install but do provide their package-local bundled YAML directory.
+/// First-party checks use `UpdateCheckConfig::installation_root` directly
+/// without peeling a legacy `CLASSIC Data/databases` layout hint.
 #[tokio::test(flavor = "multi_thread")]
-async fn check_yaml_update_uses_explicit_bundled_dir_for_clean_install() {
-    let bundled_tmp = TempDir::new().unwrap();
-    let bundled_path = bundled_tmp.path().join("CLASSIC Main.yaml");
-    let bundled_body = b"schema_version: \"1.1\"\nkey: value\n";
-    write(&bundled_path, bundled_body);
-    // Content identity is the freshness signal per classify_manifest; the
-    // manifest's sha256 must be the REAL sha of the bundled bytes.
-    let bundled_sha = classic_file_io_core::FileHasher::hash_file(&bundled_path).unwrap();
+async fn first_party_check_does_not_peel_legacy_databases_subdir_hint() {
+    let installation = TempDir::new().expect("installation root should be created");
+    let cache_root = TempDir::new().expect("cache root should be created");
+    write_first_party_bundled_install(installation.path());
 
-    // Pages mock serving a manifest that advertises the same sha256.
+    let client = tokenless_client("http://127.0.0.1:1");
+    let err = check_yaml_data_update_with_env(
+        &client,
+        "http://127.0.0.1:1/yaml-data/manifest-latest.json",
+        UpdateCheckConfig::enabled()
+            .with_installation_root(first_party_bundled_dir(installation.path())),
+        first_party_cache_env(cache_root.path()),
+    )
+    .await
+    .expect_err("databases subdir must not be silently peeled back to Installation Root");
+
+    assert!(
+        err.to_string()
+            .contains("Installed YAML Data inspection failed"),
+        "expected config inspection failure, got: {err}"
+    );
+}
+
+/// First-party apply accepts `UpdateCheckConfig::with_installation_root` and
+/// runs config-owned Installed YAML Data inspection before manifest evaluation.
+#[tokio::test(flavor = "multi_thread")]
+async fn first_party_apply_with_installation_root_reaches_decision_gate() {
+    let installation = TempDir::new().expect("installation root should be created");
+    write_first_party_bundled_install(installation.path());
+
+    let mut server = mockito::Server::new_async().await;
+    let pages_url = format!("{}/yaml-data/manifest-latest.json", server.url());
+    let manifest_body = format!(
+        r#"{{
+  "manifest_version": 1,
+  "release_tag": "yaml-data-v2026.07.19",
+  "published_at": "2026-07-19T12:00:00Z",
+  "files": [{{
+    "name": "CLASSIC Main.yaml",
+    "schema_version": "2.0",
+    "sha256": "{}",
+    "size_bytes": 1,
+    "download_url": "https://github.com/owner/repo/releases/download/yaml-data-v2026.07.19/CLASSIC%20Main.yaml"
+  }}]
+}}"#,
+        "a".repeat(64)
+    );
+    let _pages_mock = server
+        .mock("GET", "/yaml-data/manifest-latest.json")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(manifest_body)
+        .create_async()
+        .await;
+
+    let approved = ApprovedUpdate {
+        release_tag: "yaml-data-v2026.07.18".into(),
+        file_names: vec!["CLASSIC Main.yaml".into()],
+        file_sha256: vec!["a".repeat(64)],
+    };
+    let err = apply_yaml_data_update_with_decision_with(
+        &tokenless_client(&server.url()),
+        &pages_url,
+        UpdateCheckConfig::enabled().with_installation_root(installation.path().to_path_buf()),
+        &approved,
+    )
+    .await
+    .expect_err("stale approved release tag must be rejected after inspection");
+
+    assert!(
+        matches!(err, UpdateError::DecisionStale { .. }),
+        "expected DecisionStale, got: {err:?}"
+    );
+}
+
+/// Generic `check_yaml_update` honors caller-supplied `ClientSchemaSet`
+/// strictly without probing cache or bundled directories on disk, even when
+/// `config.installation_root` points to a directory with matching YAML bytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn check_yaml_update_honors_caller_supplied_schema_set_without_probing_disk() {
+    let disk_dir = TempDir::new().unwrap();
+    let bundled_body = b"schema_version: \"1.1\"\nkey: value\n";
+    let direct_path = disk_dir.path().join("CLASSIC Main.yaml");
+    write(&direct_path, bundled_body);
+    write(
+        &first_party_bundled_dir(disk_dir.path()).join("CLASSIC Main.yaml"),
+        bundled_body,
+    );
+    let on_disk_sha = classic_file_io_core::FileHasher::hash_file(&direct_path).unwrap();
+
     let mut server = mockito::Server::new_async().await;
     let pages_url = format!("{}/yaml-data/manifest-latest.json", server.url());
     let download_url =
         "https://github.com/owner/repo/releases/download/yaml-data-v2026.04.17/CLASSIC%20Main.yaml";
     let manifest_body = valid_manifest_json(
         "yaml-data-v2026.04.17",
-        &bundled_sha,
+        &on_disk_sha,
         download_url,
         bundled_body.len() as u64,
     );
@@ -2658,68 +2739,13 @@ async fn check_yaml_update_uses_explicit_bundled_dir_for_clean_install() {
         .create_async()
         .await;
 
-    // Clean-install binding DTOs use `has_installed: false`, so the generic
-    // orchestrator must recover content identity from the explicit layout hint.
+    // Caller supplies no installed version or digest; generic check_yaml_update
+    // must NOT probe `disk_dir` to recover `on_disk_sha`.
     let mut set = ClientSchemaSet::new();
     set.insert("CLASSIC Main.yaml", SchemaCompat::new(1, 0), None);
 
     let client = tokenless_client(&server.url());
-    let config =
-        UpdateCheckConfig::enabled().with_bundled_yaml_dir(bundled_tmp.path().to_path_buf());
-
-    let status = check_yaml_update(&client, &pages_url, "yaml-data-v", &set, config)
-        .await
-        .expect("check_yaml_update should succeed against mocked Pages");
-
-    match status {
-        YamlUpdateStatus::UpToDate { manifest, .. } => {
-            assert_eq!(manifest.release_tag, "yaml-data-v2026.04.17");
-        }
-        other => panic!(
-            "clean install with matching bundled bytes must classify as UpToDate, got {other:?}"
-        ),
-    }
-}
-
-/// A bundled fallback only suppresses an update when its exact bytes match.
-#[tokio::test(flavor = "multi_thread")]
-async fn check_yaml_update_with_bundled_dir_reports_changed_bytes() {
-    let bundled_tmp = TempDir::new().unwrap();
-    let bundled_path = bundled_tmp.path().join("CLASSIC Main.yaml");
-    write(&bundled_path, b"schema_version: \"1.0\"\nold: data\n");
-    let bundled_sha = classic_file_io_core::FileHasher::hash_file(&bundled_path).unwrap();
-
-    // Manifest advertises a DIFFERENT sha — simulates "a genuinely new
-    // release shipped, the bundled copy is the previous version".
-    let mismatched_sha = {
-        let mut s = bundled_sha.clone();
-        // Flip the last hex nibble.
-        let last = s.pop().unwrap();
-        s.push(if last == '0' { '1' } else { '0' });
-        s
-    };
-    assert_ne!(bundled_sha, mismatched_sha);
-
-    let mut server = mockito::Server::new_async().await;
-    let pages_url = format!("{}/yaml-data/manifest-latest.json", server.url());
-    let download_url =
-        "https://github.com/owner/repo/releases/download/yaml-data-v2026.04.17/CLASSIC%20Main.yaml";
-    let manifest_body =
-        valid_manifest_json("yaml-data-v2026.04.17", &mismatched_sha, download_url, 64);
-    let _pages_mock = server
-        .mock("GET", "/yaml-data/manifest-latest.json")
-        .with_status(200)
-        .with_header("content-type", "application/json")
-        .with_body(manifest_body)
-        .create_async()
-        .await;
-
-    let mut set = ClientSchemaSet::new();
-    set.insert("CLASSIC Main.yaml", SchemaCompat::new(1, 0), None);
-
-    let client = tokenless_client(&server.url());
-    let config =
-        UpdateCheckConfig::enabled().with_bundled_yaml_dir(bundled_tmp.path().to_path_buf());
+    let config = UpdateCheckConfig::enabled().with_installation_root(disk_dir.path().to_path_buf());
 
     let status = check_yaml_update(&client, &pages_url, "yaml-data-v", &set, config)
         .await
@@ -2733,7 +2759,71 @@ async fn check_yaml_update_with_bundled_dir_reports_changed_bytes() {
             assert_eq!(compatible_files[0].name, "CLASSIC Main.yaml");
         }
         other => panic!(
-            "bundled sha differs from manifest sha → expected UpdateAvailable, got {other:?}"
+            "generic check_yaml_update must not probe disk when caller omits installed metadata, got {other:?}"
         ),
     }
+}
+
+/// Generic `check_yaml_update` and `apply_yaml_update_with_decision` use the
+/// caller-supplied `installed_sha256` directly regardless of unrelated files
+/// under `config.installation_root`.
+#[tokio::test(flavor = "multi_thread")]
+async fn generic_check_and_apply_honor_caller_supplied_digest_over_disk() {
+    let disk_dir = TempDir::new().unwrap();
+    write(
+        &disk_dir.path().join("CLASSIC Main.yaml"),
+        b"schema_version: \"1.0\"\ndifferent: bytes\n",
+    );
+    let manifest_sha = "e".repeat(64);
+
+    let mut server = mockito::Server::new_async().await;
+    let pages_url = format!("{}/yaml-data/manifest-latest.json", server.url());
+    let download_url =
+        "https://github.com/owner/repo/releases/download/yaml-data-v2026.04.17/CLASSIC%20Main.yaml";
+    let manifest_body =
+        valid_manifest_json("yaml-data-v2026.04.17", &manifest_sha, download_url, 64);
+    let _pages_mock = server
+        .mock("GET", "/yaml-data/manifest-latest.json")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(manifest_body)
+        .create_async()
+        .await;
+
+    let mut set = ClientSchemaSet::new();
+    set.insert_with_sha256(
+        "CLASSIC Main.yaml",
+        SchemaCompat::new(1, 0),
+        None,
+        Some(manifest_sha.clone()),
+    );
+
+    let client = tokenless_client(&server.url());
+    let config = UpdateCheckConfig::enabled().with_installation_root(disk_dir.path().to_path_buf());
+
+    let status = check_yaml_update(&client, &pages_url, "yaml-data-v", &set, config.clone())
+        .await
+        .expect("check_yaml_update should succeed against mocked Pages");
+    assert!(
+        matches!(status, YamlUpdateStatus::UpToDate { .. }),
+        "caller-supplied matching digest must classify as UpToDate, got {status:?}"
+    );
+
+    let approved = ApprovedUpdate {
+        release_tag: "yaml-data-v2026.04.17".into(),
+        file_names: vec!["CLASSIC Main.yaml".into()],
+        file_sha256: vec![manifest_sha],
+    };
+    let report = apply_yaml_update_with_decision(
+        &client,
+        &pages_url,
+        "yaml-data-v",
+        &set,
+        config,
+        &approved,
+    )
+    .await
+    .expect("already-current caller-supplied digest must remain a truthful no-op");
+    assert!(report.installed.is_empty());
+    assert!(report.failed.is_empty());
 }
