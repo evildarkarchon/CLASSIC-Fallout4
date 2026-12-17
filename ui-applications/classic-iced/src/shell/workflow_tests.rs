@@ -290,3 +290,59 @@ fn timer_helpers_construct_subscription_and_delay_task_cleanly() {
     let _sub = interval_subscription("test-timer", Duration::from_millis(250)).map(|()| Msg::Tick);
     let _task = delay_task(Duration::from_millis(50), Msg::Clear);
 }
+
+#[test]
+fn load_help_text_blocking_loads_from_installation_root_and_surfaces_diagnostic_errors() {
+    let temp = TempDir::new().expect("temp dir");
+    let databases = temp.path().join("CLASSIC Data").join("databases");
+    fs::create_dir_all(&databases).expect("databases dir");
+    fs::write(
+        databases.join("CLASSIC Main.yaml"),
+        "schema_version: \"2.0\"\nCLASSIC_Info:\n  version: \"9.1.0\"\nCLASSIC_Interface:\n  help_popup_main: |\n    ICED HELP BODY\n",
+    )
+    .expect("write bundled Main.yaml");
+
+    let loaded = load_help_text_blocking(temp.path()).expect("valid root should load help text");
+    assert!(!loaded.trim().is_empty());
+
+    let empty_root_err =
+        load_help_text_blocking(Path::new("")).expect_err("empty root must fail deterministically");
+    assert!(empty_root_err.contains("Failed to load CLASSIC Help text:"));
+    assert!(empty_root_err.contains("missing candidate"));
+
+    let _task = load_help_text_task(temp.path().to_path_buf(), |res| res);
+}
+
+#[test]
+fn format_help_load_error_renders_structured_diagnostics_from_config_core() {
+    let temp = TempDir::new().expect("temp dir");
+    let cache_root = TempDir::new().expect("cache dir");
+    let cache = cache_root.path().join("CLASSIC").join("yaml-cache");
+    fs::create_dir_all(&cache).expect("cache subdir");
+    let cache_main = cache.join("CLASSIC Main.yaml");
+    fs::write(
+        &cache_main,
+        "schema_version: \"2.0\"\nCLASSIC_Info:\n  version: \"9.2.0\"\nCLASSIC_Interface:\n  help_popup_main: \"   \"\n",
+    )
+    .expect("write blank cached Main.yaml");
+
+    let cache_root_str = cache_root.path().to_string_lossy().into_owned();
+    let core_err =
+        classic_config_core::load_installed_help_popup_main_with_env(temp.path(), move |name| {
+            match name {
+                #[cfg(target_os = "windows")]
+                "LOCALAPPDATA" => Some(cache_root_str.clone()),
+                #[cfg(not(target_os = "windows"))]
+                "XDG_CACHE_HOME" => Some(cache_root_str.clone()),
+                _ => None,
+            }
+        })
+        .expect_err("blank cache and missing bundled must return NoUsableSource");
+
+    let formatted = format_help_load_error(&core_err);
+    assert!(formatted.contains("Failed to load CLASSIC Help text:"));
+    assert!(formatted.contains("updated"));
+    assert!(formatted.contains("invalid role data"));
+    assert!(formatted.contains("bundled"));
+    assert!(formatted.contains("missing candidate"));
+}

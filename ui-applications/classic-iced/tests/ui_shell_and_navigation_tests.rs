@@ -65,7 +65,7 @@ fn help_and_about_modals_open_render_and_dismiss_via_escape_and_backdrop() {
     assert_eq!(
         effects,
         vec![Effect::LoadHelpText {
-            bundled_dir: app.classic_root.join("CLASSIC Data").join("databases"),
+            classic_root: app.classic_root.clone(),
         }]
     );
 

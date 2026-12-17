@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use classic_config_core::load_help_popup_main_with_bundled_dir;
+use classic_config_core::load_installed_help_popup_main;
 use classic_resource_core::BackupType;
 use classic_scan_launch::{
     CrashLogScanIntent, CrashLogScanLaunchError, CrashLogScanLaunchOverrides,
@@ -1322,12 +1322,12 @@ impl App {
         if self.help_popup_main.is_some() || self.classic_root.as_os_str().is_empty() {
             return;
         }
-        let bundled_dir = self.classic_root.join("CLASSIC Data").join("databases");
+        let classic_root = self.classic_root.clone();
         let tx = self.async_tx.clone();
-        get_runtime().spawn(async move {
-            let text = load_help_popup_main_with_bundled_dir(Some(&bundled_dir))
-                .await
-                .ok();
+        get_runtime().spawn_blocking(move || {
+            let text = load_installed_help_popup_main(&classic_root)
+                .ok()
+                .map(|loaded| loaded.text().to_owned());
             let _ = tx.send(AsyncMessage::HelpPopupLoaded(text));
         });
     }
