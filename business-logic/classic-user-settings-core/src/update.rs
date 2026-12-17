@@ -445,6 +445,113 @@ impl GuiWindow {
     }
 }
 
+/// Remembered main-window geometry transition for `UI.iced.main_window` (ADR-0016).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IcedMainWindowTransition {
+    /// Whether the main window is maximized.
+    pub maximized: bool,
+    /// Normal-state logical width in pixels (validated `> 0`).
+    pub width: u32,
+    /// Normal-state logical height in pixels (validated `> 0`).
+    pub height: u32,
+}
+
+/// Scoped `UI.iced` remembered presentation-state transition (ADR-0016).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IcedStateTransition {
+    /// Remembered main-window maximized state and dimensions under `UI.iced.main_window`.
+    pub main_window: Option<IcedMainWindowTransition>,
+    /// Remembered detached Papyrus Monitor dimensions `(width, height)` under
+    /// `UI.iced.papyrus_window`.
+    pub papyrus_window: Option<(u32, u32)>,
+    /// Remembered Results Markdown viewer zoom percentage (`80..=200`).
+    pub results_zoom_percent: Option<u16>,
+    /// Remembered Results list-pane width percentage (`20..=60`).
+    pub results_list_width_percent: Option<u8>,
+}
+
+impl IcedStateTransition {
+    /// Returns `true` when at least one `UI.iced` field is populated.
+    #[must_use]
+    pub const fn has_changes(&self) -> bool {
+        self.main_window.is_some()
+            || self.papyrus_window.is_some()
+            || self.results_zoom_percent.is_some()
+            || self.results_list_width_percent.is_some()
+    }
+}
+
+/// Complete remembered presentation-state transition for `UI.tui` (ADR-0016).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TuiRememberedStateTransition {
+    /// Zero-based active tab ordinal (`0..=3`).
+    pub active_tab: i64,
+    /// Results list-panel width (`u16`).
+    pub results_panel_width: i64,
+    /// Whether Results are sorted ascending.
+    pub sort_ascending: bool,
+}
+
+/// Compile-time-scoped presentation-state transition for one interactive frontend (ADR-0016).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrontendStateTransition {
+    /// Remembered window geometry for one Qt GUI tab under `UI.window_geometry`.
+    GuiWindowGeometry {
+        /// Target Qt GUI tab window.
+        window: GuiWindow,
+        /// Whether the window is maximized.
+        maximized: bool,
+        /// Normal-state window width (validated as positive `u32`).
+        width: i64,
+        /// Normal-state window height (validated as positive `u32`).
+        height: i64,
+    },
+    /// Remembered presentation state under `UI.iced`.
+    Iced(IcedStateTransition),
+    /// Remembered presentation state under `UI.tui`.
+    Tui(TuiRememberedStateTransition),
+}
+
+impl FrontendStateTransition {
+    /// Converts this compile-time-scoped transition into an internal [`UserSettingsUpdate`] for
+    /// validation through the shared preview pipeline.
+    pub(crate) fn into_update(self) -> UserSettingsUpdate {
+        match self {
+            Self::GuiWindowGeometry {
+                window,
+                maximized,
+                width,
+                height,
+            } => UserSettingsUpdate::new().with_window_geometry(window, maximized, width, height),
+            Self::Iced(iced) => {
+                let mut update = UserSettingsUpdate::new();
+                if let Some(main_window) = iced.main_window {
+                    update = update.with_iced_main_window(
+                        main_window.maximized,
+                        main_window.width,
+                        main_window.height,
+                    );
+                }
+                if let Some((width, height)) = iced.papyrus_window {
+                    update = update.with_iced_papyrus_window(width, height);
+                }
+                if let Some(zoom) = iced.results_zoom_percent {
+                    update = update.with_iced_results_zoom_percent(zoom);
+                }
+                if let Some(width_percent) = iced.results_list_width_percent {
+                    update = update.with_iced_results_list_width_percent(width_percent);
+                }
+                update
+            }
+            Self::Tui(tui) => UserSettingsUpdate::new().with_tui_remembered_state(
+                tui.active_tab,
+                tui.results_panel_width,
+                tui.sort_ascending,
+            ),
+        }
+    }
+}
+
 /// One validated canonical field in an accepted User Settings Update preview.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UserSettingsUpdateField {

@@ -54,6 +54,14 @@ pub enum AutomaticBootstrapOutcome {
 pub fn bootstrap_if_missing(classic_root: impl AsRef<Path>) -> AutomaticBootstrapOutcome {
     let classic_root = classic_root.as_ref();
     let settings = UserSettings::open(classic_root);
+    bootstrap_opened_if_missing(classic_root, &settings)
+}
+
+/// Runs Silent Startup Bootstrap against an already-opened [`UserSettings`] snapshot.
+pub(crate) fn bootstrap_opened_if_missing(
+    classic_root: &Path,
+    settings: &UserSettings,
+) -> AutomaticBootstrapOutcome {
     if !matches!(settings.revision(), Revision::Missing) {
         return AutomaticBootstrapOutcome::NotRequired;
     }

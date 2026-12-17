@@ -10,6 +10,7 @@ mod default_settings;
 mod document;
 mod frontend_state;
 mod game_setup_settings;
+mod interactive_startup;
 mod legacy_tui_state_import;
 mod migration;
 mod migration_persistence;
@@ -21,6 +22,7 @@ pub use automatic_bootstrap::{AutomaticBootstrapOutcome, bootstrap_if_missing};
 pub use automatic_migration::{AutomaticMigrationOutcome, migrate_if_required};
 pub use commit::{
     UserSettingsCommitError, UserSettingsCommitOutcome, UserSettingsFrontendTransitionOutcome,
+    UserSettingsUpdateCommitOutcome,
 };
 pub use document::{
     CommitEligibility, Diagnostic, DocumentClassification, PreferenceOrigin, Revision,
@@ -31,6 +33,7 @@ pub use frontend_state::{
     TuiRememberedState, WindowGeometry,
 };
 pub use game_setup_settings::GameSetupSettings;
+pub use interactive_startup::{InteractiveStartupOutcome, prepare_interactive_startup};
 pub use legacy_tui_state_import::{
     LegacyTuiStateImportError, LegacyTuiStateImportOutcome, LegacyTuiStateImportReceipt,
     LegacyTuiStateImportRestoreOutcome, import_legacy_tui_state,
@@ -46,6 +49,7 @@ pub use migration_persistence::{
 };
 pub use scan_settings::{CrashLogScanSettings, GameVersionSelection};
 pub use update::{
-    AcceptedUserSettingsUpdate, GuiWindow, UpdateDiagnostic, UserSettingsUpdate,
+    AcceptedUserSettingsUpdate, FrontendStateTransition, GuiWindow, IcedMainWindowTransition,
+    IcedStateTransition, TuiRememberedStateTransition, UpdateDiagnostic, UserSettingsUpdate,
     UserSettingsUpdateField, UserSettingsUpdatePreview,
 };

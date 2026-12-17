@@ -2,8 +2,8 @@
 
 use crate::default_settings::published_defaults_document;
 use crate::{
-    AcceptedUserSettingsUpdate, GuiWindow, Revision, UpdateDiagnostic, UserSettings,
-    UserSettingsUpdate, UserSettingsUpdateField, UserSettingsUpdatePreview,
+    AcceptedUserSettingsUpdate, FrontendStateTransition, GuiWindow, Revision, UpdateDiagnostic,
+    UserSettings, UserSettingsUpdate, UserSettingsUpdateField, UserSettingsUpdatePreview,
 };
 use classic_durable_publication as durable_publication;
 use classic_shared_core::yaml::YamlOperations;
@@ -35,12 +35,42 @@ pub enum UserSettingsCommitOutcome {
     },
 }
 
-/// Result of publishing one replay-safe frontend geometry transition.
+/// Result of validating and publishing a post-consent User Settings Update (ADR-0016).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UserSettingsUpdateCommitOutcome {
+    /// Every requested field was published together and the canonical document was reopened.
+    Committed {
+        /// Freshly reopened User Settings snapshot at the newly published revision.
+        settings: Box<UserSettings>,
+        /// Non-rejecting effect diagnostics carried over from validation, such as the removal of
+        /// a legacy `Fallout4VR` FormID Databases key; empty for ordinary updates.
+        diagnostics: Vec<UpdateDiagnostic>,
+    },
+    /// The matching base snapshot was not commit-eligible or one or more requested fields failed
+    /// all-or-nothing validation; nothing was written.
+    Rejected {
+        /// Structured validation diagnostics for the rejected request.
+        diagnostics: Vec<UpdateDiagnostic>,
+    },
+    /// Disk did not match the expected revision (either before locking or after acquiring the
+    /// cross-process commit lock), so the newer bytes were left untouched.
+    Conflict {
+        /// Revision expected by the caller.
+        expected_revision: Revision,
+        /// Revision observed on disk.
+        actual_revision: Revision,
+    },
+}
+
+/// Result of publishing one replay-safe Frontend State Transition (ADR-0016).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UserSettingsFrontendTransitionOutcome {
-    /// The transition was published, possibly after one conflict retry.
+    /// The transition was published, possibly after one conflict retry, and the canonical document
+    /// was reopened.
     Committed {
-        /// SHA-256 revision of the newly published document.
+        /// Freshly reopened User Settings snapshot at the newly published revision.
+        settings: Box<UserSettings>,
+        /// SHA-256 revision of the newly published document (matches `settings.revision()`).
         revision: Revision,
     },
     /// The transition was invalid against the snapshot used by the final attempt.
@@ -93,6 +123,105 @@ impl fmt::Display for UserSettingsCommitError {
 impl std::error::Error for UserSettingsCommitError {}
 
 impl UserSettings {
+    /// Validates and commits a post-consent User Settings Update against `expected_revision`
+    /// (ADR-0016).
+    ///
+    /// - Returns [`UserSettingsCommitError`] (`commit_source_unavailable`) when disk is
+    ///   unreadable (`Revision::Unavailable`).
+    /// - Compares the observed disk revision against `expected_revision` **before** running
+    ///   validation so any drift (external edit, deletion, creation, or corruption) returns
+    ///   [`UserSettingsUpdateCommitOutcome::Conflict`] without creating a lock file.
+    /// - Authorizes bootstrap-with-update when both `expected_revision` and disk are
+    ///   [`Revision::Missing`].
+    /// - Rejects invalid fields or matching untrusted/migration-required bases all-or-nothing
+    ///   without creating a lock file.
+    /// - Reopens the published document under the commit lock and returns it on
+    ///   [`UserSettingsUpdateCommitOutcome::Committed`] alongside any non-rejecting effect
+    ///   diagnostics.
+    pub fn commit_update(
+        classic_root: impl AsRef<Path>,
+        expected_revision: &Revision,
+        update: UserSettingsUpdate,
+    ) -> Result<UserSettingsUpdateCommitOutcome, UserSettingsCommitError> {
+        let classic_root = classic_root.as_ref();
+        let observed = UserSettings::open(classic_root);
+        if matches!(observed.revision(), Revision::Unavailable) {
+            return Err(UserSettingsCommitError::new(
+                "commit_source_unavailable",
+                "User Settings could not be opened before the update commit",
+            ));
+        }
+        if observed.revision() != expected_revision {
+            return Ok(UserSettingsUpdateCommitOutcome::Conflict {
+                expected_revision: expected_revision.clone(),
+                actual_revision: observed.revision().clone(),
+            });
+        }
+        commit_observed_update(classic_root, &observed, update)
+    }
+
+    /// Validates and commits a one-shot non-interactive User Settings Update against whatever
+    /// current state is on disk (ADR-0016).
+    ///
+    /// Intended for one-shot non-interactive CLI flag writes that have no prior displayed revision:
+    /// - Opens User Settings once and returns [`UserSettingsCommitError`]
+    ///   (`commit_source_unavailable`) when disk is unreadable (`Revision::Unavailable`).
+    /// - Bootstraps from published defaults when disk is [`Revision::Missing`], or patches the
+    ///   existing document when current, preserving unknown entries and compatibility aliases.
+    /// - Rejects invalid fields or `RequiresMigration` / `BlockedUntrusted` bases all-or-nothing
+    ///   without creating a lock file.
+    /// - Detects mid-commit races under the cross-process lock as
+    ///   [`UserSettingsUpdateCommitOutcome::Conflict`], and returns the freshly reopened snapshot
+    ///   on [`UserSettingsUpdateCommitOutcome::Committed`].
+    pub fn commit_current_update(
+        classic_root: impl AsRef<Path>,
+        update: UserSettingsUpdate,
+    ) -> Result<UserSettingsUpdateCommitOutcome, UserSettingsCommitError> {
+        let classic_root = classic_root.as_ref();
+        let observed = UserSettings::open(classic_root);
+        if matches!(observed.revision(), Revision::Unavailable) {
+            return Err(UserSettingsCommitError::new(
+                "commit_source_unavailable",
+                "User Settings could not be opened before the current-document update commit",
+            ));
+        }
+        commit_observed_update(classic_root, &observed, update)
+    }
+
+    /// Publishes one compile-time-scoped Frontend State Transition with at most one conflict
+    /// replay (ADR-0016).
+    ///
+    /// - Rejects an empty [`crate::IcedStateTransition`] before touching disk with
+    ///   `iced_transition_requires_iced_fields`.
+    /// - Reopens, validates, and publishes the transition with at most one conflict retry; a
+    ///   second concurrent edit returns [`UserSettingsFrontendTransitionOutcome::Conflict`].
+    /// - Never auto-bootstraps a [`Revision::Missing`] document (returns `Rejected` with
+    ///   `update_base_requires_bootstrap`).
+    /// - Preserves behavioral settings, sibling frontend namespaces, unknown YAML entries, and
+    ///   compatibility aliases losslessly, and returns the freshly reopened [`UserSettings`]
+    ///   snapshot on [`UserSettingsFrontendTransitionOutcome::Committed`].
+    pub fn commit_frontend_state_transition(
+        classic_root: impl AsRef<Path>,
+        expected_revision: &Revision,
+        transition: FrontendStateTransition,
+    ) -> Result<UserSettingsFrontendTransitionOutcome, UserSettingsCommitError> {
+        if let FrontendStateTransition::Iced(ref iced) = transition
+            && !iced.has_changes()
+        {
+            return Ok(UserSettingsFrontendTransitionOutcome::Rejected {
+                diagnostics: vec![UpdateDiagnostic::for_preview(
+                    "iced_transition_requires_iced_fields",
+                    "Iced state transitions must specify at least one field under UI.iced",
+                )],
+            });
+        }
+        commit_frontend_transition_with_single_retry(
+            classic_root.as_ref(),
+            expected_revision,
+            transition.into_update(),
+        )
+    }
+
     /// Publishes one accepted GUI geometry transition with at most one conflict replay.
     ///
     /// Geometry is replay-safe because it contains only the completed widget transition, not
@@ -108,10 +237,16 @@ impl UserSettings {
         width: i64,
         height: i64,
     ) -> Result<UserSettingsFrontendTransitionOutcome, UserSettingsCommitError> {
-        let classic_root = classic_root.as_ref();
-        let update =
-            UserSettingsUpdate::new().with_window_geometry(window, maximized, width, height);
-        commit_frontend_transition_with_single_retry(classic_root, expected_revision, update)
+        Self::commit_frontend_state_transition(
+            classic_root,
+            expected_revision,
+            FrontendStateTransition::GuiWindowGeometry {
+                window,
+                maximized,
+                width,
+                height,
+            },
+        )
     }
 
     /// Publishes one accepted `UI.iced.*`-only transition with at most one conflict replay.
@@ -147,6 +282,71 @@ impl UserSettings {
             update,
         )
     }
+}
+
+/// Validates `update` against an already-opened snapshot and publishes it under the commit lock,
+/// reopening the freshly published snapshot on success.
+fn commit_observed_update(
+    classic_root: &Path,
+    observed: &UserSettings,
+    update: UserSettingsUpdate,
+) -> Result<UserSettingsUpdateCommitOutcome, UserSettingsCommitError> {
+    let preview = if matches!(observed.revision(), Revision::Missing) {
+        observed.preview_bootstrap(update)
+    } else {
+        observed.preview_update(update)
+    };
+    let accepted = match preview {
+        UserSettingsUpdatePreview::Accepted(accepted) => accepted,
+        UserSettingsUpdatePreview::Rejected(diagnostics) => {
+            return Ok(UserSettingsUpdateCommitOutcome::Rejected { diagnostics });
+        }
+    };
+    commit_accepted_locked_and_reopen(&accepted, classic_root, &SystemPublisher::system())
+}
+
+/// Acquires the commit lock, verifies `accepted`'s base revision, publishes the patched document,
+/// and reopens the newly published [`UserSettings`] snapshot before releasing the lock.
+fn commit_accepted_locked_and_reopen(
+    accepted: &AcceptedUserSettingsUpdate,
+    classic_root: &Path,
+    publisher: &impl Publisher,
+) -> Result<UserSettingsUpdateCommitOutcome, UserSettingsCommitError> {
+    let target = classic_root.join(CANONICAL_FILENAME);
+    let _lock = acquire_commit_lock(&target)?;
+    let latest = UserSettings::open(classic_root);
+    if matches!(latest.revision(), Revision::Unavailable) {
+        return Err(UserSettingsCommitError::new(
+            "commit_source_unavailable",
+            "User Settings could not be reopened while the commit lock was held",
+        ));
+    }
+    if latest.revision() != accepted.base_revision() {
+        return Ok(UserSettingsUpdateCommitOutcome::Conflict {
+            expected_revision: accepted.base_revision().clone(),
+            actual_revision: latest.revision().clone(),
+        });
+    }
+    let document = latest_document(&latest, accepted.is_bootstrap())?;
+    let patched = patch_accepted_fields(document, accepted.fields())?;
+    let serialized = YamlOperations::new().dump_yaml(&patched).map_err(|error| {
+        UserSettingsCommitError::new("commit_serialize_failed", error.to_string())
+    })?;
+    let bytes = serialized.as_bytes();
+
+    publisher.publish(&target, bytes)?;
+
+    let reopened = UserSettings::open(classic_root);
+    if matches!(reopened.revision(), Revision::Unavailable) {
+        return Err(UserSettingsCommitError::new(
+            "commit_source_unavailable",
+            "User Settings could not be reopened after durable publication",
+        ));
+    }
+    Ok(UserSettingsUpdateCommitOutcome::Committed {
+        settings: Box::new(reopened),
+        diagnostics: accepted.diagnostics().to_vec(),
+    })
 }
 
 /// Runs one replay-safe frontend transition with at most one reopen/re-preview conflict retry.
@@ -193,11 +393,15 @@ fn commit_frontend_transition_attempt(
             return Ok(UserSettingsFrontendTransitionOutcome::Rejected { diagnostics });
         }
     };
-    match accepted.commit(classic_root)? {
-        UserSettingsCommitOutcome::Committed { revision, .. } => {
-            Ok(UserSettingsFrontendTransitionOutcome::Committed { revision })
+    match commit_accepted_locked_and_reopen(&accepted, classic_root, &SystemPublisher::system())? {
+        UserSettingsUpdateCommitOutcome::Committed { settings, .. } => {
+            let revision = settings.revision().clone();
+            Ok(UserSettingsFrontendTransitionOutcome::Committed { settings, revision })
         }
-        UserSettingsCommitOutcome::Conflict {
+        UserSettingsUpdateCommitOutcome::Rejected { diagnostics } => {
+            Ok(UserSettingsFrontendTransitionOutcome::Rejected { diagnostics })
+        }
+        UserSettingsUpdateCommitOutcome::Conflict {
             expected_revision,
             actual_revision,
         } => Ok(UserSettingsFrontendTransitionOutcome::Conflict {
