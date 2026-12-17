@@ -115,15 +115,13 @@ fn describe_yaml_check_result_extracts_approved_decision_and_upgrade_notice() {
 }
 
 #[test]
-fn build_yaml_update_config_anchors_bundled_databases_directory() {
+fn build_yaml_update_config_anchors_installation_root() {
     let root = Path::new(r"C:\CLASSIC");
     let cfg = build_yaml_update_config(root, true);
     assert!(cfg.enabled);
-    assert_eq!(
-        cfg.bundled_yaml_dir.as_deref(),
-        Some(Path::new(r"C:\CLASSIC\CLASSIC Data\databases"))
-    );
+    assert_eq!(cfg.installation_root.as_deref(), Some(root));
 
     let disabled = build_yaml_update_config(root, false);
     assert!(!disabled.enabled);
+    assert_eq!(disabled.installation_root.as_deref(), Some(root));
 }

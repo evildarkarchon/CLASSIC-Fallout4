@@ -93,9 +93,10 @@ The lower-level generic interface remains available for tests and unusual
 hosts. Generic callers pass `pages_url`,
 `tag_prefix`, and a caller-built `ClientSchemaSet` to
 `check_yaml_update` / `apply_yaml_update_with_decision`, or a single
-`file_name` to `rollback_yaml_update`. Generic checks preserve supplied
-installed metadata; entries with neither a version nor digest are enriched
-from compatible cache bytes first and bundled bytes second.
+`file_name` to `rollback_yaml_update`. Generic checks honor the caller-supplied
+`ClientSchemaSet` strictly without probing cache or bundled directories on disk:
+entries that omit both `installed` and `installed_sha256` classify as
+not-yet-installed rather than reading on-disk YAML files.
 Native first-party callers should use the `yaml_data_*` helpers so installed
 selection and channel policy stay in Rust.
 
@@ -139,9 +140,9 @@ All generic compatibility seams still reserve `CLASSIC Ignore.yaml` case-insensi
 
 ### Installation-root resolution
 
-First-party checks identify one CLASSIC installation root. The `UpdateCheckConfig::bundled_yaml_dir` layout hint accepts either that root or its canonical `CLASSIC Data/databases` directory. When native frontends omit the hint, the first-party helper asks config's [`locate_installation_root`](classic-config-core.md#installation-root-location) (the one locator the GUI and TUI also use) for the first root containing `CLASSIC Data` among: executable directory, CWD, executable parent, executable grandparent, `<executable-parent>/install`, then `<CWD>/install`. No match is the `could not resolve the CLASSIC installation root` error; there is no fallback. Config inspection resolves bundled candidates only beneath `<installation_root>/CLASSIC Data/databases` and resolves the per-user update cache through `classic-path-core`.
+First-party checks identify one CLASSIC **Installation Root**. `UpdateCheckConfig::installation_root` (configured via `UpdateCheckConfig::with_installation_root`) accepts that **Installation Root** directly. When native frontends omit `installation_root`, the first-party helper asks config's [`locate_installation_root`](classic-config-core.md#installation-root-location) (the one locator the GUI and TUI also use) for the first root containing `CLASSIC Data` among: executable directory, CWD, executable parent, executable grandparent, `<executable-parent>/install`, then `<CWD>/install`. No match is the `could not resolve the CLASSIC installation root` error; there is no fallback. Config inspection resolves bundled candidates only beneath `<installation_root>/CLASSIC Data/databases` and resolves the per-user update cache through `classic-config-core`.
 
-First-party helpers translate a canonical `.../CLASSIC Data/databases` hint back to its installation root. Generic `check_yaml_update` preserves the legacy interpretation: an explicit hint names the bundled directory itself, while an omitted hint probes `CLASSIC Data/databases` beside `current_exe()`. The generic lookup runs only for entries whose installed version and digest are both absent.
+First-party helpers pass `UpdateCheckConfig::installation_root` straight to config-owned inspection without peeling legacy subdirectory hints. Lower-level generic `check_yaml_update` and `apply_yaml_update_with_decision` do not probe cache or bundled directories on disk and ignore `UpdateCheckConfig::installation_root`; callers must populate `ClientSchemaSet` directly with whatever installed schema version or SHA-256 digest should govern classification.
 
 ### Inspection precedence
 

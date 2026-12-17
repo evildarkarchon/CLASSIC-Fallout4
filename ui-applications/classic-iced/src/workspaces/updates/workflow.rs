@@ -55,7 +55,7 @@ pub fn describe_yaml_check_result(
     }
 }
 
-/// Builds the first-party [`UpdateCheckConfig`] anchored to `classic_root`'s bundled databases.
+/// Builds the first-party [`UpdateCheckConfig`] anchored directly to the Installation Root.
 #[must_use]
 pub fn build_yaml_update_config(classic_root: &Path, enabled: bool) -> UpdateCheckConfig {
     let config = if enabled {
@@ -63,7 +63,7 @@ pub fn build_yaml_update_config(classic_root: &Path, enabled: bool) -> UpdateChe
     } else {
         UpdateCheckConfig::disabled()
     };
-    config.with_bundled_yaml_dir(classic_root.join("CLASSIC Data").join("databases"))
+    config.with_installation_root(classic_root.to_path_buf())
 }
 
 /// Executes an [`Effect`] from `workspaces::updates` on `SharedTokioExecutor`.

@@ -62,21 +62,16 @@ fn empty_status_dto() -> ffi::YamlUpdateStatusDto {
     }
 }
 
-/// Translate the CXX-friendly empty-string-for-None convention into a core
-/// [`UpdateCheckConfig`]. An empty `bundled_yaml_dir` keeps automatic
-/// resolution: first-party helpers probe the native frontend installation
-/// layouts, while generic helpers retain their `current_exe()`-relative
-/// bundled-directory fallback. Anything else becomes an explicit override.
-fn build_yaml_config(enabled: bool, bundled_yaml_dir: &str) -> UpdateCheckConfig {
-    let mut cfg = if enabled {
+/// Build the first-party [`UpdateCheckConfig`] for native bridge callers.
+///
+/// Leaving `installation_root` unset delegates Installation Root discovery to
+/// [`classic_config_core::locate_installation_root`] inside `classic-update-core`.
+fn build_yaml_config(enabled: bool) -> UpdateCheckConfig {
+    if enabled {
         UpdateCheckConfig::enabled()
     } else {
         UpdateCheckConfig::disabled()
-    };
-    if !bundled_yaml_dir.is_empty() {
-        cfg = cfg.with_bundled_yaml_dir(std::path::PathBuf::from(bundled_yaml_dir));
     }
-    cfg
 }
 
 fn yaml_status_to_dto(result: Result<YamlUpdateStatus, UpdateError>) -> ffi::YamlUpdateStatusDto {
@@ -148,7 +143,7 @@ fn yaml_data_check_update(enabled: bool) -> ffi::YamlUpdateStatusDto {
         Err(e) => return yaml_github_client_error_dto(e),
     };
 
-    let config = build_yaml_config(enabled, "");
+    let config = build_yaml_config(enabled);
     let result = get_runtime().block_on(check_yaml_data_update(&client, config));
     yaml_status_to_dto(result)
 }
@@ -217,7 +212,7 @@ fn yaml_data_apply_update(
         Err(e) => return yaml_github_client_report_error_dto(e),
     };
 
-    let config = build_yaml_config(enabled, "");
+    let config = build_yaml_config(enabled);
     let approved = approved_update_from_dto(approved);
     let result = get_runtime().block_on(apply_yaml_data_update_with_decision(
         &client, config, &approved,
