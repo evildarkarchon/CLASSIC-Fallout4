@@ -15,14 +15,14 @@
 
 use classic_shared_core::yaml::YamlOperations;
 use classic_user_settings_core::{
-    AutomaticMigrationOutcome, GuiWindow, Revision, UserSettings,
+    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, GuiWindow, Revision, UserSettings,
     UserSettingsCommitOutcome as CoreUserSettingsCommitOutcome,
     UserSettingsFrontendTransitionOutcome as CoreUserSettingsFrontendTransitionOutcome,
     UserSettingsUpdate as CoreUserSettingsUpdate,
     UserSettingsUpdateCommitOutcome as CoreUserSettingsUpdateCommitOutcome,
     UserSettingsUpdateField as CoreUserSettingsUpdateField,
     UserSettingsUpdatePreview as CoreUserSettingsUpdatePreview, WindowGeometry,
-    migrate_if_required,
+    migrate_if_required, prepare_interactive_startup,
 };
 use classic_vocabulary::Vocabulary;
 use std::{collections::BTreeMap, path::Path};
@@ -93,19 +93,15 @@ fn user_settings_update_preferences_dto(settings: &UserSettings) -> ffi::UpdateP
     }
 }
 
-/// Silently applies a required User Settings migration before the frontend first opens settings.
-///
-/// The Rust core decides whether a migration is required and owns backup, publication, and
-/// rollback; this adapter only flattens the outcome. `status` is `not_required`, `applied`,
-/// `unavailable`, `conflict`, or `failed`. Only `applied` changes the filesystem, so callers
-/// continue with an ordinary open whatever the status, and may surface `diagnostics` without
-/// interrupting the user.
-fn user_settings_migrate_if_required(classic_root: &str) -> ffi::UserSettingsAutomaticMigrationDto {
+/// Flattens one core Silent Startup Migration outcome into the CXX diagnostic DTO.
+fn automatic_migration_dto(
+    outcome: AutomaticMigrationOutcome,
+) -> ffi::UserSettingsAutomaticMigrationDto {
     let diagnostic = |code: &str, message: String| ffi::UserSettingsDiagnosticDto {
         code: code.to_string(),
         message,
     };
-    let (status, backup_path, diagnostics) = match migrate_if_required(Path::new(classic_root)) {
+    let (status, backup_path, diagnostics) = match outcome {
         AutomaticMigrationOutcome::NotRequired => ("not_required", String::new(), Vec::new()),
         AutomaticMigrationOutcome::Applied(receipt) => (
             "applied",
@@ -146,6 +142,68 @@ fn user_settings_migrate_if_required(classic_root: &str) -> ffi::UserSettingsAut
         status: status.to_string(),
         backup_path,
         diagnostics,
+    }
+}
+
+/// Silently applies a required User Settings migration before the frontend first opens settings.
+///
+/// The Rust core decides whether a migration is required and owns backup, publication, and
+/// rollback; this adapter only flattens the outcome. `status` is `not_required`, `applied`,
+/// `unavailable`, `conflict`, or `failed`. Only `applied` changes the filesystem, so callers
+/// continue with an ordinary open whatever the status, and may surface `diagnostics` without
+/// interrupting the user.
+fn user_settings_migrate_if_required(classic_root: &str) -> ffi::UserSettingsAutomaticMigrationDto {
+    automatic_migration_dto(migrate_if_required(Path::new(classic_root)))
+}
+
+/// Prepares User Settings for an interactive frontend in one pass (ADR-0016).
+///
+/// Delegates to `classic_user_settings_core::prepare_interactive_startup` so Silent Startup
+/// Migration always runs before Silent Startup Bootstrap, and returns both flattened outcomes
+/// together with the final cohesive GUI snapshot.
+fn user_settings_prepare_interactive_startup(
+    classic_root: &str,
+) -> ffi::InteractiveStartupSettingsDto {
+    let outcome = prepare_interactive_startup(Path::new(classic_root));
+    let migration = automatic_migration_dto(outcome.migration);
+    let (bootstrap_status, bootstrap_revision, bootstrap_diagnostics) = match outcome.bootstrap {
+        AutomaticBootstrapOutcome::NotRequired => ("not_required", String::new(), Vec::new()),
+        AutomaticBootstrapOutcome::Bootstrapped { revision } => {
+            ("bootstrapped", revision.token(), Vec::new())
+        }
+        AutomaticBootstrapOutcome::Conflict {
+            expected_revision,
+            actual_revision,
+        } => (
+            "conflict",
+            String::new(),
+            vec![ffi::UserSettingsDiagnosticDto {
+                code: "bootstrap_conflict".to_string(),
+                message: format!(
+                    "User Settings changed while bootstrapping (expected {}, found {}); \
+                     using the latest document",
+                    expected_revision.token(),
+                    actual_revision.token()
+                ),
+            }],
+        ),
+        AutomaticBootstrapOutcome::Failed(error) => (
+            "failed",
+            String::new(),
+            vec![ffi::UserSettingsDiagnosticDto {
+                code: error.code().to_string(),
+                message: error.message().to_string(),
+            }],
+        ),
+    };
+    ffi::InteractiveStartupSettingsDto {
+        migration_status: migration.status,
+        migration_backup_path: migration.backup_path,
+        migration_diagnostics: migration.diagnostics,
+        bootstrap_status: bootstrap_status.to_string(),
+        bootstrap_revision,
+        bootstrap_diagnostics,
+        snapshot: user_settings_gui_snapshot_dto(&outcome.settings),
     }
 }
 
@@ -1148,6 +1206,22 @@ mod ffi {
         frontend_state: FrontendStateDto,
     }
 
+    /// Result of preparing User Settings for an interactive frontend in one pass (ADR-0016).
+    ///
+    /// `migration_status` is `not_required`, `applied`, `unavailable`, `conflict`, or `failed`.
+    /// `migration_backup_path` is populated only when `migration_status` is `applied`.
+    /// `bootstrap_status` is `not_required`, `bootstrapped`, `conflict`, or `failed`.
+    /// `bootstrap_revision` is populated only when `bootstrap_status` is `bootstrapped`.
+    struct InteractiveStartupSettingsDto {
+        migration_status: String,
+        migration_backup_path: String,
+        migration_diagnostics: Vec<UserSettingsDiagnosticDto>,
+        bootstrap_status: String,
+        bootstrap_revision: String,
+        bootstrap_diagnostics: Vec<UserSettingsDiagnosticDto>,
+        snapshot: GuiSettingsSnapshotDto,
+    }
+
     /// Caller-authored geometry transition for one maintained GUI window.
     ///
     /// `tab` uses one of the stable `main_tab`, `backups_tab`, `articles_tab`, or
@@ -1292,6 +1366,12 @@ mod ffi {
         fn user_settings_migrate_if_required(
             classic_root: &str,
         ) -> UserSettingsAutomaticMigrationDto;
+
+        /// Run single-pass interactive User Settings startup (migration before bootstrap) and
+        /// return both flattened outcomes together with the final cohesive GUI snapshot.
+        fn user_settings_prepare_interactive_startup(
+            classic_root: &str,
+        ) -> InteractiveStartupSettingsDto;
 
         /// Open User Settings and return the complete typed Game Setup group.
         fn user_settings_open_game_setup_settings(classic_root: &str) -> GameSetupSettingsDto;

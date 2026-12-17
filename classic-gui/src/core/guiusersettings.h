@@ -139,6 +139,17 @@ struct GuiUserSettingsCommitResult {
     std::vector<GuiUserSettingsDiagnostic> diagnostics;
 };
 
+/// Result of single-pass interactive User Settings startup (ADR-0016).
+struct GuiUserSettingsInteractiveStartupResult {
+    QString migrationStatus;
+    QString migrationBackupPath;
+    std::vector<GuiUserSettingsDiagnostic> migrationDiagnostics;
+    QString bootstrapStatus;
+    QString bootstrapRevision;
+    std::vector<GuiUserSettingsDiagnostic> bootstrapDiagnostics;
+    GuiUserSettingsSnapshot snapshot;
+};
+
 /// Thin Qt-facing adapter over the cohesive Rust-owned GUI User Settings contract.
 class GuiUserSettings final {
 public:
@@ -147,6 +158,10 @@ public:
 
     /// Opens all GUI-consumed typed groups from one source revision without persistence.
     static GuiUserSettingsSnapshot open(const QString& classicRoot);
+
+    /// Runs single-pass Silent Startup Migration and Silent Startup Bootstrap, returning both
+    /// outcomes together with the final cohesive GUI snapshot (ADR-0016).
+    static GuiUserSettingsInteractiveStartupResult prepareInteractiveStartup(const QString& classicRoot);
 
     /// Previews and atomically bootstraps a missing document with all selected changes.
     ///

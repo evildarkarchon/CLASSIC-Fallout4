@@ -1215,3 +1215,189 @@ fn test_user_settings_commit_current_surfaces_operational_lock_failure() {
         "unexpected error: {error}"
     );
 }
+
+#[test]
+fn test_user_settings_prepare_interactive_startup_bootstraps_fresh_root_once() {
+    let root = tempfile::tempdir().unwrap();
+    let root_string = root.path().display().to_string();
+    let settings_path = root.path().join("CLASSIC Settings.yaml");
+
+    let first = user_settings_prepare_interactive_startup(&root_string);
+
+    assert_eq!(first.migration_status, "not_required");
+    assert!(first.migration_backup_path.is_empty());
+    assert!(first.migration_diagnostics.is_empty());
+    assert_eq!(first.bootstrap_status, "bootstrapped");
+    assert!(first.bootstrap_revision.starts_with("sha256:"));
+    assert!(first.bootstrap_diagnostics.is_empty());
+    assert!(settings_path.exists());
+    assert_eq!(
+        first.snapshot.update_preferences.source_location,
+        "canonical"
+    );
+    assert_eq!(first.snapshot.update_preferences.classification, "current");
+    assert_eq!(
+        first.snapshot.update_preferences.commit_eligibility,
+        "eligible"
+    );
+    assert_eq!(
+        first.snapshot.update_preferences.revision,
+        first.bootstrap_revision
+    );
+    assert!(first.snapshot.update_preferences.diagnostics.is_empty());
+
+    let second = user_settings_prepare_interactive_startup(&root_string);
+    assert_eq!(second.migration_status, "not_required");
+    assert_eq!(second.bootstrap_status, "not_required");
+    assert!(second.bootstrap_revision.is_empty());
+    assert!(second.bootstrap_diagnostics.is_empty());
+    assert_eq!(
+        second.snapshot.update_preferences.revision,
+        first.bootstrap_revision
+    );
+}
+
+#[test]
+fn test_user_settings_prepare_interactive_startup_migrates_legacy_before_bootstrap() {
+    for (relative_path, fixture) in [
+        ("CLASSIC Settings.yaml", "flat_classic_config.yaml"),
+        (
+            "CLASSIC Data/CLASSIC Settings.yaml",
+            "previous_location_nested.yaml",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let legacy_path = root.path().join(relative_path);
+        std::fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
+        let original = std::fs::read(user_settings_fixture_path(fixture)).unwrap();
+        std::fs::write(&legacy_path, &original).unwrap();
+
+        let outcome = user_settings_prepare_interactive_startup(&root.path().display().to_string());
+
+        assert_eq!(outcome.migration_status, "applied", "{fixture}");
+        assert!(outcome.migration_diagnostics.is_empty(), "{fixture}");
+        assert_eq!(
+            std::fs::read(&outcome.migration_backup_path).unwrap(),
+            original,
+            "{fixture}"
+        );
+        assert_eq!(outcome.bootstrap_status, "not_required", "{fixture}");
+        assert!(outcome.bootstrap_revision.is_empty(), "{fixture}");
+        assert!(outcome.bootstrap_diagnostics.is_empty(), "{fixture}");
+        assert_eq!(
+            outcome.snapshot.update_preferences.source_location, "canonical",
+            "{fixture}"
+        );
+        assert_eq!(
+            outcome.snapshot.update_preferences.classification, "current",
+            "{fixture}"
+        );
+        assert_eq!(
+            outcome.snapshot.update_preferences.commit_eligibility, "eligible",
+            "{fixture}"
+        );
+        assert!(
+            outcome
+                .snapshot
+                .update_preferences
+                .revision
+                .starts_with("sha256:"),
+            "{fixture}"
+        );
+    }
+}
+
+#[test]
+fn test_user_settings_prepare_interactive_startup_leaves_degraded_documents_untouched() {
+    for (fixture, expected_classification) in [
+        ("malformed.yaml", "malformed"),
+        ("newer_major_schema.yaml", "future_major"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        install_user_settings_fixture(root.path(), fixture);
+        let settings_path = root.path().join("CLASSIC Settings.yaml");
+        let original = std::fs::read(&settings_path).unwrap();
+
+        let outcome = user_settings_prepare_interactive_startup(&root.path().display().to_string());
+
+        assert_eq!(outcome.migration_status, "not_required", "{fixture}");
+        assert!(outcome.migration_diagnostics.is_empty(), "{fixture}");
+        assert_eq!(outcome.bootstrap_status, "not_required", "{fixture}");
+        assert!(outcome.bootstrap_diagnostics.is_empty(), "{fixture}");
+        assert_eq!(
+            outcome.snapshot.update_preferences.classification, expected_classification,
+            "{fixture}"
+        );
+        assert_eq!(
+            outcome.snapshot.update_preferences.commit_eligibility, "blocked_untrusted",
+            "{fixture}"
+        );
+        assert!(
+            !outcome.snapshot.update_preferences.diagnostics.is_empty(),
+            "{fixture}"
+        );
+        assert_eq!(
+            std::fs::read(&settings_path).unwrap(),
+            original,
+            "{fixture}"
+        );
+    }
+}
+
+#[test]
+fn test_user_settings_prepare_interactive_startup_reports_failed_bootstrap_with_defaults() {
+    let root = tempfile::tempdir().unwrap();
+    let nonexistent = root.path().join("unwritable-missing-root");
+
+    let outcome = user_settings_prepare_interactive_startup(&nonexistent.display().to_string());
+
+    assert_eq!(outcome.migration_status, "not_required");
+    assert!(outcome.migration_diagnostics.is_empty());
+    assert_eq!(outcome.bootstrap_status, "failed");
+    assert!(outcome.bootstrap_revision.is_empty());
+    assert_eq!(outcome.bootstrap_diagnostics.len(), 1);
+    assert!(!outcome.bootstrap_diagnostics[0].code.is_empty());
+    assert!(!outcome.bootstrap_diagnostics[0].message.is_empty());
+    assert!(!nonexistent.exists());
+
+    let defaults = user_settings_gui_published_defaults();
+    assert_eq!(
+        outcome.snapshot.update_preferences.classification,
+        "missing"
+    );
+    assert_eq!(outcome.snapshot.update_preferences.revision, "missing");
+    assert_eq!(
+        outcome.snapshot.update_preferences.update_check_enabled,
+        defaults.update_preferences.update_check_enabled
+    );
+    assert_eq!(
+        outcome.snapshot.frontend_state.auto_switch_after_scan,
+        defaults.frontend_state.auto_switch_after_scan
+    );
+}
+
+#[test]
+fn test_user_settings_prepare_interactive_startup_failed_migration_skips_bootstrap() {
+    let root = tempfile::tempdir().unwrap();
+    let legacy_path = root.path().join("CLASSIC Data/CLASSIC Settings.yaml");
+    std::fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
+    let original =
+        std::fs::read(user_settings_fixture_path("previous_location_nested.yaml")).unwrap();
+    std::fs::write(&legacy_path, &original).unwrap();
+    std::fs::write(root.path().join("CLASSIC Backup"), b"blocking file").unwrap();
+
+    let outcome = user_settings_prepare_interactive_startup(&root.path().display().to_string());
+
+    assert_eq!(outcome.migration_status, "failed");
+    assert!(outcome.migration_backup_path.is_empty());
+    assert_eq!(outcome.migration_diagnostics.len(), 1);
+    assert!(!outcome.migration_diagnostics[0].code.is_empty());
+    assert_eq!(outcome.bootstrap_status, "not_required");
+    assert!(outcome.bootstrap_diagnostics.is_empty());
+    assert!(!root.path().join("CLASSIC Settings.yaml").exists());
+    assert_eq!(std::fs::read(&legacy_path).unwrap(), original);
+    assert_eq!(
+        outcome.snapshot.update_preferences.commit_eligibility,
+        "requires_migration"
+    );
+}

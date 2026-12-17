@@ -246,10 +246,26 @@ void ScanSettingsWiringTests::mainwindow_preserves_legacy_settings_on_failed_mig
              qPrintable(QStringLiteral("Unable to read %1").arg(sourcePath)));
 
     const QString sourceText = QString::fromUtf8(file.readAll());
-    // The Rust core owns the whole transition (requirement check, verified backup, rollback), so
-    // MainWindow delegates to one call and never plans, approves, or restores a migration itself.
-    QVERIFY2(sourceText.contains(QStringLiteral("user_settings_migrate_if_required")),
-             "MainWindow should delegate the required migration to the Rust core");
+    const qsizetype loadStart = sourceText.indexOf(QStringLiteral("void MainWindow::loadSettings()"));
+    const qsizetype loadEnd = sourceText.indexOf(QStringLiteral("\nvoid MainWindow::saveRememberedPath"), loadStart);
+    QVERIFY2(loadStart >= 0 && loadEnd > loadStart, "loadSettings should be readable as one function body");
+    const QString loadBody = sourceText.mid(loadStart, loadEnd - loadStart);
+
+    // ADR-0016: The Rust core owns single-pass interactive startup (Silent Startup Migration
+    // before Silent Startup Bootstrap, verified backup, and rollback), so MainWindow delegates
+    // to GuiUserSettings::prepareInteractiveStartup once without modal bootstrap prompts or
+    // redundant startup opens.
+    QCOMPARE(loadBody.count(QStringLiteral("GuiUserSettings::prepareInteractiveStartup")), 1);
+    QVERIFY2(!loadBody.contains(QStringLiteral("GameSetupUserSettings::open")) &&
+                 !loadBody.contains(QStringLiteral("GuiUserSettings::open")),
+             "MainWindow::loadSettings should not perform redundant startup open calls");
+    QVERIFY2(!sourceText.contains(QStringLiteral("user_settings_migrate_if_required")),
+             "MainWindow should use GuiUserSettings::prepareInteractiveStartup instead of standalone migration");
+    QVERIFY2(!sourceText.contains(QStringLiteral("Create User Settings")),
+             "MainWindow should not present a first-run bootstrap confirmation modal");
+    QVERIFY2(sourceText.contains(QStringLiteral(
+                 "presentDegradedUserSettings(QWidget* parent, const classic::gui::GuiUserSettingsSnapshot& snapshot)")),
+             "Degraded User Settings warning should operate directly on GuiUserSettingsSnapshot");
     QVERIFY2(!sourceText.contains(QStringLiteral("user_settings_plan_migration")) &&
                  !sourceText.contains(QStringLiteral("user_settings_apply_migration")) &&
                  !sourceText.contains(QStringLiteral("user_settings_restore_migration")),

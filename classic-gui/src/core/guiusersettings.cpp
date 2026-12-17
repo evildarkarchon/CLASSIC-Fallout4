@@ -253,6 +253,20 @@ GuiUserSettingsSnapshot GuiUserSettings::open(const QString& classicRoot)
     return snapshotFrom(classic::settings::user_settings_open_gui_settings(toStdString(classicRoot)));
 }
 
+GuiUserSettingsInteractiveStartupResult GuiUserSettings::prepareInteractiveStartup(const QString& classicRoot)
+{
+    const auto outcome = classic::settings::user_settings_prepare_interactive_startup(toStdString(classicRoot));
+    return {
+        classic::toQString(outcome.migration_status),
+        classic::toQString(outcome.migration_backup_path),
+        diagnosticsFrom(outcome.migration_diagnostics),
+        classic::toQString(outcome.bootstrap_status),
+        classic::toQString(outcome.bootstrap_revision),
+        diagnosticsFrom(outcome.bootstrap_diagnostics),
+        snapshotFrom(outcome.snapshot),
+    };
+}
+
 GuiUserSettingsSnapshot GuiUserSettings::publishedDefaults()
 {
     return snapshotFrom(classic::settings::user_settings_gui_published_defaults());

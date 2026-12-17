@@ -1,5 +1,6 @@
 #include "core/guiusersettings.h"
 
+#include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -79,6 +80,14 @@ private slots:
     void missing_open_does_not_create_file_and_explicit_bootstrap_commits_overrides();
     /// Both settings commits and window geometry transitions preserve top-level unknowns and refresh revisions.
     void commit_and_geometry_transition_preserve_top_level_unknowns_and_refresh_revision();
+    /// Fresh Installation Root silently bootstraps canonical User Settings once via prepareInteractiveStartup.
+    void prepare_interactive_startup_silently_bootstraps_fresh_root_once();
+    /// Legacy-shape and legacy-location documents migrate before bootstrap and reopen canonical.
+    void prepare_interactive_startup_migrates_legacy_before_bootstrap();
+    /// Malformed and future-major documents stay untouched and expose degraded snapshot diagnostics.
+    void prepare_interactive_startup_leaves_degraded_documents_untouched_with_diagnostics();
+    /// Unwritable missing root reports failed bootstrap diagnostics and falls back to published defaults.
+    void prepare_interactive_startup_reports_failed_bootstrap_with_published_defaults_on_unwritable_root();
 };
 
 void GuiUserSettingsTests::open_returns_every_gui_group_from_one_revision()
@@ -396,6 +405,150 @@ void GuiUserSettingsTests::commit_and_geometry_transition_preserve_top_level_unk
     const QByteArray bytes = persisted.readAll();
     QVERIFY(bytes.contains("ThirdPartyPlugin:"));
     QVERIFY(bytes.contains("retry_count: 3"));
+}
+
+void GuiUserSettingsTests::prepare_interactive_startup_silently_bootstraps_fresh_root_once()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString settingsPath = root.filePath(QStringLiteral("CLASSIC Settings.yaml"));
+
+    const auto first = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
+
+    QCOMPARE(first.migrationStatus, QStringLiteral("not_required"));
+    QVERIFY(first.migrationBackupPath.isEmpty());
+    QVERIFY(first.migrationDiagnostics.empty());
+    QCOMPARE(first.bootstrapStatus, QStringLiteral("bootstrapped"));
+    QVERIFY(first.bootstrapRevision.startsWith(QStringLiteral("sha256:")));
+    QVERIFY(first.bootstrapDiagnostics.empty());
+    QVERIFY(QFile::exists(settingsPath));
+    QCOMPARE(first.snapshot.classification, QStringLiteral("current"));
+    QCOMPARE(first.snapshot.commitEligibility, QStringLiteral("eligible"));
+    QCOMPARE(first.snapshot.revision, first.bootstrapRevision);
+    QVERIFY(first.snapshot.diagnostics.empty());
+
+    const auto second = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
+    QCOMPARE(second.migrationStatus, QStringLiteral("not_required"));
+    QCOMPARE(second.bootstrapStatus, QStringLiteral("not_required"));
+    QVERIFY(second.bootstrapRevision.isEmpty());
+    QVERIFY(second.bootstrapDiagnostics.empty());
+    QCOMPARE(second.snapshot.revision, first.bootstrapRevision);
+}
+
+void GuiUserSettingsTests::prepare_interactive_startup_migrates_legacy_before_bootstrap()
+{
+    // Legacy-location canonical YAML under CLASSIC Data/CLASSIC Settings.yaml.
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QVERIFY(QDir(root.path()).mkpath(QStringLiteral("CLASSIC Data")));
+        const QString legacyPath = root.filePath(QStringLiteral("CLASSIC Data/CLASSIC Settings.yaml"));
+        const QByteArray legacyContent = completeSettings();
+        {
+            QFile file(legacyPath);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(file.write(legacyContent), legacyContent.size());
+        }
+
+        const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
+
+        QCOMPARE(outcome.migrationStatus, QStringLiteral("applied"));
+        QVERIFY(!outcome.migrationBackupPath.isEmpty());
+        QVERIFY(outcome.migrationDiagnostics.empty());
+        QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
+        QVERIFY(outcome.bootstrapDiagnostics.empty());
+        QCOMPARE(outcome.snapshot.classification, QStringLiteral("current"));
+        QCOMPARE(outcome.snapshot.commitEligibility, QStringLiteral("eligible"));
+        QVERIFY(outcome.snapshot.revision.startsWith(QStringLiteral("sha256:")));
+        QFile backup(outcome.migrationBackupPath);
+        QVERIFY(backup.open(QIODevice::ReadOnly));
+        QCOMPARE(backup.readAll(), legacyContent);
+    }
+
+    // Legacy-flat ClassicConfig YAML at CLASSIC Settings.yaml.
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QByteArray flatContent = QByteArrayLiteral("update_check: false\n"
+                                                         "fcx_mode: true\n"
+                                                         "simplify_logs: true\n");
+        writeSettings(root.path(), flatContent);
+
+        const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
+
+        QCOMPARE(outcome.migrationStatus, QStringLiteral("applied"));
+        QVERIFY(!outcome.migrationBackupPath.isEmpty());
+        QVERIFY(outcome.migrationDiagnostics.empty());
+        QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
+        QVERIFY(outcome.bootstrapDiagnostics.empty());
+        QCOMPARE(outcome.snapshot.classification, QStringLiteral("current"));
+        QCOMPARE(outcome.snapshot.commitEligibility, QStringLiteral("eligible"));
+        QVERIFY(!outcome.snapshot.update.updateCheck);
+        QVERIFY(outcome.snapshot.scan.fcxMode);
+        QVERIFY(outcome.snapshot.scan.simplifyLogs);
+        QFile backup(outcome.migrationBackupPath);
+        QVERIFY(backup.open(QIODevice::ReadOnly));
+        QCOMPARE(backup.readAll(), flatContent);
+    }
+}
+
+void GuiUserSettingsTests::prepare_interactive_startup_leaves_degraded_documents_untouched_with_diagnostics()
+{
+    struct DegradedCase {
+        QByteArray content;
+        QString expectedClassification;
+    };
+    const std::vector<DegradedCase> cases{
+        {QByteArrayLiteral("schema_version: [malformed\n"), QStringLiteral("malformed")},
+        {QByteArrayLiteral("schema_version: \"2.0\"\nCLASSIC_Settings:\n  Update Check: true\n"),
+         QStringLiteral("future_major")},
+    };
+
+    for (const auto& testCase : cases) {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        writeSettings(root.path(), testCase.content);
+        const QString settingsPath = root.filePath(QStringLiteral("CLASSIC Settings.yaml"));
+
+        const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
+
+        QCOMPARE(outcome.migrationStatus, QStringLiteral("not_required"));
+        QVERIFY(outcome.migrationDiagnostics.empty());
+        QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
+        QVERIFY(outcome.bootstrapDiagnostics.empty());
+        QCOMPARE(outcome.snapshot.classification, testCase.expectedClassification);
+        QCOMPARE(outcome.snapshot.commitEligibility, QStringLiteral("blocked_untrusted"));
+        QVERIFY(!outcome.snapshot.diagnostics.empty());
+
+        QFile persisted(settingsPath);
+        QVERIFY(persisted.open(QIODevice::ReadOnly));
+        QCOMPARE(persisted.readAll(), testCase.content);
+    }
+}
+
+void GuiUserSettingsTests::
+    prepare_interactive_startup_reports_failed_bootstrap_with_published_defaults_on_unwritable_root()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString nonexistent = root.filePath(QStringLiteral("unwritable-missing-root"));
+
+    const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(nonexistent);
+
+    QCOMPARE(outcome.migrationStatus, QStringLiteral("not_required"));
+    QVERIFY(outcome.migrationDiagnostics.empty());
+    QCOMPARE(outcome.bootstrapStatus, QStringLiteral("failed"));
+    QVERIFY(outcome.bootstrapRevision.isEmpty());
+    QCOMPARE(outcome.bootstrapDiagnostics.size(), std::size_t{1});
+    QVERIFY(!outcome.bootstrapDiagnostics.front().code.isEmpty());
+    QVERIFY(!outcome.bootstrapDiagnostics.front().message.isEmpty());
+    QVERIFY(!QDir(nonexistent).exists());
+
+    const auto defaults = classic::gui::GuiUserSettings::publishedDefaults();
+    QCOMPARE(outcome.snapshot.classification, QStringLiteral("missing"));
+    QCOMPARE(outcome.snapshot.revision, QStringLiteral("missing"));
+    QCOMPARE(outcome.snapshot.update.updateCheck, defaults.update.updateCheck);
+    QCOMPARE(outcome.snapshot.frontend.autoSwitchAfterScan, defaults.frontend.autoSwitchAfterScan);
 }
 
 QTEST_MAIN(GuiUserSettingsTests)

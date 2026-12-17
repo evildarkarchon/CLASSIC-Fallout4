@@ -2,6 +2,7 @@
 //
 // Standalone Catch2 bridge tests for the CXX User Settings surface:
 //   - user-settings.defaults (`user_settings_gui_published_defaults`)
+//   - user-settings.startup (`user_settings_prepare_interactive_startup`)
 //   - user-settings.open (`user_settings_open_gui_settings`, `user_settings_open_game_setup_settings`)
 //   - user-settings.update (`user_settings_preview_update`, `user_settings_commit_update`,
 //                           `user_settings_commit_current`, `user_settings_preview_bootstrap`,
@@ -802,5 +803,90 @@ TEST_CASE("CXX user_settings_commit_current handles one-shot bootstrap, patch, r
                                 message.size() > split + 2;
         }
         REQUIRE(caught_lock_error);
+    }
+}
+
+// ── user-settings.startup ───────────────────────────────────────────────────
+
+TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before bootstrap in one pass",
+          "[bridge][user-settings][startup]") {
+    SECTION("fresh installation root silently bootstraps canonical settings once") {
+        TemporaryDirectory temp("classic-bridge-settings-startup-fresh");
+        const auto settings_path = temp.path() / "CLASSIC Settings.yaml";
+
+        const auto first = settings::user_settings_prepare_interactive_startup(temp.path().string());
+
+        REQUIRE(std::string(first.migration_status) == "not_required");
+        REQUIRE(std::string(first.migration_backup_path).empty());
+        REQUIRE(first.migration_diagnostics.empty());
+        REQUIRE(std::string(first.bootstrap_status) == "bootstrapped");
+        REQUIRE(std::string(first.bootstrap_revision).rfind("sha256:", 0) == 0);
+        REQUIRE(first.bootstrap_diagnostics.empty());
+        REQUIRE(fs::exists(settings_path));
+        REQUIRE(std::string(first.snapshot.update_preferences.source_location) == "canonical");
+        REQUIRE(std::string(first.snapshot.update_preferences.classification) == "current");
+        REQUIRE(std::string(first.snapshot.update_preferences.commit_eligibility) == "eligible");
+        REQUIRE(std::string(first.snapshot.update_preferences.revision) == std::string(first.bootstrap_revision));
+        REQUIRE(first.snapshot.update_preferences.diagnostics.empty());
+
+        const auto second = settings::user_settings_prepare_interactive_startup(temp.path().string());
+        REQUIRE(std::string(second.migration_status) == "not_required");
+        REQUIRE(std::string(second.bootstrap_status) == "not_required");
+        REQUIRE(std::string(second.bootstrap_revision).empty());
+        REQUIRE(second.bootstrap_diagnostics.empty());
+        REQUIRE(std::string(second.snapshot.update_preferences.revision) == std::string(first.bootstrap_revision));
+    }
+
+    SECTION("legacy-location settings migrate before bootstrap and return canonical snapshot") {
+        TemporaryDirectory temp("classic-bridge-settings-startup-legacy");
+        const auto legacy_dir = temp.path() / "CLASSIC Data";
+        fs::create_directories(legacy_dir);
+        const auto legacy_path = legacy_dir / "CLASSIC Settings.yaml";
+        write_bytes(legacy_path, CANONICAL_CURRENT_NESTED);
+
+        const auto outcome = settings::user_settings_prepare_interactive_startup(temp.path().string());
+
+        REQUIRE(std::string(outcome.migration_status) == "applied");
+        REQUIRE_FALSE(std::string(outcome.migration_backup_path).empty());
+        REQUIRE(outcome.migration_diagnostics.empty());
+        REQUIRE(read_bytes(fs::path(std::string(outcome.migration_backup_path))) == CANONICAL_CURRENT_NESTED);
+        REQUIRE(std::string(outcome.bootstrap_status) == "not_required");
+        REQUIRE(outcome.bootstrap_diagnostics.empty());
+        REQUIRE(std::string(outcome.snapshot.update_preferences.source_location) == "canonical");
+        REQUIRE(std::string(outcome.snapshot.update_preferences.classification) == "current");
+        REQUIRE(std::string(outcome.snapshot.update_preferences.commit_eligibility) == "eligible");
+    }
+
+    SECTION("malformed settings remain untouched and return blocked_untrusted diagnostics") {
+        TemporaryDirectory temp("classic-bridge-settings-startup-malformed");
+        const auto settings_path = temp.path() / "CLASSIC Settings.yaml";
+        const std::string broken = "schema_version: [malformed\n";
+        write_bytes(settings_path, broken);
+
+        const auto outcome = settings::user_settings_prepare_interactive_startup(temp.path().string());
+
+        REQUIRE(std::string(outcome.migration_status) == "not_required");
+        REQUIRE(std::string(outcome.bootstrap_status) == "not_required");
+        REQUIRE(std::string(outcome.snapshot.update_preferences.classification) == "malformed");
+        REQUIRE(std::string(outcome.snapshot.update_preferences.commit_eligibility) == "blocked_untrusted");
+        REQUIRE_FALSE(outcome.snapshot.update_preferences.diagnostics.empty());
+        REQUIRE(read_bytes(settings_path) == broken);
+    }
+
+    SECTION("unwritable missing root reports failed bootstrap and returns published defaults") {
+        TemporaryDirectory temp("classic-bridge-settings-startup-unwritable");
+        const auto nonexistent = temp.path() / "missing-root";
+
+        const auto outcome = settings::user_settings_prepare_interactive_startup(nonexistent.string());
+
+        REQUIRE(std::string(outcome.migration_status) == "not_required");
+        REQUIRE(std::string(outcome.bootstrap_status) == "failed");
+        REQUIRE(std::string(outcome.bootstrap_revision).empty());
+        REQUIRE(outcome.bootstrap_diagnostics.size() == 1u);
+        REQUIRE_FALSE(std::string(outcome.bootstrap_diagnostics[0].code).empty());
+        REQUIRE_FALSE(std::string(outcome.bootstrap_diagnostics[0].message).empty());
+        REQUIRE_FALSE(fs::exists(nonexistent));
+        REQUIRE(std::string(outcome.snapshot.update_preferences.classification) == "missing");
+        REQUIRE(std::string(outcome.snapshot.update_preferences.revision) == "missing");
     }
 }
