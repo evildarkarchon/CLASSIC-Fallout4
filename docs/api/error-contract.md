@@ -148,9 +148,9 @@ A stale content revision and a validation rejection are normal commit outcomes r
 
 | Surface | Expected outcome and operational error shape |
 | --- | --- |
-| C++ (CXX) | `user_settings_commit_update(...) -> Result<UserSettingsCommitResultDto>` returns `committed`, `conflict`, or `rejected`; operational failures throw `rust::Error` whose message begins with the stable core code. |
+| C++ (CXX) | `user_settings_commit_update(...)`, `user_settings_commit_current(...)`, and `user_settings_commit_frontend_geometry_transition(...)` return `Result<UserSettingsCommitResultDto>` with `committed`, `conflict`, or `rejected`; operational failures throw `rust::Error` whose message begins with the stable core code. |
 
-The CXX request shim compares the supplied preview revision and revalidates the raw update before delegating to the locked core commit, so it never trusts flattened preview fields as an accepted Rust artifact.
+The CXX request shims parse the supplied revision token (when applicable) and delegate directly to `classic-user-settings-core`'s revision-checked commit seams (`UserSettings::commit_update`, `UserSettings::commit_current_update`, and `UserSettings::commit_frontend_state_transition`), keeping all revision comparison, validation, and locked publication in Rust (ADR-0016).
 
 ---
 
@@ -160,7 +160,7 @@ Stale apply and restore revisions are normal conflict outcomes, not operational 
 
 | Surface | Expected outcome and operational error shape |
 | --- | --- |
-| C++ (CXX) | `user_settings_migrate_if_required(...)` never throws: it reports `not_required`, `applied`, `unavailable`, `conflict`, or `failed` as the DTO `status`, and a `failed` outcome carries the stable core `UserSettingsMigrationError::code()` as its diagnostic code. Restore has no CXX entry point. |
+| C++ (CXX) | `user_settings_migrate_if_required(...)` and `user_settings_prepare_interactive_startup(...)` never throw: they report `not_required`, `applied`, `unavailable`, `conflict`, or `failed` for migration (and `not_required`, `bootstrapped`, `conflict`, or `failed` for startup bootstrap), carrying the stable core error `code()` as the diagnostic code on `failed`. Restore has no CXX entry point. |
 
 The CXX bridge plans and applies entirely inside Rust, so no caller-owned DTO bytes are ever published. A reversed in-memory plan is review data and cannot substitute for the verified receipt required by restore.
 

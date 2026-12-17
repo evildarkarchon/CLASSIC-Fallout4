@@ -6,7 +6,7 @@
 //! outcomes for silent logging, reading disk once on a normal current canonical document while
 //! keeping [`UserSettings::open`] strictly read-only.
 
-use crate::automatic_bootstrap::bootstrap_opened_if_missing;
+use crate::automatic_bootstrap::bootstrap_if_missing;
 use crate::automatic_migration::migrate_opened_if_required;
 use crate::{
     AutomaticBootstrapOutcome, AutomaticMigrationOutcome, CommitEligibility, Revision, UserSettings,
@@ -57,7 +57,7 @@ pub fn prepare_interactive_startup(classic_root: impl AsRef<Path>) -> Interactiv
     }
 
     if matches!(settings.revision(), Revision::Missing) {
-        let bootstrap = bootstrap_opened_if_missing(classic_root, &settings);
+        let bootstrap = bootstrap_if_missing(classic_root, &settings);
         let final_settings = match bootstrap {
             AutomaticBootstrapOutcome::Bootstrapped { .. }
             | AutomaticBootstrapOutcome::Conflict { .. } => UserSettings::open(classic_root),

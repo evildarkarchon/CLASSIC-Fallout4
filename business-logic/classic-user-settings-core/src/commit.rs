@@ -2,8 +2,8 @@
 
 use crate::default_settings::published_defaults_document;
 use crate::{
-    AcceptedUserSettingsUpdate, FrontendStateTransition, GuiWindow, Revision, UpdateDiagnostic,
-    UserSettings, UserSettingsUpdate, UserSettingsUpdateField, UserSettingsUpdatePreview,
+    AcceptedUserSettingsUpdate, FrontendStateTransition, Revision, UpdateDiagnostic, UserSettings,
+    UserSettingsUpdate, UserSettingsUpdateField, UserSettingsUpdatePreview,
 };
 use classic_durable_publication as durable_publication;
 use classic_shared_core::yaml::YamlOperations;
@@ -219,67 +219,6 @@ impl UserSettings {
             classic_root.as_ref(),
             expected_revision,
             transition.into_update(),
-        )
-    }
-
-    /// Publishes one accepted GUI geometry transition with at most one conflict replay.
-    ///
-    /// Geometry is replay-safe because it contains only the completed widget transition, not
-    /// other editable form values. The core reopens and revalidates the complete transition for
-    /// each attempt; a second concurrent edit is returned as a conflict without being overwritten.
-    /// Operational reopen, lock, parse, and publication failures return
-    /// [`UserSettingsCommitError`] without partially persisting the transition.
-    pub fn commit_frontend_geometry_transition(
-        classic_root: impl AsRef<Path>,
-        expected_revision: &Revision,
-        window: GuiWindow,
-        maximized: bool,
-        width: i64,
-        height: i64,
-    ) -> Result<UserSettingsFrontendTransitionOutcome, UserSettingsCommitError> {
-        Self::commit_frontend_state_transition(
-            classic_root,
-            expected_revision,
-            FrontendStateTransition::GuiWindowGeometry {
-                window,
-                maximized,
-                width,
-                height,
-            },
-        )
-    }
-
-    /// Publishes one accepted `UI.iced.*`-only transition with at most one conflict replay.
-    ///
-    /// Rejects any update containing fields outside `UI.iced.*` (or containing no `UI.iced.*`
-    /// fields at all) before touching disk. Patches only the requested `UI.iced.*` leaves,
-    /// preserves `CLASSIC_Settings.*`, `UI.preferences.*`, `UI.window_geometry.*`, `UI.tui.*`,
-    /// and unknown entries losslessly, and never auto-bootstraps a missing document.
-    pub fn commit_iced_state_transition(
-        classic_root: impl AsRef<Path>,
-        expected_revision: &Revision,
-        update: UserSettingsUpdate,
-    ) -> Result<UserSettingsFrontendTransitionOutcome, UserSettingsCommitError> {
-        if update.has_non_iced_fields() {
-            return Ok(UserSettingsFrontendTransitionOutcome::Rejected {
-                diagnostics: vec![UpdateDiagnostic::for_preview(
-                    "iced_transition_disallows_non_iced_fields",
-                    "Iced state transitions may only update fields under UI.iced",
-                )],
-            });
-        }
-        if !update.has_iced_fields() {
-            return Ok(UserSettingsFrontendTransitionOutcome::Rejected {
-                diagnostics: vec![UpdateDiagnostic::for_preview(
-                    "iced_transition_requires_iced_fields",
-                    "Iced state transitions must specify at least one field under UI.iced",
-                )],
-            });
-        }
-        commit_frontend_transition_with_single_retry(
-            classic_root.as_ref(),
-            expected_revision,
-            update,
         )
     }
 }

@@ -114,33 +114,12 @@ impl UserSettingsUpdate {
         self
     }
 
-    /// Requests the normal-state dimensions and maximized state remembered for one GUI window.
-    ///
-    /// Signed dimensions are retained until preview so adapters can return structured validation
-    /// diagnostics after checking the complete User Settings Update.
-    pub fn with_window_geometry(
-        mut self,
-        window: GuiWindow,
-        maximized: bool,
-        width: i64,
-        height: i64,
-    ) -> Self {
-        self.window_geometry.insert(
-            window,
-            PendingWindowGeometry {
-                maximized,
-                width,
-                height,
-            },
-        );
-        self
-    }
-
     /// Requests one complete remembered TUI presentation-state transition.
     ///
-    /// Signed numeric values are retained until preview so adapters receive structured
-    /// diagnostics for the complete all-or-nothing transition.
-    pub fn with_tui_remembered_state(
+    /// Crate-internal helper kept solely for [`crate::import_legacy_tui_state`] and
+    /// [`FrontendStateTransition::into_update`] under ADR-0016; interactive callers must persist
+    /// remembered presentation state through [`UserSettings::commit_frontend_state_transition`].
+    pub(crate) fn with_tui_remembered_state(
         mut self,
         active_tab: i64,
         results_panel_width: i64,
@@ -152,108 +131,6 @@ impl UserSettingsUpdate {
             sort_ascending,
         });
         self
-    }
-
-    /// Requests the remembered main-window geometry under `UI.iced.main_window`.
-    ///
-    /// Width and height must be positive (`> 0`) at preview time.
-    pub fn with_iced_main_window(mut self, maximized: bool, width: u32, height: u32) -> Self {
-        self.iced_main_window = Some(PendingIcedMainWindow {
-            maximized,
-            width,
-            height,
-        });
-        self
-    }
-
-    /// Requests the remembered detached Papyrus Monitor dimensions under `UI.iced.papyrus_window`.
-    ///
-    /// Width and height must be positive (`> 0`) at preview time.
-    pub fn with_iced_papyrus_window(mut self, width: u32, height: u32) -> Self {
-        self.iced_papyrus_window = Some(PendingIcedPapyrusWindow { width, height });
-        self
-    }
-
-    /// Requests the remembered Results Markdown viewer zoom percentage under
-    /// `UI.iced.results_zoom_percent` (`80..=200`).
-    pub fn with_iced_results_zoom_percent(mut self, zoom_percent: u16) -> Self {
-        self.iced_results_zoom_percent = Some(zoom_percent);
-        self
-    }
-
-    /// Requests the remembered Results list-pane width percentage under
-    /// `UI.iced.results_list_width_percent` (`20..=60`).
-    pub fn with_iced_results_list_width_percent(mut self, width_percent: u8) -> Self {
-        self.iced_results_list_width_percent = Some(width_percent);
-        self
-    }
-
-    /// Returns whether this update requests at least one field under `UI.iced`.
-    pub(crate) fn has_iced_fields(&self) -> bool {
-        self.iced_main_window.is_some()
-            || self.iced_papyrus_window.is_some()
-            || self.iced_results_zoom_percent.is_some()
-            || self.iced_results_list_width_percent.is_some()
-    }
-
-    /// Returns whether this update requests any field outside `UI.iced`.
-    ///
-    /// Uses exhaustive field destructuring so any newly added non-`UI.iced` update field is
-    /// classified at compile time and cannot bypass `commit_iced_state_transition`'s scope guard.
-    pub(crate) fn has_non_iced_fields(&self) -> bool {
-        let Self {
-            update_check,
-            update_source,
-            auto_switch_after_scan,
-            window_geometry,
-            tui_remembered_state,
-            iced_main_window: _,
-            iced_papyrus_window: _,
-            iced_results_zoom_percent: _,
-            iced_results_list_width_percent: _,
-            managed_game,
-            game_version_selection,
-            game_root,
-            game_executable,
-            documents_root,
-            ini_folder,
-            mods_folder,
-            papyrus_log_path,
-            fcx_mode,
-            simplify_logs,
-            show_statistics,
-            formid_value_lookup,
-            formid_databases,
-            formid_databases_for_game,
-            move_unsolved_logs,
-            unsolved_logs_destination,
-            custom_scan_input,
-            max_concurrent_scans,
-        } = self;
-
-        update_check.is_some()
-            || update_source.is_some()
-            || auto_switch_after_scan.is_some()
-            || !window_geometry.is_empty()
-            || tui_remembered_state.is_some()
-            || managed_game.is_some()
-            || game_version_selection.is_some()
-            || game_root.is_some()
-            || game_executable.is_some()
-            || documents_root.is_some()
-            || ini_folder.is_some()
-            || mods_folder.is_some()
-            || papyrus_log_path.is_some()
-            || fcx_mode.is_some()
-            || simplify_logs.is_some()
-            || show_statistics.is_some()
-            || formid_value_lookup.is_some()
-            || formid_databases.is_some()
-            || formid_databases_for_game.is_some()
-            || move_unsolved_logs.is_some()
-            || unsolved_logs_destination.is_some()
-            || custom_scan_input.is_some()
-            || max_concurrent_scans.is_some()
     }
 
     /// Requests a new managed game.
@@ -522,25 +399,32 @@ impl FrontendStateTransition {
                 maximized,
                 width,
                 height,
-            } => UserSettingsUpdate::new().with_window_geometry(window, maximized, width, height),
+            } => {
+                let mut update = UserSettingsUpdate::new();
+                update.window_geometry.insert(
+                    window,
+                    PendingWindowGeometry {
+                        maximized,
+                        width,
+                        height,
+                    },
+                );
+                update
+            }
             Self::Iced(iced) => {
                 let mut update = UserSettingsUpdate::new();
                 if let Some(main_window) = iced.main_window {
-                    update = update.with_iced_main_window(
-                        main_window.maximized,
-                        main_window.width,
-                        main_window.height,
-                    );
+                    update.iced_main_window = Some(PendingIcedMainWindow {
+                        maximized: main_window.maximized,
+                        width: main_window.width,
+                        height: main_window.height,
+                    });
                 }
                 if let Some((width, height)) = iced.papyrus_window {
-                    update = update.with_iced_papyrus_window(width, height);
+                    update.iced_papyrus_window = Some(PendingIcedPapyrusWindow { width, height });
                 }
-                if let Some(zoom) = iced.results_zoom_percent {
-                    update = update.with_iced_results_zoom_percent(zoom);
-                }
-                if let Some(width_percent) = iced.results_list_width_percent {
-                    update = update.with_iced_results_list_width_percent(width_percent);
-                }
+                update.iced_results_zoom_percent = iced.results_zoom_percent;
+                update.iced_results_list_width_percent = iced.results_list_width_percent;
                 update
             }
             Self::Tui(tui) => UserSettingsUpdate::new().with_tui_remembered_state(

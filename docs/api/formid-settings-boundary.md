@@ -56,13 +56,13 @@ Games whose scan reads no rows are absent. `classic-user-settings-core` (`tests/
 
 `UserSettingsUpdate::with_formid_databases_for_game(game, paths)` is the only way a frontend saves one game's rows; none rewrites the raw map by its own game key.
 
-- **Fallout 4 VR**: the rows are stored under `Fallout4` and a legacy `Fallout4VR` key is removed. The removal is never silent: it is reported as `legacy_formid_databases_key_removed` (field `/CLASSIC_Settings/FormID Databases`) on `AcceptedUserSettingsUpdate::diagnostics()` before commit, and again on `UserSettingsCommitOutcome::Committed { diagnostics, .. }`.
+- **Fallout 4 VR**: the rows are stored under `Fallout4` and a legacy `Fallout4VR` key is removed. The removal is never silent: it is reported as `legacy_formid_databases_key_removed` (field `/CLASSIC_Settings/FormID Databases`) on `AcceptedUserSettingsUpdate::diagnostics()` in Rust previews, and on `UserSettingsCommitOutcome::Committed { diagnostics, .. }` / `UserSettingsUpdateCommitOutcome::Committed { diagnostics, .. }`.
 - **Every other game** replaces only its own key; every other game's rows, including legacy `Fallout4VR` rows, are preserved.
-- The save publishes the complete resulting mapping as the one accepted `FormID Databases` field, anchored to the preview revision, so the stored document shape is unchanged.
+- The save publishes the complete resulting mapping as the one accepted `FormID Databases` field, anchored to the base revision, so the stored document shape is unchanged.
 
 | Surface | Save request | Effect diagnostics |
 | --- | --- | --- |
-| CXX | `UserSettingsUpdateDto::has_formid_database_save`, `formid_database_save_game`, `formid_database_save_paths` | `UserSettingsUpdatePreviewDto::diagnostics` when accepted; `UserSettingsCommitResultDto::diagnostics` when committed |
+| CXX | `UserSettingsUpdateDto::has_formid_database_save`, `formid_database_save_game`, `formid_database_save_paths` | `UserSettingsCommitResultDto::diagnostics` when committed |
 
 The GUI Settings dialog lists `GuiCrashLogScanSettings::scanFormIdDatabases` for the managed game (so a VR user with legacy rows sees the merged list), saves through `GuiUserSettingsChanges::formIdDatabaseSave`, and shows any committed effect diagnostics in an information box. `classic-user-settings-core/tests/formid_database_save_behavior.rs` and `classic-gui/tests/test_settingsdialog_behavior.cpp` pin VR legacy-key removal, other-game preservation, and non-VR saves keeping legacy VR rows.
 
@@ -144,7 +144,7 @@ No frontend or CXX bridge module exposes a flat settings facade. The C++ bridge'
 
 ## Surfaces that expose typed User Settings FormID databases
 
-The CXX `classic::settings` bridge exposes `CrashLogScanSettings.formid_databases` from the canonical nested document together with its preference origin, plus the game-aware scan projection described above. Its update-preview bridge validates requested replacement maps without writing. The native CLI consumes the narrow CXX typed group and launches through Crash Log Scan Launch ([`classic-scan-launch.md`](classic-scan-launch.md)), which selects the scanned game's rows with `formid_databases_for_game`, including the Fallout 4 VR read rule. The native GUI consumes the aggregate `GuiSettingsSnapshotDto`, whose four settings groups come from one source revision. The Rust TUI launches through Crash Log Scan Launch (`classic_scan_launch::prepare_launch`), which calls `formid_databases_for_game` for the scanned game, so the TUI selects no rows itself. Every maintained frontend takes the scanned game's rows from the Rust read and projects explicit `CrashLogScanFacts`; scanlog core never opens a settings document.
+The CXX `classic::settings` bridge exposes `CrashLogScanSettingsDto.formid_databases` inside `GuiSettingsSnapshotDto` together with its preference origin, plus the game-aware scan projection described above. Its commit bridge validates requested replacement maps and game-aware saves all-or-nothing in Rust before writing. The native CLI launches through Crash Log Scan Launch ([`classic-scan-launch.md`](classic-scan-launch.md)), which opens User Settings read-only in Rust and selects the scanned game's rows with `formid_databases_for_game`, including the Fallout 4 VR read rule. The native GUI consumes the aggregate `GuiSettingsSnapshotDto`, whose four settings groups come from one source revision. The Rust TUI and `classic-iced` launch through Crash Log Scan Launch (`classic_scan_launch::prepare_launch`), which calls `formid_databases_for_game` for the scanned game, so no frontend selects rows itself. Every maintained frontend takes the scanned game's rows from the Rust read and projects explicit `CrashLogScanFacts`; scanlog core never opens a settings document.
 
 ## Native GUI typed edit and scan-launch surface
 
@@ -154,7 +154,7 @@ Contributor-visible GUI details:
 
 - the list is still labeled `Additional FormID Databases`
 - helper text still says the built-in database is always included
-- accepting the dialog previews and commits FormID rows with every other selected setting as one atomic update
+- accepting the dialog validates and commits FormID rows with every other selected setting as one atomic revision-anchored update
 - cancel performs no update; rejection writes nothing; a stale revision reports a conflict and preserves the newer document
 - the preservation-aware Rust patch retains unknown keys, unrelated known-invalid values, and other games' FormID lists
 - a committed save that removed a legacy `Fallout4VR` key shows the `legacy_formid_databases_key_removed` diagnostic in a `Settings Saved` information box

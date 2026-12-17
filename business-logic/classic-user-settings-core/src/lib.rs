@@ -18,7 +18,7 @@ mod preference;
 mod scan_settings;
 mod update;
 
-pub use automatic_bootstrap::{AutomaticBootstrapOutcome, bootstrap_if_missing};
+pub use automatic_bootstrap::AutomaticBootstrapOutcome;
 pub use automatic_migration::{AutomaticMigrationOutcome, migrate_if_required};
 pub use commit::{
     UserSettingsCommitError, UserSettingsCommitOutcome, UserSettingsFrontendTransitionOutcome,

@@ -381,19 +381,50 @@ fn empty_iced_transition_rejects_before_disk_io_and_invalid_values_reject_all_or
     .expect_err("non-empty transition on unreadable root must return commit_source_unavailable");
     assert_eq!(unavailable_err.code(), "commit_source_unavailable");
 
-    // Invalid TUI and Iced transition ranges reject without writing or creating a lock file.
+    // Invalid GUI, TUI, and Iced transition ranges reject in one pass without writing or creating a lock file.
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("CLASSIC Settings.yaml");
     write_rich_settings(&path);
     let before = std::fs::read(&path).unwrap();
     let opened = UserSettings::open(root.path());
 
+    let bad_gui = UserSettings::commit_frontend_state_transition(
+        root.path(),
+        opened.revision(),
+        FrontendStateTransition::GuiWindowGeometry {
+            window: GuiWindow::Main,
+            maximized: false,
+            width: 0,
+            height: -1,
+        },
+    )
+    .unwrap();
+    let UserSettingsFrontendTransitionOutcome::Rejected { diagnostics } = bad_gui else {
+        panic!("non-positive GUI dimensions must reject: {bad_gui:?}");
+    };
+    assert_eq!(
+        diagnostics
+            .iter()
+            .map(|d| (d.field_path(), d.code()))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                Some("/UI/window_geometry/main_tab/width"),
+                "invalid_range_gui_geometry_width",
+            ),
+            (
+                Some("/UI/window_geometry/main_tab/height"),
+                "invalid_range_gui_geometry_height",
+            ),
+        ]
+    );
+
     let bad_tui = UserSettings::commit_frontend_state_transition(
         root.path(),
         opened.revision(),
         FrontendStateTransition::Tui(TuiRememberedStateTransition {
-            active_tab: 9,
-            results_panel_width: -1,
+            active_tab: 4,
+            results_panel_width: i64::from(u16::MAX) + 1,
             sort_ascending: true,
         }),
     )
@@ -402,10 +433,16 @@ fn empty_iced_transition_rejects_before_disk_io_and_invalid_values_reject_all_or
         panic!("out-of-range TUI transition must reject: {bad_tui:?}");
     };
     assert_eq!(
-        diagnostics.iter().map(|d| d.code()).collect::<Vec<_>>(),
+        diagnostics
+            .iter()
+            .map(|d| (d.field_path(), d.code()))
+            .collect::<Vec<_>>(),
         vec![
-            "invalid_range_tui_active_tab",
-            "invalid_range_tui_results_panel_width",
+            (Some("/UI/tui/active_tab"), "invalid_range_tui_active_tab"),
+            (
+                Some("/UI/tui/results_panel_width"),
+                "invalid_range_tui_results_panel_width",
+            ),
         ]
     );
 
@@ -413,9 +450,14 @@ fn empty_iced_transition_rejects_before_disk_io_and_invalid_values_reject_all_or
         root.path(),
         opened.revision(),
         FrontendStateTransition::Iced(IcedStateTransition {
-            results_zoom_percent: Some(500),
-            results_list_width_percent: Some(10),
-            ..IcedStateTransition::default()
+            main_window: Some(IcedMainWindowTransition {
+                maximized: false,
+                width: 0,
+                height: 0,
+            }),
+            papyrus_window: Some((0, 0)),
+            results_zoom_percent: Some(79),
+            results_list_width_percent: Some(61),
         }),
     )
     .unwrap();
@@ -423,10 +465,35 @@ fn empty_iced_transition_rejects_before_disk_io_and_invalid_values_reject_all_or
         panic!("out-of-range Iced transition must reject: {bad_iced:?}");
     };
     assert_eq!(
-        diagnostics.iter().map(|d| d.code()).collect::<Vec<_>>(),
+        diagnostics
+            .iter()
+            .map(|d| (d.field_path(), d.code()))
+            .collect::<Vec<_>>(),
         vec![
-            "invalid_range_iced_results_zoom_percent",
-            "invalid_range_iced_results_list_width_percent",
+            (
+                Some("/UI/iced/main_window/width"),
+                "invalid_range_iced_main_window_width",
+            ),
+            (
+                Some("/UI/iced/main_window/height"),
+                "invalid_range_iced_main_window_height",
+            ),
+            (
+                Some("/UI/iced/papyrus_window/width"),
+                "invalid_range_iced_papyrus_window_width",
+            ),
+            (
+                Some("/UI/iced/papyrus_window/height"),
+                "invalid_range_iced_papyrus_window_height",
+            ),
+            (
+                Some("/UI/iced/results_zoom_percent"),
+                "invalid_range_iced_results_zoom_percent",
+            ),
+            (
+                Some("/UI/iced/results_list_width_percent"),
+                "invalid_range_iced_results_list_width_percent",
+            ),
         ]
     );
     assert_eq!(std::fs::read(&path).unwrap(), before);
