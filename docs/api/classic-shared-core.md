@@ -655,7 +655,7 @@ Cache-bypass note: `classic-version-registry-core` and `classic-user-settings-co
 
 ### C++ bridge surface
 
-The C++ bridge module `classic::settings` exposes only the `YamlOps` operations native frontends call (`yaml_ops_new`, `yaml_ops_load_file`, `yaml_ops_get_string`) on an opaque `YamlOps` handle. See [`classic-cpp-bridge-data-entrypoints.md`](classic-cpp-bridge-data-entrypoints.md) for the full entry-point list.
+`classic_shared_core::yaml` is Rust-only. The former `YamlOps` handle and its `yaml_ops_*` functions (`yaml_ops_new`, `yaml_ops_load_file`, `yaml_ops_get_string`) were retired from `classic::settings` under [ADR-0017](../adr/0017-single-installed-yaml-data-selector.md) and [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md) once `classic-gui`'s Help button moved onto `classic::config::load_help_popup_main`. See [`cxx-bridge-policy.md`](cxx-bridge-policy.md) and [`classic-cpp-bridge-data-entrypoints.md`](classic-cpp-bridge-data-entrypoints.md) for the full bridge surface.
 
 ### Validators (`yaml::validators`)
 

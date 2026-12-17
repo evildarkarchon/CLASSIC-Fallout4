@@ -2551,6 +2551,51 @@ fn load_installed_help_popup_main_reads_previous_candidate_without_promoting_whe
 }
 
 #[test]
+fn load_installed_help_popup_main_falls_back_to_bundled_when_canonical_absent_and_previous_invalid()
+{
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install_with_main(
+        installation.path(),
+        &main_yaml_with_help("9.1.0", Some("\"Bundled help after invalid prev\"")),
+    );
+    let cache = cache_dir(cache_root.path());
+    std::fs::create_dir_all(&cache).expect("cache dir should be created");
+    let canonical_path = cache.join("CLASSIC Main.yaml");
+    let previous_path = cache.join("CLASSIC Main.yaml.prev");
+    let invalid_previous = main_yaml_with_help("9.1.5", Some("\"   \\n\\t  \""));
+    std::fs::write(&previous_path, &invalid_previous).expect("invalid previous Main should be written");
+
+    let loaded = load_installed_help_popup_main_with_env(
+        installation.path(),
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("absent canonical + invalid .prev should fall back to bundled");
+
+    assert_eq!(loaded.text(), "Bundled help after invalid prev");
+    assert_eq!(loaded.provenance(), InstalledYamlDataProvenance::Bundled);
+    assert!(
+        loaded.diagnostics().iter().any(|diagnostic| {
+            diagnostic.role() == Some(InstalledYamlDataRole::Main)
+                && diagnostic.candidate() == Some(InstalledYamlDataProvenance::Previous)
+                && diagnostic.path() == Some(previous_path.as_path())
+                && diagnostic.kind() == InstalledYamlDataDiagnosticKind::InvalidRoleData
+        }),
+        "expected Previous InvalidRoleData diagnostic, got {:?}",
+        loaded.diagnostics()
+    );
+    assert!(
+        !canonical_path.exists(),
+        "fallback after invalid .prev must not create or promote canonical cache file"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&previous_path).expect("invalid .prev should remain readable"),
+        invalid_previous,
+        "rejected .prev file must remain untouched on disk"
+    );
+}
+
+#[test]
 fn load_installed_help_popup_main_falls_back_directly_to_bundled_skipping_prev_without_mutating_cache()
 {
     let cases = [

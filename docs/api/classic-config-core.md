@@ -555,7 +555,7 @@ That shared-runtime rule matters for contributors: if you extend this crate, kee
 - [`classic-file-io-core`](classic-file-io-core.md) - supplies `FileIOError`, the typed error of the install and rollback operations owned here
 - [`classic-update-core`](classic-update-core.md) - YAML Data Update Channel; drives `install_atomic` and `rollback` against the YAML cache location owned here
 - [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - converts `YamlDataCore` and `CrashgenEntryRaw` into analysis configuration, and evaluates the crashgen rule model through `CrashgenSettingsAnalyzer`
-- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - bridges `locate_installation_root` and `persist_game_local_paths` to C++ frontends via the shared runtime
+- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - bridges `locate_installation_root` (`classic::config::locate_installation_root`), `load_installed_help_popup_main` (`classic::config::load_help_popup_main`), and `persist_game_local_paths` (`classic::config::save_local_yaml_paths`) to C++ frontends (`locate_installation_root` and `load_installed_help_popup_main` run synchronously, while `persist_game_local_paths` uses the shared runtime)
 
 In practice, `classic-config-core` is the data-loading layer between raw YAML files and higher-level analysis, frontend, and CXX bridge code.
 

@@ -26,14 +26,14 @@ set(CMAKE_AUTORCC ON)
 # its own configure step (see `classic-cli/CMakeLists.txt`); the TUI does
 # the same in `ui-applications/classic-tui/build.rs`. Sourcing the
 # installed-binary version from this install-immutable bundled file —
-# instead of the runtime cache-preferring `load_main_yaml_version`
-# loader — guarantees a per-user YAML data update cannot move the
-# broadcast version ahead of the actual installed executable, which would
-# otherwise suppress real binary upgrade prompts via
-# QApplication::applicationVersion(). This is the codex adversarial-review
-# fix for the binary-identity bug; the runtime loader stays available for
-# data/schema decisions but MUST NOT be the source of truth for the GUI's
-# self-reported version.
+# instead of a runtime cache-preferring Main YAML loader under
+# `classic_config_core::installed_yaml_data` — guarantees a per-user YAML
+# data update cannot move the broadcast version ahead of the actual
+# installed executable, which would otherwise suppress real binary upgrade
+# prompts via QApplication::applicationVersion(). This is the codex
+# adversarial-review fix for the binary-identity bug; the runtime Installed
+# YAML Data selector stays responsible for data/schema decisions but MUST
+# NOT be the source of truth for the GUI's self-reported version.
 set(_CLASSIC_MAIN_YAML "${CMAKE_SOURCE_DIR}/../CLASSIC Data/databases/CLASSIC Main.yaml")
 include(ClassicAppVersion)
 classic_extract_main_yaml_version("${_CLASSIC_MAIN_YAML}" CLASSIC_APP_VERSION)

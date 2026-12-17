@@ -115,8 +115,8 @@ target_include_directories(ClassicGui PRIVATE
 # `CLASSIC_Info.version` from `CLASSIC Main.yaml` at configure time.
 # `main.cpp` reads it through the `CLASSIC_GUI_VERSION` macro to set
 # `QApplication::applicationVersion()`, which feeds the app-update
-# notification check. Sourcing the version this way (instead of the
-# runtime cache-preferring `load_main_yaml_version` loader) keeps a
+# notification check. Sourcing the version this way (instead of a runtime
+# cache-preferring Main YAML loader under `installed_yaml_data`) keeps a
 # per-user YAML data update from moving the broadcast version ahead of
 # the actual installed binary.
 target_compile_definitions(ClassicGui PRIVATE

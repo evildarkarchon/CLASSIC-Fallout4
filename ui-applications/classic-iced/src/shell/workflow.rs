@@ -17,7 +17,6 @@ use classic_user_settings_core::{
     UserSettingsFrontendTransitionOutcome, UserSettingsUpdate,
     UserSettingsUpdateCommitOutcome as CoreUpdateCommitOutcome,
 };
-use classic_vocabulary::Vocabulary;
 use iced::{Subscription, Task};
 
 /// Structured outcome of an explicit ADR-0004 `User Settings` commit.
@@ -221,37 +220,7 @@ where
 /// structured diagnostics.
 #[must_use]
 pub fn format_help_load_error(error: &InstalledHelpPopupMainError) -> String {
-    match error {
-        InstalledHelpPopupMainError::NoUsableSource { diagnostics } => {
-            if diagnostics.is_empty() {
-                return error.to_string();
-            }
-            let detail = diagnostics
-                .iter()
-                .map(|diagnostic| {
-                    let kind = diagnostic.kind().label();
-                    match (diagnostic.candidate(), diagnostic.path()) {
-                        (Some(candidate), Some(path)) => format!(
-                            "{} ({}): {}: {}",
-                            candidate.label(),
-                            path.display(),
-                            kind,
-                            diagnostic.message()
-                        ),
-                        (Some(candidate), None) => {
-                            format!("{}: {}: {}", candidate.label(), kind, diagnostic.message())
-                        }
-                        (None, Some(path)) => {
-                            format!("{} ({}): {}", path.display(), kind, diagnostic.message())
-                        }
-                        (None, None) => format!("{}: {}", kind, diagnostic.message()),
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("; ");
-            format!("Failed to load CLASSIC Help text: {detail}")
-        }
-    }
+    format!("Failed to load CLASSIC Help text: {error}")
 }
 
 /// Loads the canonical `Help` popup text synchronously from `classic-config-core` using

@@ -20,7 +20,6 @@ futures = { workspace = true }
 
 # Data structures
 serde_json = { workspace = true }
-yaml-rust2 = { workspace = true }
 
 # Error handling
 thiserror = { workspace = true }
