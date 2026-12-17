@@ -15,7 +15,7 @@ Reference: [`AGENTS.md`](../../AGENTS.md).
 
 | Namespace | Bridge source | Responsibility |
 |---|---|---|
-| `classic::settings` | `src/settings.rs` | typed User Settings snapshots, migration, preview, and commit operations; one read-only YAML string accessor |
+| `classic::settings` | `src/settings.rs` | typed User Settings snapshots, single-pass interactive startup, silent migration, unified post-consent and current-document commits, and frontend geometry transitions; one read-only YAML string accessor |
 | `classic::config` | `src/config.rs` | Installation Root discovery and Game Local YAML path persistence |
 | `classic::files` | `src/files.rs` | game-target backup, file writing, and Autoscan Report discovery/reading (delegating to `classic_scanlog_core::report_discovery`) |
 | `classic::markdown` | `src/markdown.rs` | Qt dark-theme HTML rendering via `pulldown-cmark` (delegating report Markdown normalization to `classic_scan_presentation::normalize_report_content`) |
@@ -31,14 +31,26 @@ persistence, failed-log movement, or terminal ordering.
 ## `classic::settings`
 
 Typed User Settings entry points open an explicit CLASSIC root and project
-Rust-owned snapshots and review artifacts into DTOs. The important workflows
-are:
+Rust-owned snapshots and commit outcomes into DTOs. The important workflows are:
 
-- open typed Update Preferences, Crash Log Scan, and Game Setup groups, or every
-  GUI-consumed group from one revision-cohesive snapshot
-- apply silent startup User Settings migration (`user_settings_migrate_if_required`)
-- preview ordinary updates or explicit bootstrap updates without writing
-- commit an accepted revision-anchored update or report a structured conflict
+- open typed Update Preferences (`user_settings_open_update_preferences`), or
+  every GUI-consumed group from one revision-cohesive snapshot
+  (`user_settings_open_gui_settings`) and read-only Rust-owned published
+  defaults (`user_settings_gui_published_defaults`)
+- run single-pass interactive User Settings startup (`user_settings_prepare_interactive_startup`)
+  for `classic-gui`, or silent startup migration alone (`user_settings_migrate_if_required`)
+  for non-interactive `classic-cli`
+- validate and commit a revision-anchored post-consent update
+  (`user_settings_commit_update`, where `"missing"` authorizes bootstrap-with-update)
+  or a one-shot non-interactive CLI flag write (`user_settings_commit_current`)
+- commit one replay-safe GUI window geometry transition with a single Rust-owned
+  conflict retry (`user_settings_commit_frontend_geometry_transition`)
+
+Stateless preview exports (`user_settings_preview_update`, `user_settings_preview_bootstrap`),
+`user_settings_commit_bootstrap`, subset openers (`user_settings_open_crash_log_scan_settings`,
+`user_settings_open_game_setup_settings`), `UserSettingsUpdatePreviewDto`, and
+`UserSettingsUpdateFieldDto` were retired under ADR-0013 and ADR-0016; pure
+`preview_update` / `preview_bootstrap` stay Rust-only in `classic-user-settings-core`.
 
 The bridge never interprets raw first-party User Settings key paths. Unknown
 content is preserved by the Rust owner, and operational failures retain stable

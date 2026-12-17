@@ -6,7 +6,7 @@ use classic_scangame_core::{
     GameSetupResolvedPaths, GameSetupVersionFacts,
 };
 use classic_shared_core::GameId;
-use classic_user_settings_core::{UserSettings, bootstrap_if_missing};
+use classic_user_settings_core::prepare_interactive_startup;
 use tempfile::TempDir;
 
 use super::*;
@@ -69,8 +69,7 @@ fn informational_modals_dismiss_on_backdrop_and_decision_modals_do_not() {
 #[test]
 fn game_setup_intake_modal_prefills_proposals_validates_restricted_paths_and_detects_xse() {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
 
     // Create test folders under repo target/tmp so they are outside AppData on Windows.
     let safe_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");

@@ -3,7 +3,8 @@ use std::path::PathBuf;
 
 use classic_scan_presentation::{DisplayLine, DisplaySegment, DisplaySeverity, RecoveryPrompt};
 use classic_user_settings_core::{
-    UserSettings, UserSettingsUpdate, UserSettingsUpdatePreview, bootstrap_if_missing,
+    IcedMainWindowTransition, IcedStateTransition, UserSettings, UserSettingsUpdate,
+    UserSettingsUpdatePreview, prepare_interactive_startup,
 };
 use tempfile::TempDir;
 
@@ -11,16 +12,14 @@ use crate::shell::modals::{
     ActiveModal, DecisionKind, HelpModalContent, LocalIgnoreRecoveryModalData, PendingSettingsLeave,
 };
 use crate::shell::signal::{SettingsSection, SettingsUpdateSource};
-use crate::shell::state::{MainWindowGeometry, Workspace};
-use crate::shell::workflow::IcedStateTransition;
+use crate::shell::state::Workspace;
 use crate::workspaces::{backups, papyrus, results, scan, settings, updates};
 
 use super::*;
 
 fn app_with_bootstrapped_settings() -> (TempDir, App) {
     let temp = TempDir::new().expect("temp dir should be created");
-    let _ = bootstrap_if_missing(temp.path());
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
     let app = App::new_for_testing(temp.path().to_path_buf(), settings);
     (temp, app)
 }
@@ -341,7 +340,7 @@ fn close_persists_combined_main_papyrus_zoom_and_split_only_when_changed_and_eli
             classic_root: app.classic_root.clone(),
             revision: app.settings.revision().clone(),
             transition: IcedStateTransition {
-                main_window: Some(MainWindowGeometry {
+                main_window: Some(IcedMainWindowTransition {
                     maximized: false,
                     width: 1360,
                     height: 840,

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use classic_shared_core::GameId;
 use classic_user_settings_core::{
     CommitEligibility, DocumentClassification, Revision, UserSettings, UserSettingsUpdate,
-    UserSettingsUpdatePreview, bootstrap_if_missing,
+    UserSettingsUpdatePreview, prepare_interactive_startup,
 };
 use tempfile::TempDir;
 
@@ -78,9 +78,7 @@ fn picker_request_for_effect_maps_folder_single_file_and_formid_multi_pickers() 
 #[test]
 fn commit_settings_returns_conflict_without_silent_replay_or_overwrite() {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-
-    let stale_snapshot = UserSettings::open(temp.path());
+    let stale_snapshot = prepare_interactive_startup(temp.path()).settings;
     let expected_rev = stale_snapshot.revision().clone();
 
     let concurrent_base = UserSettings::open(temp.path());

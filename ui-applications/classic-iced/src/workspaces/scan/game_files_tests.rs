@@ -1,4 +1,4 @@
-use classic_user_settings_core::{UserSettings, bootstrap_if_missing};
+use classic_user_settings_core::prepare_interactive_startup;
 use tempfile::TempDir;
 
 use super::*;
@@ -6,8 +6,7 @@ use super::*;
 #[test]
 fn build_game_setup_intake_executes_cleanly_on_bootstrapped_root() {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
 
     let intake = build_game_setup_intake(temp.path(), &settings);
     let result = intake.run();

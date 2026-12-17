@@ -3,8 +3,9 @@ use std::path::PathBuf;
 
 use classic_shared_core::GameId;
 use classic_user_settings_core::{
-    GameVersionSelection, UpdateSource, UserSettings, UserSettingsUpdate,
-    UserSettingsUpdatePreview, bootstrap_if_missing,
+    FrontendStateTransition, GameVersionSelection, IcedMainWindowTransition, IcedStateTransition,
+    UpdateSource, UserSettings, UserSettingsFrontendTransitionOutcome, UserSettingsUpdate,
+    UserSettingsUpdateCommitOutcome, prepare_interactive_startup,
 };
 use tempfile::TempDir;
 
@@ -13,31 +14,51 @@ use super::*;
 #[test]
 fn published_defaults_update_preserves_ui_iced_presentation_state() {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-    let opened = UserSettings::open(temp.path());
+    let opened = prepare_interactive_startup(temp.path()).settings;
 
     let update = UserSettingsUpdate::new()
         .with_fcx_mode(true)
         .with_simplify_logs(true)
         .with_auto_switch_after_scan(false)
-        .with_max_concurrent_scans(8)
-        .with_iced_main_window(true, 1440, 900)
-        .with_iced_results_zoom_percent(130)
-        .with_iced_results_list_width_percent(45);
-    let UserSettingsUpdatePreview::Accepted(accepted) = opened.preview_update(update) else {
-        panic!("expected accepted update");
+        .with_max_concurrent_scans(8);
+    let UserSettingsUpdateCommitOutcome::Committed {
+        settings: after_behavioral,
+        ..
+    } = UserSettings::commit_update(temp.path(), opened.revision(), update)
+        .expect("behavioral commit should succeed")
+    else {
+        panic!("expected committed behavioral update");
     };
-    accepted.commit(temp.path()).expect("commit");
 
-    let custom = UserSettings::open(temp.path());
+    let UserSettingsFrontendTransitionOutcome::Committed { settings: custom } =
+        UserSettings::commit_frontend_state_transition(
+            temp.path(),
+            after_behavioral.revision(),
+            FrontendStateTransition::Iced(IcedStateTransition {
+                main_window: Some(IcedMainWindowTransition {
+                    maximized: true,
+                    width: 1440,
+                    height: 900,
+                }),
+                papyrus_window: None,
+                results_zoom_percent: Some(130),
+                results_list_width_percent: Some(45),
+            }),
+        )
+        .expect("iced transition should succeed")
+    else {
+        panic!("expected committed iced transition");
+    };
+
     let defaults_draft = SettingsDraft::published_defaults();
     let reset_update = defaults_draft.to_user_settings_update();
-    let UserSettingsUpdatePreview::Accepted(accepted) = custom.preview_update(reset_update) else {
-        panic!("reset update should be accepted");
+    let UserSettingsUpdateCommitOutcome::Committed {
+        settings: after, ..
+    } = UserSettings::commit_update(temp.path(), custom.revision(), reset_update)
+        .expect("reset commit should succeed")
+    else {
+        panic!("reset update should commit");
     };
-    accepted.commit(temp.path()).expect("commit reset");
-
-    let after = UserSettings::open(temp.path());
     assert!(!after.crash_log_scan_settings().fcx_mode());
     assert!(
         after
@@ -69,12 +90,13 @@ fn game_executable_normalization_uses_game_root_and_resolved_name() {
     draft.game_executable = temp.path().join("elsewhere.exe").display().to_string();
 
     let update = draft.to_user_settings_update();
-    let UserSettingsUpdatePreview::Accepted(accepted) = defaults.preview_bootstrap(update) else {
-        panic!("expected accepted bootstrap preview");
+    let UserSettingsUpdateCommitOutcome::Committed {
+        settings: saved, ..
+    } = UserSettings::commit_update(temp.path(), defaults.revision(), update)
+        .expect("bootstrap commit should succeed")
+    else {
+        panic!("expected committed bootstrap update");
     };
-    accepted.commit(temp.path()).expect("commit");
-
-    let saved = UserSettings::open(temp.path());
     let expected = game_root.join("Fallout4VR.exe").display().to_string();
     assert_eq!(
         saved.game_setup_settings().game_executable(),

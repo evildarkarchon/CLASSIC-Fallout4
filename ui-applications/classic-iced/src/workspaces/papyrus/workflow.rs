@@ -8,11 +8,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use classic_scanlog_core::{PapyrusAnalyzer, PapyrusError};
+use classic_user_settings_core::IcedStateTransition;
 use futures::Stream;
 use iced::{Size, Subscription, Task, window};
 
 use crate::assets;
-use crate::shell::workflow::{IcedStateTransition, commit_iced_state_transition_task};
+use crate::shell::workflow::commit_iced_state_transition_task;
 
 use super::{
     Effect, MIN_PAPYRUS_WINDOW_HEIGHT, MIN_PAPYRUS_WINDOW_WIDTH, Message, PapyrusPollEvent,
@@ -243,16 +244,12 @@ pub fn execute(effect: Effect) -> Task<Message> {
                 papyrus_window: Some((size.width, size.height)),
                 ..IcedStateTransition::default()
             };
-            commit_iced_state_transition_task(
-                classic_root,
-                revision,
-                transition,
-                true,
-                move |result| Message::WindowSizePersisted {
+            commit_iced_state_transition_task(classic_root, revision, transition, move |result| {
+                Message::WindowSizePersisted {
                     size,
-                    result: result.map(|opt| opt.map(Box::new)),
-                },
-            )
+                    result: result.map(Box::new),
+                }
+            })
         }
     }
 }

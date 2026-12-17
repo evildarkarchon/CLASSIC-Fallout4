@@ -1,9 +1,9 @@
-//! Behavioral checks for Silent Startup Bootstrap of User Settings (ADR-0014).
+//! Behavioral checks for Silent Startup Bootstrap of User Settings (ADR-0016).
 
 use classic_shared_core::yaml::{Yaml, parse_yaml_content};
 use classic_user_settings_core::{
-    AutomaticBootstrapOutcome, CommitEligibility, DocumentClassification, Revision, SourceLocation,
-    UserSettings, bootstrap_if_missing,
+    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, CommitEligibility,
+    DocumentClassification, Revision, SourceLocation, UserSettings, prepare_interactive_startup,
 };
 use std::path::{Path, PathBuf};
 
@@ -60,8 +60,9 @@ fn missing_document_is_bootstrapped_from_published_defaults_while_open_stays_rea
         "UserSettings::open must stay strictly read-only"
     );
 
-    let AutomaticBootstrapOutcome::Bootstrapped { revision } = bootstrap_if_missing(root.path())
-    else {
+    let outcome = prepare_interactive_startup(root.path());
+    assert_eq!(outcome.migration, AutomaticMigrationOutcome::NotRequired);
+    let AutomaticBootstrapOutcome::Bootstrapped { revision } = outcome.bootstrap else {
         panic!("a missing Installation Root must bootstrap cleanly");
     };
 
@@ -70,6 +71,7 @@ fn missing_document_is_bootstrapped_from_published_defaults_while_open_stays_rea
         parsed_document(&settings_path),
         published_defaults_document()
     );
+    assert_eq!(outcome.settings.revision(), &revision);
 
     let reopened = UserSettings::open(root.path());
     assert_eq!(reopened.source().location(), SourceLocation::Canonical);
@@ -79,20 +81,43 @@ fn missing_document_is_bootstrapped_from_published_defaults_while_open_stays_rea
     assert!(reopened.diagnostics().is_empty());
 
     // A second startup sees the created document and does nothing.
-    assert_eq!(
-        bootstrap_if_missing(root.path()),
-        AutomaticBootstrapOutcome::NotRequired
-    );
+    let second = prepare_interactive_startup(root.path());
+    assert_eq!(second.migration, AutomaticMigrationOutcome::NotRequired);
+    assert_eq!(second.bootstrap, AutomaticBootstrapOutcome::NotRequired);
 }
 
 #[test]
-fn existing_legacy_and_degraded_documents_are_never_overwritten() {
+fn existing_legacy_and_degraded_documents_never_trigger_bootstrap() {
     for (relative_path, fixture) in [
         ("CLASSIC Settings.yaml", "canonical_current_nested.yaml"),
         ("CLASSIC Settings.yaml", "alias_only.yaml"),
-        ("CLASSIC Settings.yaml", "flat_classic_config.yaml"),
         ("CLASSIC Settings.yaml", "malformed.yaml"),
         ("CLASSIC Settings.yaml", "newer_major_schema.yaml"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let settings_path = install_fixture(root.path(), Path::new(relative_path), fixture);
+        let original = std::fs::read(&settings_path).unwrap();
+
+        let outcome = prepare_interactive_startup(root.path());
+        assert_eq!(
+            outcome.migration,
+            AutomaticMigrationOutcome::NotRequired,
+            "{fixture}"
+        );
+        assert_eq!(
+            outcome.bootstrap,
+            AutomaticBootstrapOutcome::NotRequired,
+            "{fixture}"
+        );
+        assert_eq!(
+            std::fs::read(&settings_path).unwrap(),
+            original,
+            "{fixture} must remain byte-for-byte unchanged"
+        );
+    }
+
+    for (relative_path, fixture) in [
+        ("CLASSIC Settings.yaml", "flat_classic_config.yaml"),
         (
             "CLASSIC Data/CLASSIC Settings.yaml",
             "previous_location_nested.yaml",
@@ -102,22 +127,23 @@ fn existing_legacy_and_degraded_documents_are_never_overwritten() {
         let settings_path = install_fixture(root.path(), Path::new(relative_path), fixture);
         let original = std::fs::read(&settings_path).unwrap();
 
-        assert_eq!(
-            bootstrap_if_missing(root.path()),
-            AutomaticBootstrapOutcome::NotRequired,
-            "{fixture}"
-        );
-        assert_eq!(
-            std::fs::read(&settings_path).unwrap(),
-            original,
-            "{fixture} must remain byte-for-byte unchanged"
-        );
-        if relative_path != "CLASSIC Settings.yaml" {
-            assert!(
-                !root.path().join("CLASSIC Settings.yaml").exists(),
-                "bootstrap must not create a canonical file that shadows a legacy file"
+        let outcome = prepare_interactive_startup(root.path());
+        let AutomaticMigrationOutcome::Applied(receipt) = outcome.migration else {
+            panic!(
+                "{fixture} must migrate before bootstrap: {:?}",
+                outcome.migration
             );
-        }
+        };
+        assert_eq!(
+            outcome.bootstrap,
+            AutomaticBootstrapOutcome::NotRequired,
+            "{fixture} must never run bootstrap after migration"
+        );
+        assert_eq!(std::fs::read(receipt.backup_path()).unwrap(), original);
+        assert_eq!(
+            outcome.settings.classification(),
+            DocumentClassification::Current
+        );
     }
 }
 
@@ -131,11 +157,11 @@ fn concurrent_bootstrap_allows_one_creator_and_handles_conflict_gracefully() {
         let first_barrier = std::sync::Arc::clone(&barrier);
         let t1 = scope.spawn(move || {
             first_barrier.wait();
-            bootstrap_if_missing(root_path)
+            prepare_interactive_startup(root_path)
         });
         let t2 = scope.spawn(move || {
             barrier.wait();
-            bootstrap_if_missing(root_path)
+            prepare_interactive_startup(root_path)
         });
         (t1.join().unwrap(), t2.join().unwrap())
     });
@@ -143,13 +169,18 @@ fn concurrent_bootstrap_allows_one_creator_and_handles_conflict_gracefully() {
     let outcomes = [first, second];
     let bootstrapped = outcomes
         .iter()
-        .filter(|outcome| matches!(outcome, AutomaticBootstrapOutcome::Bootstrapped { .. }))
+        .filter(|outcome| {
+            matches!(
+                outcome.bootstrap,
+                AutomaticBootstrapOutcome::Bootstrapped { .. }
+            )
+        })
         .count();
     let benign_loser = outcomes
         .iter()
         .filter(|outcome| {
             matches!(
-                outcome,
+                outcome.bootstrap,
                 AutomaticBootstrapOutcome::Conflict {
                     expected_revision: Revision::Missing,
                     actual_revision: Revision::ContentSha256(_),
@@ -176,10 +207,12 @@ fn unwritable_missing_root_returns_failed_without_panicking() {
     let root = tempfile::tempdir().unwrap();
     let nonexistent = root.path().join("does-not-exist-yet");
 
-    let outcome = bootstrap_if_missing(&nonexistent);
-    let AutomaticBootstrapOutcome::Failed(error) = outcome else {
+    let outcome = prepare_interactive_startup(&nonexistent);
+    assert_eq!(outcome.migration, AutomaticMigrationOutcome::NotRequired);
+    let AutomaticBootstrapOutcome::Failed(error) = outcome.bootstrap else {
         panic!("bootstrap against a missing root directory must return Failed: {outcome:?}");
     };
     assert!(!error.code().is_empty());
     assert!(!nonexistent.exists());
+    assert_eq!(outcome.settings.revision(), &Revision::Missing);
 }

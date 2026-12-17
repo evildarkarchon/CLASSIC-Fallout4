@@ -7,7 +7,10 @@ use std::time::Duration;
 
 use classic_scan_presentation::PendingRecoveryWithPrompt;
 use classic_scanlog_core::scan_run::contract::Cancellation;
-use classic_user_settings_core::{CommitEligibility, Revision, UserSettings, UserSettingsUpdate};
+use classic_user_settings_core::{
+    CommitEligibility, IcedMainWindowTransition, IcedStateTransition, Revision, UserSettings,
+    UserSettingsUpdate,
+};
 use iced::keyboard::{
     self, Key,
     key::{Code, Named, Physical},
@@ -29,7 +32,7 @@ use crate::shell::state::{
     MIN_MAIN_WINDOW_HEIGHT, MIN_MAIN_WINDOW_WIDTH, MainWindowGeometry, ShellState, Workspace,
 };
 use crate::shell::view as shell_view;
-use crate::shell::workflow::{self as shell_workflow, IcedStateTransition};
+use crate::shell::workflow as shell_workflow;
 use crate::single_instance;
 use crate::theme;
 use crate::widgets::modal::modal_overlay;
@@ -843,7 +846,6 @@ impl App {
                 classic_root,
                 revision,
                 transition,
-                false,
                 |result| Message::IcedStatePersisted(result.map(|_| ())),
             ),
             Effect::Exit => iced::exit(),
@@ -1526,7 +1528,7 @@ impl App {
         let main_window = self
             .shell
             .should_persist_main_window(&self.settings, final_geom)
-            .then_some(final_geom);
+            .then_some(IcedMainWindowTransition::from(final_geom));
         let papyrus_window = self
             .papyrus
             .persistable_window_size(&self.settings)

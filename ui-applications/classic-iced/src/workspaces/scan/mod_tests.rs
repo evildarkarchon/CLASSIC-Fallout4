@@ -1,14 +1,13 @@
 use classic_scangame_core::WrittenGameSetupReport;
 use classic_scanlog_core::scan_run::contract::CrashLogScanRunStatus;
-use classic_user_settings_core::{UserSettings, UserSettingsUpdate, bootstrap_if_missing};
+use classic_user_settings_core::{UserSettings, UserSettingsUpdate, prepare_interactive_startup};
 use tempfile::TempDir;
 
 use super::*;
 
 fn setup_workspace() -> (TempDir, UserSettings, ScanWorkspace) {
     let temp = TempDir::new().expect("temp dir should be created");
-    let _ = bootstrap_if_missing(temp.path());
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
     let ws = ScanWorkspace::from_settings(&settings);
     (temp, settings, ws)
 }
@@ -281,8 +280,7 @@ fn scan_locations_persist_when_eligible_and_mark_session_only_when_degraded() {
 #[test]
 fn completed_scan_and_game_files_scan_respect_auto_switch_and_emit_signals() {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-    let initial = UserSettings::open(temp.path());
+    let initial = prepare_interactive_startup(temp.path()).settings;
     let classic_user_settings_core::UserSettingsUpdatePreview::Accepted(accepted) =
         initial.preview_update(UserSettingsUpdate::new().with_auto_switch_after_scan(true))
     else {

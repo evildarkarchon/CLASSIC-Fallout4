@@ -17,22 +17,6 @@ struct PendingWindowGeometry {
     height: i64,
 }
 
-/// Raw remembered TUI state retained until preview validates the numeric values together.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct PendingTuiRememberedState {
-    active_tab: i64,
-    results_panel_width: i64,
-    sort_ascending: bool,
-}
-
-/// Raw remembered `classic-iced` main-window geometry retained until preview validation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct PendingIcedMainWindow {
-    maximized: bool,
-    width: u32,
-    height: u32,
-}
-
 /// Raw remembered `classic-iced` detached Papyrus Monitor dimensions retained until preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PendingIcedPapyrusWindow {
@@ -65,8 +49,8 @@ pub struct UserSettingsUpdate {
     update_source: Option<String>,
     auto_switch_after_scan: Option<bool>,
     window_geometry: BTreeMap<GuiWindow, PendingWindowGeometry>,
-    tui_remembered_state: Option<PendingTuiRememberedState>,
-    iced_main_window: Option<PendingIcedMainWindow>,
+    tui_remembered_state: Option<TuiRememberedStateTransition>,
+    iced_main_window: Option<IcedMainWindowTransition>,
     iced_papyrus_window: Option<PendingIcedPapyrusWindow>,
     iced_results_zoom_percent: Option<u16>,
     iced_results_list_width_percent: Option<u8>,
@@ -114,146 +98,23 @@ impl UserSettingsUpdate {
         self
     }
 
-    /// Requests the normal-state dimensions and maximized state remembered for one GUI window.
-    ///
-    /// Signed dimensions are retained until preview so adapters can return structured validation
-    /// diagnostics after checking the complete User Settings Update.
-    pub fn with_window_geometry(
-        mut self,
-        window: GuiWindow,
-        maximized: bool,
-        width: i64,
-        height: i64,
-    ) -> Self {
-        self.window_geometry.insert(
-            window,
-            PendingWindowGeometry {
-                maximized,
-                width,
-                height,
-            },
-        );
-        self
-    }
-
     /// Requests one complete remembered TUI presentation-state transition.
     ///
-    /// Signed numeric values are retained until preview so adapters receive structured
-    /// diagnostics for the complete all-or-nothing transition.
-    pub fn with_tui_remembered_state(
+    /// Crate-internal helper kept solely for [`crate::import_legacy_tui_state`] and
+    /// [`FrontendStateTransition::into_update`] under ADR-0016; interactive callers must persist
+    /// remembered presentation state through [`UserSettings::commit_frontend_state_transition`].
+    pub(crate) fn with_tui_remembered_state(
         mut self,
         active_tab: i64,
         results_panel_width: i64,
         sort_ascending: bool,
     ) -> Self {
-        self.tui_remembered_state = Some(PendingTuiRememberedState {
+        self.tui_remembered_state = Some(TuiRememberedStateTransition {
             active_tab,
             results_panel_width,
             sort_ascending,
         });
         self
-    }
-
-    /// Requests the remembered main-window geometry under `UI.iced.main_window`.
-    ///
-    /// Width and height must be positive (`> 0`) at preview time.
-    pub fn with_iced_main_window(mut self, maximized: bool, width: u32, height: u32) -> Self {
-        self.iced_main_window = Some(PendingIcedMainWindow {
-            maximized,
-            width,
-            height,
-        });
-        self
-    }
-
-    /// Requests the remembered detached Papyrus Monitor dimensions under `UI.iced.papyrus_window`.
-    ///
-    /// Width and height must be positive (`> 0`) at preview time.
-    pub fn with_iced_papyrus_window(mut self, width: u32, height: u32) -> Self {
-        self.iced_papyrus_window = Some(PendingIcedPapyrusWindow { width, height });
-        self
-    }
-
-    /// Requests the remembered Results Markdown viewer zoom percentage under
-    /// `UI.iced.results_zoom_percent` (`80..=200`).
-    pub fn with_iced_results_zoom_percent(mut self, zoom_percent: u16) -> Self {
-        self.iced_results_zoom_percent = Some(zoom_percent);
-        self
-    }
-
-    /// Requests the remembered Results list-pane width percentage under
-    /// `UI.iced.results_list_width_percent` (`20..=60`).
-    pub fn with_iced_results_list_width_percent(mut self, width_percent: u8) -> Self {
-        self.iced_results_list_width_percent = Some(width_percent);
-        self
-    }
-
-    /// Returns whether this update requests at least one field under `UI.iced`.
-    pub(crate) fn has_iced_fields(&self) -> bool {
-        self.iced_main_window.is_some()
-            || self.iced_papyrus_window.is_some()
-            || self.iced_results_zoom_percent.is_some()
-            || self.iced_results_list_width_percent.is_some()
-    }
-
-    /// Returns whether this update requests any field outside `UI.iced`.
-    ///
-    /// Uses exhaustive field destructuring so any newly added non-`UI.iced` update field is
-    /// classified at compile time and cannot bypass `commit_iced_state_transition`'s scope guard.
-    pub(crate) fn has_non_iced_fields(&self) -> bool {
-        let Self {
-            update_check,
-            update_source,
-            auto_switch_after_scan,
-            window_geometry,
-            tui_remembered_state,
-            iced_main_window: _,
-            iced_papyrus_window: _,
-            iced_results_zoom_percent: _,
-            iced_results_list_width_percent: _,
-            managed_game,
-            game_version_selection,
-            game_root,
-            game_executable,
-            documents_root,
-            ini_folder,
-            mods_folder,
-            papyrus_log_path,
-            fcx_mode,
-            simplify_logs,
-            show_statistics,
-            formid_value_lookup,
-            formid_databases,
-            formid_databases_for_game,
-            move_unsolved_logs,
-            unsolved_logs_destination,
-            custom_scan_input,
-            max_concurrent_scans,
-        } = self;
-
-        update_check.is_some()
-            || update_source.is_some()
-            || auto_switch_after_scan.is_some()
-            || !window_geometry.is_empty()
-            || tui_remembered_state.is_some()
-            || managed_game.is_some()
-            || game_version_selection.is_some()
-            || game_root.is_some()
-            || game_executable.is_some()
-            || documents_root.is_some()
-            || ini_folder.is_some()
-            || mods_folder.is_some()
-            || papyrus_log_path.is_some()
-            || fcx_mode.is_some()
-            || simplify_logs.is_some()
-            || show_statistics.is_some()
-            || formid_value_lookup.is_some()
-            || formid_databases.is_some()
-            || formid_databases_for_game.is_some()
-            || move_unsolved_logs.is_some()
-            || unsolved_logs_destination.is_some()
-            || custom_scan_input.is_some()
-            || max_concurrent_scans.is_some()
     }
 
     /// Requests a new managed game.
@@ -441,6 +302,114 @@ impl GuiWindow {
                 width: RESULTS_TAB_WIDTH,
                 height: RESULTS_TAB_HEIGHT,
             },
+        }
+    }
+}
+
+/// Remembered main-window geometry transition for `UI.iced.main_window` (ADR-0016).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IcedMainWindowTransition {
+    /// Whether the main window is maximized.
+    pub maximized: bool,
+    /// Normal-state logical width in pixels (validated `> 0`).
+    pub width: u32,
+    /// Normal-state logical height in pixels (validated `> 0`).
+    pub height: u32,
+}
+
+/// Scoped `UI.iced` remembered presentation-state transition (ADR-0016).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IcedStateTransition {
+    /// Remembered main-window maximized state and dimensions under `UI.iced.main_window`.
+    pub main_window: Option<IcedMainWindowTransition>,
+    /// Remembered detached Papyrus Monitor dimensions `(width, height)` under
+    /// `UI.iced.papyrus_window`.
+    pub papyrus_window: Option<(u32, u32)>,
+    /// Remembered Results Markdown viewer zoom percentage (`80..=200`).
+    pub results_zoom_percent: Option<u16>,
+    /// Remembered Results list-pane width percentage (`20..=60`).
+    pub results_list_width_percent: Option<u8>,
+}
+
+impl IcedStateTransition {
+    /// Returns `true` when at least one `UI.iced` field is populated.
+    #[must_use]
+    pub const fn has_changes(&self) -> bool {
+        self.main_window.is_some()
+            || self.papyrus_window.is_some()
+            || self.results_zoom_percent.is_some()
+            || self.results_list_width_percent.is_some()
+    }
+}
+
+/// Complete remembered presentation-state transition for `UI.tui` (ADR-0016).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TuiRememberedStateTransition {
+    /// Zero-based active tab ordinal (`0..=3`).
+    pub active_tab: i64,
+    /// Results list-panel width (`u16`).
+    pub results_panel_width: i64,
+    /// Whether Results are sorted ascending.
+    pub sort_ascending: bool,
+}
+
+/// Compile-time-scoped presentation-state transition for one interactive frontend (ADR-0016).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrontendStateTransition {
+    /// Remembered window geometry for one Qt GUI tab under `UI.window_geometry`.
+    GuiWindowGeometry {
+        /// Target Qt GUI tab window.
+        window: GuiWindow,
+        /// Whether the window is maximized.
+        maximized: bool,
+        /// Normal-state window width (validated as positive `u32`).
+        width: i64,
+        /// Normal-state window height (validated as positive `u32`).
+        height: i64,
+    },
+    /// Remembered presentation state under `UI.iced`.
+    Iced(IcedStateTransition),
+    /// Remembered presentation state under `UI.tui`.
+    Tui(TuiRememberedStateTransition),
+}
+
+impl FrontendStateTransition {
+    /// Converts this compile-time-scoped transition into an internal [`UserSettingsUpdate`] for
+    /// validation through the shared preview pipeline.
+    pub(crate) fn into_update(self) -> UserSettingsUpdate {
+        match self {
+            Self::GuiWindowGeometry {
+                window,
+                maximized,
+                width,
+                height,
+            } => {
+                let mut update = UserSettingsUpdate::new();
+                update.window_geometry.insert(
+                    window,
+                    PendingWindowGeometry {
+                        maximized,
+                        width,
+                        height,
+                    },
+                );
+                update
+            }
+            Self::Iced(iced) => {
+                let mut update = UserSettingsUpdate::new();
+                update.iced_main_window = iced.main_window;
+                if let Some((width, height)) = iced.papyrus_window {
+                    update.iced_papyrus_window = Some(PendingIcedPapyrusWindow { width, height });
+                }
+                update.iced_results_zoom_percent = iced.results_zoom_percent;
+                update.iced_results_list_width_percent = iced.results_list_width_percent;
+                update
+            }
+            Self::Tui(tui) => {
+                let mut update = UserSettingsUpdate::new();
+                update.tui_remembered_state = Some(tui);
+                update
+            }
         }
     }
 }

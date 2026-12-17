@@ -7,7 +7,7 @@ surface serving `classic-cli` and `classic-gui` (`classic-tui` links the Rust
 core crates directly). The former Python and Node bindings retired
 ([ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)),
 and with them both the one-tier parity policy and the executable conformance
-engine. This page states what the CXX bridge exposes now (147 exports across 13
+engine. This page states what the CXX bridge exposes now (143 exports across 13
 bridge modules), what it never exposes, how workspace Rust crates map onto
 bridge modules, and the gate that enforces the consumer-driven rule.
 
@@ -98,7 +98,7 @@ plus the bridge-local Markdown renderer (13 bridge modules total):
 | `classic-vocabulary` | None (workspace-internal) | No dedicated module; used inside `scangame.rs`, `scanner/launch.rs`, and `settings.rs` to project core-owned Vocabulary Tokens and Display Labels. |
 | `classic-durable-publication` | None (workspace-internal) | No CXX surface; consumed internally by `classic-config-core` and `classic-user-settings-core`. |
 | `classic-message-core` | [`message.rs`](../../cpp-bindings/classic-cpp-bridge/src/message.rs) | `classic::message` (`init_logging`, `log_warning`, startup contract logging helpers). |
-| `classic-user-settings-core` | [`settings.rs`](../../cpp-bindings/classic-cpp-bridge/src/settings.rs) | `classic::settings` (typed User Settings snapshots, `user_settings_migrate_if_required`, update/bootstrap preview and commit, frontend geometry transition); also opened read-only by `scangame.rs`. |
+| `classic-user-settings-core` | [`settings.rs`](../../cpp-bindings/classic-cpp-bridge/src/settings.rs) | `classic::settings` (`user_settings_open_update_preferences`, `user_settings_migrate_if_required`, `user_settings_prepare_interactive_startup`, `user_settings_open_gui_settings`, `user_settings_gui_published_defaults`, `user_settings_commit_update`, `user_settings_commit_current`, `user_settings_commit_frontend_geometry_transition`); also opened read-only by `scangame.rs` and `scanner/launch.rs`. |
 | `classic-config-core` | [`config.rs`](../../cpp-bindings/classic-cpp-bridge/src/config.rs) | `classic::config` (`locate_installation_root`, `save_local_yaml_paths`); version-registry lookup helper also backs `path.rs`. Explicit/Installed YAML Data loaders and the main-YAML version reader stay Rust-only (frontends observe Installed YAML Data through `classic::scanner`). |
 | `classic-version-registry-core` | None dedicated | Fallout 4 executable name resolution (`resolve_fallout4_exe_name`) via [`path.rs`](../../cpp-bindings/classic-cpp-bridge/src/path.rs); all other registry queries stay Rust-only. |
 | `classic-web-core` | [`web.rs`](../../cpp-bindings/classic-cpp-bridge/src/web.rs) | `classic::web` (`web_get_user_agent`). |

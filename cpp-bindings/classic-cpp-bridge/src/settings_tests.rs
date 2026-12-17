@@ -228,11 +228,6 @@ fn empty_user_settings_update() -> ffi::UserSettingsUpdateDto {
         update_source: String::new(),
         has_auto_switch_after_scan: false,
         auto_switch_after_scan: false,
-        window_geometry_updates: Vec::new(),
-        has_tui_remembered_state: false,
-        tui_active_tab: 0,
-        tui_results_panel_width: 0,
-        tui_sort_ascending: false,
         has_managed_game: false,
         managed_game: String::new(),
         has_game_version_selection: false,
@@ -302,7 +297,7 @@ fn test_user_settings_game_setup_snapshot_preserves_paths_origins_and_alias_diag
     );
     std::fs::write(root.path().join("CLASSIC Settings.yaml"), content).unwrap();
 
-    let snapshot = user_settings_open_game_setup_settings(&root.path().display().to_string());
+    let snapshot = user_settings_open_gui_settings(&root.path().display().to_string()).game_setup;
 
     assert_eq!(snapshot.managed_game, "Fallout4VR");
     assert_eq!(snapshot.managed_game_origin, "document");
@@ -379,7 +374,8 @@ fn test_user_settings_crash_log_scan_snapshot_is_typed_and_preserves_origins() {
     );
     std::fs::write(root.path().join("CLASSIC Settings.yaml"), content).unwrap();
 
-    let snapshot = user_settings_open_crash_log_scan_settings(&root.path().display().to_string());
+    let snapshot =
+        user_settings_open_gui_settings(&root.path().display().to_string()).crash_log_scan;
 
     assert!(snapshot.fcx_mode);
     assert_eq!(snapshot.fcx_mode_origin, "document");
@@ -419,7 +415,8 @@ fn test_user_settings_crash_log_scan_snapshot_carries_game_aware_scan_formid_row
     let root = tempfile::tempdir().unwrap();
     install_user_settings_fixture(root.path(), "vr_shared_and_legacy_formid_databases.yaml");
 
-    let snapshot = user_settings_open_crash_log_scan_settings(&root.path().display().to_string());
+    let snapshot =
+        user_settings_open_gui_settings(&root.path().display().to_string()).crash_log_scan;
     let rows = snapshot
         .scan_formid_database_paths
         .iter()
@@ -441,19 +438,36 @@ fn test_user_settings_crash_log_scan_snapshot_carries_game_aware_scan_formid_row
 }
 
 #[test]
-fn test_user_settings_vr_formid_save_reports_the_legacy_key_removal_in_preview_and_commit() {
+fn test_user_settings_vr_formid_save_reports_the_legacy_key_removal_on_commit() {
     let root = tempfile::tempdir().unwrap();
     install_user_settings_fixture(root.path(), "vr_shared_and_legacy_formid_databases.yaml");
     let root_string = root.path().display().to_string();
+    let revision = user_settings_open_gui_settings(&root_string)
+        .crash_log_scan
+        .revision;
     let mut update = empty_user_settings_update();
     update.has_formid_database_save = true;
     update.formid_database_save_game = "Fallout4VR".to_string();
     update.formid_database_save_paths = vec!["D:/VR.db".to_string()];
 
-    let preview = user_settings_preview_update(&root_string, &update);
+    let committed = user_settings_commit_update(&root_string, &revision, &update).unwrap();
 
-    assert!(preview.accepted);
-    let rows = preview
+    let codes = |diagnostics: &[ffi::UserSettingsUpdateDiagnosticDto]| {
+        diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.field_path.clone(), diagnostic.code.clone()))
+            .collect::<Vec<_>>()
+    };
+    let expected = vec![(
+        "/CLASSIC_Settings/FormID Databases".to_string(),
+        "legacy_formid_databases_key_removed".to_string(),
+    )];
+    assert_eq!(committed.status, "committed");
+    assert!(committed.revision.starts_with("sha256:"));
+    assert_eq!(codes(&committed.diagnostics), expected);
+    let reopened = user_settings_open_gui_settings(&root_string).crash_log_scan;
+    assert_eq!(reopened.formid_database_games, vec!["Fallout4", "Skyrim"]);
+    let rows = reopened
         .formid_database_paths
         .iter()
         .map(|row| (row.game.as_str(), row.path.as_str()))
@@ -465,25 +479,6 @@ fn test_user_settings_vr_formid_save_reports_the_legacy_key_removal_in_preview_a
             ("Skyrim", "databases/Skyrim FormIDs.db")
         ]
     );
-    let codes = |diagnostics: &[ffi::UserSettingsUpdateDiagnosticDto]| {
-        diagnostics
-            .iter()
-            .map(|diagnostic| (diagnostic.field_path.clone(), diagnostic.code.clone()))
-            .collect::<Vec<_>>()
-    };
-    let expected = vec![(
-        "/CLASSIC_Settings/FormID Databases".to_string(),
-        "legacy_formid_databases_key_removed".to_string(),
-    )];
-    assert_eq!(codes(&preview.diagnostics), expected);
-
-    let committed =
-        user_settings_commit_update(&root_string, &preview.base_revision, &update).unwrap();
-
-    assert_eq!(committed.status, "committed");
-    assert_eq!(codes(&committed.diagnostics), expected);
-    let reopened = user_settings_open_crash_log_scan_settings(&root_string);
-    assert_eq!(reopened.formid_database_games, vec!["Fallout4", "Skyrim"]);
 }
 
 #[test]
@@ -530,29 +525,19 @@ fn test_user_settings_gui_preferences_round_trip_through_one_typed_update() {
     let root = tempfile::tempdir().unwrap();
     install_user_settings_fixture(root.path(), "canonical_current_nested.yaml");
     let root_string = root.path().display().to_string();
+    let revision = user_settings_open_gui_settings(&root_string)
+        .update_preferences
+        .revision;
     let mut update = empty_user_settings_update();
     update.has_update_source = true;
     update.update_source = "Both".to_string();
     update.has_auto_switch_after_scan = true;
     update.auto_switch_after_scan = false;
 
-    let preview = user_settings_preview_update(&root_string, &update);
-
-    assert!(preview.accepted);
-    assert_eq!(
-        preview
-            .accepted_fields
-            .iter()
-            .map(|field| (field.field_path.as_str(), field.value_kind.as_str()))
-            .collect::<Vec<_>>(),
-        vec![
-            ("/CLASSIC_Settings/Update Source", "string"),
-            ("/UI/preferences/auto_switch_after_scan", "bool"),
-        ]
-    );
-    let committed =
-        user_settings_commit_update(&root_string, &preview.base_revision, &update).unwrap();
+    let committed = user_settings_commit_update(&root_string, &revision, &update).unwrap();
     assert_eq!(committed.status, "committed");
+    assert!(committed.revision.starts_with("sha256:"));
+    assert!(committed.diagnostics.is_empty());
 
     let reopened = user_settings_open_gui_settings(&root_string);
     assert_eq!(reopened.update_preferences.update_source, "Both");
@@ -560,51 +545,7 @@ fn test_user_settings_gui_preferences_round_trip_through_one_typed_update() {
 }
 
 #[test]
-fn test_user_settings_tui_remembered_state_round_trips_as_one_transition() {
-    let root = tempfile::tempdir().unwrap();
-    install_user_settings_fixture(root.path(), "unknown_entries.yaml");
-    let root_string = root.path().display().to_string();
-    let mut update = empty_user_settings_update();
-    update.has_tui_remembered_state = true;
-    update.tui_active_tab = 2;
-    update.tui_results_panel_width = 42;
-    update.tui_sort_ascending = true;
-
-    let preview = user_settings_preview_update(&root_string, &update);
-
-    assert!(preview.accepted);
-    assert_eq!(
-        preview
-            .accepted_fields
-            .iter()
-            .map(|field| {
-                (
-                    field.field_path.as_str(),
-                    field.value_kind.as_str(),
-                    field.bool_value,
-                    field.u32_value,
-                )
-            })
-            .collect::<Vec<_>>(),
-        vec![
-            ("/UI/tui/active_tab", "u32", false, 2),
-            ("/UI/tui/results_panel_width", "u32", false, 42),
-            ("/UI/tui/sort_ascending", "bool", true, 0),
-        ]
-    );
-
-    let committed =
-        user_settings_commit_update(&root_string, &preview.base_revision, &update).unwrap();
-    assert_eq!(committed.status, "committed");
-
-    let reopened = user_settings_open_gui_settings(&root_string).frontend_state;
-    assert_eq!(reopened.tui_active_tab, 2);
-    assert_eq!(reopened.tui_results_panel_width, 42);
-    assert!(reopened.tui_sort_ascending);
-}
-
-#[test]
-fn test_user_settings_window_geometry_update_round_trips_with_canonical_fields() {
+fn test_user_settings_frontend_geometry_transition_round_trips_and_preserves_unknowns() {
     let root = tempfile::tempdir().unwrap();
     let settings_path = root.path().join("CLASSIC Settings.yaml");
     let content = concat!(
@@ -623,43 +564,25 @@ fn test_user_settings_window_geometry_update_round_trips_with_canonical_fields()
     );
     std::fs::write(&settings_path, content).unwrap();
     let root_string = root.path().display().to_string();
-    let mut update = empty_user_settings_update();
-    update.window_geometry_updates = vec![ffi::UserSettingsWindowGeometryUpdateDto {
+    let revision = user_settings_open_gui_settings(&root_string)
+        .frontend_state
+        .revision;
+    let transition = ffi::UserSettingsWindowGeometryUpdateDto {
         tab: "results_tab".to_string(),
         maximized: true,
         width: 1280,
         height: 720,
-    }];
-
-    let preview = user_settings_preview_update(&root_string, &update);
-
-    assert!(preview.accepted);
-    assert!(preview.diagnostics.is_empty());
-    assert_eq!(
-        preview
-            .accepted_fields
-            .iter()
-            .map(|field| {
-                (
-                    field.field_path.as_str(),
-                    field.value_kind.as_str(),
-                    field.bool_value,
-                    field.u32_value,
-                )
-            })
-            .collect::<Vec<_>>(),
-        vec![
-            ("/UI/window_geometry/results_tab/maximized", "bool", true, 0,),
-            ("/UI/window_geometry/results_tab/width", "u32", false, 1280,),
-            ("/UI/window_geometry/results_tab/height", "u32", false, 720,),
-        ]
-    );
+    };
 
     let committed =
-        user_settings_commit_update(&root_string, &preview.base_revision, &update).unwrap();
+        user_settings_commit_frontend_geometry_transition(&root_string, &revision, &transition)
+            .unwrap();
     assert_eq!(committed.status, "committed");
+    assert!(committed.revision.starts_with("sha256:"));
+    assert_ne!(committed.revision, revision);
 
     let reopened = user_settings_open_gui_settings(&root_string).frontend_state;
+    assert_eq!(reopened.revision, committed.revision);
     let results = reopened
         .window_geometry
         .iter()
@@ -677,7 +600,7 @@ fn test_user_settings_window_geometry_update_round_trips_with_canonical_fields()
 }
 
 #[test]
-fn test_user_settings_window_geometry_update_rejects_unknown_tab_token() {
+fn test_user_settings_frontend_geometry_transition_rejects_unknown_tab_token() {
     let root = tempfile::tempdir().unwrap();
     let settings_path = root.path().join("CLASSIC Settings.yaml");
     let content = "schema_version: \"1.0\"\nCLASSIC_Settings: {}\n";
@@ -686,45 +609,47 @@ fn test_user_settings_window_geometry_update_rejects_unknown_tab_token() {
     let revision = user_settings_open_gui_settings(&root_string)
         .frontend_state
         .revision;
-    let mut update = empty_user_settings_update();
-    update.window_geometry_updates = vec![ffi::UserSettingsWindowGeometryUpdateDto {
+    let transition = ffi::UserSettingsWindowGeometryUpdateDto {
         tab: "settings_dialog".to_string(),
         maximized: false,
         width: 800,
         height: 600,
-    }];
+    };
 
-    let preview = user_settings_preview_update(&root_string, &update);
-
-    assert!(!preview.accepted);
-    assert_eq!(preview.diagnostics.len(), 1);
-    assert_eq!(preview.diagnostics[0].field_path, "/UI/window_geometry");
-    assert_eq!(preview.diagnostics[0].code, "invalid_enum_gui_window");
-    let committed = user_settings_commit_update(&root_string, &revision, &update).unwrap();
+    let committed =
+        user_settings_commit_frontend_geometry_transition(&root_string, &revision, &transition)
+            .unwrap();
     assert_eq!(committed.status, "rejected");
+    assert_eq!(committed.diagnostics.len(), 1);
+    assert_eq!(committed.diagnostics[0].field_path, "/UI/window_geometry");
     assert_eq!(committed.diagnostics[0].code, "invalid_enum_gui_window");
     assert_eq!(std::fs::read(&settings_path).unwrap(), content.as_bytes());
 }
 
 #[test]
-fn test_user_settings_window_geometry_update_preserves_dimension_diagnostics() {
+fn test_user_settings_frontend_geometry_transition_preserves_dimension_diagnostics_and_never_bootstraps_missing()
+ {
     let root = tempfile::tempdir().unwrap();
     let settings_path = root.path().join("CLASSIC Settings.yaml");
     let content = "schema_version: \"1.0\"\nCLASSIC_Settings: {}\n";
     std::fs::write(&settings_path, content).unwrap();
-    let mut update = empty_user_settings_update();
-    update.window_geometry_updates = vec![ffi::UserSettingsWindowGeometryUpdateDto {
+    let root_string = root.path().display().to_string();
+    let revision = user_settings_open_gui_settings(&root_string)
+        .frontend_state
+        .revision;
+    let transition = ffi::UserSettingsWindowGeometryUpdateDto {
         tab: "main_tab".to_string(),
         maximized: false,
         width: 0,
         height: -1,
-    }];
+    };
 
-    let preview = user_settings_preview_update(&root.path().display().to_string(), &update);
-
-    assert!(!preview.accepted);
+    let rejected =
+        user_settings_commit_frontend_geometry_transition(&root_string, &revision, &transition)
+            .unwrap();
+    assert_eq!(rejected.status, "rejected");
     assert_eq!(
-        preview
+        rejected
             .diagnostics
             .iter()
             .map(|diagnostic| (diagnostic.field_path.as_str(), diagnostic.code.as_str()))
@@ -741,13 +666,34 @@ fn test_user_settings_window_geometry_update_preserves_dimension_diagnostics() {
         ]
     );
     assert_eq!(std::fs::read(&settings_path).unwrap(), content.as_bytes());
+
+    // Frontend transitions must never auto-bootstrap a missing document.
+    let missing_root = tempfile::tempdir().unwrap();
+    let missing_transition = ffi::UserSettingsWindowGeometryUpdateDto {
+        tab: "main_tab".to_string(),
+        maximized: false,
+        width: 900,
+        height: 600,
+    };
+    let missing_outcome = user_settings_commit_frontend_geometry_transition(
+        &missing_root.path().display().to_string(),
+        "missing",
+        &missing_transition,
+    )
+    .unwrap();
+    assert_eq!(missing_outcome.status, "rejected");
+    assert!(!missing_root.path().join("CLASSIC Settings.yaml").exists());
 }
 
 #[test]
-fn test_user_settings_update_preview_maps_all_game_setup_fields() {
+fn test_user_settings_commit_update_maps_all_game_setup_fields() {
     let root = tempfile::tempdir().unwrap();
     let content = "schema_version: \"1.0\"\nCLASSIC_Settings: {}\n";
     std::fs::write(root.path().join("CLASSIC Settings.yaml"), content).unwrap();
+    let root_string = root.path().display().to_string();
+    let revision = user_settings_open_gui_settings(&root_string)
+        .game_setup
+        .revision;
     let mut update = empty_user_settings_update();
     update.has_managed_game = true;
     update.managed_game = "Fallout4VR".to_string();
@@ -771,102 +717,91 @@ fn test_user_settings_update_preview_maps_all_game_setup_fields() {
     update.papyrus_log_path =
         "C:/Users/Test/Documents/My Games/Fallout4VR/Logs/Script/Papyrus.0.log".to_string();
 
-    let preview = user_settings_preview_update(&root.path().display().to_string(), &update);
+    let committed = user_settings_commit_update(&root_string, &revision, &update).unwrap();
 
-    assert!(preview.accepted);
-    assert!(preview.diagnostics.is_empty());
+    assert_eq!(committed.status, "committed");
+    assert!(committed.diagnostics.is_empty());
+    let setup = user_settings_open_gui_settings(&root_string).game_setup;
+    assert_eq!(setup.managed_game, "Fallout4VR");
+    assert_eq!(setup.game_root, r"C:\Games\Fallout 4 VR");
+    assert_eq!(setup.game_executable, "D:/Games/Fallout4VR.exe");
     assert_eq!(
-        preview
-            .accepted_fields
-            .iter()
-            .map(|field| (field.field_path.as_str(), field.value_kind.as_str()))
-            .collect::<Vec<_>>(),
-        vec![
-            ("/CLASSIC_Settings/Managed Game", "string"),
-            ("/CLASSIC_Settings/Game Folder Path", "optional_string"),
-            ("/CLASSIC_Settings/Game EXE Path", "optional_string"),
-            ("/CLASSIC_Settings/Documents Folder Path", "optional_string"),
-            ("/CLASSIC_Settings/INI Folder Path", "optional_string"),
-            ("/CLASSIC_Settings/MODS Folder Path", "optional_string"),
-            ("/CLASSIC_Settings/Papyrus Log Path", "optional_string"),
-        ]
+        setup.documents_root,
+        "C:/Users/Test/Documents/My Games/Fallout4VR"
     );
-    assert_eq!(preview.accepted_fields[0].string_value, "Fallout4VR");
     assert_eq!(
-        preview
-            .accepted_fields
-            .iter()
-            .skip(1)
-            .map(|field| field.string_value.as_str())
-            .collect::<Vec<_>>(),
-        vec![
-            r"C:\Games\Fallout 4 VR",
-            "D:/Games/Fallout4VR.exe",
-            "C:/Users/Test/Documents/My Games/Fallout4VR",
-            "C:/Users/Test/Documents/My Games/Fallout4VR",
-            "E:/Mod Staging/Fallout4VR",
-            "C:/Users/Test/Documents/My Games/Fallout4VR/Logs/Script/Papyrus.0.log",
-        ]
+        setup.ini_folder,
+        "C:/Users/Test/Documents/My Games/Fallout4VR"
     );
-    assert!(
-        preview
-            .accepted_fields
-            .iter()
-            .all(|field| field.has_string_value)
+    assert_eq!(setup.mods_root, "E:/Mod Staging/Fallout4VR");
+    assert_eq!(
+        setup.papyrus_log,
+        "C:/Users/Test/Documents/My Games/Fallout4VR/Logs/Script/Papyrus.0.log"
     );
 }
 
 #[test]
-fn test_user_settings_bootstrap_preview_is_explicit_and_does_not_write() {
-    let root = tempfile::tempdir().unwrap();
-    let settings_path = root.path().join("CLASSIC Settings.yaml");
-    let update = empty_user_settings_update();
-
-    let preview = user_settings_preview_bootstrap(&root.path().display().to_string(), &update);
-
-    assert!(preview.accepted);
-    assert_eq!(preview.base_revision, "missing");
-    assert!(preview.diagnostics.is_empty());
-    assert!(
-        !settings_path.exists(),
-        "previewing the explicit bootstrap must not create User Settings"
-    );
-}
-
-#[test]
-fn test_user_settings_bootstrap_preview_commits_only_through_explicit_bootstrap_seam() {
+fn test_user_settings_commit_update_missing_bootstraps_and_detects_drift_as_conflict() {
     let root = tempfile::tempdir().unwrap();
     let root_string = root.path().display().to_string();
     let settings_path = root.path().join("CLASSIC Settings.yaml");
-    let update = empty_user_settings_update();
-    let preview = user_settings_preview_bootstrap(&root_string, &update);
-    assert!(preview.accepted);
+    let mut update = empty_user_settings_update();
+    update.has_fcx_mode = true;
+    update.fcx_mode = true;
 
-    let ordinary =
-        user_settings_commit_update(&root_string, &preview.base_revision, &update).unwrap();
-    assert_eq!(ordinary.status, "rejected");
-    assert!(
-        !settings_path.exists(),
-        "ordinary commit must not create missing User Settings"
-    );
+    // Unrecognized revision tokens fail fast with invalid_user_settings_revision.
+    let bad_rev = match user_settings_commit_update(&root_string, "not-a-revision", &update) {
+        Ok(result) => panic!(
+            "unrecognized revision token must fail, got status {:?}",
+            result.status
+        ),
+        Err(error) => error,
+    };
+    assert!(bad_rev.starts_with("invalid_user_settings_revision: "));
+    assert!(!settings_path.exists());
 
-    let committed =
-        user_settings_commit_bootstrap(&root_string, &preview.base_revision, &update).unwrap();
-
-    assert_eq!(committed.status, "committed");
-    assert!(committed.revision.starts_with("sha256:"));
-    let content = std::fs::read_to_string(settings_path).expect("bootstrapped User Settings");
+    // Passing "missing" when the document is absent bootstraps-with-update in one call.
+    let bootstrapped = user_settings_commit_update(&root_string, "missing", &update).unwrap();
+    assert_eq!(bootstrapped.status, "committed");
+    assert!(bootstrapped.revision.starts_with("sha256:"));
+    assert!(bootstrapped.expected_revision.is_empty());
+    assert!(bootstrapped.actual_revision.is_empty());
+    assert!(bootstrapped.diagnostics.is_empty());
+    let content = std::fs::read_to_string(&settings_path).expect("bootstrapped User Settings");
     assert!(
         content.contains("schema_version: '1.0'") || content.contains("schema_version: \"1.0\"")
     );
-    assert!(
-        content.contains("CLASSIC_Settings:"),
-        "bootstrap commit should render Rust-owned published defaults"
-    );
+    assert!(content.contains("CLASSIC_Settings:"));
+    let reopened = user_settings_open_gui_settings(&root_string);
+    assert!(reopened.crash_log_scan.fcx_mode);
+    assert_eq!(reopened.update_preferences.revision, bootstrapped.revision);
+
+    // Passing "missing" against an already-existing document returns "conflict", not "rejected".
+    let existing_conflict = user_settings_commit_update(&root_string, "missing", &update).unwrap();
+    assert_eq!(existing_conflict.status, "conflict");
+    assert_eq!(existing_conflict.expected_revision, "missing");
+    assert_eq!(existing_conflict.actual_revision, bootstrapped.revision);
+
+    // External corruption after opening returns "conflict" rather than "rejected".
+    std::fs::write(&settings_path, "schema_version: [corrupt\n").unwrap();
+    let corrupt_conflict =
+        user_settings_commit_update(&root_string, &bootstrapped.revision, &update).unwrap();
+    assert_eq!(corrupt_conflict.status, "conflict");
+    assert_eq!(corrupt_conflict.expected_revision, bootstrapped.revision);
+    assert_ne!(corrupt_conflict.actual_revision, bootstrapped.revision);
+
+    // External deletion after opening returns "conflict" with actual_revision == "missing".
+    std::fs::remove_file(&settings_path).unwrap();
+    let deleted_conflict =
+        user_settings_commit_update(&root_string, &bootstrapped.revision, &update).unwrap();
+    assert_eq!(deleted_conflict.status, "conflict");
+    assert_eq!(deleted_conflict.expected_revision, bootstrapped.revision);
+    assert_eq!(deleted_conflict.actual_revision, "missing");
+    assert!(!settings_path.exists());
 }
 
 #[test]
-fn test_user_settings_update_preview_accepts_only_requested_fields_without_writing() {
+fn test_user_settings_commit_update_applies_only_requested_fields_and_preserves_aliases() {
     let root = tempfile::tempdir().unwrap();
     let content = concat!(
         "schema_version: \"1.0\"\n",
@@ -885,6 +820,10 @@ fn test_user_settings_update_preview_accepts_only_requested_fields_without_writi
     );
     let settings_path = root.path().join("CLASSIC Settings.yaml");
     std::fs::write(&settings_path, content).unwrap();
+    let root_string = root.path().display().to_string();
+    let revision = user_settings_open_gui_settings(&root_string)
+        .crash_log_scan
+        .revision;
     let mut update = empty_user_settings_update();
     update.has_fcx_mode = true;
     update.fcx_mode = true;
@@ -899,44 +838,29 @@ fn test_user_settings_update_preview_accepts_only_requested_fields_without_writi
     update.has_max_concurrent_scans = true;
     update.max_concurrent_scans = 8;
 
-    let preview = user_settings_preview_update(&root.path().display().to_string(), &update);
+    let committed = user_settings_commit_update(&root_string, &revision, &update).unwrap();
 
-    assert!(preview.accepted);
-    assert!(preview.base_revision.starts_with("sha256:"));
-    assert!(preview.diagnostics.is_empty());
-    assert_eq!(preview.accepted_fields.len(), 4);
+    assert_eq!(committed.status, "committed");
+    assert!(committed.revision.starts_with("sha256:"));
+    assert!(committed.diagnostics.is_empty());
+    let reopened = user_settings_open_gui_settings(&root_string).crash_log_scan;
+    assert_eq!(reopened.game_version_selection, "Original");
+    assert!(reopened.fcx_mode);
+    assert_eq!(reopened.formid_database_games, vec!["Fallout4"]);
+    assert_eq!(reopened.formid_database_paths.len(), 1);
+    assert_eq!(reopened.formid_database_paths[0].game, "Fallout4");
     assert_eq!(
-        preview
-            .accepted_fields
-            .iter()
-            .map(|field| field.field_path.as_str())
-            .collect::<Vec<_>>(),
-        vec![
-            "/CLASSIC_Settings/Game Version",
-            "/CLASSIC_Settings/FCX Mode",
-            "/CLASSIC_Settings/FormID Databases",
-            "/CLASSIC_Settings/Max Concurrent Scans",
-        ]
-    );
-    assert_eq!(preview.accepted_fields[0].value_kind, "string");
-    assert_eq!(preview.accepted_fields[0].string_value, "Original");
-    assert_eq!(preview.accepted_fields[1].value_kind, "bool");
-    assert!(preview.accepted_fields[1].bool_value);
-    assert_eq!(preview.accepted_fields[2].value_kind, "formid_databases");
-    assert_eq!(preview.formid_database_games, vec!["Fallout4"]);
-    assert_eq!(preview.formid_database_paths.len(), 1);
-    assert_eq!(preview.formid_database_paths[0].game, "Fallout4");
-    assert_eq!(
-        preview.formid_database_paths[0].path,
+        reopened.formid_database_paths[0].path,
         "databases/Replacement.db"
     );
-    assert_eq!(preview.accepted_fields[3].value_kind, "u32");
-    assert_eq!(preview.accepted_fields[3].u32_value, 8);
-    assert_eq!(std::fs::read(&settings_path).unwrap(), content.as_bytes());
+    assert_eq!(reopened.max_concurrent_scans, 8);
+    let persisted = std::fs::read_to_string(&settings_path).unwrap();
+    assert!(persisted.contains("Custom Scan Folder"));
+    assert!(persisted.contains("D:/Legacy Alias"));
 }
 
 #[test]
-fn test_user_settings_update_preview_rejects_all_fields_with_specific_diagnostics() {
+fn test_user_settings_commit_update_rejects_all_fields_with_specific_diagnostics_without_writing() {
     let root = tempfile::tempdir().unwrap();
     let content = concat!(
         "schema_version: \"1.0\"\n",
@@ -954,6 +878,10 @@ fn test_user_settings_update_preview_rejects_all_fields_with_specific_diagnostic
     );
     let settings_path = root.path().join("CLASSIC Settings.yaml");
     std::fs::write(&settings_path, content).unwrap();
+    let root_string = root.path().display().to_string();
+    let revision = user_settings_open_gui_settings(&root_string)
+        .crash_log_scan
+        .revision;
     let mut update = empty_user_settings_update();
     update.has_simplify_logs = true;
     update.simplify_logs = true;
@@ -965,14 +893,13 @@ fn test_user_settings_update_preview_rejects_all_fields_with_specific_diagnostic
     update.has_max_concurrent_scans = true;
     update.max_concurrent_scans = 33;
 
-    let preview = user_settings_preview_update(&root.path().display().to_string(), &update);
+    let rejected = user_settings_commit_update(&root_string, &revision, &update).unwrap();
 
-    assert!(!preview.accepted);
-    assert!(preview.base_revision.is_empty());
-    assert!(preview.accepted_fields.is_empty());
-    assert_eq!(preview.diagnostics.len(), 3);
+    assert_eq!(rejected.status, "rejected");
+    assert!(rejected.revision.is_empty());
+    assert_eq!(rejected.diagnostics.len(), 3);
     assert_eq!(
-        preview
+        rejected
             .diagnostics
             .iter()
             .map(|diagnostic| diagnostic.field_path.as_str())
@@ -984,7 +911,7 @@ fn test_user_settings_update_preview_rejects_all_fields_with_specific_diagnostic
         ]
     );
     assert!(
-        preview
+        rejected
             .diagnostics
             .iter()
             .all(|diagnostic| diagnostic.has_field_path)
@@ -993,7 +920,7 @@ fn test_user_settings_update_preview_rejects_all_fields_with_specific_diagnostic
 }
 
 #[test]
-fn test_user_settings_commit_update_requires_the_accepted_base_revision() {
+fn test_user_settings_commit_update_requires_the_current_base_revision() {
     let root = tempfile::tempdir().unwrap();
     let settings_path = root.path().join("CLASSIC Settings.yaml");
     std::fs::write(
@@ -1006,20 +933,378 @@ fn test_user_settings_commit_update_requires_the_accepted_base_revision() {
     update.has_unsolved_logs_destination_value = true;
     update.unsolved_logs_destination = "D:/CLASSIC/Unsolved".to_string();
     let root_string = root.path().display().to_string();
-    let preview = user_settings_preview_update(&root_string, &update);
-    assert!(preview.accepted);
+    let base_revision = user_settings_open_gui_settings(&root_string)
+        .crash_log_scan
+        .revision;
 
-    let committed =
-        user_settings_commit_update(&root_string, &preview.base_revision, &update).unwrap();
+    let committed = user_settings_commit_update(&root_string, &base_revision, &update).unwrap();
 
     assert_eq!(committed.status, "committed");
     assert!(committed.revision.starts_with("sha256:"));
     assert!(committed.diagnostics.is_empty());
 
-    let stale = user_settings_commit_update(&root_string, &preview.base_revision, &update).unwrap();
+    let stale = user_settings_commit_update(&root_string, &base_revision, &update).unwrap();
 
     assert_eq!(stale.status, "conflict");
-    assert_eq!(stale.expected_revision, preview.base_revision);
+    assert_eq!(stale.expected_revision, base_revision);
     assert_eq!(stale.actual_revision, committed.revision);
     assert!(stale.diagnostics.is_empty());
+}
+
+#[test]
+fn test_user_settings_commit_current_bootstraps_missing_and_patches_current_preserving_unknowns() {
+    let missing_root = tempfile::tempdir().unwrap();
+    let missing_root_str = missing_root.path().display().to_string();
+    let mut set_update = empty_user_settings_update();
+    set_update.has_unsolved_logs_destination = true;
+    set_update.has_unsolved_logs_destination_value = true;
+    set_update.unsolved_logs_destination = "D:/CLASSIC/First Run Unsolved".to_string();
+
+    let bootstrapped = user_settings_commit_current(&missing_root_str, &set_update).unwrap();
+
+    assert_eq!(bootstrapped.status, "committed");
+    assert!(bootstrapped.revision.starts_with("sha256:"));
+    assert!(bootstrapped.expected_revision.is_empty());
+    assert!(bootstrapped.actual_revision.is_empty());
+    assert!(bootstrapped.diagnostics.is_empty());
+    let after_bootstrap = user_settings_open_gui_settings(&missing_root_str).crash_log_scan;
+    assert_eq!(after_bootstrap.classification, "current");
+    assert_eq!(after_bootstrap.revision, bootstrapped.revision);
+    assert!(after_bootstrap.has_unsolved_logs_destination);
+    assert_eq!(
+        after_bootstrap.unsolved_logs_destination,
+        "D:/CLASSIC/First Run Unsolved"
+    );
+
+    let existing_root = tempfile::tempdir().unwrap();
+    let existing_root_str = existing_root.path().display().to_string();
+    let settings_path = existing_root.path().join("CLASSIC Settings.yaml");
+    std::fs::write(
+        &settings_path,
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "CLASSIC_Settings:\n",
+            "  Custom Scan Folder: E:/Legacy Alias\n",
+            "ThirdPartyPlugin:\n",
+            "  enabled: true\n",
+        ),
+    )
+    .unwrap();
+
+    let patched = user_settings_commit_current(&existing_root_str, &set_update).unwrap();
+    assert_eq!(patched.status, "committed");
+    assert!(patched.revision.starts_with("sha256:"));
+    let after_patch = user_settings_open_gui_settings(&existing_root_str).crash_log_scan;
+    assert!(after_patch.has_unsolved_logs_destination);
+    assert_eq!(
+        after_patch.unsolved_logs_destination,
+        "D:/CLASSIC/First Run Unsolved"
+    );
+
+    let mut reset_update = empty_user_settings_update();
+    reset_update.has_unsolved_logs_destination = true;
+    reset_update.has_unsolved_logs_destination_value = false;
+    let cleared = user_settings_commit_current(&existing_root_str, &reset_update).unwrap();
+    assert_eq!(cleared.status, "committed");
+    let after_clear = user_settings_open_gui_settings(&existing_root_str).crash_log_scan;
+    assert!(!after_clear.has_unsolved_logs_destination);
+
+    let persisted = std::fs::read_to_string(&settings_path).unwrap();
+    assert!(persisted.contains("Custom Scan Folder"));
+    assert!(persisted.contains("ThirdPartyPlugin"));
+}
+
+#[test]
+fn test_user_settings_commit_current_preserves_effect_diagnostics_on_commit() {
+    let root = tempfile::tempdir().unwrap();
+    install_user_settings_fixture(root.path(), "vr_shared_and_legacy_formid_databases.yaml");
+    let root_str = root.path().display().to_string();
+    let mut update = empty_user_settings_update();
+    update.has_formid_database_save = true;
+    update.formid_database_save_game = "Fallout4VR".to_string();
+    update.formid_database_save_paths = vec!["D:/VR.db".to_string()];
+
+    let committed = user_settings_commit_current(&root_str, &update).unwrap();
+
+    assert_eq!(committed.status, "committed");
+    assert!(committed.revision.starts_with("sha256:"));
+    assert_eq!(committed.diagnostics.len(), 1);
+    assert_eq!(
+        committed.diagnostics[0].code,
+        "legacy_formid_databases_key_removed"
+    );
+    assert_eq!(
+        committed.diagnostics[0].field_path,
+        "/CLASSIC_Settings/FormID Databases"
+    );
+}
+
+#[test]
+fn test_user_settings_commit_current_rejects_invalid_fields_and_non_eligible_bases_without_writing()
+{
+    // Invalid field value against missing root creates neither settings file nor commit lock.
+    let invalid_root = tempfile::tempdir().unwrap();
+    let mut invalid_path = empty_user_settings_update();
+    invalid_path.has_unsolved_logs_destination = true;
+    invalid_path.has_unsolved_logs_destination_value = true;
+    invalid_path.unsolved_logs_destination = "relative/unsolved".to_string();
+
+    let rejected_invalid =
+        user_settings_commit_current(&invalid_root.path().display().to_string(), &invalid_path)
+            .unwrap();
+    assert_eq!(rejected_invalid.status, "rejected");
+    assert!(!rejected_invalid.diagnostics.is_empty());
+    assert!(
+        rejected_invalid
+            .diagnostics
+            .iter()
+            .any(|d| d.field_path == "/CLASSIC_Settings/Unsolved Logs Destination")
+    );
+    assert!(!invalid_root.path().join("CLASSIC Settings.yaml").exists());
+    assert!(
+        !invalid_root
+            .path()
+            .join("CLASSIC Settings.yaml.commit.lock")
+            .exists()
+    );
+
+    // Malformed, future-major, and migration-required documents are rejected untouched.
+    let mut valid_update = empty_user_settings_update();
+    valid_update.has_unsolved_logs_destination = true;
+    valid_update.has_unsolved_logs_destination_value = true;
+    valid_update.unsolved_logs_destination = "D:/CLASSIC/Unsolved".to_string();
+
+    for raw in [
+        "schema_version: \"1.0\"\nCLASSIC_Settings: [\n",
+        "schema_version: \"99.0\"\nCLASSIC_Settings:\n  Update Check: true\n",
+        "fcx_mode: true\nupdate_check: false\n",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("CLASSIC Settings.yaml");
+        std::fs::write(&path, raw).unwrap();
+
+        let outcome =
+            user_settings_commit_current(&root.path().display().to_string(), &valid_update)
+                .unwrap();
+
+        assert_eq!(outcome.status, "rejected");
+        assert!(!outcome.diagnostics.is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+        assert!(
+            !root
+                .path()
+                .join("CLASSIC Settings.yaml.commit.lock")
+                .exists()
+        );
+    }
+}
+
+#[test]
+fn test_user_settings_commit_current_surfaces_operational_lock_failure() {
+    let root = tempfile::tempdir().unwrap();
+    install_user_settings_fixture(root.path(), "canonical_current_nested.yaml");
+    std::fs::create_dir(root.path().join("CLASSIC Settings.yaml.commit.lock")).unwrap();
+    let mut update = empty_user_settings_update();
+    update.has_unsolved_logs_destination = true;
+    update.has_unsolved_logs_destination_value = true;
+    update.unsolved_logs_destination = "D:/CLASSIC/Unsolved".to_string();
+
+    let error = match user_settings_commit_current(&root.path().display().to_string(), &update) {
+        Ok(result) => panic!(
+            "directory at lock path must fail commit, got status {:?}",
+            result.status
+        ),
+        Err(error) => error,
+    };
+
+    assert!(
+        error.starts_with("commit_lock_open_failed: "),
+        "unexpected error: {error}"
+    );
+}
+
+#[test]
+fn test_user_settings_prepare_interactive_startup_bootstraps_fresh_root_once() {
+    let root = tempfile::tempdir().unwrap();
+    let root_string = root.path().display().to_string();
+    let settings_path = root.path().join("CLASSIC Settings.yaml");
+
+    let first = user_settings_prepare_interactive_startup(&root_string);
+
+    assert_eq!(first.migration_status, "not_required");
+    assert!(first.migration_backup_path.is_empty());
+    assert!(first.migration_diagnostics.is_empty());
+    assert_eq!(first.bootstrap_status, "bootstrapped");
+    assert!(first.bootstrap_revision.starts_with("sha256:"));
+    assert!(first.bootstrap_diagnostics.is_empty());
+    assert!(settings_path.exists());
+    assert_eq!(
+        first.snapshot.update_preferences.source_location,
+        "canonical"
+    );
+    assert_eq!(first.snapshot.update_preferences.classification, "current");
+    assert_eq!(
+        first.snapshot.update_preferences.commit_eligibility,
+        "eligible"
+    );
+    assert_eq!(
+        first.snapshot.update_preferences.revision,
+        first.bootstrap_revision
+    );
+    assert!(first.snapshot.update_preferences.diagnostics.is_empty());
+
+    let second = user_settings_prepare_interactive_startup(&root_string);
+    assert_eq!(second.migration_status, "not_required");
+    assert_eq!(second.bootstrap_status, "not_required");
+    assert!(second.bootstrap_revision.is_empty());
+    assert!(second.bootstrap_diagnostics.is_empty());
+    assert_eq!(
+        second.snapshot.update_preferences.revision,
+        first.bootstrap_revision
+    );
+}
+
+#[test]
+fn test_user_settings_prepare_interactive_startup_migrates_legacy_before_bootstrap() {
+    for (relative_path, fixture) in [
+        ("CLASSIC Settings.yaml", "flat_classic_config.yaml"),
+        (
+            "CLASSIC Data/CLASSIC Settings.yaml",
+            "previous_location_nested.yaml",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let legacy_path = root.path().join(relative_path);
+        std::fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
+        let original = std::fs::read(user_settings_fixture_path(fixture)).unwrap();
+        std::fs::write(&legacy_path, &original).unwrap();
+
+        let outcome = user_settings_prepare_interactive_startup(&root.path().display().to_string());
+
+        assert_eq!(outcome.migration_status, "applied", "{fixture}");
+        assert!(outcome.migration_diagnostics.is_empty(), "{fixture}");
+        assert_eq!(
+            std::fs::read(&outcome.migration_backup_path).unwrap(),
+            original,
+            "{fixture}"
+        );
+        assert_eq!(outcome.bootstrap_status, "not_required", "{fixture}");
+        assert!(outcome.bootstrap_revision.is_empty(), "{fixture}");
+        assert!(outcome.bootstrap_diagnostics.is_empty(), "{fixture}");
+        assert_eq!(
+            outcome.snapshot.update_preferences.source_location, "canonical",
+            "{fixture}"
+        );
+        assert_eq!(
+            outcome.snapshot.update_preferences.classification, "current",
+            "{fixture}"
+        );
+        assert_eq!(
+            outcome.snapshot.update_preferences.commit_eligibility, "eligible",
+            "{fixture}"
+        );
+        assert!(
+            outcome
+                .snapshot
+                .update_preferences
+                .revision
+                .starts_with("sha256:"),
+            "{fixture}"
+        );
+    }
+}
+
+#[test]
+fn test_user_settings_prepare_interactive_startup_leaves_degraded_documents_untouched() {
+    for (fixture, expected_classification) in [
+        ("malformed.yaml", "malformed"),
+        ("newer_major_schema.yaml", "future_major"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        install_user_settings_fixture(root.path(), fixture);
+        let settings_path = root.path().join("CLASSIC Settings.yaml");
+        let original = std::fs::read(&settings_path).unwrap();
+
+        let outcome = user_settings_prepare_interactive_startup(&root.path().display().to_string());
+
+        assert_eq!(outcome.migration_status, "not_required", "{fixture}");
+        assert!(outcome.migration_diagnostics.is_empty(), "{fixture}");
+        assert_eq!(outcome.bootstrap_status, "not_required", "{fixture}");
+        assert!(outcome.bootstrap_diagnostics.is_empty(), "{fixture}");
+        assert_eq!(
+            outcome.snapshot.update_preferences.classification, expected_classification,
+            "{fixture}"
+        );
+        assert_eq!(
+            outcome.snapshot.update_preferences.commit_eligibility, "blocked_untrusted",
+            "{fixture}"
+        );
+        assert!(
+            !outcome.snapshot.update_preferences.diagnostics.is_empty(),
+            "{fixture}"
+        );
+        assert_eq!(
+            std::fs::read(&settings_path).unwrap(),
+            original,
+            "{fixture}"
+        );
+    }
+}
+
+#[test]
+fn test_user_settings_prepare_interactive_startup_reports_failed_bootstrap_with_defaults() {
+    let root = tempfile::tempdir().unwrap();
+    let nonexistent = root.path().join("unwritable-missing-root");
+
+    let outcome = user_settings_prepare_interactive_startup(&nonexistent.display().to_string());
+
+    assert_eq!(outcome.migration_status, "not_required");
+    assert!(outcome.migration_diagnostics.is_empty());
+    assert_eq!(outcome.bootstrap_status, "failed");
+    assert!(outcome.bootstrap_revision.is_empty());
+    assert_eq!(outcome.bootstrap_diagnostics.len(), 1);
+    assert!(!outcome.bootstrap_diagnostics[0].code.is_empty());
+    assert!(!outcome.bootstrap_diagnostics[0].message.is_empty());
+    assert!(!nonexistent.exists());
+
+    let defaults = user_settings_gui_published_defaults();
+    assert_eq!(
+        outcome.snapshot.update_preferences.classification,
+        "missing"
+    );
+    assert_eq!(outcome.snapshot.update_preferences.revision, "missing");
+    assert_eq!(
+        outcome.snapshot.update_preferences.update_check_enabled,
+        defaults.update_preferences.update_check_enabled
+    );
+    assert_eq!(
+        outcome.snapshot.frontend_state.auto_switch_after_scan,
+        defaults.frontend_state.auto_switch_after_scan
+    );
+}
+
+#[test]
+fn test_user_settings_prepare_interactive_startup_failed_migration_skips_bootstrap() {
+    let root = tempfile::tempdir().unwrap();
+    let legacy_path = root.path().join("CLASSIC Data/CLASSIC Settings.yaml");
+    std::fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
+    let original =
+        std::fs::read(user_settings_fixture_path("previous_location_nested.yaml")).unwrap();
+    std::fs::write(&legacy_path, &original).unwrap();
+    std::fs::write(root.path().join("CLASSIC Backup"), b"blocking file").unwrap();
+
+    let outcome = user_settings_prepare_interactive_startup(&root.path().display().to_string());
+
+    assert_eq!(outcome.migration_status, "failed");
+    assert!(outcome.migration_backup_path.is_empty());
+    assert_eq!(outcome.migration_diagnostics.len(), 1);
+    assert!(!outcome.migration_diagnostics[0].code.is_empty());
+    assert_eq!(outcome.bootstrap_status, "not_required");
+    assert!(outcome.bootstrap_diagnostics.is_empty());
+    assert!(!root.path().join("CLASSIC Settings.yaml").exists());
+    assert_eq!(std::fs::read(&legacy_path).unwrap(), original);
+    assert_eq!(
+        outcome.snapshot.update_preferences.commit_eligibility,
+        "requires_migration"
+    );
 }

@@ -28,6 +28,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app/aboutdialog.h"
@@ -39,7 +40,6 @@
 #include "controllers/resultscontroller.h"
 #include "controllers/scancontroller.h"
 #include "core/gamepathutils.h"
-#include "core/gamesetupusersettings.h"
 #include "core/guiusersettings.h"
 #include "core/rust_qt_bridge.h"
 #include "core/signalhub.h"
@@ -169,8 +169,8 @@ bool saveLocalYamlPaths(const QString& dataDir, const QString& game, const QStri
     }
 }
 
-/// Formats the structured diagnostics retained by the typed Game Setup snapshot.
-QString formatUserSettingsDiagnostics(const classic::gui::GameSetupUserSettingsSnapshot& snapshot)
+/// Formats the structured diagnostics retained by the cohesive GUI User Settings snapshot.
+QString formatUserSettingsDiagnostics(const classic::gui::GuiUserSettingsSnapshot& snapshot)
 {
     QStringList lines;
     for (const auto& diagnostic : snapshot.diagnostics) {
@@ -180,7 +180,7 @@ QString formatUserSettingsDiagnostics(const classic::gui::GameSetupUserSettingsS
 }
 
 /// Presents degraded User Settings state without attempting repair or persistence.
-void presentDegradedUserSettings(QWidget* parent, const classic::gui::GameSetupUserSettingsSnapshot& snapshot)
+void presentDegradedUserSettings(QWidget* parent, const classic::gui::GuiUserSettingsSnapshot& snapshot)
 {
     if (snapshot.commitEligibility != QStringLiteral("blocked_untrusted")) {
         return;
@@ -196,24 +196,36 @@ void presentDegradedUserSettings(QWidget* parent, const classic::gui::GameSetupU
                              .arg(snapshot.classification, detail));
 }
 
-/// Silently applies a required User Settings migration before the first open.
+/// Logs non-silent outcomes from single-pass interactive User Settings startup (ADR-0016).
 ///
-/// The Rust core decides whether a migration is required, retains a verified backup, and rolls back a failed
-/// publication, so there is nothing to ask the user. Success and no-op stay silent; any other outcome is only
-/// logged, because the status bar is reserved for scan progress and the document simply stays read-only until a
-/// later start migrates it.
-void migrateUserSettingsSilently(const QString& classicRoot)
+/// The Rust core owns migration and bootstrap ordering, verified backups, and rollback, so
+/// normal no-op/applied migration and no-op/bootstrapped startup stay silent. Any other
+/// outcome is logged via `qWarning` only, because the status bar is reserved for scan progress
+/// and startup must never block on migration or bootstrap failures.
+void logInteractiveStartupOutcomes(const classic::gui::GuiUserSettingsInteractiveStartupResult& startup)
 {
-    const auto outcome =
-        classic::settings::user_settings_migrate_if_required(std::string(classicRoot.toUtf8().constData()));
-    const QString status = classic::toQString(outcome.status);
-    if (status == QStringLiteral("not_required") || status == QStringLiteral("applied")) {
-        return;
+    if (startup.migrationStatus != QStringLiteral("not_required") &&
+        startup.migrationStatus != QStringLiteral("applied")) {
+        if (startup.migrationDiagnostics.empty()) {
+            qWarning().noquote() << QStringLiteral("User Settings migration %1").arg(startup.migrationStatus);
+        } else {
+            for (const auto& diagnostic : startup.migrationDiagnostics) {
+                qWarning().noquote() << QStringLiteral("User Settings migration %1 [%2]: %3")
+                                            .arg(startup.migrationStatus, diagnostic.code, diagnostic.message);
+            }
+        }
     }
-    for (const auto& diagnostic : outcome.diagnostics) {
-        qWarning().noquote() << QStringLiteral("User Settings migration %1 [%2]: %3")
-                                    .arg(status, classic::toQString(diagnostic.code),
-                                         classic::toQString(diagnostic.message));
+
+    if (startup.bootstrapStatus == QStringLiteral("conflict") ||
+        startup.bootstrapStatus == QStringLiteral("failed")) {
+        if (startup.bootstrapDiagnostics.empty()) {
+            qWarning().noquote() << QStringLiteral("User Settings bootstrap %1").arg(startup.bootstrapStatus);
+        } else {
+            for (const auto& diagnostic : startup.bootstrapDiagnostics) {
+                qWarning().noquote() << QStringLiteral("User Settings bootstrap %1 [%2]: %3")
+                                            .arg(startup.bootstrapStatus, diagnostic.code, diagnostic.message);
+            }
+        }
     }
 }
 } // namespace
@@ -753,40 +765,10 @@ void MainWindow::loadSettings()
     }
     m_dataDir = m_dataRoot + QStringLiteral("/CLASSIC Data");
 
-    migrateUserSettingsSilently(m_dataRoot);
-    auto setup = classic::gui::GameSetupUserSettings::open(m_dataRoot);
-    if (setup.classification == QStringLiteral("missing")) {
-        const auto choice = QMessageBox::question(
-            this, QStringLiteral("Create User Settings"),
-            QStringLiteral(
-                "No User Settings document exists. Create one from Rust-owned published defaults?\n\n"
-                "Choosing No leaves the filesystem unchanged; CLASSIC can continue with in-memory defaults."),
-            QMessageBox::Yes, QMessageBox::No);
-        if (choice == QMessageBox::Yes) {
-            const auto result = classic::gui::GameSetupUserSettings::bootstrap(m_dataRoot);
-            if (result.status == QStringLiteral("committed")) {
-                setup = classic::gui::GameSetupUserSettings::open(m_dataRoot);
-            } else if (result.status == QStringLiteral("conflict")) {
-                QMessageBox::warning(
-                    this, QStringLiteral("User Settings Changed"),
-                    QStringLiteral("Another process created User Settings before bootstrap completed.\n\n"
-                                   "Expected: %1\nFound: %2")
-                        .arg(result.expectedRevision, result.actualRevision));
-                setup = classic::gui::GameSetupUserSettings::open(m_dataRoot);
-            } else {
-                QStringList diagnostics;
-                for (const auto& diagnostic : result.diagnostics) {
-                    diagnostics.append(QStringLiteral("[%1] %2").arg(diagnostic.code, diagnostic.message));
-                }
-                QMessageBox::warning(this, QStringLiteral("User Settings Bootstrap Failed"),
-                                     diagnostics.join(QLatin1Char('\n')));
-            }
-        }
-    }
-    presentDegradedUserSettings(this, setup);
-
     try {
-        m_guiSettings = classic::gui::GuiUserSettings::open(m_dataRoot);
+        auto startup = classic::gui::GuiUserSettings::prepareInteractiveStartup(m_dataRoot);
+        logInteractiveStartupOutcomes(startup);
+        m_guiSettings = std::move(startup.snapshot);
         m_updateCheckOnStartup = m_guiSettings.update.updateCheck;
         m_autoSwitchToResultsAfterScan = m_guiSettings.frontend.autoSwitchAfterScan;
         m_editStagingFolder->setText(m_guiSettings.gameSetup.modsRoot.value_or(QString{}));
@@ -797,6 +779,7 @@ void MainWindow::loadSettings()
         if (m_resultsController) {
             m_resultsController->setAutoSwitchToResults(m_autoSwitchToResultsAfterScan);
         }
+        presentDegradedUserSettings(this, m_guiSettings);
     } catch (const std::exception& e) {
         setStatusMessage(QStringLiteral("Settings load failed: ") + QString::fromUtf8(e.what()));
     } catch (...) {
@@ -823,7 +806,7 @@ void MainWindow::saveRememberedPath(RememberedPath path)
     }
 
     try {
-        classic::gui::GameSetupPathChanges changes;
+        classic::gui::GuiUserSettingsChanges changes;
         if (path == RememberedPath::Staging) {
             changes.modsRoot.selected = true;
             changes.modsRoot.value =
@@ -838,10 +821,7 @@ void MainWindow::saveRememberedPath(RememberedPath path)
                     : std::optional<QString>{QDir::cleanPath(m_editCustomFolder->text().trimmed())};
         }
 
-        const auto result = m_guiSettings.revision == QStringLiteral("missing")
-                                ? classic::gui::GameSetupUserSettings::bootstrapWithSelectedPaths(m_dataRoot, changes)
-                                : classic::gui::GameSetupUserSettings::commitSelectedPaths(
-                                      m_dataRoot, m_guiSettings.revision, changes);
+        const auto result = classic::gui::GuiUserSettings::commit(m_dataRoot, m_guiSettings.revision, changes);
         if (result.status == QStringLiteral("conflict")) {
             QMessageBox::warning(this, QStringLiteral("User Settings Changed"),
                                  QStringLiteral("User Settings changed before the selected paths could be saved. "
@@ -923,19 +903,17 @@ void MainWindow::checkFirstRunPaths()
     }
 
     try {
-        auto snapshot = classic::gui::GameSetupUserSettings::open(m_dataRoot);
-        const QString configuredDocs = snapshot.documentsRoot.value_or(QString{});
-        const QString xseLogPath =
-            resolveExistingXseLogPath(m_dataDir, snapshot.managedGame, snapshot.gameVersionSelection, configuredDocs);
-        auto intake = classic::gui::GameSetupUserSettings::runIntake(m_dataRoot, xseLogPath);
-        classic::gui::GameSetupPathChanges changes;
+        auto snapshot = classic::gui::GuiUserSettings::open(m_dataRoot);
+        const QString configuredDocs = snapshot.gameSetup.documentsRoot.value_or(QString{});
+        const QString xseLogPath = resolveExistingXseLogPath(m_dataDir, snapshot.gameSetup.managedGame,
+                                                             snapshot.scan.gameVersion, configuredDocs);
+        const auto intake = classic::scangame::run_game_setup_intake_from_user_settings(
+            classic::toRustString(m_dataRoot), classic::toRustString(xseLogPath));
+        classic::gui::GuiUserSettingsChanges changes;
         bool hasAcceptedChanges = false;
 
-        const auto commitChanges = [this, &snapshot](const classic::gui::GameSetupPathChanges& changes) {
-            const auto outcome =
-                snapshot.classification == QStringLiteral("missing")
-                    ? classic::gui::GameSetupUserSettings::bootstrapWithSelectedPaths(m_dataRoot, changes)
-                    : classic::gui::GameSetupUserSettings::commitSelectedPaths(m_dataRoot, snapshot.revision, changes);
+        const auto commitChanges = [this, &snapshot](const classic::gui::GuiUserSettingsChanges& changes) {
+            const auto outcome = classic::gui::GuiUserSettings::commit(m_dataRoot, snapshot.revision, changes);
             if (outcome.status == QStringLiteral("committed")) {
                 return true;
             }
@@ -955,17 +933,20 @@ void MainWindow::checkFirstRunPaths()
             return false;
         };
 
-        if (!intake.pathUpdates.empty()) {
+        const QString intakeGameExecutable = classic::toQString(intake.game_executable);
+        if (!intake.path_updates.empty()) {
             QStringList proposals;
-            for (const auto& proposal : intake.pathUpdates) {
-                proposals.append(QStringLiteral("%1: %2").arg(proposal.kind, proposal.path));
-                if (proposal.kind == QStringLiteral("game_root")) {
-                    changes.gameRoot = {true, proposal.path};
-                    if (!intake.gameExecutable.isEmpty()) {
-                        changes.gameExecutable = {true, intake.gameExecutable};
+            for (const auto& proposal : intake.path_updates) {
+                const QString kind = classic::toQString(proposal.kind);
+                const QString path = classic::toQString(proposal.path);
+                proposals.append(QStringLiteral("%1: %2").arg(kind, path));
+                if (kind == QStringLiteral("game_root")) {
+                    changes.gameRoot = {true, path};
+                    if (!intakeGameExecutable.isEmpty()) {
+                        changes.gameExecutable = {true, intakeGameExecutable};
                     }
-                } else if (proposal.kind == QStringLiteral("docs_root")) {
-                    changes.documentsRoot = {true, proposal.path};
+                } else if (kind == QStringLiteral("docs_root")) {
+                    changes.documentsRoot = {true, path};
                 }
             }
 
@@ -981,8 +962,8 @@ void MainWindow::checkFirstRunPaths()
             hasAcceptedChanges = true;
         }
 
-        QString gamePath = intake.gameRoot;
-        QString docsPath = intake.documentsRoot;
+        QString gamePath = classic::toQString(intake.game_root);
+        QString docsPath = classic::toQString(intake.docs_root);
         const bool needsGame = gamePath.isEmpty() || !QDir(gamePath).exists();
         const bool needsDocs = docsPath.isEmpty() || !QDir(docsPath).exists();
         if (needsGame || needsDocs) {
@@ -995,7 +976,7 @@ void MainWindow::checkFirstRunPaths()
                 gamePath = dialog.gamePath();
                 changes.gameRoot = {true, gamePath};
                 const auto exeName = classic::path::resolve_fallout4_exe_name(
-                    std::string(snapshot.gameVersionSelection.toUtf8().constData()));
+                    std::string(snapshot.scan.gameVersion.toUtf8().constData()));
                 changes.gameExecutable = {true, QDir(gamePath).filePath(classic::toQString(exeName))};
             }
             if (needsDocs) {
@@ -1323,9 +1304,9 @@ void MainWindow::onScanGameFiles()
         return;
     }
 
-    const auto setup = classic::gui::GameSetupUserSettings::open(m_dataRoot);
+    const auto setup = classic::gui::GuiUserSettings::open(m_dataRoot);
     const QString xseLogPath =
-        resolveExistingXseLogPath(m_dataDir, setup.managedGame, setup.gameVersionSelection, docsPath);
+        resolveExistingXseLogPath(m_dataDir, setup.gameSetup.managedGame, setup.scan.gameVersion, docsPath);
 
     m_btnScanGameFiles->setEnabled(false);
     m_btnScanGameFiles->setText(QStringLiteral("SCANNING..."));
@@ -1804,8 +1785,8 @@ void MainWindow::onTogglePapyrusMonitor()
 
         QString papyrusLogPath;
         try {
-            const auto setup = classic::gui::GameSetupUserSettings::open(m_dataRoot);
-            papyrusLogPath = setup.papyrusLog.value_or(QString{});
+            const auto setup = classic::gui::GuiUserSettings::open(m_dataRoot);
+            papyrusLogPath = setup.gameSetup.papyrusLog.value_or(QString{});
         } catch (...) {
             // The warning below explains the unavailable typed path to the user.
         }

@@ -1,14 +1,13 @@
 use std::path::PathBuf;
 
-use classic_user_settings_core::{UserSettings, bootstrap_if_missing};
+use classic_user_settings_core::prepare_interactive_startup;
 use tempfile::TempDir;
 
 use super::*;
 
 fn default_scan_state() -> (TempDir, ScanState) {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-    let settings = UserSettings::open(temp.path());
+    let settings = prepare_interactive_startup(temp.path()).settings;
     let state = ScanState::from_settings(&settings);
     (temp, state)
 }

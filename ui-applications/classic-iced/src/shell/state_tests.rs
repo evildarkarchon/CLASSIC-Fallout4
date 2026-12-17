@@ -67,8 +67,7 @@ fn should_persist_skips_unchanged_and_non_eligible_documents() {
 
     // Valid bootstrapped document: skip unchanged, allow changed.
     let temp_ok = TempDir::new().expect("temp dir");
-    let _ = classic_user_settings_core::bootstrap_if_missing(temp_ok.path());
-    let valid = UserSettings::open(temp_ok.path());
+    let valid = classic_user_settings_core::prepare_interactive_startup(temp_ok.path()).settings;
     assert!(!is_missing_settings_fallback(&valid));
     let shell_ok = ShellState::from_settings(&valid);
     assert!(!shell_ok.should_persist_main_window(&valid, shell_ok.persisted_main_window));

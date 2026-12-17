@@ -2,8 +2,9 @@
 
 use classic_shared_core::yaml::{Yaml, parse_yaml_content};
 use classic_user_settings_core::{
-    GuiWindow, UserSettings, UserSettingsCommitOutcome, UserSettingsFrontendTransitionOutcome,
-    UserSettingsUpdate, UserSettingsUpdatePreview,
+    FrontendStateTransition, GuiWindow, IcedMainWindowTransition, IcedStateTransition,
+    TuiRememberedStateTransition, UserSettings, UserSettingsCommitOutcome,
+    UserSettingsFrontendTransitionOutcome, UserSettingsUpdate, UserSettingsUpdatePreview,
 };
 use std::path::{Path, PathBuf};
 
@@ -179,13 +180,15 @@ fn frontend_geometry_transition_replays_once_without_losing_a_newer_setting() {
         UserSettingsCommitOutcome::Committed { .. }
     ));
 
-    let outcome = UserSettings::commit_frontend_geometry_transition(
+    let outcome = UserSettings::commit_frontend_state_transition(
         root.path(),
         displayed.revision(),
-        GuiWindow::Main,
-        true,
-        1440,
-        900,
+        FrontendStateTransition::GuiWindowGeometry {
+            window: GuiWindow::Main,
+            maximized: true,
+            width: 1440,
+            height: 900,
+        },
     )
     .unwrap();
 
@@ -247,17 +250,21 @@ UI:
 "#;
     std::fs::write(&path, source).unwrap();
     let settings = UserSettings::open(root.path());
-    let UserSettingsUpdatePreview::Accepted(accepted) = settings.preview_update(
-        UserSettingsUpdate::new().with_window_geometry(GuiWindow::Main, true, 1024, 768),
-    ) else {
-        panic!("valid geometry should be accepted");
-    };
-
-    let outcome = accepted.commit(root.path()).unwrap();
+    let outcome = UserSettings::commit_frontend_state_transition(
+        root.path(),
+        settings.revision(),
+        FrontendStateTransition::GuiWindowGeometry {
+            window: GuiWindow::Main,
+            maximized: true,
+            width: 1024,
+            height: 768,
+        },
+    )
+    .unwrap();
 
     assert!(matches!(
         outcome,
-        UserSettingsCommitOutcome::Committed { .. }
+        UserSettingsFrontendTransitionOutcome::Committed { .. }
     ));
     let actual = parsed_document(&path);
     assert_eq!(
@@ -307,17 +314,20 @@ UI:
     )
     .unwrap();
     let settings = UserSettings::open(root.path());
-    let UserSettingsUpdatePreview::Accepted(accepted) =
-        settings.preview_update(UserSettingsUpdate::new().with_tui_remembered_state(2, 42, true))
-    else {
-        panic!("valid TUI remembered state should be accepted");
-    };
-
-    let outcome = accepted.commit(root.path()).unwrap();
+    let outcome = UserSettings::commit_frontend_state_transition(
+        root.path(),
+        settings.revision(),
+        FrontendStateTransition::Tui(TuiRememberedStateTransition {
+            active_tab: 2,
+            results_panel_width: 42,
+            sort_ascending: true,
+        }),
+    )
+    .unwrap();
 
     assert!(matches!(
         outcome,
-        UserSettingsCommitOutcome::Committed { .. }
+        UserSettingsFrontendTransitionOutcome::Committed { .. }
     ));
     let actual = parsed_document(&path);
     assert_eq!(actual["UI"]["tui"]["active_tab"], Yaml::Integer(2));
@@ -492,13 +502,19 @@ fn iced_state_transition_replays_once_and_preserves_other_namespaces_losslessly(
         UserSettingsCommitOutcome::Committed { .. }
     ));
 
-    let outcome = UserSettings::commit_iced_state_transition(
+    let outcome = UserSettings::commit_frontend_state_transition(
         root.path(),
         displayed.revision(),
-        UserSettingsUpdate::new()
-            .with_iced_main_window(true, 1_440, 900)
-            .with_iced_results_zoom_percent(120)
-            .with_iced_results_list_width_percent(35),
+        FrontendStateTransition::Iced(IcedStateTransition {
+            main_window: Some(IcedMainWindowTransition {
+                maximized: true,
+                width: 1_440,
+                height: 900,
+            }),
+            results_zoom_percent: Some(120),
+            results_list_width_percent: Some(35),
+            ..IcedStateTransition::default()
+        }),
     )
     .unwrap();
 
@@ -539,47 +555,17 @@ fn iced_state_transition_replays_once_and_preserves_other_namespaces_losslessly(
 }
 
 #[test]
-fn iced_state_transition_rejects_non_iced_empty_and_missing_documents_without_writing() {
+fn iced_state_transition_rejects_empty_and_missing_documents_without_writing() {
     let root = tempfile::tempdir().unwrap();
     let path = install_fixture(root.path(), "canonical_current_nested.yaml");
     let before = std::fs::read(&path).unwrap();
     let settings = UserSettings::open(root.path());
 
-    // Mixed `UI.iced` + `CLASSIC_Settings` update is rejected before touching disk.
-    let mixed = UserSettings::commit_iced_state_transition(
+    // Empty Iced transition is rejected without rewriting disk.
+    let empty = UserSettings::commit_frontend_state_transition(
         root.path(),
         settings.revision(),
-        UserSettingsUpdate::new()
-            .with_iced_results_zoom_percent(110)
-            .with_update_check(false),
-    )
-    .unwrap();
-    let UserSettingsFrontendTransitionOutcome::Rejected { diagnostics } = mixed else {
-        panic!("non-UI.iced fields must be rejected by commit_iced_state_transition");
-    };
-    assert_eq!(
-        diagnostics[0].code(),
-        "iced_transition_disallows_non_iced_fields"
-    );
-
-    // Non-`UI.iced` frontend update (`UI.window_geometry` / `UI.tui` / `UI.preferences`) is also rejected.
-    let qt_only = UserSettings::commit_iced_state_transition(
-        root.path(),
-        settings.revision(),
-        UserSettingsUpdate::new().with_window_geometry(GuiWindow::Main, false, 800, 600),
-    )
-    .unwrap();
-    assert!(matches!(
-        qt_only,
-        UserSettingsFrontendTransitionOutcome::Rejected { ref diagnostics }
-            if diagnostics[0].code() == "iced_transition_disallows_non_iced_fields"
-    ));
-
-    // Empty update is rejected without rewriting disk.
-    let empty = UserSettings::commit_iced_state_transition(
-        root.path(),
-        settings.revision(),
-        UserSettingsUpdate::new(),
+        FrontendStateTransition::Iced(IcedStateTransition::default()),
     )
     .unwrap();
     assert!(matches!(
@@ -589,13 +575,16 @@ fn iced_state_transition_rejects_non_iced_empty_and_missing_documents_without_wr
     ));
     assert_eq!(std::fs::read(&path).unwrap(), before);
 
-    // Missing document is never auto-bootstrapped by `commit_iced_state_transition`.
+    // Missing document is never auto-bootstrapped by `commit_frontend_state_transition`.
     let missing_root = tempfile::tempdir().unwrap();
     let missing = UserSettings::open(missing_root.path());
-    let missing_outcome = UserSettings::commit_iced_state_transition(
+    let missing_outcome = UserSettings::commit_frontend_state_transition(
         missing_root.path(),
         missing.revision(),
-        UserSettingsUpdate::new().with_iced_papyrus_window(460, 380),
+        FrontendStateTransition::Iced(IcedStateTransition {
+            papyrus_window: Some((460, 380)),
+            ..IcedStateTransition::default()
+        }),
     )
     .unwrap();
     assert!(matches!(

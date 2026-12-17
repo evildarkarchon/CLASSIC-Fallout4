@@ -109,17 +109,19 @@ struct GuiFormIdDatabaseSave {
     QStringList paths;
 };
 
-/// Caller-authored GUI changes that are previewed and committed as one User Settings Update.
+/// Caller-authored GUI changes that are validated and committed as one User Settings Update.
 struct GuiUserSettingsChanges {
     std::optional<bool> updateCheck;
     std::optional<QString> updateSource;
     std::optional<bool> autoSwitchAfterScan;
-    std::optional<GuiWindowGeometryChange> windowGeometry;
     std::optional<QString> gameVersion;
     SelectedGuiOptionalString gameRoot;
     SelectedGuiOptionalString gameExecutable;
     SelectedGuiOptionalString documentsRoot;
     SelectedGuiOptionalString iniFolder;
+    SelectedGuiOptionalString modsRoot;
+    SelectedGuiOptionalString customScanInput;
+    SelectedGuiOptionalString papyrusLog;
     std::optional<bool> fcxMode;
     std::optional<bool> simplifyLogs;
     std::optional<bool> showStatistics;
@@ -139,6 +141,17 @@ struct GuiUserSettingsCommitResult {
     std::vector<GuiUserSettingsDiagnostic> diagnostics;
 };
 
+/// Result of single-pass interactive User Settings startup (ADR-0016).
+struct GuiUserSettingsInteractiveStartupResult {
+    QString migrationStatus;
+    QString migrationBackupPath;
+    std::vector<GuiUserSettingsDiagnostic> migrationDiagnostics;
+    QString bootstrapStatus;
+    QString bootstrapRevision;
+    std::vector<GuiUserSettingsDiagnostic> bootstrapDiagnostics;
+    GuiUserSettingsSnapshot snapshot;
+};
+
 /// Thin Qt-facing adapter over the cohesive Rust-owned GUI User Settings contract.
 class GuiUserSettings final {
 public:
@@ -148,17 +161,17 @@ public:
     /// Opens all GUI-consumed typed groups from one source revision without persistence.
     static GuiUserSettingsSnapshot open(const QString& classicRoot);
 
-    /// Previews and atomically bootstraps a missing document with all selected changes.
-    ///
-    /// Returns `committed`, `conflict`, or `rejected`; this operation only accepts the
-    /// canonical `missing` base revision and never overwrites a concurrently created document.
-    static GuiUserSettingsCommitResult bootstrap(const QString& classicRoot, const GuiUserSettingsChanges& changes);
+    /// Runs single-pass Silent Startup Migration and Silent Startup Bootstrap, returning both
+    /// outcomes together with the final cohesive GUI snapshot (ADR-0016).
+    static GuiUserSettingsInteractiveStartupResult prepareInteractiveStartup(const QString& classicRoot);
 
-    /// Previews and atomically commits all selected changes against `expectedRevision`.
+    /// Validates and atomically commits all selected changes against `expectedRevision`.
     ///
-    /// Returns `committed`, `conflict`, or `rejected`; operational publication failures
-    /// propagate as bridge exceptions and never partially persist selected fields. A
-    /// `committed` result may carry non-rejecting effect diagnostics (for example
+    /// Passing `"missing"` explicitly authorizes first-run bootstrap-with-update; any
+    /// disk-revision drift (external edit, deletion, creation, or corruption) returns
+    /// `"conflict"` without writing. Operational publication failures propagate as bridge
+    /// exceptions and never partially persist selected fields. A `"committed"` result may
+    /// carry non-rejecting effect diagnostics (for example
     /// `legacy_formid_databases_key_removed`) that the caller should show the user.
     static GuiUserSettingsCommitResult commit(const QString& classicRoot, const QString& expectedRevision,
                                               const GuiUserSettingsChanges& changes);

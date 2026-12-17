@@ -127,7 +127,7 @@ pub enum Message {
     },
     WindowSizePersisted {
         size: PapyrusWindowSize,
-        result: Result<Option<Box<UserSettings>>, String>,
+        result: Result<Box<UserSettings>, String>,
     },
 }
 
@@ -303,7 +303,7 @@ impl PapyrusWorkspace {
         (self.current_size != self.persisted_size).then_some(self.current_size)
     }
 
-    /// Updates the persisted baseline after a successful `commit_iced_state_transition`.
+    /// Updates the persisted baseline after a successful `commit_frontend_state_transition`.
     pub fn mark_persisted(&mut self, size: PapyrusWindowSize) {
         self.persisted_size = size;
     }
@@ -383,14 +383,12 @@ impl PapyrusWorkspace {
             }
             Message::WindowSizePersisted { size, result } => {
                 match result {
-                    Ok(maybe_reopened) => {
+                    Ok(reopened) => {
                         self.mark_persisted(size);
-                        if let Some(reopened) = maybe_reopened {
-                            return Outcome::with_signal(ShellSignal::UserSettingsUpdated {
-                                settings: reopened,
-                                source: SettingsUpdateSource::PapyrusClose,
-                            });
-                        }
+                        return Outcome::with_signal(ShellSignal::UserSettingsUpdated {
+                            settings: reopened,
+                            source: SettingsUpdateSource::PapyrusClose,
+                        });
                     }
                     Err(err) => {
                         tracing::warn!(

@@ -138,8 +138,6 @@ constexpr auto AUDITED_SOURCES = std::to_array<std::string_view>({
     "src/core/featurecontext.cpp",
     "src/core/featurecontext.h",
     "src/core/gamepathutils.h",
-    "src/core/gamesetupusersettings.cpp",
-    "src/core/gamesetupusersettings.h",
     "src/core/guiusersettings.cpp",
     "src/core/guiusersettings.h",
     "src/core/reportpathkey.cpp",

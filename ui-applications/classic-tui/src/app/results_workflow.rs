@@ -170,10 +170,7 @@ impl App {
     pub fn results_toggle_sort(&mut self) {
         self.results.sort_ascending = !self.results.sort_ascending;
         self.apply_results_filter_sort();
-        if let Err(error) = self.persist_state_update() {
-            self.scan_status = error;
-            self.status_clear_at = None;
-        }
+        self.persist_state();
     }
 
     pub fn results_push_search_char(&mut self, ch: char) {

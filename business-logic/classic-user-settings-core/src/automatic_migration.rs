@@ -45,6 +45,15 @@ pub enum AutomaticMigrationOutcome {
 pub fn migrate_if_required(classic_root: impl AsRef<Path>) -> AutomaticMigrationOutcome {
     let classic_root = classic_root.as_ref();
     let settings = UserSettings::open(classic_root);
+    migrate_opened_if_required(classic_root, &settings)
+}
+
+/// Applies the required User Settings migration against an already-opened [`UserSettings`]
+/// snapshot.
+pub(crate) fn migrate_opened_if_required(
+    classic_root: &Path,
+    settings: &UserSettings,
+) -> AutomaticMigrationOutcome {
     if settings.commit_eligibility() != CommitEligibility::RequiresMigration {
         return AutomaticMigrationOutcome::NotRequired;
     }

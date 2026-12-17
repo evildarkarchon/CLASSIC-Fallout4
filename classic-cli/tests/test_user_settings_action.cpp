@@ -48,14 +48,14 @@ TEST_CASE("native destination action commits and resets through typed User Setti
     set_args.unsolved_logs_destination = "D:/CLASSIC/Unsolved";
 
     REQUIRE(persist_unsolved_logs_destination_option(set_args, root.string()));
-    auto set_snapshot = classic::settings::user_settings_open_crash_log_scan_settings(root.string());
+    auto set_snapshot = classic::settings::user_settings_open_gui_settings(root.string()).crash_log_scan;
     REQUIRE(set_snapshot.has_unsolved_logs_destination);
     REQUIRE(std::string(set_snapshot.unsolved_logs_destination) == "D:/CLASSIC/Unsolved");
 
     CliArgs reset_args{};
     reset_args.reset_unsolved_logs_destination = true;
     REQUIRE(persist_unsolved_logs_destination_option(reset_args, root.string()));
-    auto reset_snapshot = classic::settings::user_settings_open_crash_log_scan_settings(root.string());
+    auto reset_snapshot = classic::settings::user_settings_open_gui_settings(root.string()).crash_log_scan;
     REQUIRE_FALSE(reset_snapshot.has_unsolved_logs_destination);
 
     std::ifstream persisted(root / "CLASSIC Settings.yaml", std::ios::binary);
@@ -74,10 +74,75 @@ TEST_CASE("native destination action explicitly bootstraps missing User Settings
 
     REQUIRE(persist_unsolved_logs_destination_option(args, root.string()));
 
-    const auto snapshot = classic::settings::user_settings_open_crash_log_scan_settings(root.string());
+    const auto snapshot = classic::settings::user_settings_open_gui_settings(root.string()).crash_log_scan;
     REQUIRE(std::string(snapshot.classification) == "current");
     REQUIRE(snapshot.has_unsolved_logs_destination);
     REQUIRE(std::string(snapshot.unsolved_logs_destination) == "D:/CLASSIC/First Run Unsolved");
+
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+TEST_CASE("native destination action rejects invalid paths, untrusted bases, and operational failures",
+          "[bridge][settings][commit]") {
+    SECTION("relative destination path is rejected without creating settings or lock files") {
+        const fs::path root = make_missing_settings_root();
+        CliArgs args{};
+        args.unsolved_logs_destination = "relative/unsolved";
+
+        REQUIRE_FALSE(persist_unsolved_logs_destination_option(args, root.string()));
+        REQUIRE_FALSE(fs::exists(root / "CLASSIC Settings.yaml"));
+        REQUIRE_FALSE(fs::exists(root / "CLASSIC Settings.yaml.commit.lock"));
+
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+
+    SECTION("malformed and migration-required documents are rejected untouched") {
+        for (const std::string raw : {
+                 std::string("schema_version: \"1.0\"\nCLASSIC_Settings: [\n"),
+                 std::string("fcx_mode: true\nupdate_check: false\n"),
+             }) {
+            const fs::path root = make_missing_settings_root();
+            const fs::path settings_path = root / "CLASSIC Settings.yaml";
+            {
+                std::ofstream out(settings_path, std::ios::binary);
+                out << raw;
+            }
+            CliArgs args{};
+            args.unsolved_logs_destination = "D:/CLASSIC/Unsolved";
+
+            REQUIRE_FALSE(persist_unsolved_logs_destination_option(args, root.string()));
+            std::ifstream in(settings_path, std::ios::binary);
+            const std::string after((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            REQUIRE(after == raw);
+
+            std::error_code ec;
+            fs::remove_all(root, ec);
+        }
+    }
+
+    SECTION("operational lock failure returns false without modifying settings") {
+        const fs::path root = make_settings_root();
+        fs::create_directory(root / "CLASSIC Settings.yaml.commit.lock");
+        CliArgs args{};
+        args.unsolved_logs_destination = "D:/CLASSIC/Unsolved";
+
+        REQUIRE_FALSE(persist_unsolved_logs_destination_option(args, root.string()));
+        const auto snapshot = classic::settings::user_settings_open_gui_settings(root.string()).crash_log_scan;
+        REQUIRE_FALSE(snapshot.has_unsolved_logs_destination);
+
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+}
+
+TEST_CASE("CLI silent migration never bootstraps a missing User Settings document", "[bridge][settings][migration]") {
+    const fs::path root = make_missing_settings_root();
+
+    migrate_user_settings_silently(root.string());
+
+    REQUIRE_FALSE(fs::exists(root / "CLASSIC Settings.yaml"));
 
     std::error_code ec;
     fs::remove_all(root, ec);

@@ -209,10 +209,11 @@ void ScanSettingsWiringTests::mainwindow_bootstraps_missing_settings_when_saving
     QVERIFY2(start >= 0 && end > start, "saveRememberedPath should be readable as one function body");
     const QString body = source.mid(start, end - start);
 
-    QVERIFY2(body.contains(QStringLiteral("m_guiSettings.revision == QStringLiteral(\"missing\")")) &&
-                 body.contains(QStringLiteral("bootstrapWithSelectedPaths")) &&
-                 body.contains(QStringLiteral("commitSelectedPaths")),
-             "Remembered-path saves should bootstrap missing settings and update existing settings");
+    QVERIFY2(body.contains(QStringLiteral("GuiUserSettings::commit(m_dataRoot, m_guiSettings.revision, changes)")) &&
+                 !body.contains(QStringLiteral("m_guiSettings.revision == QStringLiteral(\"missing\")")) &&
+                 !body.contains(QStringLiteral("bootstrapWithSelectedPaths")) &&
+                 !body.contains(QStringLiteral("commitSelectedPaths")),
+             "Remembered-path saves should route missing and existing settings through one GuiUserSettings::commit");
 }
 
 void ScanSettingsWiringTests::mainwindow_defers_setup_commit_until_manual_completion()
@@ -233,9 +234,11 @@ void ScanSettingsWiringTests::mainwindow_defers_setup_commit_until_manual_comple
     const qsizetype finalCommit = body.indexOf(QStringLiteral("commitChanges(changes)"));
     QVERIFY2(manualDialog >= 0 && finalCommit > manualDialog,
              "Accepted detected paths must wait for manual completion before the single commit");
-    QVERIFY2(body.contains(QStringLiteral("bootstrapWithSelectedPaths")) &&
-                 body.contains(QStringLiteral("commitSelectedPaths")),
-             "Missing and existing documents should use distinct explicitly named commit operations");
+    QVERIFY2(body.contains(QStringLiteral("GuiUserSettings::commit(m_dataRoot, snapshot.revision, changes)")) &&
+                 !body.contains(QStringLiteral("classification == QStringLiteral(\"missing\")")) &&
+                 !body.contains(QStringLiteral("bootstrapWithSelectedPaths")) &&
+                 !body.contains(QStringLiteral("commitSelectedPaths")),
+             "Missing and existing documents should route through one unified GuiUserSettings::commit");
 }
 
 void ScanSettingsWiringTests::mainwindow_preserves_legacy_settings_on_failed_migration()
@@ -246,10 +249,26 @@ void ScanSettingsWiringTests::mainwindow_preserves_legacy_settings_on_failed_mig
              qPrintable(QStringLiteral("Unable to read %1").arg(sourcePath)));
 
     const QString sourceText = QString::fromUtf8(file.readAll());
-    // The Rust core owns the whole transition (requirement check, verified backup, rollback), so
-    // MainWindow delegates to one call and never plans, approves, or restores a migration itself.
-    QVERIFY2(sourceText.contains(QStringLiteral("user_settings_migrate_if_required")),
-             "MainWindow should delegate the required migration to the Rust core");
+    const qsizetype loadStart = sourceText.indexOf(QStringLiteral("void MainWindow::loadSettings()"));
+    const qsizetype loadEnd = sourceText.indexOf(QStringLiteral("\nvoid MainWindow::saveRememberedPath"), loadStart);
+    QVERIFY2(loadStart >= 0 && loadEnd > loadStart, "loadSettings should be readable as one function body");
+    const QString loadBody = sourceText.mid(loadStart, loadEnd - loadStart);
+
+    // ADR-0016: The Rust core owns single-pass interactive startup (Silent Startup Migration
+    // before Silent Startup Bootstrap, verified backup, and rollback), so MainWindow delegates
+    // to GuiUserSettings::prepareInteractiveStartup once without modal bootstrap prompts or
+    // redundant startup opens.
+    QCOMPARE(loadBody.count(QStringLiteral("GuiUserSettings::prepareInteractiveStartup")), 1);
+    QVERIFY2(!loadBody.contains(QStringLiteral("GameSetupUserSettings::open")) &&
+                 !loadBody.contains(QStringLiteral("GuiUserSettings::open")),
+             "MainWindow::loadSettings should not perform redundant startup open calls");
+    QVERIFY2(!sourceText.contains(QStringLiteral("user_settings_migrate_if_required")),
+             "MainWindow should use GuiUserSettings::prepareInteractiveStartup instead of standalone migration");
+    QVERIFY2(!sourceText.contains(QStringLiteral("Create User Settings")),
+             "MainWindow should not present a first-run bootstrap confirmation modal");
+    QVERIFY2(sourceText.contains(QStringLiteral(
+                 "presentDegradedUserSettings(QWidget* parent, const classic::gui::GuiUserSettingsSnapshot& snapshot)")),
+             "Degraded User Settings warning should operate directly on GuiUserSettingsSnapshot");
     QVERIFY2(!sourceText.contains(QStringLiteral("user_settings_plan_migration")) &&
                  !sourceText.contains(QStringLiteral("user_settings_apply_migration")) &&
                  !sourceText.contains(QStringLiteral("user_settings_restore_migration")),
@@ -439,7 +458,7 @@ void ScanSettingsWiringTests::mainwindow_resets_stale_game_exe_path_outside_sele
 
     const QString body = extractFunctionBody(QStringLiteral("onScanGameFiles()"));
     QVERIFY2(!body.isEmpty(), "MainWindow game-file scan slot should exist");
-    QVERIFY2(body.contains(QStringLiteral("GameSetupUserSettings::open")) &&
+    QVERIFY2(body.contains(QStringLiteral("GuiUserSettings::open")) &&
                  body.contains(QStringLiteral("startScan(m_dataRoot, xseLogPath)")),
              "MainWindow should delegate executable and path interpretation to typed Rust intake");
     QVERIFY2(!body.contains(QStringLiteral("yaml_ops")) && !body.contains(QStringLiteral("CLASSIC_Settings.")),

@@ -23,9 +23,9 @@ use classic_shared_core::get_runtime;
 use classic_update_core::{AppNotificationDisplayContent, NotificationStatus};
 use classic_user_settings_core::{
     AutomaticBootstrapOutcome, AutomaticMigrationOutcome, CommitEligibility,
-    LegacyTuiStateImportOutcome, Revision, UserSettings, UserSettingsCommitOutcome,
-    UserSettingsUpdate, UserSettingsUpdatePreview, bootstrap_if_missing, import_legacy_tui_state,
-    migrate_if_required,
+    FrontendStateTransition, LegacyTuiStateImportOutcome, TuiRememberedStateTransition,
+    UserSettings, UserSettingsFrontendTransitionOutcome, UserSettingsUpdate,
+    UserSettingsUpdateCommitOutcome, import_legacy_tui_state, prepare_interactive_startup,
 };
 use classic_web_core::CURATED_ARTICLES;
 use ratatui::Terminal;
@@ -468,23 +468,23 @@ impl App {
 
     /// Opens the TUI against an explicit CLASSIC root and optional legacy import source.
     ///
-    /// This constructor is the filesystem seam used by focused tests and embedders. A required
-    /// User Settings migration and, when absent, silent startup bootstrap (ADR-0014) are applied
-    /// silently before the first open; failures are only logged so startup is never blocked. The
-    /// legacy path is never read automatically; it is retained only for an explicit Settings
-    /// action.
+    /// This constructor is the filesystem seam used by focused tests and embedders. It runs
+    /// single-pass [`prepare_interactive_startup`] (ADR-0016), applying Silent Startup Migration
+    /// before Silent Startup Bootstrap when absent; non-`NotRequired` outcomes are logged via
+    /// `tracing` only so startup is never blocked. The legacy path is never read automatically; it
+    /// is retained only for an explicit Settings action.
     pub fn new_with_settings_root(
         classic_root: impl Into<PathBuf>,
         legacy_tui_state_path: Option<PathBuf>,
     ) -> Self {
         let classic_root = classic_root.into();
-        log_automatic_migration_failure(&migrate_if_required(&classic_root));
-        log_automatic_bootstrap_failure(&bootstrap_if_missing(&classic_root));
-        let settings = UserSettings::open(&classic_root);
+        let startup = prepare_interactive_startup(&classic_root);
+        log_automatic_migration(&startup.migration);
+        log_automatic_bootstrap(&startup.bootstrap);
         Self::from_settings(
             classic_root,
             legacy_tui_state_path,
-            settings,
+            startup.settings,
             true,
             open_url_default,
             open_folder_default,
@@ -969,33 +969,24 @@ impl App {
 
     /// Validates and commits one explicit all-or-nothing update to the shared settings store.
     ///
-    /// Retains the defensive `Missing`-on-Save `preview_bootstrap` fallback in case silent startup
-    /// bootstrap could not write (for example on a read-only root that later became writable);
-    /// migration-required and untrusted snapshots remain read-only until resolved.
+    /// Delegates to [`UserSettings::commit_update`] against the held revision (ADR-0016), which
+    /// authorizes a defensive bootstrap-with-update when both the held revision and disk are
+    /// `Revision::Missing` while keeping migration-required and untrusted snapshots read-only.
     fn commit_settings_update(&mut self, update: UserSettingsUpdate) -> Result<(), String> {
         if !self.settings_persistence_enabled {
             return Ok(());
         }
-        let preview = if matches!(self.settings.revision(), Revision::Missing) {
-            self.settings.preview_bootstrap(update)
-        } else {
-            self.settings.preview_update(update)
-        };
-        let accepted = match preview {
-            UserSettingsUpdatePreview::Accepted(accepted) => accepted,
-            UserSettingsUpdatePreview::Rejected(diagnostics) => {
-                return Err(format_update_diagnostics(&diagnostics));
-            }
-        };
-        match accepted
-            .commit(&self.classic_root)
+        match UserSettings::commit_update(&self.classic_root, self.settings.revision(), update)
             .map_err(|error| format!("User Settings save failed: {error}"))?
         {
-            UserSettingsCommitOutcome::Committed { .. } => {
-                self.settings = UserSettings::open(&self.classic_root);
+            UserSettingsUpdateCommitOutcome::Committed { settings, .. } => {
+                self.settings = *settings;
                 Ok(())
             }
-            UserSettingsCommitOutcome::Conflict { .. } => {
+            UserSettingsUpdateCommitOutcome::Rejected { diagnostics } => {
+                Err(format_update_diagnostics(&diagnostics))
+            }
+            UserSettingsUpdateCommitOutcome::Conflict { .. } => {
                 self.settings = UserSettings::open(&self.classic_root);
                 Err(
                     "User Settings changed in another process; review the latest values and retry"
@@ -1308,10 +1299,7 @@ impl App {
         if matches!(tab, TabIndex::Results) {
             self.refresh_results_reports_with_status(false);
         }
-        if let Err(error) = self.persist_state_update() {
-            self.scan_status = error;
-            self.status_clear_at = None;
-        }
+        self.persist_state();
     }
 
     pub fn set_url_opener(&mut self, opener: UrlOpener) {
@@ -1418,21 +1406,48 @@ impl App {
         }
     }
 
-    /// Persists remembered presentation state through one canonical explicit update.
+    /// Persists remembered presentation state through one replay-safe Frontend State Transition
+    /// (ADR-0016).
+    ///
+    /// Advances the held `UserSettings` snapshot on `Committed` so subsequent explicit saves
+    /// observe the new revision. Non-committed outcomes (including `Revision::Missing`, which never
+    /// auto-bootstraps `CLASSIC Settings.yaml`) are logged via `tracing` without blocking exit or
+    /// clobbering `scan_status`.
     pub fn persist_state(&mut self) {
         if let Err(error) = self.persist_state_update() {
             tracing::warn!("Failed to save canonical TUI remembered state: {error}");
         }
     }
 
-    /// Builds the complete TUI remembered-state transition used by event and shutdown saves.
+    /// Commits the complete TUI remembered-state transition used by navigation and shutdown saves.
     fn persist_state_update(&mut self) -> Result<(), String> {
-        let update = UserSettingsUpdate::new().with_tui_remembered_state(
-            self.active_tab as i64,
-            i64::from(self.results.list_panel_width),
-            self.results.sort_ascending,
-        );
-        self.commit_settings_update(update)
+        if !self.settings_persistence_enabled {
+            return Ok(());
+        }
+        let transition = FrontendStateTransition::Tui(TuiRememberedStateTransition {
+            active_tab: self.active_tab as i64,
+            results_panel_width: i64::from(self.results.list_panel_width),
+            sort_ascending: self.results.sort_ascending,
+        });
+        match UserSettings::commit_frontend_state_transition(
+            &self.classic_root,
+            self.settings.revision(),
+            transition,
+        )
+        .map_err(|error| format!("User Settings presentation save failed: {error}"))?
+        {
+            UserSettingsFrontendTransitionOutcome::Committed { settings } => {
+                self.settings = *settings;
+                Ok(())
+            }
+            UserSettingsFrontendTransitionOutcome::Rejected { diagnostics } => {
+                Err(format_update_diagnostics(&diagnostics))
+            }
+            UserSettingsFrontendTransitionOutcome::Conflict { .. } => Err(
+                "User Settings changed concurrently after retry; remembered TUI state was skipped"
+                    .to_string(),
+            ),
+        }
     }
 
     /// Sets the status row from a core-rendered presentation, keeping its severity beside it.
@@ -1501,13 +1516,16 @@ impl App {
     }
 }
 
-/// Logs why the silent startup migration did not run; success and no-op stay silent.
+/// Logs non-`NotRequired` Silent Startup Migration outcomes via `tracing`.
 ///
 /// Migration outcomes never reach the status line: it is reserved for scan progress, and a
 /// document left unmigrated is explained in the Settings overlay instead.
-fn log_automatic_migration_failure(outcome: &AutomaticMigrationOutcome) {
+fn log_automatic_migration(outcome: &AutomaticMigrationOutcome) {
     match outcome {
-        AutomaticMigrationOutcome::NotRequired | AutomaticMigrationOutcome::Applied(_) => {}
+        AutomaticMigrationOutcome::NotRequired => {}
+        AutomaticMigrationOutcome::Applied(_) => {
+            tracing::info!("Silent Startup Migration migrated User Settings to canonical layout");
+        }
         AutomaticMigrationOutcome::Unavailable(diagnostics) => {
             for diagnostic in diagnostics {
                 tracing::warn!(
@@ -1526,13 +1544,15 @@ fn log_automatic_migration_failure(outcome: &AutomaticMigrationOutcome) {
     }
 }
 
-/// Logs why silent startup bootstrap did not create User Settings; success and no-op stay silent.
+/// Logs non-`NotRequired` Silent Startup Bootstrap outcomes via `tracing`.
 ///
 /// Bootstrap outcomes never reach the status line: it is reserved for scan progress, and on an
-/// unwritable Installation Root the TUI continues with in-memory published defaults (ADR-0014).
-fn log_automatic_bootstrap_failure(outcome: &AutomaticBootstrapOutcome) {
+/// unwritable Installation Root the TUI continues with in-memory published defaults (ADR-0016).
+fn log_automatic_bootstrap(outcome: &AutomaticBootstrapOutcome) {
     match outcome {
-        AutomaticBootstrapOutcome::NotRequired | AutomaticBootstrapOutcome::Bootstrapped { .. } => {
+        AutomaticBootstrapOutcome::NotRequired => {}
+        AutomaticBootstrapOutcome::Bootstrapped { .. } => {
+            tracing::info!("Silent Startup Bootstrap created canonical CLASSIC Settings.yaml");
         }
         AutomaticBootstrapOutcome::Conflict { .. } => tracing::warn!(
             "User Settings was created in another process during startup bootstrap; opening the latest document"
@@ -1557,7 +1577,7 @@ fn settings_status(settings: &UserSettings, legacy_state_path: Option<&Path>) ->
     "Ready".to_string()
 }
 
-/// Formats an all-or-nothing preview rejection for the single-line status convention.
+/// Formats an all-or-nothing update rejection for the single-line status convention.
 fn format_update_diagnostics(
     diagnostics: &[classic_user_settings_core::UpdateDiagnostic],
 ) -> String {

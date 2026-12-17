@@ -228,8 +228,8 @@ void MainWindowGeometryTests::first_run_bootstraps_and_updates_local_yaml()
     const QString firstRunBody = extractFunctionBody(QStringLiteral("checkFirstRunPaths()"));
     QVERIFY2(!firstRunBody.isEmpty(), "Could not locate MainWindow::checkFirstRunPaths()");
 
-    const qsizetype intakeRun = firstRunBody.indexOf(QStringLiteral("GameSetupUserSettings::runIntake"));
-    const qsizetype acceptedCommit = firstRunBody.indexOf(QStringLiteral("commitSelectedPaths"));
+    const qsizetype intakeRun = firstRunBody.indexOf(QStringLiteral("run_game_setup_intake_from_user_settings"));
+    const qsizetype acceptedCommit = firstRunBody.indexOf(QStringLiteral("GuiUserSettings::commit"));
     const qsizetype firstLocalYamlSync = firstRunBody.indexOf(QStringLiteral("saveLocalYamlPaths"));
 
     QVERIFY2(firstLocalYamlSync >= 0,

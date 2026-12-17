@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use classic_shared_core::GameId;
 use classic_user_settings_core::{
-    CommitEligibility, DocumentClassification, Revision, UserSettings, UserSettingsUpdate,
-    UserSettingsUpdatePreview, bootstrap_if_missing,
+    CommitEligibility, DocumentClassification, IcedMainWindowTransition, Revision, UserSettings,
+    UserSettingsUpdate, UserSettingsUpdateCommitOutcome, prepare_interactive_startup,
 };
 use tempfile::TempDir;
 
@@ -15,20 +15,23 @@ use super::*;
 #[test]
 fn commit_user_settings_returns_conflict_without_silent_replay_or_overwrite() {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-
-    let stale_snapshot = UserSettings::open(temp.path());
+    let stale_snapshot = prepare_interactive_startup(temp.path()).settings;
     let expected_rev = stale_snapshot.revision().clone();
 
     // Concurrent external writer modifies CLASSIC Settings.yaml on disk.
-    let concurrent_base = UserSettings::open(temp.path());
-    let UserSettingsUpdatePreview::Accepted(accepted) =
-        concurrent_base.preview_update(UserSettingsUpdate::new().with_fcx_mode(true))
+    let concurrent_outcome = UserSettings::commit_update(
+        temp.path(),
+        &expected_rev,
+        UserSettingsUpdate::new().with_fcx_mode(true),
+    )
+    .expect("concurrent commit");
+    let UserSettingsUpdateCommitOutcome::Committed {
+        settings: newer_disk,
+        ..
+    } = concurrent_outcome
     else {
-        panic!("expected concurrent update preview acceptance");
+        panic!("expected concurrent commit to succeed, got {concurrent_outcome:?}");
     };
-    accepted.commit(temp.path()).expect("concurrent commit");
-    let newer_disk = reload_user_settings_blocking(temp.path());
     let actual_rev = newer_disk.revision().clone();
     assert_ne!(expected_rev, actual_rev);
 
@@ -79,6 +82,30 @@ fn commit_user_settings_from_defensive_missing_fallback_bootstraps_and_enables_i
             .frontend_state()
             .preferences()
             .auto_switch_after_scan()
+    );
+}
+
+#[test]
+fn commit_user_settings_from_missing_fallback_conflicts_when_disk_created_externally() {
+    let temp = TempDir::new().expect("temp dir");
+    let missing = UserSettings::open(temp.path());
+    assert_eq!(missing.revision(), &Revision::Missing);
+
+    // Another process creates CLASSIC Settings.yaml before our defensive Missing save commits.
+    let created = prepare_interactive_startup(temp.path()).settings;
+    let actual_revision = created.revision().clone();
+
+    let outcome = commit_user_settings_update_blocking(
+        temp.path(),
+        &missing,
+        UserSettingsUpdate::new().with_fcx_mode(true),
+    );
+    assert_eq!(
+        outcome,
+        UserSettingsCommitOutcome::Conflict {
+            expected_revision: Revision::Missing,
+            actual_revision,
+        }
     );
 }
 
@@ -175,10 +202,9 @@ UI:
 }
 
 #[test]
-fn commit_iced_state_transition_persists_fields_and_optionally_reopens() {
+fn commit_iced_state_transition_persists_fields_and_returns_reopened_snapshot() {
     let temp = TempDir::new().expect("temp dir");
-    let _ = bootstrap_if_missing(temp.path());
-    let initial = UserSettings::open(temp.path());
+    let initial = prepare_interactive_startup(temp.path()).settings;
 
     let papyrus_transition = IcedStateTransition {
         papyrus_window: Some((520, 410)),
@@ -187,15 +213,15 @@ fn commit_iced_state_transition_persists_fields_and_optionally_reopens() {
     assert!(papyrus_transition.has_changes());
     assert!(!IcedStateTransition::default().has_changes());
 
-    let reopened = commit_iced_state_transition_blocking(
-        temp.path(),
-        initial.revision(),
-        papyrus_transition,
-        true,
-    )
-    .expect("papyrus transition should commit")
-    .expect("reopen_on_commit=true should return reopened settings");
+    let reopened =
+        commit_iced_state_transition_blocking(temp.path(), initial.revision(), papyrus_transition)
+            .expect("papyrus transition should commit");
 
+    assert_ne!(
+        reopened.revision(),
+        initial.revision(),
+        "reopened snapshot must carry the advanced revision"
+    );
     assert_eq!(
         reopened.frontend_state().iced().papyrus_window().width(),
         520
@@ -206,21 +232,20 @@ fn commit_iced_state_transition_persists_fields_and_optionally_reopens() {
     );
 
     let close_transition = IcedStateTransition {
-        main_window: Some(MainWindowGeometry::clamped(true, 1400, 900)),
+        main_window: Some(IcedMainWindowTransition::from(MainWindowGeometry::clamped(
+            true, 1400, 900,
+        ))),
         results_zoom_percent: Some(130),
         results_list_width_percent: Some(40),
         ..IcedStateTransition::default()
     };
-    let none = commit_iced_state_transition_blocking(
-        temp.path(),
-        reopened.revision(),
-        close_transition,
-        false,
-    )
-    .expect("close transition should commit");
-    assert!(none.is_none());
+    let after_close =
+        commit_iced_state_transition_blocking(temp.path(), reopened.revision(), close_transition)
+            .expect("close transition should commit");
+    assert_ne!(after_close.revision(), reopened.revision());
 
     let verified = reload_user_settings_blocking(temp.path());
+    assert_eq!(after_close.revision(), verified.revision());
     assert!(verified.frontend_state().iced().main_window().maximized());
     assert_eq!(verified.frontend_state().iced().main_window().width(), 1400);
     assert_eq!(verified.frontend_state().iced().results_zoom_percent(), 130);
@@ -230,6 +255,27 @@ fn commit_iced_state_transition_persists_fields_and_optionally_reopens() {
             .iced()
             .results_list_width_percent(),
         40
+    );
+}
+
+#[test]
+fn commit_iced_state_transition_does_not_auto_bootstrap_missing_settings() {
+    let temp = TempDir::new().expect("temp dir");
+    let missing = UserSettings::open(temp.path());
+    assert_eq!(missing.revision(), &Revision::Missing);
+
+    let result = commit_iced_state_transition_blocking(
+        temp.path(),
+        missing.revision(),
+        IcedStateTransition {
+            papyrus_window: Some((520, 410)),
+            ..IcedStateTransition::default()
+        },
+    );
+    assert!(result.is_err());
+    assert!(
+        !temp.path().join("CLASSIC Settings.yaml").exists(),
+        "UI.iced transition must never auto-bootstrap Missing settings"
     );
 }
 
