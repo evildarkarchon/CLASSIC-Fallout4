@@ -39,7 +39,6 @@
 //!   became the complete Rust-generated compatibility mirror. Its added Game
 //!   Setup and frontend fields remain optional to older 2.x clients.
 
-use crate::shippable::ShippableFile;
 use classic_shared_core::yaml::SchemaCompat;
 
 /// Schema range the client accepts for `CLASSIC Main.yaml` (and any future
@@ -80,11 +79,11 @@ pub struct ShippableSchemaEntry {
 pub fn shippable_schema_entries() -> Vec<ShippableSchemaEntry> {
     vec![
         ShippableSchemaEntry {
-            file_name: ShippableFile::main().file_name,
+            file_name: "CLASSIC Main.yaml".to_string(),
             accepted: MAIN_YAML,
         },
         ShippableSchemaEntry {
-            file_name: ShippableFile::game("Fallout4").file_name,
+            file_name: "CLASSIC Fallout4.yaml".to_string(),
             accepted: GAME_FALLOUT4_YAML,
         },
     ]

@@ -14,7 +14,7 @@ crate-type = ["rlib"] # Pure Rust library only
 # Crash Log collection (and with it the XSE Folder and operation-context
 # cancellation dependencies) moved to classic-scanlog-core (#254).
 
-# The YAML Data install/rollback/self-heal path, and with it the dependency on
+# The YAML Data install/rollback path, and with it the dependency on
 # classic-durable-publication, moved to classic-config-core (#248). The
 # game-target backup and game-file operations moved to classic-resource-core
 # (#250) and never relied on that edge.

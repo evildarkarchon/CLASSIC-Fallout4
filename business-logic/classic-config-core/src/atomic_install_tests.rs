@@ -151,7 +151,7 @@ fn rollback_without_prev_returns_no_previous_version() {
 }
 
 #[test]
-fn rollback_self_heal_when_target_missing_prev_present() {
+fn rollback_promotes_prev_when_target_missing() {
     let dir = tempdir().unwrap();
     let target = dir.path().join("file.yaml");
     let prev = prev_path_for(&target);
@@ -164,69 +164,17 @@ fn rollback_self_heal_when_target_missing_prev_present() {
     assert!(!prev.exists());
 }
 
-#[test]
-fn self_heal_noop_when_both_exist_does_not_swap() {
-    let dir = tempdir().unwrap();
-    let target = dir.path().join("file.yaml");
-    let prev = prev_path_for(&target);
-
-    write_file(&target, b"current");
-    write_file(&prev, b"previous");
-
-    let outcome = self_heal(&target).unwrap();
-    assert!(matches!(outcome, SelfHealOutcome::NoAction { .. }));
-
-    // Critical: files must remain exactly as they were.
-    assert_eq!(read_file(&target), b"current");
-    assert_eq!(read_file(&prev), b"previous");
-}
-
-#[test]
-fn self_heal_noop_when_neither_exists() {
-    let dir = tempdir().unwrap();
-    let target = dir.path().join("file.yaml");
-
-    let outcome = self_heal(&target).unwrap();
-    assert!(matches!(outcome, SelfHealOutcome::NoAction { .. }));
-    assert!(!target.exists());
-    assert!(!prev_path_for(&target).exists());
-}
-
-#[test]
-fn self_heal_promotes_prev_when_target_missing() {
-    let dir = tempdir().unwrap();
-    let target = dir.path().join("file.yaml");
-    let prev = prev_path_for(&target);
-    write_file(&prev, b"recovered");
-
-    let outcome = self_heal(&target).unwrap();
-    assert!(matches!(outcome, SelfHealOutcome::Promoted { .. }));
-
-    assert_eq!(read_file(&target), b"recovered");
-    assert!(!prev.exists());
-}
-
-#[test]
-fn self_heal_noop_when_only_target_exists() {
-    let dir = tempdir().unwrap();
-    let target = dir.path().join("file.yaml");
-    write_file(&target, b"only");
-
-    let outcome = self_heal(&target).unwrap();
-    assert!(matches!(outcome, SelfHealOutcome::NoAction { .. }));
-    assert_eq!(read_file(&target), b"only");
-}
-
 // Crash-durability regression (Codex adversarial review, finding #1):
 // callers that wrote `source_tmp` via tokio's async writer pattern
 // (`create`, `write_all`, `flush`) only drained user-space buffers; the
 // OS page cache still held the bytes when `install_atomic` renamed the
 // file into place. A power loss between the rename and the OS's
 // writeback would leave `target` existing with truncated bytes, and
-// `self_heal` would refuse to restore from `.prev` because the
-// canonical target still exists. The install step now opens the temp
-// file for write and calls `sync_all()` before renaming, so its bytes
-// are on stable storage before the rename is visible.
+// `installed_yaml_data` would not fall back to `.prev` because `.prev`
+// is only consulted when the canonical target is absent. The install
+// step now opens the temp file for write and calls `sync_all()` before
+// renaming, so its bytes are on stable storage before the rename is
+// visible.
 //
 // A pure unit test cannot simulate power loss, so the behavioural guard
 // here is: install_atomic must accept a `source_tmp` written by a

@@ -1395,9 +1395,9 @@ async fn download_rejects_off_template_github_url() {
 // ---------------------------------------------------------------------------
 // rollback_yaml_update: "no previous version" round-trip.
 //
-// Swap and self-heal semantics are already covered at the classic-config-core
-// unit level in Phase A; this test only ensures the update-core wrapper
-// doesn't panic or surface an unexpected error variant on the happy
+// Swap and missing-target `.prev` promotion semantics are already covered at
+// the classic-config-core unit level; this test only ensures the update-core
+// wrapper doesn't panic or surface an unexpected error variant on the happy
 // "no .prev" path, which is the steady-state after a fresh install.
 // ---------------------------------------------------------------------------
 

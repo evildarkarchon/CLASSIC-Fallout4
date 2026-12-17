@@ -134,11 +134,15 @@ Reset operational errors are separate from fatal loading errors. Rust `LocalIgno
 
 ---
 
-## `CLASSIC Main.yaml` version-reader errors (`schema-gated startup read`)
+## Installed Main help-text errors (`load_installed_help_popup_main`)
 
-The schema-gated `CLASSIC_Info.version` reader (`classic_config_core::load_main_yaml_version`) returns a typed core error (`MainYamlVersionError`). The CXX bridge does not project it: the `MainYamlVersionDto` entry point was removed in the consumer-driven bridge trim (#308) because no frontend called it, and the native frontends take their version from configure time instead.
+`classic_config_core::load_installed_help_popup_main` loads `CLASSIC_Interface.help_popup_main` through the single **Installation Root** selector ([ADR-0017](../adr/0017-single-installed-yaml-data-selector.md)). When no allowed candidate supplies usable help prose (or `installation_root` is empty), it returns `InstalledHelpPopupMainError::NoUsableSource { diagnostics }`, carrying the accumulated `InstalledYamlDataDiagnostic` entries (including `InstalledYamlDataDiagnosticKind::InvalidRoleData` when a candidate is missing or has a blank/non-string `help_popup_main`). The former `shippable` readers (`load_main_yaml_version*` / `MainYamlVersionError` and `load_help_popup_main*` / `MainYamlHelpError`) were retired outright under ADR-0017.
 
-Callers MUST NOT fall back to a raw YAML read on any of these errors — that defeats the whole point of the schema gate. Cross-crate background: [`classic-config-core.md`](classic-config-core.md#schema-gated-classic-mainyaml-version-reader).
+| Surface | Failure shape |
+| --- | --- |
+| C++ (CXX) | `classic::config::load_help_popup_main(installation_root)` returns trimmed help prose or throws `rust::Error` formatted from `InstalledHelpPopupMainError`. |
+
+Callers MUST NOT fall back to a raw YAML read on failure — that bypasses cache precedence, schema gating, and semantic validation. Cross-crate background: [`classic-config-core.md`](classic-config-core.md#installed-help-popup-text).
 
 ---
 

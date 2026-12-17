@@ -12,8 +12,8 @@
 //! - Encoding detection
 //! - SHA256 file hashing with caching
 //!
-//! Ignore/Local YAML generation and the YAML Data install, rollback, and
-//! self-heal operations are owned by `classic-config-core` (#248).
+//! YAML Data install and rollback, Local Ignore initialization, and Game Local
+//! persistence are owned by `classic-config-core` (#248, ADR-0017).
 
 pub mod core;
 pub mod dds;
@@ -22,12 +22,11 @@ pub mod error;
 pub mod hash;
 pub mod similarity;
 
-// YAML Data install/rollback/self-heal (`install_atomic`, `rollback`,
-// `self_heal`, and their outcomes) and Ignore/Local YAML generation
-// (`FileGenerator`, `FileGeneratorConfig`, `generate_ignore_file`,
-// `generate_local_yaml`) are owned by classic-config-core (#248). No re-export
-// here: config depends on file I/O, so a re-export would close a dependency
-// cycle.
+// YAML Data install and rollback (`install_atomic`, `rollback`, and their
+// outcomes), Local Ignore initialization (`installed_yaml_data`), and Game
+// Local persistence (`game_local`) are owned by classic-config-core (#248,
+// ADR-0017). No re-export here: config depends on file I/O, so a re-export
+// would close a dependency cycle.
 // The game-target backup (`BackupManager`, `BackupType`, `BackupInfo`) and
 // game-file operations (`GameFilesManager`, `FileOperation`,
 // `FileOperationResult`) are owned by classic-resource-core (#250). No
