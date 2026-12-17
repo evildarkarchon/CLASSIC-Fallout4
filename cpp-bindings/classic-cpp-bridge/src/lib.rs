@@ -22,8 +22,8 @@
 //!
 //! ## Foundation (Wave 1)
 //! - [`runtime`] - Tokio runtime management
-//! - [`settings`] - YAML operations, settings cache, and validators
-//! - [`config`] - Installation Root discovery and Game Local YAML path persistence
+//! - [`settings`] - Typed User Settings snapshots, startup preparation, and commits
+//! - [`config`] - Installation Root discovery, Game Local YAML path persistence, and Installed YAML Data Help popup loading
 //!
 //! ## Scanning (Wave 2)
 //! - [`scanner`] - Crash log analysis (primary feature)

@@ -1,3 +1,5 @@
+#include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QRegularExpression>
 #include <QtTest/QtTest>
@@ -50,6 +52,7 @@ private slots:
     // drives the actual modal choices, and `classic-gui-test-scanworker-cancellation` runs both
     // decisions plus cancellation through Rust's retained continuation.
     void installed_yaml_data_propagates_from_worker_to_the_window_warning_but_not_the_progress_row();
+    void mainwindow_routes_help_through_installed_yaml_data_and_gui_has_no_yaml_ops();
 };
 
 void ScanSettingsWiringTests::mainwindow_sources_initial_policy_from_rust_defaults()
@@ -830,6 +833,63 @@ void ScanSettingsWiringTests::installed_yaml_data_propagates_from_worker_to_the_
     // rendered run, so it must not creep back onto the bar as a status suffix.
     QVERIFY2(!mainWindowText.contains(QStringLiteral("YAML Data: Main")),
              "MainWindow must not append selected YAML Data metadata to the progress-row status");
+}
+
+void ScanSettingsWiringTests::mainwindow_routes_help_through_installed_yaml_data_and_gui_has_no_yaml_ops()
+{
+    const QString mainWindowPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/app/mainwindow.cpp");
+    QFile mainWindowFile(mainWindowPath);
+    QVERIFY2(mainWindowFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(mainWindowPath)));
+    const QString mainWindowText = QString::fromUtf8(mainWindowFile.readAll());
+
+    const QRegularExpression helpHandlerRegex(
+        QStringLiteral(
+            R"(connect\(m_btnHelp,\s*&QPushButton::clicked,\s*this,\s*\[this\]\(\)\s*\{(?<body>.*?)\n    \}\);)"),
+        QRegularExpression::DotMatchesEverythingOption);
+    const QRegularExpressionMatch match = helpHandlerRegex.match(mainWindowText);
+    QVERIFY2(match.hasMatch(), "MainWindow Help button handler should exist");
+
+    const QString helpBody = match.captured(QStringLiteral("body"));
+    QVERIFY2(helpBody.contains(QStringLiteral("if (m_dataRoot.isEmpty())")),
+             "MainWindow Help handler should check m_dataRoot before calling Rust");
+    QVERIFY2(!helpBody.contains(QStringLiteral("m_dataDir.isEmpty()")),
+             "MainWindow Help handler should key off Installation Root (m_dataRoot), not m_dataDir");
+    QVERIFY2(helpBody.contains(QStringLiteral("classic::config::load_help_popup_main")) &&
+                 helpBody.contains(QStringLiteral("m_dataRoot")),
+             "MainWindow Help handler should call classic::config::load_help_popup_main with m_dataRoot");
+    QVERIFY2(helpBody.contains(QStringLiteral("QMessageBox::information(this, QStringLiteral(\"NEED HELP?\")")),
+             "MainWindow Help handler should preserve the information dialog UX");
+    QVERIFY2(helpBody.contains(QStringLiteral("QMessageBox::warning(this, QStringLiteral(\"Help\")")),
+             "MainWindow Help handler should preserve the warning dialog UX");
+    QVERIFY2(!helpBody.contains(QStringLiteral("CLASSIC Main.yaml")),
+             "MainWindow Help handler must not open CLASSIC Main.yaml directly");
+
+    const QString guiSrcDir = QDir::cleanPath(QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src"));
+    QDirIterator it(guiSrcDir, QStringList{QStringLiteral("*.cpp"), QStringLiteral("*.h"), QStringLiteral("*.hpp")},
+                    QDir::Files, QDirIterator::Subdirectories);
+    const QRegularExpression lineCommentRegex(QStringLiteral(R"(//[^\n]*)"));
+    const QRegularExpression blockCommentRegex(QStringLiteral(R"(/\*.*?\*/)"),
+                                               QRegularExpression::DotMatchesEverythingOption);
+    int scannedFiles = 0;
+    while (it.hasNext()) {
+        const QString filePath = it.next();
+        QFile sourceFile(filePath);
+        QVERIFY2(sourceFile.open(QIODevice::ReadOnly | QIODevice::Text),
+                 qPrintable(QStringLiteral("Unable to read %1").arg(filePath)));
+        QString codeText = QString::fromUtf8(sourceFile.readAll());
+        codeText.remove(blockCommentRegex);
+        codeText.remove(lineCommentRegex);
+        ++scannedFiles;
+
+        QVERIFY2(!codeText.contains(QStringLiteral("classic::settings::yaml_ops")) &&
+                     !codeText.contains(QStringLiteral("yaml_ops_")) &&
+                     !codeText.contains(QStringLiteral("YamlOps")),
+                 qPrintable(QStringLiteral("Retired YamlOps reference found in %1").arg(filePath)));
+        QVERIFY2(!codeText.contains(QStringLiteral("CLASSIC Main.yaml")),
+                 qPrintable(QStringLiteral("Direct CLASSIC Main.yaml reference found in %1").arg(filePath)));
+    }
+    QVERIFY2(scannedFiles > 0, "GUI production source audit must inspect at least one source file");
 }
 
 QTEST_MAIN(ScanSettingsWiringTests)
