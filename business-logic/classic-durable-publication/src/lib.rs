@@ -33,6 +33,9 @@
 //! # Operations
 //!
 //! - [`publish`] replaces whatever is at the target.
+//! - [`publish_if_absent`] creates the target only when absent, returning
+//!   [`PublishIfAbsent::AlreadyExists`] without clobbering when another writer
+//!   wins.
 //! - [`publish_with_verified_backup`] publishes a backup, rereads it from
 //!   disk, byte-compares it against the caller's retained original, and only
 //!   then replaces the target — aborting entirely if the comparison fails.
@@ -55,7 +58,7 @@
 //!
 //! # Concurrency contract
 //!
-//! The three locking operations take a [`LockPolicy`] and honour it
+//! The locking operations take a [`LockPolicy`] and honour it
 //! identically:
 //!
 //! - [`LockPolicy::sibling`] acquires an exclusive cross-process lock on a
@@ -92,7 +95,7 @@
 //!
 //! Rollback generations are a narrower case. The `.prev` convention is YAML
 //! Data Update Channel policy, and it lives here only inside
-//! [`install_verified`] — never in [`publish`] or
+//! [`install_verified`] — never in [`publish`], [`publish_if_absent`], or
 //! [`publish_with_verified_backup`]. That placement is load-bearing: it is how
 //! ADR-0006's prohibition on creating that state for Local Ignore YAML Data
 //! holds structurally, because the operation that caller uses cannot produce
@@ -113,7 +116,7 @@ pub use error::{PublicationError, PublicationStage};
 pub use identity::ContentIdentity;
 pub use lock::{LockPolicy, PublicationLock};
 pub use publication::{
-    Durability, Install, Publication, PublishedBackup, StagedPublication, VerifiedBackup,
-    VerifiedBackupPublication, install_verified, publish, publish_verified_backup,
-    publish_with_verified_backup, rollback_generation_path, stage,
+    Durability, Install, Publication, PublishIfAbsent, PublishedBackup, StagedPublication,
+    VerifiedBackup, VerifiedBackupPublication, install_verified, publish, publish_if_absent,
+    publish_verified_backup, publish_with_verified_backup, rollback_generation_path, stage,
 };

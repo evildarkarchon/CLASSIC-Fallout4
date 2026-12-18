@@ -1,6 +1,6 @@
 use super::{
-    LocalIgnoreFileSystem, LocalIgnoreResetPublicationKind, SystemLocalIgnoreFileSystem,
-    load_installed_yaml_data_with_env_and_io, project_publication_error, reset_fault,
+    LocalIgnoreResetPublicationKind, project_local_ignore_create_error, project_publication_error,
+    project_reset_lock_error, reset_fault,
 };
 use crate::{
     InstalledHelpPopupMainError, InstalledYamlDataDiagnosticKind,
@@ -18,7 +18,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Barrier,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, Ordering},
 };
 use tempfile::tempdir;
 
@@ -113,139 +113,12 @@ catch_log_records: []
     )
 }
 
-/// Filesystem seam that makes concurrent publishers rendezvous after validation and staging.
-struct BarrierLocalIgnoreFileSystem {
-    publish_barrier: Arc<Barrier>,
-}
-
-impl LocalIgnoreFileSystem for BarrierLocalIgnoreFileSystem {
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        std::fs::read(path)
-    }
-
-    fn publish_staged_noclobber(&self, staged_path: &Path, path: &Path) -> io::Result<bool> {
-        self.publish_barrier.wait();
-        SystemLocalIgnoreFileSystem.publish_staged_noclobber(staged_path, path)
-    }
-}
-
-/// Filesystem seam that rejects the final publication operation.
-struct PublicationFailureLocalIgnoreFileSystem;
-
-impl LocalIgnoreFileSystem for PublicationFailureLocalIgnoreFileSystem {
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        std::fs::read(path)
-    }
-
-    fn publish_staged_noclobber(&self, _staged_path: &Path, _path: &Path) -> io::Result<bool> {
-        Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "injected Local Ignore publication failure",
-        ))
-    }
-}
-
-/// Filesystem seam that permits the initial missing read but rejects the authoritative reread.
-///
-/// Counts reads of the canonical path only. Between those two reads the loader also probes the
-/// legacy root-level `CLASSIC Ignore.yaml`, and that probe has to reach the real filesystem so it
-/// can answer `NotFound`; a bare global counter would inject the failure into the probe instead and
-/// stop testing the reread at all.
-struct RereadFailureLocalIgnoreFileSystem {
-    canonical_path: PathBuf,
-    read_count: AtomicUsize,
-}
-
-impl LocalIgnoreFileSystem for RereadFailureLocalIgnoreFileSystem {
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        if path != self.canonical_path {
-            return std::fs::read(path);
-        }
-        if self.read_count.fetch_add(1, Ordering::SeqCst) == 0 {
-            std::fs::read(path)
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "injected Local Ignore authoritative reread failure",
-            ))
-        }
-    }
-
-    fn publish_staged_noclobber(&self, staged_path: &Path, path: &Path) -> io::Result<bool> {
-        SystemLocalIgnoreFileSystem.publish_staged_noclobber(staged_path, path)
-    }
-}
-
-/// Filesystem seam that replaces selected Main after defaults are staged but before publication.
-struct MainReplacingLocalIgnoreFileSystem {
-    main_path: PathBuf,
-    replacement_main: Vec<u8>,
-}
-
-impl LocalIgnoreFileSystem for MainReplacingLocalIgnoreFileSystem {
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        std::fs::read(path)
-    }
-
-    fn publish_staged_noclobber(&self, staged_path: &Path, path: &Path) -> io::Result<bool> {
-        std::fs::write(&self.main_path, &self.replacement_main)?;
-        SystemLocalIgnoreFileSystem.publish_staged_noclobber(staged_path, path)
-    }
-}
-
 fn write_existing_local_ignore(installation_root: &Path) -> PathBuf {
     let path = installation_root
         .join("CLASSIC Data")
         .join("CLASSIC Ignore.yaml");
     std::fs::write(&path, IGNORE_YAML).expect("existing Local Ignore should be written");
     path
-}
-
-#[test]
-/// Production publication moves staged bytes into place without retaining a hard-linked source.
-fn system_local_ignore_publication_uses_a_noclobber_move() {
-    let directory = tempdir().expect("publication directory should be created");
-    let staged_path = directory.path().join("staged-ignore.yaml");
-    let ignore_path = directory.path().join("CLASSIC Ignore.yaml");
-    std::fs::write(&staged_path, DEFAULT_IGNORE_YAML).expect("staged defaults should be written");
-
-    assert!(
-        SystemLocalIgnoreFileSystem
-            .publish_staged_noclobber(&staged_path, &ignore_path)
-            .expect("no-clobber move should publish into an absent path")
-    );
-    assert_eq!(
-        std::fs::read(&ignore_path).expect("published Local Ignore should be readable"),
-        DEFAULT_IGNORE_YAML.as_bytes()
-    );
-    assert!(
-        !staged_path.exists(),
-        "publication must move the staging name instead of retaining it as a hard-link source"
-    );
-}
-
-#[test]
-/// Production publication preserves an existing canonical winner and the losing staged bytes.
-fn system_local_ignore_publication_does_not_clobber_an_existing_path() {
-    let directory = tempdir().expect("publication directory should be created");
-    let staged_path = directory.path().join("staged-ignore.yaml");
-    let ignore_path = directory.path().join("CLASSIC Ignore.yaml");
-    std::fs::write(&staged_path, DEFAULT_IGNORE_YAML).expect("staged defaults should be written");
-    std::fs::write(&ignore_path, IGNORE_YAML).expect("canonical winner should be written");
-
-    assert!(
-        !SystemLocalIgnoreFileSystem
-            .publish_staged_noclobber(&staged_path, &ignore_path)
-            .expect("an existing canonical path should be reported as a lost race")
-    );
-    assert_eq!(
-        std::fs::read(&ignore_path).expect("canonical winner should remain readable"),
-        IGNORE_YAML.as_bytes()
-    );
-    assert_eq!(
-        std::fs::read(&staged_path).expect("losing staged bytes should remain caller-owned"),
-        DEFAULT_IGNORE_YAML.as_bytes()
-    );
 }
 
 #[test]
@@ -448,19 +321,22 @@ fn concurrent_generation_preserves_one_winner_and_every_loader_rereads_it() {
     let spawn_loader = |cache_root: PathBuf, expected_default: &'static str| {
         let installation_root = installation_root.clone();
         let start_barrier = Arc::clone(&start_barrier);
-        let local_ignore_io = BarrierLocalIgnoreFileSystem {
-            publish_barrier: Arc::clone(&publish_barrier),
-        };
+        let publish_barrier = Arc::clone(&publish_barrier);
         std::thread::spawn(move || {
+            let _faults = reset_fault::install(reset_fault::ResetFaults {
+                before_local_ignore_publish: Some(Box::new(move || {
+                    publish_barrier.wait();
+                })),
+                ..reset_fault::ResetFaults::default()
+            });
             start_barrier.wait();
-            let outcome = load_installed_yaml_data_with_env_and_io(
+            let outcome = load_installed_yaml_data_with_env(
                 InstalledYamlDataLoadRequest {
                     installation_root,
                     game: GameId::Fallout4,
                     selected_game_version: "Original".to_string(),
                 },
                 isolated_cache_env(&cache_root),
-                &local_ignore_io,
             )
             .expect("each concurrent loader should become Ready");
             let InstalledYamlDataLoadOutcome::Ready(snapshot) = outcome else {
@@ -550,31 +426,36 @@ fn concurrent_generation_preserves_one_winner_and_every_loader_rereads_it() {
 }
 
 #[test]
-/// Publication failures return the typed creation error and remove the complete staging file.
+/// Publication failures return the typed creation error and leave no canonical or staging content.
 fn publication_failure_leaves_no_local_ignore_or_staging_content() {
     let installation = tempdir().expect("installation root should be created");
     let cache_root = tempdir().expect("cache root should be created");
     write_bundled_install_with_main(installation.path(), MAIN_WITH_DEFAULT_YAML);
-    let ignore_path = installation
-        .path()
-        .join("CLASSIC Data")
-        .join("CLASSIC Ignore.yaml");
+    let data_dir = installation.path().join("CLASSIC Data");
+    let ignore_path = data_dir.join("CLASSIC Ignore.yaml");
+    let hook_data_dir = data_dir.clone();
 
-    let error = load_installed_yaml_data_with_env_and_io(
+    let _faults = reset_fault::install(reset_fault::ResetFaults {
+        before_local_ignore_publish: Some(Box::new(move || {
+            std::fs::remove_dir_all(&hook_data_dir)
+                .expect("CLASSIC Data should be removable after Main/game selection");
+        })),
+        ..reset_fault::ResetFaults::default()
+    });
+    let error = load_installed_yaml_data_with_env(
         InstalledYamlDataLoadRequest {
             installation_root: installation.path().to_path_buf(),
             game: GameId::Fallout4,
             selected_game_version: "Original".to_string(),
         },
         isolated_cache_env(cache_root.path()),
-        &PublicationFailureLocalIgnoreFileSystem,
     )
-    .expect_err("an injected publication failure should abort the load");
+    .expect_err("a missing CLASSIC Data directory during creation should abort the load");
 
     match error {
         InstalledYamlDataLoadError::LocalIgnoreCreate { path, source } => {
             assert_eq!(path, ignore_path);
-            assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(source.kind(), io::ErrorKind::NotFound);
         }
         other => panic!("publication should return LocalIgnoreCreate, got {other:?}"),
     }
@@ -582,75 +463,67 @@ fn publication_failure_leaves_no_local_ignore_or_staging_content() {
         !ignore_path.exists(),
         "failed publication must not expose partial canonical content"
     );
-    let data_entries = std::fs::read_dir(installation.path().join("CLASSIC Data"))
-        .expect("CLASSIC Data should remain readable")
-        .map(|entry| {
-            entry
-                .expect("directory entry should be readable")
-                .file_name()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        data_entries,
-        [std::ffi::OsString::from("databases")],
-        "the dropped staging file must be cleaned up"
-    );
 }
 
 #[test]
-/// Authoritative reread failures return a typed read error without exposing partial content.
+/// Authoritative reread failures return a typed read error after complete publication.
 fn authoritative_reread_failure_returns_error_after_complete_publication() {
     let installation = tempdir().expect("installation root should be created");
     let cache_root = tempdir().expect("cache root should be created");
     write_bundled_install_with_main(installation.path(), MAIN_WITH_DEFAULT_YAML);
-    let ignore_path = installation
-        .path()
-        .join("CLASSIC Data")
-        .join("CLASSIC Ignore.yaml");
-    let local_ignore_io = RereadFailureLocalIgnoreFileSystem {
-        canonical_path: ignore_path.clone(),
-        read_count: AtomicUsize::new(0),
-    };
+    let data_dir = installation.path().join("CLASSIC Data");
+    let ignore_path = data_dir.join("CLASSIC Ignore.yaml");
+    let hook_data_dir = data_dir.clone();
+    let hook_ignore_path = ignore_path.clone();
 
-    let error = load_installed_yaml_data_with_env_and_io(
+    let _faults = reset_fault::install(reset_fault::ResetFaults {
+        after_local_ignore_publish: Some(Box::new(move || {
+            // Confirm Durable Publication genuinely wrote complete bytes and left no staging file
+            // before an external removal causes the authoritative reread to fail.
+            assert_eq!(
+                std::fs::read(&hook_ignore_path)
+                    .expect("published canonical bytes should be complete"),
+                DEFAULT_IGNORE_YAML.as_bytes()
+            );
+            let mut data_entries = std::fs::read_dir(&hook_data_dir)
+                .expect("CLASSIC Data should remain readable")
+                .map(|entry| {
+                    entry
+                        .expect("directory entry should be readable")
+                        .file_name()
+                })
+                .collect::<Vec<_>>();
+            data_entries.sort();
+            assert_eq!(
+                data_entries,
+                [
+                    std::ffi::OsString::from("CLASSIC Ignore.yaml"),
+                    std::ffi::OsString::from("databases"),
+                ],
+                "publication must leave no temporary or partial artifact"
+            );
+            std::fs::remove_file(&hook_ignore_path)
+                .expect("published Local Ignore should be removable before authoritative reread");
+        })),
+        ..reset_fault::ResetFaults::default()
+    });
+    let error = load_installed_yaml_data_with_env(
         InstalledYamlDataLoadRequest {
             installation_root: installation.path().to_path_buf(),
             game: GameId::Fallout4,
             selected_game_version: "Original".to_string(),
         },
         isolated_cache_env(cache_root.path()),
-        &local_ignore_io,
     )
-    .expect_err("an injected authoritative reread failure should abort the load");
+    .expect_err("an interleaved authoritative reread failure should abort the load");
 
     match error {
         InstalledYamlDataLoadError::LocalIgnoreRead { path, source } => {
             assert_eq!(path, ignore_path);
-            assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(source.kind(), io::ErrorKind::NotFound);
         }
         other => panic!("reread should return LocalIgnoreRead, got {other:?}"),
     }
-    assert_eq!(
-        std::fs::read(&ignore_path).expect("published canonical bytes should remain complete"),
-        DEFAULT_IGNORE_YAML.as_bytes()
-    );
-    let mut data_entries = std::fs::read_dir(installation.path().join("CLASSIC Data"))
-        .expect("CLASSIC Data should remain readable")
-        .map(|entry| {
-            entry
-                .expect("directory entry should be readable")
-                .file_name()
-        })
-        .collect::<Vec<_>>();
-    data_entries.sort();
-    assert_eq!(
-        data_entries,
-        [
-            std::ffi::OsString::from("CLASSIC Ignore.yaml"),
-            std::ffi::OsString::from("databases"),
-        ],
-        "publication must leave no temporary or partial artifact"
-    );
 }
 
 #[test]
@@ -670,19 +543,23 @@ fn generation_uses_retained_main_when_selected_path_changes_before_publication()
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let local_ignore_io = MainReplacingLocalIgnoreFileSystem {
-        main_path: main_path.clone(),
-        replacement_main: replacement_main.as_bytes().to_vec(),
-    };
+    let hook_main_path = main_path.clone();
+    let hook_replacement_main = replacement_main.as_bytes().to_vec();
 
-    let outcome = load_installed_yaml_data_with_env_and_io(
+    let _faults = reset_fault::install(reset_fault::ResetFaults {
+        before_local_ignore_publish: Some(Box::new(move || {
+            std::fs::write(&hook_main_path, &hook_replacement_main)
+                .expect("selected Main should be replaceable before Local Ignore publication");
+        })),
+        ..reset_fault::ResetFaults::default()
+    });
+    let outcome = load_installed_yaml_data_with_env(
         InstalledYamlDataLoadRequest {
             installation_root: installation.path().to_path_buf(),
             game: GameId::Fallout4,
             selected_game_version: "Original".to_string(),
         },
         isolated_cache_env(cache_root.path()),
-        &local_ignore_io,
     )
     .expect("generation should remain bound to the retained selected Main bytes");
     let InstalledYamlDataLoadOutcome::Ready(snapshot) = outcome else {
@@ -692,7 +569,7 @@ fn generation_uses_retained_main_when_selected_path_changes_before_publication()
     assert_eq!(
         std::fs::read(&main_path).expect("replacement Main should be readable"),
         replacement_main.as_bytes(),
-        "the test seam must replace Main during generation"
+        "the test hook must replace Main during generation"
     );
     assert_eq!(snapshot.yaml_data().autoscan_text, "Retained snapshot");
     assert_eq!(snapshot.yaml_data().ignore_list, ["RetainedDefault.dll"]);
@@ -708,6 +585,79 @@ fn generation_uses_retained_main_when_selected_path_changes_before_publication()
         snapshot.local_ignore_state(),
         LocalIgnoreYamlDataState::Generated
     );
+}
+
+#[test]
+/// Unconfirmed parent-directory durability during Local Ignore creation logs and returns Ready.
+fn local_ignore_creation_durability_unknown_still_returns_ready_generated_snapshot() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install_with_main(installation.path(), MAIN_WITH_DEFAULT_YAML);
+    let ignore_path = installation
+        .path()
+        .join("CLASSIC Data")
+        .join("CLASSIC Ignore.yaml");
+
+    let _faults = reset_fault::install(reset_fault::ResetFaults {
+        local_ignore_create_durability_unknown: true,
+        ..reset_fault::ResetFaults::default()
+    });
+    let outcome = load_installed_yaml_data_with_env(
+        InstalledYamlDataLoadRequest {
+            installation_root: installation.path().to_path_buf(),
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        },
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("Durability::Unknown on missing Local Ignore creation must warn and succeed");
+    let InstalledYamlDataLoadOutcome::Ready(snapshot) = outcome else {
+        panic!("generated Local Ignore should return Ready even when durability is Unknown");
+    };
+
+    assert_eq!(
+        snapshot.local_ignore_state(),
+        LocalIgnoreYamlDataState::Generated
+    );
+    assert_eq!(
+        snapshot.yaml_data().ignore_list,
+        ["SelectedMainDefault.dll"]
+    );
+    assert_eq!(
+        std::fs::read(&ignore_path).expect("generated Local Ignore should be readable"),
+        DEFAULT_IGNORE_YAML.as_bytes()
+    );
+    assert!(snapshot.diagnostics().iter().any(|diagnostic| {
+        diagnostic.kind() == InstalledYamlDataDiagnosticKind::LocalIgnoreGenerated
+            && diagnostic.path() == Some(ignore_path.as_path())
+    }));
+}
+
+#[test]
+/// Neutral Durable Publication failures project onto `InstalledYamlDataLoadError::LocalIgnoreCreate`.
+fn local_ignore_create_publication_failures_project_to_local_ignore_create_error() {
+    let ignore_path = Path::new("CLASSIC Data/CLASSIC Ignore.yaml");
+
+    for stage in [
+        classic_durable_publication::PublicationStage::Create,
+        classic_durable_publication::PublicationStage::Write,
+        classic_durable_publication::PublicationStage::Flush,
+        classic_durable_publication::PublicationStage::Sync,
+        classic_durable_publication::PublicationStage::Publish,
+    ] {
+        let error = classic_durable_publication::PublicationError::Stage {
+            stage,
+            path: ignore_path.to_path_buf(),
+            source: io::Error::new(io::ErrorKind::PermissionDenied, "denied"),
+        };
+        match project_local_ignore_create_error(ignore_path, error) {
+            InstalledYamlDataLoadError::LocalIgnoreCreate { path, source } => {
+                assert_eq!(path, ignore_path);
+                assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+            }
+            other => panic!("expected LocalIgnoreCreate for stage {stage}, got {other:?}"),
+        }
+    }
 }
 
 #[test]
@@ -1711,6 +1661,144 @@ fn local_ignore_reset_critical_section_is_explicitly_non_interruptible() {
         std::fs::read(&ignore_path).expect("reset Local Ignore should remain readable"),
         DEFAULT_IGNORE_YAML.as_bytes()
     );
+}
+
+#[test]
+/// Removing the installation root surfaces LockOpen(NotFound) as a typed reset conflict.
+fn removed_installation_root_maps_lock_open_not_found_to_reset_conflict() {
+    let workspace = tempdir().expect("temporary workspace should be created");
+    let install_root = workspace.path().join("installation");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install_with_main(&install_root, MAIN_WITH_DEFAULT_YAML);
+    let ignore_path = install_root.join("CLASSIC Data").join("CLASSIC Ignore.yaml");
+    let malformed_ignore = b"CLASSIC_Ignore_Fallout4: [unterminated";
+    std::fs::write(&ignore_path, malformed_ignore)
+        .expect("malformed Local Ignore should be written");
+
+    let outcome = load_installed_yaml_data_with_env(
+        InstalledYamlDataLoadRequest {
+            installation_root: install_root.clone(),
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        },
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("malformed Local Ignore should require recovery");
+    let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(plan) = outcome else {
+        panic!("malformed Local Ignore should return a recovery plan");
+    };
+
+    std::fs::remove_dir_all(&install_root)
+        .expect("entire installation root should be removable before reset");
+
+    let reset = plan
+        .reset_to_default()
+        .expect("removed installation root should become a typed reset conflict");
+    let LocalIgnoreResetOutcome::Conflict(conflict) = reset else {
+        panic!("removed installation root must conflict instead of resetting");
+    };
+    assert_eq!(
+        conflict.expected_identity(),
+        &YamlDataContentIdentity::from_bytes(malformed_ignore)
+    );
+    assert!(conflict.actual_identity().is_none());
+    assert!(conflict.backup_path().is_none());
+}
+
+#[test]
+/// Reset acquires `.classic-local-ignore-reset.lock` through Durable Publication's LockPolicy::at.
+fn local_ignore_reset_serializes_on_installation_root_lock_policy() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install_with_main(installation.path(), MAIN_WITH_DEFAULT_YAML);
+    let ignore_path = installation
+        .path()
+        .join("CLASSIC Data")
+        .join("CLASSIC Ignore.yaml");
+    let malformed_ignore = b"CLASSIC_Ignore_Fallout4: [unterminated";
+    std::fs::write(&ignore_path, malformed_ignore)
+        .expect("malformed Local Ignore should be written");
+
+    let outcome = load_installed_yaml_data_with_env(
+        InstalledYamlDataLoadRequest {
+            installation_root: installation.path().to_path_buf(),
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        },
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("malformed Local Ignore should require recovery");
+    let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(plan) = outcome else {
+        panic!("malformed Local Ignore should return a recovery plan");
+    };
+
+    let lock_path = installation.path().join(".classic-local-ignore-reset.lock");
+    let held_lock = classic_durable_publication::LockPolicy::at(&lock_path)
+        .acquire(&ignore_path)
+        .expect("test should acquire the installation-root reset lock");
+    let started = Arc::new(Barrier::new(2));
+    let completed = Arc::new(AtomicBool::new(false));
+    let worker_started = Arc::clone(&started);
+    let worker_completed = Arc::clone(&completed);
+
+    let worker = std::thread::spawn(move || {
+        worker_started.wait();
+        let outcome = plan.reset_to_default();
+        worker_completed.store(true, Ordering::Release);
+        outcome
+    });
+
+    started.wait();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(
+        !completed.load(Ordering::Acquire),
+        "reset must block while another holder owns `.classic-local-ignore-reset.lock`"
+    );
+    assert_eq!(
+        std::fs::read(&ignore_path).expect("malformed Local Ignore should stay untouched"),
+        malformed_ignore
+    );
+
+    drop(held_lock);
+    let reset = worker
+        .join()
+        .expect("reset worker should not panic")
+        .expect("reset should succeed once the lock is released");
+    assert!(matches!(reset, LocalIgnoreResetOutcome::Reset(_)));
+    assert_eq!(
+        std::fs::read(&ignore_path).expect("reset Local Ignore should be readable"),
+        DEFAULT_IGNORE_YAML.as_bytes()
+    );
+}
+
+#[test]
+/// Non-NotFound lock failures project onto `LocalIgnoreResetError::Lock` with the canonical path.
+fn reset_lock_failures_project_to_reset_lock_error() {
+    let canonical = Path::new("CLASSIC Data/CLASSIC Ignore.yaml");
+    let lock_file = PathBuf::from(".classic-local-ignore-reset.lock");
+
+    for error in [
+        classic_durable_publication::PublicationError::LockOpen {
+            path: lock_file.clone(),
+            source: io::Error::new(io::ErrorKind::PermissionDenied, "lock open denied"),
+        },
+        classic_durable_publication::PublicationError::LockAcquire {
+            path: lock_file,
+            source: io::Error::new(io::ErrorKind::WouldBlock, "lock acquire failed"),
+        },
+    ] {
+        let expected_kind = error
+            .io_source()
+            .expect("lock error carries an io source")
+            .kind();
+        match project_reset_lock_error(canonical, error) {
+            LocalIgnoreResetError::Lock { path, source } => {
+                assert_eq!(path, canonical);
+                assert_eq!(source.kind(), expected_kind);
+            }
+            other => panic!("expected LocalIgnoreResetError::Lock, got {other}"),
+        }
+    }
 }
 
 #[test]

@@ -26,6 +26,8 @@ use std::path::Path;
 thread_local! {
     static FAIL_DIRECTORY_SYNC: Cell<bool> = const { Cell::new(false) };
     static TAMPER_BACKUP_WITH: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+    #[cfg(unix)]
+    static FAIL_UNIX_ATOMIC_MOVE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Return whether the current thread should report an uncertain barrier.
@@ -54,6 +56,19 @@ pub(crate) fn corrupt_published_backups(bytes: &[u8]) -> FaultGuard {
     FaultGuard
 }
 
+/// Return whether the Unix no-clobber atomic move should simulate an unsupported filesystem.
+#[cfg(unix)]
+pub(crate) fn unix_atomic_move_should_fail() -> bool {
+    FAIL_UNIX_ATOMIC_MOVE.with(Cell::get)
+}
+
+/// Force the Unix no-clobber atomic move to fail with `Unsupported` until the guard drops.
+#[cfg(unix)]
+pub(crate) fn fail_unix_atomic_move() -> FaultGuard {
+    FAIL_UNIX_ATOMIC_MOVE.with(|flag| flag.set(true));
+    FaultGuard
+}
+
 /// Restores normal behavior for every fault on this thread when dropped.
 pub(crate) struct FaultGuard;
 
@@ -61,5 +76,7 @@ impl Drop for FaultGuard {
     fn drop(&mut self) {
         FAIL_DIRECTORY_SYNC.with(|flag| flag.set(false));
         TAMPER_BACKUP_WITH.with(|slot| *slot.borrow_mut() = None);
+        #[cfg(unix)]
+        FAIL_UNIX_ATOMIC_MOVE.with(|flag| flag.set(false));
     }
 }

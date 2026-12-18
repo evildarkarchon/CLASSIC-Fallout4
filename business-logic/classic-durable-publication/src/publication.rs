@@ -78,6 +78,19 @@ impl Publication {
     }
 }
 
+/// Outcome of a no-clobber create-if-absent durable publication.
+///
+/// Marked `#[must_use]` because [`Self::Published`] carries a [`Publication`]
+/// whose durability outcome must be explicitly inspected or consumed.
+#[must_use]
+#[derive(Debug)]
+pub enum PublishIfAbsent {
+    /// `target` was absent and the complete bytes are now visible there.
+    Published(Publication),
+    /// `target` already existed; its content was left untouched.
+    AlreadyExists,
+}
+
 /// The byte-exact backup that must exist before a target is replaced.
 ///
 /// The caller owns backup *location*; this crate only owns the ordering that
@@ -264,10 +277,10 @@ const STAGING_SUFFIX: &str = ".tmp";
 /// This literal is deliberately the *only* place `.prev` appears in this
 /// crate, and it is reachable from [`install_verified`] alone. Rollback
 /// generations are YAML Data Update Channel policy, not a general durability
-/// feature, and keeping them out of [`publish`] and
+/// feature, and keeping them out of [`publish`], [`publish_if_absent`], and
 /// [`publish_with_verified_backup`] is how ADR-0006's prohibition on creating
 /// that state for Local Ignore YAML Data holds structurally rather than by
-/// convention: the operation that path uses simply cannot produce one.
+/// convention: the operations that path uses simply cannot produce one.
 const ROLLBACK_GENERATION_SUFFIX: &str = ".prev";
 
 /// Durably publish complete bytes at `target`, replacing whatever is there.
@@ -300,6 +313,62 @@ pub fn publish(
 ) -> Result<Publication, PublicationError> {
     let _lock = lock.acquire(target)?;
     publish_locked(target, bytes, PublicationMode::Replace)
+}
+
+/// Durably publish complete bytes at `target` only when `target` is absent.
+///
+/// The bytes are staged in `target`'s own directory, written, flushed, and
+/// synchronized before the no-clobber publish step runs. If another writer
+/// created `target` first, the existing file is left untouched, the losing
+/// staging file is removed best-effort, and
+/// [`PublishIfAbsent::AlreadyExists`] is returned as expected data.
+///
+/// On Unix filesystems that support neither `RENAME_NOREPLACE` nor hard links,
+/// this reuses the crate's `create_new` no-clobber fallback and
+/// parent-directory durability reporting.
+///
+/// # Concurrency
+///
+/// `lock` decides whether this call takes an exclusive cross-process lock.
+/// With [`LockPolicy::none`] concurrent creators race at the no-clobber
+/// publish boundary: exactly one wins with [`PublishIfAbsent::Published`] and
+/// every other observes [`PublishIfAbsent::AlreadyExists`].
+///
+/// # Errors
+///
+/// Returns [`PublicationError::LockOpen`] or [`PublicationError::LockAcquire`]
+/// when a requested lock cannot be taken, and [`PublicationError::Stage`] when
+/// staging or a non-`AlreadyExists` publish failure occurs. In every error
+/// case `target` is left untouched and any staging file is cleaned up
+/// best-effort.
+///
+/// Note that a failed *durability* barrier after creation is not an error: it
+/// is reported as [`Durability::Unknown`] on the returned [`Publication`].
+pub fn publish_if_absent(
+    target: &Path,
+    bytes: &[u8],
+    lock: &LockPolicy,
+) -> Result<PublishIfAbsent, PublicationError> {
+    let _lock = lock.acquire(target)?;
+    publish_if_absent_locked(target, bytes)
+}
+
+/// Run no-clobber creation with any caller lock already held.
+fn publish_if_absent_locked(
+    target: &Path,
+    bytes: &[u8],
+) -> Result<PublishIfAbsent, PublicationError> {
+    match publish_locked(target, bytes, PublicationMode::Unique) {
+        Ok(publication) => Ok(PublishIfAbsent::Published(publication)),
+        Err(PublicationError::Stage {
+            stage: PublicationStage::Publish,
+            source,
+            ..
+        }) if source.kind() == std::io::ErrorKind::AlreadyExists => {
+            Ok(PublishIfAbsent::AlreadyExists)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Complete bytes staged and synchronized beside a target, not yet visible.
@@ -766,7 +835,19 @@ fn publish_staged_path(
 /// and byte-compare what they published, so a torn copy is detected rather than trusted.
 #[cfg(unix)]
 fn publish_unique_unix(staged_path: &Path, target: &Path) -> std::io::Result<()> {
-    match atomicwrites::move_atomic(staged_path, target) {
+    #[cfg(test)]
+    let move_result = if fault::unix_atomic_move_should_fail() {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "injected Unix atomic no-clobber move unsupported failure",
+        ))
+    } else {
+        atomicwrites::move_atomic(staged_path, target)
+    };
+    #[cfg(not(test))]
+    let move_result = atomicwrites::move_atomic(staged_path, target);
+
+    match move_result {
         Ok(()) => return Ok(()),
         // The contract's own no-clobber answer. Retrying would race a real conflict into success.
         Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => return Err(source),

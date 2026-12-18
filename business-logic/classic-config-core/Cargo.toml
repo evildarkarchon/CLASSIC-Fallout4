@@ -22,12 +22,12 @@ classic-version-registry-core = {path = "../classic-version-registry-core"}
 # (src/yaml_cache.rs), so config does not depend on classic-path-core.
 classic-file-io-core = {path = "../classic-file-io-core"}
 
-# Durable Publication (staging, verified backup, atomic publish) for the
-# Local Ignore reset critical section and the YAML Data install path
+# Durable Publication (staging, no-clobber creation, verified backup, atomic
+# publish, and cross-process locking) for missing Local Ignore creation, the
+# Local Ignore reset critical section, and the YAML Data install path
 # (digest verification, the `.prev` rollback generation, and the one
-# cross-process lock that rollback also serializes on). Backup location,
-# conflict policy, and the reset lock stay here; only the durability sequence
-# lives there.
+# cross-process lock that rollback also serializes on). Backup location and
+# conflict policy stay here; durability and locking live there.
 classic-durable-publication = {path = "../classic-durable-publication"}
 
 # Workspace-internal Vocabulary naming contract: this crate owns the frozen
@@ -45,10 +45,8 @@ yaml-rust2 = {workspace = true}
 # Ordered collections (preserves YAML key order for Python parity)
 indexmap = {workspace = true}
 
-atomicwrites = "0.4.4"
 serde_json = {workspace = true}
 sha2 = {workspace = true}
-tempfile = {workspace = true}
 
 # Error handling
 anyhow = {workspace = true}
@@ -59,6 +57,7 @@ log = {workspace = true}
 
 [dev-dependencies]
 serial_test = "4.0.1"
+tempfile = {workspace = true}
 
 [lints.rust]
 deprecated = "deny"
