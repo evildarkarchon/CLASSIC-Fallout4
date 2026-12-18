@@ -457,6 +457,20 @@
         "symbols": [
           "save_yaml_file"
         ]
+      },
+      {
+        "path": "business-logic/classic-durable-publication/src/lib.rs",
+        "symbols": [
+          "publish_with_verified_backup",
+          "VerifiedBackupPublication"
+        ]
+      },
+      {
+        "path": "business-logic/classic-durable-publication/src/publication.rs",
+        "symbols": [
+          "publish_with_verified_backup",
+          "VerifiedBackupPublication"
+        ]
       }
     ],
     "cxx": [

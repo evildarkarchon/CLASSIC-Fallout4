@@ -1,101 +1,15 @@
 use super::*;
 use crate::MigrationPlanningOutcome;
-use crate::commit::{
-    CommitPublicationStage, PublicationStage, Publisher, SystemPublisher, UserSettingsCommitError,
-};
-use std::cell::Cell;
+use classic_durable_publication::{ContentIdentity, PublicationError, PublicationStage};
+use std::io;
+use std::path::PathBuf;
 
-/// Publisher that fails one selected publication and really publishes every other one.
-///
-/// The failing publication is a pure fake: it returns the stage failure and performs no
-/// filesystem work at all, because the staging-and-publish sequence it used to interleave with
-/// now lives in `classic-durable-publication`. The publications *before* it must still be real —
-/// migration apply rereads its published backup before it reaches the publication under test, so
-/// a fake backup would fail verification instead of the stage being exercised.
-struct FailAtPublication {
-    stage: PublicationStage,
-    publication: usize,
-    seen: Cell<usize>,
-    real: SystemPublisher,
-}
-
-impl FailAtPublication {
-    /// Builds a publisher that fails at `stage` on the 1-based `publication` call.
-    fn new(stage: PublicationStage, publication: usize) -> Self {
-        Self {
-            stage,
-            publication,
-            seen: Cell::new(0),
-            real: SystemPublisher::system(),
-        }
-    }
-}
-
-impl Publisher for FailAtPublication {
-    /// Fails the selected publication without touching the filesystem; publishes the rest.
-    fn publish(&self, target: &Path, bytes: &[u8]) -> Result<(), UserSettingsCommitError> {
-        let publication = self.seen.get() + 1;
-        self.seen.set(publication);
-        if publication == self.publication {
-            return Err(self
-                .stage
-                .failure(format!("injected {:?} failure", self.stage)));
-        }
-        self.real.publish(target, bytes)
-    }
-}
-
-/// Publisher that corrupts only the first canonical publication after it becomes visible.
-struct CorruptFirstCanonicalPublication {
-    inner: SystemPublisher,
-    corrupted: Cell<bool>,
-}
-
-/// Publisher that corrupts only its first successfully persisted target.
-struct CorruptFirstPublication {
-    inner: SystemPublisher,
-    corrupted: Cell<bool>,
-}
-
-impl CorruptFirstPublication {
-    /// Builds a deterministic backup-reread verification fault.
-    fn new() -> Self {
-        Self {
-            inner: SystemPublisher::system(),
-            corrupted: Cell::new(false),
-        }
-    }
-}
-
-impl Publisher for CorruptFirstPublication {
-    /// Publishes normally, then corrupts the first visible artifact before verification.
-    fn publish(&self, target: &Path, bytes: &[u8]) -> Result<(), crate::UserSettingsCommitError> {
-        self.inner.publish(target, bytes)?;
-        if !self.corrupted.replace(true) {
-            std::fs::write(target, b"corrupted after persistence").unwrap();
-        }
-        Ok(())
-    }
-}
-
-impl CorruptFirstCanonicalPublication {
-    /// Builds a deterministic post-replacement verification fault.
-    fn new() -> Self {
-        Self {
-            inner: SystemPublisher::system(),
-            corrupted: Cell::new(false),
-        }
-    }
-}
-
-impl Publisher for CorruptFirstCanonicalPublication {
-    /// Publishes normally, then simulates external corruption before the operation reopens.
-    fn publish(&self, target: &Path, bytes: &[u8]) -> Result<(), crate::UserSettingsCommitError> {
-        self.inner.publish(target, bytes)?;
-        if target.ends_with(CANONICAL_RELATIVE_PATH) && !self.corrupted.replace(true) {
-            std::fs::write(target, b"not: [valid YAML").unwrap();
-        }
-        Ok(())
+/// Helper that builds a synthetic stage failure for error-mapper unit tests.
+fn stage_error(stage: PublicationStage) -> PublicationError {
+    PublicationError::Stage {
+        stage,
+        path: PathBuf::from("CLASSIC Settings.yaml"),
+        source: io::Error::other("injected io failure"),
     }
 }
 
@@ -153,6 +67,99 @@ fn reconstructed_review_plans_reverse_in_core_but_cannot_authorize_persistence()
 }
 
 #[test]
+fn tampered_on_disk_content_addressed_backup_aborts_apply_without_overwriting_settings_or_backup() {
+    let root = tempfile::tempdir().unwrap();
+    let settings_path = root.path().join(CANONICAL_RELATIVE_PATH);
+    let original = b"update_check: true\nfcx_mode: false\n";
+    std::fs::write(&settings_path, original).unwrap();
+    let MigrationPlanningOutcome::Planned(plan) = UserSettings::open(root.path()).plan_migration()
+    else {
+        panic!("the supported flat shape must produce a migration plan");
+    };
+
+    // Pre-seed the deterministic content-addressed backup path with tampered bytes.
+    let target_backup = backup_path(root.path(), original);
+    std::fs::create_dir_all(target_backup.parent().unwrap()).unwrap();
+    std::fs::write(&target_backup, b"tampered backup bytes").unwrap();
+
+    let error = plan
+        .apply(root.path())
+        .expect_err("a tampered on-disk backup must abort migration apply");
+
+    assert_eq!(error.code(), "migration_backup_verify_failed");
+    assert_eq!(
+        std::fs::read(&settings_path).unwrap(),
+        original,
+        "live User Settings must remain untouched when backup verification fails"
+    );
+    assert_eq!(
+        std::fs::read(&target_backup).unwrap(),
+        b"tampered backup bytes",
+        "content-addressed verified backup must not clobber a tampered file"
+    );
+    assert_eq!(
+        UserSettings::open(root.path()).revision(),
+        plan.base_revision()
+    );
+}
+
+#[test]
+fn backup_durability_unknown_fails_closed_before_modifying_live_user_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let settings_path = root.path().join(CANONICAL_RELATIVE_PATH);
+    let original = b"update_check: true\nfcx_mode: false\n";
+    std::fs::write(&settings_path, original).unwrap();
+    let MigrationPlanningOutcome::Planned(plan) = UserSettings::open(root.path()).plan_migration()
+    else {
+        panic!("the supported flat shape must produce a migration plan");
+    };
+
+    let _faults = fault::install(fault::MigrationFaults {
+        backup_durability_unknown: true,
+        ..fault::MigrationFaults::default()
+    });
+    let error = plan
+        .apply(root.path())
+        .expect_err("unproven backup durability must abort before replacing live settings");
+
+    assert_eq!(error.code(), "migration_backup_sync_failed");
+    assert_eq!(std::fs::read(&settings_path).unwrap(), original);
+    assert_eq!(
+        UserSettings::open(root.path()).revision(),
+        plan.base_revision()
+    );
+}
+
+#[test]
+fn backup_durability_unknown_on_content_addressed_reuse_fails_closed_before_modifying_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let settings_path = root.path().join(CANONICAL_RELATIVE_PATH);
+    let original = b"update_check: true\nfcx_mode: false\n";
+    std::fs::write(&settings_path, original).unwrap();
+    let MigrationPlanningOutcome::Planned(plan) = UserSettings::open(root.path()).plan_migration()
+    else {
+        panic!("the supported flat shape must produce a migration plan");
+    };
+
+    // Pre-seed a byte-exact existing backup so apply hits the content-addressed reuse path.
+    let target_backup = backup_path(root.path(), original);
+    std::fs::create_dir_all(target_backup.parent().unwrap()).unwrap();
+    std::fs::write(&target_backup, original).unwrap();
+
+    let _faults = fault::install(fault::MigrationFaults {
+        backup_durability_unknown: true,
+        ..fault::MigrationFaults::default()
+    });
+    let error = plan
+        .apply(root.path())
+        .expect_err("unproven backup durability on reuse must fail closed");
+
+    assert_eq!(error.code(), "migration_backup_sync_failed");
+    assert_eq!(std::fs::read(&settings_path).unwrap(), original);
+    assert_eq!(std::fs::read(&target_backup).unwrap(), original);
+}
+
+#[test]
 fn failed_post_publication_verification_rolls_back_the_last_accepted_document() {
     let root = tempfile::tempdir().unwrap();
     let settings_path = root.path().join(CANONICAL_RELATIVE_PATH);
@@ -163,114 +170,21 @@ fn failed_post_publication_verification_rolls_back_the_last_accepted_document() 
         panic!("the supported flat shape must produce a migration plan");
     };
 
-    let error = plan
-        .apply_with_publisher(root.path(), &CorruptFirstCanonicalPublication::new())
-        .unwrap_err();
+    let corrupt_target = settings_path.clone();
+    let _faults = fault::install(fault::MigrationFaults {
+        after_publish_destination: Some(Box::new(move || {
+            std::fs::write(&corrupt_target, b"not: [valid YAML").unwrap();
+        })),
+        ..fault::MigrationFaults::default()
+    });
+    let error = plan.apply(root.path()).unwrap_err();
 
     assert_eq!(error.code(), "migration_reopen_verify_failed");
-    assert_eq!(std::fs::read(settings_path).unwrap(), original);
+    assert_eq!(std::fs::read(&settings_path).unwrap(), original);
     assert_eq!(
         UserSettings::open(root.path()).revision(),
         plan.base_revision()
     );
-}
-
-#[test]
-fn every_interrupted_backup_or_publish_stage_preserves_the_last_accepted_document() {
-    for publication in [1, 2] {
-        for stage in [
-            PublicationStage::Create,
-            PublicationStage::Write,
-            PublicationStage::Flush,
-            PublicationStage::Sync,
-            PublicationStage::Publish,
-        ] {
-            let root = tempfile::tempdir().unwrap();
-            let settings_path = root.path().join(CANONICAL_RELATIVE_PATH);
-            let original = b"update_check: true\nfcx_mode: false\n";
-            std::fs::write(&settings_path, original).unwrap();
-            let MigrationPlanningOutcome::Planned(plan) =
-                UserSettings::open(root.path()).plan_migration()
-            else {
-                panic!("the supported flat shape must produce a migration plan");
-            };
-            let publisher = FailAtPublication::new(stage, publication);
-
-            let error = plan
-                .apply_with_publisher(root.path(), &publisher)
-                .expect_err("an injected persistence interruption must be returned");
-
-            let operation = if publication == 1 {
-                "migration_backup"
-            } else {
-                "migration_publish"
-            };
-            assert!(
-                error.code().starts_with(operation),
-                "unexpected {stage:?} error for publication {publication}: {error}"
-            );
-            assert_eq!(std::fs::read(&settings_path).unwrap(), original);
-            assert_eq!(
-                UserSettings::open(root.path()).revision(),
-                plan.base_revision()
-            );
-        }
-    }
-}
-
-#[test]
-fn failed_backup_reread_verification_never_publishes_the_migration() {
-    let root = tempfile::tempdir().unwrap();
-    let settings_path = root.path().join(CANONICAL_RELATIVE_PATH);
-    let original = b"update_check: true\nfcx_mode: false\n";
-    std::fs::write(&settings_path, original).unwrap();
-    let MigrationPlanningOutcome::Planned(plan) = UserSettings::open(root.path()).plan_migration()
-    else {
-        panic!("the supported flat shape must produce a migration plan");
-    };
-
-    let error = plan
-        .apply_with_publisher(root.path(), &CorruptFirstPublication::new())
-        .unwrap_err();
-
-    assert_eq!(error.code(), "migration_backup_verify_failed");
-    assert_eq!(std::fs::read(settings_path).unwrap(), original);
-}
-
-#[test]
-fn every_interrupted_restore_stage_preserves_the_migrated_document() {
-    for stage in [
-        PublicationStage::Create,
-        PublicationStage::Write,
-        PublicationStage::Flush,
-        PublicationStage::Sync,
-        PublicationStage::Publish,
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let settings_path = root.path().join(CANONICAL_RELATIVE_PATH);
-        std::fs::write(&settings_path, b"update_check: true\nfcx_mode: false\n").unwrap();
-        let MigrationPlanningOutcome::Planned(plan) =
-            UserSettings::open(root.path()).plan_migration()
-        else {
-            panic!("the supported flat shape must produce a migration plan");
-        };
-        let UserSettingsMigrationApplyOutcome::Applied(receipt) = plan.apply(root.path()).unwrap()
-        else {
-            panic!("the unchanged migration must apply");
-        };
-        let migrated = std::fs::read(&settings_path).unwrap();
-
-        let error = receipt
-            .restore_with_publisher(root.path(), &FailAtPublication::new(stage, 1))
-            .unwrap_err();
-
-        assert!(error.code().starts_with("migration_restore"));
-        assert_eq!(std::fs::read(&settings_path).unwrap(), migrated);
-        assert_eq!(
-            UserSettings::open(root.path()).revision(),
-            receipt.published_revision()
-        );
-    }
 }
 
 #[test]
@@ -288,9 +202,14 @@ fn failed_restore_reopen_verification_rolls_back_the_migrated_document() {
     };
     let migrated = std::fs::read(&settings_path).unwrap();
 
-    let error = receipt
-        .restore_with_publisher(root.path(), &CorruptFirstCanonicalPublication::new())
-        .unwrap_err();
+    let corrupt_target = settings_path.clone();
+    let _faults = fault::install(fault::MigrationFaults {
+        after_restore_publish: Some(Box::new(move || {
+            std::fs::write(&corrupt_target, b"not: [valid YAML").unwrap();
+        })),
+        ..fault::MigrationFaults::default()
+    });
+    let error = receipt.restore(root.path()).unwrap_err();
 
     assert_eq!(error.code(), "migration_restore_reopen_verify_failed");
     assert_eq!(std::fs::read(&settings_path).unwrap(), migrated);
@@ -298,4 +217,156 @@ fn failed_restore_reopen_verification_rolls_back_the_migrated_document() {
         UserSettings::open(root.path()).revision(),
         receipt.published_revision()
     );
+}
+
+#[test]
+fn map_backup_publication_error_projects_every_stage_verification_and_lock_error() {
+    for (stage, expected_code) in [
+        (PublicationStage::Create, "migration_backup_create_failed"),
+        (PublicationStage::Write, "migration_backup_write_failed"),
+        (PublicationStage::Flush, "migration_backup_flush_failed"),
+        (PublicationStage::Sync, "migration_backup_sync_failed"),
+        (PublicationStage::Publish, "migration_backup_replace_failed"),
+    ] {
+        let mapped = map_backup_publication_error(&stage_error(stage));
+        assert_eq!(mapped.code(), expected_code, "stage={stage:?}");
+    }
+
+    let unreadable = PublicationError::BackupUnreadable {
+        path: PathBuf::from("backup.yaml"),
+        source: io::Error::new(io::ErrorKind::PermissionDenied, "denied"),
+    };
+    assert_eq!(
+        map_backup_publication_error(&unreadable).code(),
+        "migration_backup_verify_failed"
+    );
+
+    let mismatch = PublicationError::BackupMismatch {
+        path: PathBuf::from("backup.yaml"),
+        expected: ContentIdentity::from_bytes(b"expected"),
+        actual: ContentIdentity::from_bytes(b"actual"),
+    };
+    assert_eq!(
+        map_backup_publication_error(&mismatch).code(),
+        "migration_backup_verify_failed"
+    );
+
+    let lock_open = PublicationError::LockOpen {
+        path: PathBuf::from("CLASSIC Settings.yaml.commit.lock"),
+        source: io::Error::new(io::ErrorKind::NotFound, "missing"),
+    };
+    assert_eq!(
+        map_backup_publication_error(&lock_open).code(),
+        "migration_lock_open_failed"
+    );
+
+    let lock_acquire = PublicationError::LockAcquire {
+        path: PathBuf::from("CLASSIC Settings.yaml.commit.lock"),
+        source: io::Error::other("busy"),
+    };
+    assert_eq!(
+        map_backup_publication_error(&lock_acquire).code(),
+        "migration_lock_failed"
+    );
+
+    let staged_unreadable = PublicationError::StagedUnreadable {
+        path: PathBuf::from("staged"),
+        source: io::Error::other("unreadable"),
+    };
+    assert_eq!(
+        map_backup_publication_error(&staged_unreadable).code(),
+        "migration_persistence_failed"
+    );
+
+    let digest_mismatch = PublicationError::DigestMismatch {
+        path: PathBuf::from("staged"),
+        expected: "0".repeat(64),
+        actual: ContentIdentity::from_bytes(b"actual"),
+    };
+    assert_eq!(
+        map_backup_publication_error(&digest_mismatch).code(),
+        "migration_persistence_failed"
+    );
+}
+
+#[test]
+fn map_publish_and_restore_publication_errors_project_every_stage_and_lock_error() {
+    for (stage, publish_code, restore_code) in [
+        (
+            PublicationStage::Create,
+            "migration_publish_create_failed",
+            "migration_restore_create_failed",
+        ),
+        (
+            PublicationStage::Write,
+            "migration_publish_write_failed",
+            "migration_restore_write_failed",
+        ),
+        (
+            PublicationStage::Flush,
+            "migration_publish_flush_failed",
+            "migration_restore_flush_failed",
+        ),
+        (
+            PublicationStage::Sync,
+            "migration_publish_sync_failed",
+            "migration_restore_sync_failed",
+        ),
+        (
+            PublicationStage::Publish,
+            "migration_publish_replace_failed",
+            "migration_restore_replace_failed",
+        ),
+    ] {
+        assert_eq!(
+            map_publish_publication_error(&stage_error(stage)).code(),
+            publish_code,
+            "publish stage={stage:?}"
+        );
+        assert_eq!(
+            map_restore_publication_error(&stage_error(stage)).code(),
+            restore_code,
+            "restore stage={stage:?}"
+        );
+    }
+
+    let lock_open = PublicationError::LockOpen {
+        path: PathBuf::from("CLASSIC Settings.yaml.commit.lock"),
+        source: io::Error::new(io::ErrorKind::NotFound, "missing"),
+    };
+    let lock_acquire = PublicationError::LockAcquire {
+        path: PathBuf::from("CLASSIC Settings.yaml.commit.lock"),
+        source: io::Error::other("busy"),
+    };
+    assert_eq!(
+        map_publish_publication_error(&lock_open).code(),
+        "migration_lock_open_failed"
+    );
+    assert_eq!(
+        map_publish_publication_error(&lock_acquire).code(),
+        "migration_lock_failed"
+    );
+    assert_eq!(
+        map_restore_publication_error(&lock_open).code(),
+        "migration_lock_open_failed"
+    );
+    assert_eq!(
+        map_restore_publication_error(&lock_acquire).code(),
+        "migration_lock_failed"
+    );
+}
+
+#[test]
+fn map_lock_error_projects_open_and_acquire_failures() {
+    let open = crate::commit::map_lock_error(PublicationError::LockOpen {
+        path: PathBuf::from("CLASSIC Settings.yaml.commit.lock"),
+        source: io::Error::new(io::ErrorKind::NotFound, "missing"),
+    });
+    assert_eq!(map_lock_error(open).code(), "migration_lock_open_failed");
+
+    let acquire = crate::commit::map_lock_error(PublicationError::LockAcquire {
+        path: PathBuf::from("CLASSIC Settings.yaml.commit.lock"),
+        source: io::Error::other("busy"),
+    });
+    assert_eq!(map_lock_error(acquire).code(), "migration_lock_failed");
 }
