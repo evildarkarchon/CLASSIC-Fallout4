@@ -9,7 +9,7 @@
 
 use quick_cache::sync::Cache;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
@@ -58,6 +58,10 @@ impl YamlFileCacheStore {
 
     fn clear(&self) {
         self.entries.clear();
+    }
+
+    fn invalidate(&self, path: &Path) {
+        let _ = self.entries.remove(path);
     }
 
     fn reset_stats(&self) {
@@ -163,6 +167,27 @@ pub(super) struct CachedYaml {
 /// ```
 pub fn clear_global_yaml_cache() {
     GLOBAL_YAML_CACHE.clear();
+}
+
+/// Evict a single path from the process-global YAML-file cache.
+///
+/// Callers that replace a cached YAML file outside [`YamlOperations`](super::YamlOperations)
+/// (for example through Durable Publication) call this immediately after
+/// publication so a subsequent [`YamlOperations::load_yaml_file`](super::YamlOperations::load_yaml_file)
+/// within the same filesystem timestamp tick observes the new bytes.
+///
+/// Unrelated cached entries and hit/miss counters are left unchanged, and
+/// evicting an uncached path is a no-op.
+///
+/// # Example
+/// ```rust,no_run
+/// use classic_shared_core::yaml::invalidate_yaml_cache_entry;
+/// use std::path::Path;
+///
+/// invalidate_yaml_cache_entry(Path::new("CLASSIC Data/CLASSIC Fallout4 Local.yaml"));
+/// ```
+pub fn invalidate_yaml_cache_entry(path: &Path) {
+    GLOBAL_YAML_CACHE.invalidate(path);
 }
 
 #[cfg(test)]

@@ -96,41 +96,104 @@ fn test_clear_global_yaml_cache_function() {
 
 #[test]
 #[serial_test::serial]
-fn test_save_yaml_file_invalidates_cached_entry() {
+fn test_invalidate_yaml_cache_entry_evicts_only_target_without_resetting_stats() {
     clear_global_yaml_cache();
     reset_yaml_cache_stats();
 
     let temp_dir = tempdir().expect("Failed to create temp dir");
-    let config_path = temp_dir.path().join("save_invalidation.yaml");
-    fs::write(&config_path, "version: 1\n").expect("Write failed");
+    let target_path = temp_dir.path().join("target.yaml");
+    let other_path = temp_dir.path().join("other.yaml");
+    fs::write(&target_path, "version: 1\n").expect("Write failed");
+    fs::write(&other_path, "other: 10\n").expect("Write failed");
 
     let ops = YamlOperations::new();
-    let loaded = ops
-        .load_yaml_file(&config_path)
-        .expect("Initial load should succeed");
-    assert_eq!(ops.get_setting(&loaded, "version"), Some(Yaml::Integer(1)));
-    assert_eq!(yaml_cache_stats().size, 1);
-
-    let updated = ops
-        .set_setting(&loaded, "version", Yaml::Integer(2))
-        .expect("Set should succeed");
-    ops.save_yaml_file(&config_path, &updated)
-        .expect("Save should succeed");
+    let loaded_target = ops
+        .load_yaml_file(&target_path)
+        .expect("Target load should succeed");
     assert_eq!(
-        yaml_cache_stats().size,
-        0,
-        "Saving a YAML file should evict its cached entry"
+        ops.get_setting(&loaded_target, "version"),
+        Some(Yaml::Integer(1))
+    );
+    let _ = ops
+        .load_yaml_file(&other_path)
+        .expect("Other load should succeed");
+    let _ = ops
+        .load_yaml_file(&other_path)
+        .expect("Second other load should hit cache");
+
+    let before = yaml_cache_stats();
+    assert_eq!(before.size, 2);
+    assert_eq!(before.hits, 1);
+    assert_eq!(before.misses, 2);
+
+    // Overwrite without sleeping so mtime may fall in the same filesystem tick.
+    fs::write(&target_path, "version: 2\n").expect("Overwrite failed");
+    invalidate_yaml_cache_entry(&target_path);
+
+    let after_invalidate = yaml_cache_stats();
+    assert_eq!(
+        after_invalidate.size, 1,
+        "Evicting one path should leave unrelated cached entries intact"
+    );
+    assert_eq!(
+        after_invalidate.hits, 1,
+        "Evicting a path must not reset hit counter"
+    );
+    assert_eq!(
+        after_invalidate.misses, 2,
+        "Evicting a path must not reset miss counter"
     );
 
-    let reloaded = ops
-        .load_yaml_file(&config_path)
-        .expect("Reload should succeed");
+    let other_reloaded = ops
+        .load_yaml_file(&other_path)
+        .expect("Other reload should hit cache");
     assert_eq!(
-        ops.get_setting(&reloaded, "version"),
-        Some(Yaml::Integer(2))
+        ops.get_setting(&other_reloaded, "other"),
+        Some(Yaml::Integer(10))
     );
-    assert_eq!(yaml_cache_stats().hits, 0);
+    assert_eq!(
+        yaml_cache_stats().hits,
+        2,
+        "Unrelated entry should remain a cache hit after target invalidation"
+    );
     assert_eq!(yaml_cache_stats().misses, 2);
+
+    let target_reloaded = ops
+        .load_yaml_file(&target_path)
+        .expect("Target reload should succeed");
+    assert_eq!(
+        ops.get_setting(&target_reloaded, "version"),
+        Some(Yaml::Integer(2)),
+        "Invalidated entry should reload fresh bytes even within the same mtime tick"
+    );
+    let final_stats = yaml_cache_stats();
+    assert_eq!(final_stats.hits, 2);
+    assert_eq!(final_stats.misses, 3);
+    assert_eq!(final_stats.size, 2);
+}
+
+#[test]
+#[serial_test::serial]
+fn test_invalidate_yaml_cache_entry_on_uncached_path_is_noop() {
+    clear_global_yaml_cache();
+    reset_yaml_cache_stats();
+
+    let temp_dir = tempdir().expect("Failed to create temp dir");
+    let cached_path = temp_dir.path().join("cached.yaml");
+    let uncached_path = temp_dir.path().join("uncached.yaml");
+    fs::write(&cached_path, "cached: true\n").expect("Write failed");
+
+    let ops = YamlOperations::new();
+    let _ = ops
+        .load_yaml_file(&cached_path)
+        .expect("Initial load should succeed");
+
+    invalidate_yaml_cache_entry(&uncached_path);
+
+    let stats = yaml_cache_stats();
+    assert_eq!(stats.size, 1);
+    assert_eq!(stats.hits, 0);
+    assert_eq!(stats.misses, 1);
 }
 
 // ============================================================================

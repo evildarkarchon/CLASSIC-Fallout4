@@ -4,7 +4,8 @@
 //! that involve multiple YAML operations working together.
 
 use classic_shared_core::yaml::{
-    YamlError, YamlOperations, clear_global_yaml_cache, reset_yaml_cache_stats, yaml_cache_stats,
+    YamlError, YamlOperations, clear_global_yaml_cache, invalidate_yaml_cache_entry,
+    reset_yaml_cache_stats, yaml_cache_stats,
 };
 use serial_test::serial;
 use std::fs;
@@ -23,18 +24,20 @@ use yaml_rust2::Yaml;
 mod file_workflows {
     use super::*;
 
-    /// Test complete load-modify-save workflow
+    /// Test complete load-modify-dump-invalidate-reload workflow
     #[test]
     #[serial]
-    fn test_load_modify_save_workflow() {
+    fn test_load_modify_dump_and_invalidate_workflow() {
         clear_global_yaml_cache();
+        reset_yaml_cache_stats();
 
         let temp_dir = tempdir().expect("Failed to create temp dir");
         let config_path = temp_dir.path().join("config.yaml");
+        let sibling_path = temp_dir.path().join("sibling.yaml");
 
         let ops = YamlOperations::new();
 
-        // Create initial file
+        // Create initial files
         let initial_yaml = r#"
 settings:
   debug: false
@@ -42,8 +45,9 @@ settings:
   name: original
 "#;
         fs::write(&config_path, initial_yaml).expect("Failed to write initial file");
+        fs::write(&sibling_path, "keep: yes\n").expect("Failed to write sibling file");
 
-        // Load
+        // Load both files into cache
         let yaml = ops
             .load_yaml_file(&config_path)
             .expect("Load should succeed");
@@ -51,8 +55,14 @@ settings:
             ops.get_setting(&yaml, "settings.debug"),
             Some(Yaml::Boolean(false))
         );
+        let _ = ops
+            .load_yaml_file(&sibling_path)
+            .expect("Sibling load should succeed");
+        let _ = ops
+            .load_yaml_file(&sibling_path)
+            .expect("Second sibling load should hit cache");
 
-        // Modify
+        // Modify and serialize
         let modified = ops
             .set_setting(&yaml, "settings.debug", Yaml::Boolean(true))
             .expect("Set should succeed");
@@ -67,12 +77,25 @@ settings:
             )
             .expect("Set should succeed");
 
-        // Save
-        ops.save_yaml_file(&config_path, &modified)
-            .expect("Save should succeed");
+        let dumped = ops.dump_yaml(&modified).expect("Dump should succeed");
+        fs::write(&config_path, dumped).expect("Write should succeed");
 
-        // Clear cache and reload to verify persistence
-        clear_global_yaml_cache();
+        // Evict only the updated file from the process-global cache
+        invalidate_yaml_cache_entry(&config_path);
+
+        let stats_after_invalidate = yaml_cache_stats();
+        assert_eq!(
+            stats_after_invalidate.size, 1,
+            "Single-entry invalidation should preserve unrelated entries"
+        );
+        assert_eq!(
+            stats_after_invalidate.hits, 1,
+            "Single-entry invalidation should not reset hit counter"
+        );
+        assert_eq!(
+            stats_after_invalidate.misses, 2,
+            "Single-entry invalidation should not reset miss counter"
+        );
 
         let reloaded = ops
             .load_yaml_file(&config_path)
@@ -89,52 +112,46 @@ settings:
             ops.get_string_value(&reloaded, "settings.name", ""),
             "modified"
         );
+
+        let sibling_reloaded = ops
+            .load_yaml_file(&sibling_path)
+            .expect("Sibling reload should hit cache");
+        assert_eq!(
+            ops.get_setting(&sibling_reloaded, "keep"),
+            Some(Yaml::String("yes".to_string()))
+        );
+
+        let final_stats = yaml_cache_stats();
+        assert_eq!(final_stats.hits, 2);
+        assert_eq!(final_stats.misses, 3);
+        assert_eq!(final_stats.size, 2);
     }
 
-    /// Test atomic write ensures no data corruption on concurrent access
+    /// Test concurrent reads alongside explicit single-entry cache invalidations
     #[test]
     #[serial]
-    fn test_atomic_write_integrity() {
+    fn test_concurrent_loads_and_cache_invalidations() {
         clear_global_yaml_cache();
 
         let temp_dir = tempdir().expect("Failed to create temp dir");
-        let config_path = temp_dir.path().join("atomic_test.yaml");
+        let config_path = temp_dir.path().join("concurrent_invalidate.yaml");
+        fs::write(&config_path, "counter: 0\nthread: 0\n").expect("Initial write should succeed");
 
         let ops = Arc::new(YamlOperations::new());
 
-        // Create initial file
-        let mut hash = yaml_rust2::yaml::Hash::new();
-        hash.insert(Yaml::String("counter".to_string()), Yaml::Integer(0));
-        let yaml = Yaml::Hash(hash);
-        ops.save_yaml_file(&config_path, &yaml)
-            .expect("Initial save should succeed");
-
-        // Spawn multiple threads doing concurrent reads and writes
         let handles: Vec<_> = (0..4)
             .map(|id| {
                 let ops_clone = ops.clone();
                 let path_clone = config_path.clone();
                 thread::spawn(move || {
                     for i in 0..10 {
-                        // Read (verify file is valid, result not used)
-                        let _yaml = ops_clone
+                        let loaded = ops_clone
                             .load_yaml_file(&path_clone)
-                            .unwrap_or_else(|_| Yaml::Null);
-
-                        // Create new value
-                        let mut hash = yaml_rust2::yaml::Hash::new();
-                        hash.insert(
-                            Yaml::String("counter".to_string()),
-                            Yaml::Integer((id * 10 + i) as i64),
-                        );
-                        hash.insert(Yaml::String("thread".to_string()), Yaml::Integer(id as i64));
-                        let new_yaml = Yaml::Hash(hash);
-
-                        // Write (atomic)
-                        let _ = ops_clone.save_yaml_file(&path_clone, &new_yaml);
-
-                        // Small delay to increase interleaving
-                        thread::sleep(Duration::from_millis(1));
+                            .expect("Concurrent load should succeed");
+                        assert!(ops_clone.get_setting(&loaded, "counter").is_some());
+                        if (id + i) % 2 == 0 {
+                            invalidate_yaml_cache_entry(&path_clone);
+                        }
                     }
                 })
             })
@@ -144,15 +161,17 @@ settings:
             handle.join().expect("Thread should complete");
         }
 
-        // File should be valid YAML after all concurrent writes
-        clear_global_yaml_cache();
         let final_yaml = ops
             .load_yaml_file(&config_path)
-            .expect("Final file should be valid YAML");
-
-        // Should have counter and thread fields
-        assert!(ops.get_setting(&final_yaml, "counter").is_some());
-        assert!(ops.get_setting(&final_yaml, "thread").is_some());
+            .expect("Final file should remain readable");
+        assert_eq!(
+            ops.get_setting(&final_yaml, "counter"),
+            Some(Yaml::Integer(0))
+        );
+        assert_eq!(
+            ops.get_setting(&final_yaml, "thread"),
+            Some(Yaml::Integer(0))
+        );
     }
 }
 

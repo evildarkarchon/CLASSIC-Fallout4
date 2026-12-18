@@ -14,13 +14,14 @@
 //!   `MAJOR.MINOR` compatibility checks ([`extract_schema_version`],
 //!   [`schema_compat_check`]).
 //! - **YAML-file operations and the path/mtime-aware cache**:
-//!   [`YamlOperations`] parses, dumps, atomically saves, and reads dot-path
-//!   values, and its [`YamlOperations::load_yaml_file`] caches documents by
+//!   [`YamlOperations`] parses, dumps, reads dot-path values, and loads files
+//!   through [`YamlOperations::load_yaml_file`], which caches documents by
 //!   path in one process-global store. That cache holds 128 entries, treats an
 //!   entry as fresh only while the file's modification time has not advanced,
-//!   counts a hit or miss on every load, invalidates a path when it is saved,
-//!   and keeps entry eviction ([`clear_global_yaml_cache`]) separate from
-//!   counter resets ([`reset_yaml_cache_stats`]).
+//!   counts a hit or miss on every load, supports single-path eviction via
+//!   [`invalidate_yaml_cache_entry`], and keeps entry eviction
+//!   ([`clear_global_yaml_cache`]) separate from counter resets
+//!   ([`reset_yaml_cache_stats`]).
 //!
 //! CLASSIC-specific file identity (which YAML files exist and where they
 //! live) is deliberately *not* here; it belongs to the domain owners that
@@ -63,7 +64,8 @@ pub mod validators;
 
 pub use error::{Result, SettingsError, SettingsSource};
 pub use file_cache::{
-    YamlCacheStats, clear_global_yaml_cache, reset_yaml_cache_stats, yaml_cache_stats,
+    YamlCacheStats, clear_global_yaml_cache, invalidate_yaml_cache_entry, reset_yaml_cache_stats,
+    yaml_cache_stats,
 };
 pub use loader::{
     load_yaml_async, load_yaml_batch_async, load_yaml_batch_sync, load_yaml_merged_async,

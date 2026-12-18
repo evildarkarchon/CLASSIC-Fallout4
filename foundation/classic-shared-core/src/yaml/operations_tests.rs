@@ -86,56 +86,7 @@ fn test_load_yaml_file_not_found() {
 
 #[test]
 #[serial_test::serial]
-fn test_save_yaml_file_success() {
-    // Clear cache before test
-    clear_global_yaml_cache();
-
-    let temp_file = NamedTempFile::new().expect("Failed to create temp file");
-    let ops = YamlOperations::new();
-
-    let mut hash = yaml_rust2::yaml::Hash::new();
-    hash.insert(
-        Yaml::String("key".to_string()),
-        Yaml::String("value".to_string()),
-    );
-    let yaml = Yaml::Hash(hash);
-
-    let result = ops.save_yaml_file(temp_file.path(), &yaml);
-    assert!(result.is_ok());
-
-    // Verify file content
-    let content = fs::read_to_string(temp_file.path()).expect("Failed to read file");
-    assert!(content.contains("key"));
-    assert!(content.contains("value"));
-}
-
-#[test]
-#[serial_test::serial]
-fn test_save_yaml_file_atomic_write() {
-    // Clear cache before test
-    clear_global_yaml_cache();
-
-    let temp_file = NamedTempFile::new().expect("Failed to create temp file");
-    let ops = YamlOperations::new();
-
-    let mut hash = yaml_rust2::yaml::Hash::new();
-    hash.insert(Yaml::String("atomic".to_string()), Yaml::Boolean(true));
-    let yaml = Yaml::Hash(hash);
-
-    ops.save_yaml_file(temp_file.path(), &yaml)
-        .expect("Save should succeed");
-
-    // Verify the temp file doesn't exist (atomic rename should have removed it)
-    let temp_path = temp_file.path().with_extension("yaml.tmp");
-    assert!(
-        !temp_path.exists(),
-        "Temporary file should be cleaned up after atomic write"
-    );
-}
-
-#[test]
-#[serial_test::serial]
-fn test_load_save_roundtrip() {
+fn test_dump_and_load_yaml_file_roundtrip() {
     // Clear cache before test
     clear_global_yaml_cache();
 
@@ -151,12 +102,9 @@ nested:
 "#;
     let original = ops.parse_yaml(yaml_str).expect("Parse should succeed");
 
-    // Save to file
-    ops.save_yaml_file(temp_file.path(), &original)
-        .expect("Save should succeed");
-
-    // Clear cache to force re-read
-    clear_global_yaml_cache();
+    // Dump and write to file
+    let dumped = ops.dump_yaml(&original).expect("Dump should succeed");
+    fs::write(temp_file.path(), dumped).expect("Write should succeed");
 
     // Load from file
     let loaded = ops

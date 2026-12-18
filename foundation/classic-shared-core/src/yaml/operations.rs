@@ -1,4 +1,4 @@
-//! Parse, dump, and path/mtime-cached file I/O operations.
+//! Parse, dump, and path/mtime-cached file read operations.
 
 use super::YamlError;
 use super::file_cache::{CachedYaml, global_store};
@@ -9,11 +9,12 @@ use tracing::trace;
 use yaml_rust2::{Yaml, YamlEmitter, YamlLoader};
 
 /// Zero-sized handle for YAML parsing, serialization, dot-path access, and
-/// path/mtime-cached file I/O.
+/// path/mtime-cached file reads.
 ///
-/// File loads ([`Self::load_yaml_file`]) and atomic saves
-/// ([`Self::save_yaml_file`]) always read, populate, and invalidate the
-/// process-global path/mtime YAML-file cache.
+/// File loads ([`Self::load_yaml_file`]) always read and populate the
+/// process-global path/mtime YAML-file cache. Callers that replace a cached
+/// YAML file on disk (for example through Durable Publication) evict the path
+/// explicitly with [`super::invalidate_yaml_cache_entry`].
 ///
 /// # Example
 /// ```rust
@@ -125,32 +126,6 @@ impl YamlOperations {
         }
 
         Ok(yaml)
-    }
-
-    /// Saves a given YAML structure to a file atomically via a `.yaml.tmp`
-    /// sibling and invalidates the process-global cache entry for `path`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`YamlError::SerializeError`] or [`YamlError::IoError`].
-    #[must_use = "file saving may fail; handle the Result"]
-    pub fn save_yaml_file(&self, path: &Path, yaml: &Yaml) -> Result<(), YamlError> {
-        // Serialize
-        let yaml_str = self.dump_yaml(yaml)?;
-
-        let file_path = path.to_path_buf();
-        let temp_path = file_path.with_extension("yaml.tmp");
-
-        // Write to temp file first (atomic write pattern)
-        std::fs::write(&temp_path, yaml_str.as_bytes())?;
-
-        // Rename temp file to target (atomic on most filesystems)
-        std::fs::rename(&temp_path, &file_path)?;
-
-        // Invalidate cache entry
-        global_store().entries.remove(&file_path);
-
-        Ok(())
     }
 }
 
