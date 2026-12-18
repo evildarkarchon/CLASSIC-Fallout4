@@ -507,3 +507,111 @@ fn notification_absent_pages_404_and_empty_releases_returns_not_published() {
         api_mock.assert_async().await;
     });
 }
+
+#[test]
+fn notification_concurrent_pages_checks_publish_body_and_etag_without_orphans_or_locks() {
+    get_runtime().block_on(async {
+        let mut server = mockito::Server::new_async().await;
+        let pages_mock = server
+            .mock("GET", "/app-notification/manifest-latest.json")
+            .with_status(200)
+            .with_header("etag", FIXTURE_ETAG)
+            .with_body(VALID_MANIFEST_BODY)
+            .expect_at_least(2)
+            .create_async()
+            .await;
+
+        let cache = TempDir::new().unwrap();
+        let channel_a = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
+        let channel_b = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
+
+        let (res_a, res_b) = tokio::join!(
+            channel_a.check_app_updates("9.1.0"),
+            channel_b.check_app_updates("9.1.0"),
+        );
+
+        assert_eq!(res_a.outcome, AppUpdateOutcome::UpdateAvailable);
+        assert_eq!(res_b.outcome, AppUpdateOutcome::UpdateAvailable);
+        assert!(res_a.error().is_none());
+        assert!(res_b.error().is_none());
+        assert_persisted_manifest_and_etag(cache.path());
+        pages_mock.assert_async().await;
+    });
+}
+
+#[test]
+fn notification_concurrent_fallback_checks_publish_body_and_marker_without_orphans_or_locks() {
+    get_runtime().block_on(async {
+        let mut server = mockito::Server::new_async().await;
+        let pages_mock = server
+            .mock("GET", "/app-notification/manifest-latest.json")
+            .with_status(503)
+            .expect_at_least(2)
+            .create_async()
+            .await;
+        let asset_url = format!("{}/assets/manifest.json", server.url());
+        let releases_body = json!([{
+            "tag_name": "app-notification-v9.2.0",
+            "name": "Notification",
+            "body": "",
+            "prerelease": false,
+            "draft": false,
+            "html_url": "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/tag/app-notification-v9.2.0",
+            "assets": [{
+                "name": "manifest.json",
+                "size": VALID_MANIFEST_BODY.len(),
+                "browser_download_url": asset_url,
+                "content_type": "application/json",
+                "download_count": 1
+            }],
+            "created_at": "2026-09-01T00:00:00Z",
+            "published_at": "2026-09-01T00:00:00Z"
+        }])
+        .to_string();
+        let _api_mock = server
+            .mock(
+                "GET",
+                mockito::Matcher::Regex(
+                    r"^/repos/evildarkarchon/CLASSIC-Fallout4/releases.*".into(),
+                ),
+            )
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(releases_body)
+            .expect_at_least(1)
+            .create_async()
+            .await;
+        let _asset_mock = server
+            .mock("GET", "/assets/manifest.json")
+            .with_status(200)
+            .with_body(VALID_MANIFEST_BODY)
+            .expect_at_least(1)
+            .create_async()
+            .await;
+
+        let cache = TempDir::new().unwrap();
+        // Plant a stale ETag to prove concurrent fallback clears it.
+        fs::write(cache.path().join("manifest.etag"), b"\"stale-etag\"").unwrap();
+
+        let channel_a = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
+        let channel_b = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
+
+        let (res_a, res_b) = tokio::join!(
+            channel_a.check_app_updates("9.1.0"),
+            channel_b.check_app_updates("9.1.0"),
+        );
+
+        assert_eq!(res_a.outcome, AppUpdateOutcome::UpdateAvailable);
+        assert_eq!(res_b.outcome, AppUpdateOutcome::UpdateAvailable);
+        assert_eq!(
+            cache_file_names(cache.path()),
+            vec!["fallback.marker", "manifest-latest.json"],
+        );
+        assert_eq!(
+            fs::read_to_string(cache.path().join("manifest-latest.json")).unwrap(),
+            VALID_MANIFEST_BODY,
+        );
+        assert_eq!(fs::read(cache.path().join("fallback.marker")).unwrap(), b"");
+        pages_mock.assert_async().await;
+    });
+}

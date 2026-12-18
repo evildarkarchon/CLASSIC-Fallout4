@@ -179,6 +179,8 @@ That sequence is implemented in [`classic-durable-publication`](classic-durable-
 
 `ensure_yaml_cache_dir()` creates the directory if missing. `yaml_cache_dir()` without creation is used by read paths.
 
+Cached Pages manifest files (`manifest-latest.json` and `manifest.etag`) inside this directory are persisted by `classic-update-core` through [`classic-durable-publication`](classic-durable-publication.md) (`publish(..., &LockPolicy::none())`, [ADR-0019](../adr/0019-consolidate-durable-publication.md)) on a best-effort basis: publication errors and `Durability::Unknown` outcomes (explicitly consumed via `into_durability()`) log warnings without failing a valid check, and body-write failures clear any stale `manifest.etag`.
+
 ### Runtime and credentials
 
 - All async work runs on the shared Tokio runtime from `classic_shared_core::get_runtime()`. No new runtimes are created anywhere in the subsystem.
