@@ -997,7 +997,7 @@ impl LocalIgnoreRecoveryPlan {
         // could lock. Taking no additional lock on the individual calls avoids adding a lock file
         // beside the user's editable data.
         let published_backup = durable_publication::publish_verified_backup(
-            durable_publication::VerifiedBackup::new(&backup_path, &expected_bytes),
+            durable_publication::VerifiedBackup::unique(&backup_path, &expected_bytes),
         )
         .map_err(|error| {
             project_publication_error(LocalIgnoreResetPublicationKind::Backup, &backup_path, error)

@@ -12,8 +12,8 @@
 //!   filesystem will reproduce.
 //!
 //! These hooks are not exposed on the crate's interface. A caller that wants
-//! to test its own stage mapping should use a fake at its own seam rather than
-//! reach for anything here.
+//! to test its own stage mapping should unit-test its error mapper directly
+//! rather than reach for anything here.
 //!
 //! This lives in a sibling file rather than inline in `publication.rs` because
 //! the repository's Rust test layout keeps test-only bodies, fixtures, and

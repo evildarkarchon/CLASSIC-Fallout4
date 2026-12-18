@@ -36,12 +36,12 @@
 //! - [`publish_if_absent`] creates the target only when absent, returning
 //!   [`PublishIfAbsent::AlreadyExists`] without clobbering when another writer
 //!   wins.
-//! - [`publish_with_verified_backup`] publishes a backup, rereads it from
-//!   disk, byte-compares it against the caller's retained original, and only
-//!   then replaces the target — aborting entirely if the comparison fails.
-//! - [`publish_verified_backup`] is the first half of that on its own, for the
-//!   caller whose conflict policy must run between the verification and the
-//!   replacement.
+//! - [`publish_verified_backup`] publishes (or reuses, under
+//!   [`VerifiedBackup::content_addressed`]) a backup, rereads it from disk,
+//!   byte-compares it against the caller's retained original, and returns a
+//!   [`PublishedBackup`] carrying both the verified identity and the backup's
+//!   own [`Durability`]. Callers compose it with [`publish`] or [`stage`]
+//!   under their own wider lock and conflict policy.
 //! - [`stage`] stops one step short of [`publish`], handing back a
 //!   [`StagedPublication`] the caller publishes itself. This exists so that a
 //!   caller's own last-moment check can sit in the narrowest possible window:
@@ -68,10 +68,7 @@
 //!
 //! - [`LockPolicy::sibling`] acquires an exclusive cross-process lock on a
 //!   sibling lock file *before* any staging, holds it for the whole sequence,
-//!   and releases it when the call returns. For
-//!   [`publish_with_verified_backup`], the single lock spans the backup
-//!   publish, the reread, the comparison, and the replacement, so a backup
-//!   cannot be verified against one target state and applied to another.
+//!   and releases it when the call returns.
 //! - [`LockPolicy::none`] takes no lock at all. Concurrent writers may race
 //!   for the final publish; the loser's bytes are simply discarded and
 //!   whichever bytes win are complete.
@@ -102,8 +99,7 @@
 //! Data Update Channel policy, and it lives here only inside
 //! [`install_verified`], [`rollback_installed`], and
 //! [`rollback_generation_path`] — never in [`publish`], [`publish_if_absent`],
-//! [`stage`], [`publish_verified_backup`], or
-//! [`publish_with_verified_backup`]. That placement is load-bearing: it is how
+//! [`stage`], or [`publish_verified_backup`]. That placement is load-bearing: it is how
 //! ADR-0006's prohibition on creating that state for Local Ignore YAML Data
 //! holds structurally, because the operations that caller uses cannot produce
 //! or touch a rollback generation at all.
@@ -124,7 +120,7 @@ pub use identity::ContentIdentity;
 pub use lock::{LockPolicy, PublicationLock};
 pub use publication::{
     Durability, Install, Publication, PublishIfAbsent, PublishedBackup, Rollback,
-    RollbackPublication, StagedPublication, VerifiedBackup, VerifiedBackupPublication,
-    install_verified, publish, publish_if_absent, publish_verified_backup,
-    publish_with_verified_backup, rollback_generation_path, rollback_installed, stage,
+    RollbackPublication, StagedPublication, VerifiedBackup, install_verified, publish,
+    publish_if_absent, publish_verified_backup, rollback_generation_path, rollback_installed,
+    stage,
 };

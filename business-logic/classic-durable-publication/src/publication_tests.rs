@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use super::{
     Durability, PublishIfAbsent, Rollback, STAGING_PREFIX, VerifiedBackup, fault, install_verified,
-    publish, publish_if_absent, publish_verified_backup, publish_with_verified_backup,
-    rollback_generation_path, rollback_installed, stage,
+    publish, publish_if_absent, publish_verified_backup, rollback_generation_path,
+    rollback_installed, stage,
 };
 use crate::error::{PublicationError, PublicationStage};
 use crate::identity::ContentIdentity;
@@ -264,160 +264,6 @@ fn a_directory_synchronization_failure_is_reported_as_uncertain_not_as_an_error(
 }
 
 // ---------------------------------------------------------------------------
-// publish_with_verified_backup
-// ---------------------------------------------------------------------------
-
-#[test]
-fn a_verified_backup_precedes_the_replacement_and_reports_both_identities() {
-    let fixture = Fixture::new();
-    let target = fixture.seed("target.yaml", b"the original");
-    let backup_path = fixture.path("target.yaml.bak");
-
-    let result = publish_with_verified_backup(
-        &target,
-        b"the replacement",
-        VerifiedBackup::new(&backup_path, b"the original"),
-        &LockPolicy::sibling(".reset.lock"),
-    )
-    .expect("verified backup publication");
-
-    assert_eq!(fixture.read("target.yaml.bak"), b"the original");
-    assert_eq!(fixture.read("target.yaml"), b"the replacement");
-    assert_eq!(
-        result.backup_identity(),
-        &crate::ContentIdentity::from_bytes(b"the original")
-    );
-    assert_eq!(
-        result.replacement().identity(),
-        &crate::ContentIdentity::from_bytes(b"the replacement")
-    );
-    assert!(result.into_replacement().durability().is_durable());
-}
-
-#[test]
-fn a_backup_whose_reread_bytes_do_not_match_aborts_the_replacement() {
-    let fixture = Fixture::new();
-    let target = fixture.seed("target.yaml", b"the only copy");
-    let backup_path = fixture.path("target.yaml.bak");
-
-    // Model a backup that appeared to write but landed empty.
-    let _fault = fault::corrupt_published_backups(b"");
-    let error = publish_with_verified_backup(
-        &target,
-        b"the replacement",
-        VerifiedBackup::new(&backup_path, b"the only copy"),
-        &LockPolicy::none(),
-    )
-    .expect_err("replacement must abort when the backup cannot be trusted");
-
-    assert_eq!(
-        fixture.read("target.yaml"),
-        b"the only copy",
-        "aborting is what stops an accepted recovery destroying the only copy"
-    );
-    let PublicationError::BackupMismatch {
-        path,
-        expected,
-        actual,
-    } = &error
-    else {
-        panic!("expected a backup mismatch, got: {error}")
-    };
-    assert_eq!(path, &backup_path);
-    assert_eq!(
-        expected,
-        &crate::ContentIdentity::from_bytes(b"the only copy")
-    );
-    assert_eq!(actual.byte_len(), 0);
-}
-
-#[test]
-fn a_backup_path_that_already_exists_is_refused_rather_than_clobbered() {
-    let fixture = Fixture::new();
-    let target = fixture.seed("target.yaml", b"the original");
-    let backup_path = fixture.seed("target.yaml.bak", b"an earlier backup");
-
-    let error = publish_with_verified_backup(
-        &target,
-        b"the replacement",
-        VerifiedBackup::new(&backup_path, b"the original"),
-        &LockPolicy::none(),
-    )
-    .expect_err("a unique-path publication must not overwrite");
-
-    assert_eq!(error.stage(), Some(PublicationStage::Publish));
-    assert_eq!(
-        error.io_source().map(std::io::Error::kind),
-        Some(std::io::ErrorKind::AlreadyExists)
-    );
-    assert_eq!(fixture.read("target.yaml.bak"), b"an earlier backup");
-    assert_eq!(fixture.read("target.yaml"), b"the original");
-}
-
-#[test]
-fn a_backup_that_cannot_be_staged_leaves_the_target_untouched() {
-    let fixture = Fixture::new();
-    let target = fixture.seed("target.yaml", b"the original");
-    let backup_path = fixture.path("absent-directory").join("target.yaml.bak");
-
-    let error = publish_with_verified_backup(
-        &target,
-        b"the replacement",
-        VerifiedBackup::new(&backup_path, b"the original"),
-        &LockPolicy::none(),
-    )
-    .expect_err("the backup cannot be staged");
-
-    assert_eq!(error.stage(), Some(PublicationStage::Create));
-    assert_eq!(error.path(), backup_path);
-    assert_eq!(fixture.read("target.yaml"), b"the original");
-}
-
-#[test]
-fn the_replacement_still_reports_durability_after_a_verified_backup() {
-    let fixture = Fixture::new();
-    let target = fixture.seed("target.yaml", b"the original");
-    let backup_path = fixture.path("target.yaml.bak");
-
-    let _fault = fault::fail_directory_sync();
-    let result = publish_with_verified_backup(
-        &target,
-        b"the replacement",
-        VerifiedBackup::new(&backup_path, b"the original"),
-        &LockPolicy::none(),
-    )
-    .expect("the replacement is still published");
-
-    assert_eq!(fixture.read("target.yaml"), b"the replacement");
-    assert!(
-        !result.replacement().durability().is_durable(),
-        "uncertainty on the replacement is a value the caller must decide about"
-    );
-}
-
-#[test]
-fn the_lock_is_taken_on_the_target_and_not_on_the_backup_path() {
-    let fixture = Fixture::new();
-    let target = fixture.seed("target.yaml", b"the original");
-    let backup_path = fixture.path("target.yaml.bak");
-    let policy = LockPolicy::sibling(".reset.lock");
-
-    let _result = publish_with_verified_backup(
-        &target,
-        b"the replacement",
-        VerifiedBackup::new(&backup_path, b"the original"),
-        &policy,
-    )
-    .expect("verified backup publication");
-
-    assert!(fixture.path("target.yaml.reset.lock").exists());
-    assert!(
-        !fixture.path("target.yaml.bak.reset.lock").exists(),
-        "one lock spans the whole operation, so the backup path is not locked separately"
-    );
-}
-
-// ---------------------------------------------------------------------------
 // stage
 // ---------------------------------------------------------------------------
 
@@ -509,12 +355,12 @@ fn a_staged_publication_only_leaves_the_final_move_between_a_check_and_the_targe
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_standalone_verified_backup_publishes_and_attests_the_bytes_on_disk() {
+fn a_unique_verified_backup_publishes_and_attests_the_bytes_on_disk() {
     let fixture = Fixture::new();
     let backup_path = fixture.path("target.yaml.bak");
 
-    let published = publish_verified_backup(VerifiedBackup::new(&backup_path, b"the original"))
-        .expect("standalone verified backup");
+    let published = publish_verified_backup(VerifiedBackup::unique(&backup_path, b"the original"))
+        .expect("unique verified backup");
 
     assert_eq!(fixture.read("target.yaml.bak"), b"the original");
     assert_eq!(
@@ -534,24 +380,24 @@ fn a_standalone_verified_backup_replaces_nothing() {
     let target = fixture.seed("target.yaml", b"the original");
     let backup_path = fixture.path("target.yaml.bak");
 
-    let _published = publish_verified_backup(VerifiedBackup::new(&backup_path, b"the original"))
-        .expect("standalone verified backup");
+    let _published = publish_verified_backup(VerifiedBackup::unique(&backup_path, b"the original"))
+        .expect("unique verified backup");
 
     assert_eq!(
         std::fs::read(&target).expect("target"),
         b"the original",
-        "this half of the sequence never touches a target; the caller decides"
+        "verified backup never touches a target; the caller decides"
     );
 }
 
 #[test]
-fn a_standalone_backup_whose_reread_bytes_do_not_match_is_rejected() {
+fn a_unique_backup_whose_reread_bytes_do_not_match_is_rejected() {
     let fixture = Fixture::new();
     let backup_path = fixture.path("target.yaml.bak");
 
     // Model a backup that appeared to write but landed empty.
     let _fault = fault::corrupt_published_backups(b"");
-    let error = publish_verified_backup(VerifiedBackup::new(&backup_path, b"the only copy"))
+    let error = publish_verified_backup(VerifiedBackup::unique(&backup_path, b"the only copy"))
         .expect_err("a backup that cannot be trusted must be reported, not returned");
 
     let PublicationError::BackupMismatch {
@@ -571,11 +417,11 @@ fn a_standalone_backup_whose_reread_bytes_do_not_match_is_rejected() {
 }
 
 #[test]
-fn a_standalone_backup_path_that_already_exists_is_refused_rather_than_clobbered() {
+fn a_unique_backup_path_that_already_exists_is_refused_rather_than_clobbered() {
     let fixture = Fixture::new();
     let backup_path = fixture.seed("target.yaml.bak", b"an earlier backup");
 
-    let error = publish_verified_backup(VerifiedBackup::new(&backup_path, b"the original"))
+    let error = publish_verified_backup(VerifiedBackup::unique(&backup_path, b"the original"))
         .expect_err("a unique-path publication must not overwrite");
 
     assert_eq!(error.stage(), Some(PublicationStage::Publish));
@@ -584,14 +430,15 @@ fn a_standalone_backup_path_that_already_exists_is_refused_rather_than_clobbered
         Some(std::io::ErrorKind::AlreadyExists)
     );
     assert_eq!(fixture.read("target.yaml.bak"), b"an earlier backup");
+    assert!(staging_artifacts(fixture.root()).is_empty());
 }
 
 #[test]
-fn a_standalone_backup_that_cannot_be_staged_reports_the_create_stage() {
+fn a_unique_backup_that_cannot_be_staged_reports_the_create_stage() {
     let fixture = Fixture::new();
     let backup_path = fixture.path("absent-directory").join("target.yaml.bak");
 
-    let error = publish_verified_backup(VerifiedBackup::new(&backup_path, b"the original"))
+    let error = publish_verified_backup(VerifiedBackup::unique(&backup_path, b"the original"))
         .expect_err("the backup cannot be staged");
 
     assert_eq!(error.stage(), Some(PublicationStage::Create));
@@ -599,16 +446,14 @@ fn a_standalone_backup_that_cannot_be_staged_reports_the_create_stage() {
 }
 
 #[test]
-fn splitting_the_sequence_yields_the_same_bytes_as_the_combined_operation() {
+fn composing_verified_backup_and_publish_updates_both_files_cleanly() {
     let fixture = Fixture::new();
     let target = fixture.seed("target.yaml", b"the original");
     let backup_path = fixture.path("target.yaml.bak");
 
-    // What a caller with a policy check in the middle does: verify the backup,
-    // decide, then replace. The observable result must match the welded form.
     let published_backup =
-        publish_verified_backup(VerifiedBackup::new(&backup_path, b"the original"))
-            .expect("standalone verified backup");
+        publish_verified_backup(VerifiedBackup::unique(&backup_path, b"the original"))
+            .expect("unique verified backup");
     let replacement = publish(&target, b"the replacement", &LockPolicy::none())
         .expect("replacement after the caller's own policy check");
 
@@ -623,6 +468,145 @@ fn splitting_the_sequence_yields_the_same_bytes_as_the_combined_operation() {
         &crate::ContentIdentity::from_bytes(b"the replacement")
     );
     assert!(staging_artifacts(fixture.root()).is_empty());
+}
+
+#[test]
+fn a_content_addressed_backup_publishes_when_absent_and_attests_on_disk_bytes() {
+    let fixture = Fixture::new();
+    let backup_path = fixture.path("deadbeef.yaml");
+
+    let published = publish_verified_backup(VerifiedBackup::content_addressed(
+        &backup_path,
+        b"original settings bytes",
+    ))
+    .expect("content-addressed backup into an absent path");
+
+    assert_eq!(fixture.read("deadbeef.yaml"), b"original settings bytes");
+    assert_eq!(
+        published.identity(),
+        &ContentIdentity::from_bytes(b"original settings bytes")
+    );
+    assert!(published.durability().is_durable());
+    assert!(published.into_durability().is_durable());
+    assert!(staging_artifacts(fixture.root()).is_empty());
+}
+
+#[test]
+fn a_content_addressed_backup_reuses_byte_exact_existing_file_and_proves_durability() {
+    let fixture = Fixture::new();
+    let backup_path = fixture.seed("deadbeef.yaml", b"original settings bytes");
+
+    let published = publish_verified_backup(VerifiedBackup::content_addressed(
+        &backup_path,
+        b"original settings bytes",
+    ))
+    .expect("existing byte-exact content-addressed backup must be reused cleanly");
+
+    assert_eq!(fixture.read("deadbeef.yaml"), b"original settings bytes");
+    assert_eq!(
+        published.identity(),
+        &ContentIdentity::from_bytes(b"original settings bytes")
+    );
+    assert!(published.durability().is_durable());
+    assert!(published.into_durability().is_durable());
+    assert!(
+        staging_artifacts(fixture.root()).is_empty(),
+        "staging file must be cleaned up when reusing an existing backup"
+    );
+}
+
+#[test]
+fn a_content_addressed_backup_rejects_tampered_existing_file_without_clobbering_it() {
+    let fixture = Fixture::new();
+    let backup_path = fixture.seed("deadbeef.yaml", b"tampered backup bytes");
+
+    let error = publish_verified_backup(VerifiedBackup::content_addressed(
+        &backup_path,
+        b"original settings bytes",
+    ))
+    .expect_err("a tampered on-disk backup must never be trusted or overwritten");
+
+    let PublicationError::BackupMismatch {
+        path,
+        expected,
+        actual,
+    } = &error
+    else {
+        panic!("expected BackupMismatch, got: {error}");
+    };
+    assert_eq!(path, &backup_path);
+    assert_eq!(
+        expected,
+        &ContentIdentity::from_bytes(b"original settings bytes")
+    );
+    assert_eq!(
+        actual,
+        &ContentIdentity::from_bytes(b"tampered backup bytes")
+    );
+    assert_eq!(
+        fixture.read("deadbeef.yaml"),
+        b"tampered backup bytes",
+        "content-addressed mode must not silently clobber a tampered backup"
+    );
+    assert!(staging_artifacts(fixture.root()).is_empty());
+}
+
+#[test]
+fn a_content_addressed_backup_reports_uncertain_durability_on_reuse_when_dir_sync_fails() {
+    let fixture = Fixture::new();
+    let backup_path = fixture.seed("deadbeef.yaml", b"original settings bytes");
+
+    let published = {
+        let _fault = fault::fail_directory_sync();
+        publish_verified_backup(VerifiedBackup::content_addressed(
+            &backup_path,
+            b"original settings bytes",
+        ))
+        .expect("uncertain directory durability on reuse is reported as data, not an error")
+    };
+
+    assert_eq!(fixture.read("deadbeef.yaml"), b"original settings bytes");
+    assert_eq!(
+        published.identity(),
+        &ContentIdentity::from_bytes(b"original settings bytes")
+    );
+    assert!(matches!(published.durability(), Durability::Unknown(_)));
+    assert_eq!(
+        published
+            .into_durability()
+            .unknown_source()
+            .map(std::io::Error::kind),
+        Some(std::io::ErrorKind::PermissionDenied)
+    );
+    assert!(staging_artifacts(fixture.root()).is_empty());
+}
+
+#[test]
+fn a_content_addressed_backup_whose_newly_published_bytes_mismatch_is_rejected() {
+    let fixture = Fixture::new();
+    let backup_path = fixture.path("deadbeef.yaml");
+
+    let _fault = fault::corrupt_published_backups(b"corrupted write");
+    let error = publish_verified_backup(VerifiedBackup::content_addressed(
+        &backup_path,
+        b"original settings bytes",
+    ))
+    .expect_err("corrupted reread must return BackupMismatch");
+
+    let PublicationError::BackupMismatch {
+        path,
+        expected,
+        actual,
+    } = &error
+    else {
+        panic!("expected BackupMismatch, got: {error}");
+    };
+    assert_eq!(path, &backup_path);
+    assert_eq!(
+        expected,
+        &ContentIdentity::from_bytes(b"original settings bytes")
+    );
+    assert_eq!(actual, &ContentIdentity::from_bytes(b"corrupted write"));
 }
 
 // ---------------------------------------------------------------------------
@@ -926,18 +910,21 @@ fn no_publication_operation_can_produce_a_rollback_generation() {
         .expect("staging")
         .publish()
         .expect("staged publication");
-    let _standalone_backup = publish_verified_backup(VerifiedBackup::new(
+    let _unique_backup = publish_verified_backup(VerifiedBackup::unique(
         &standalone_backup_path,
         b"the staged defaults",
     ))
-    .expect("standalone verified backup");
-    let _backed = publish_with_verified_backup(
-        &target,
-        b"the defaults again",
-        VerifiedBackup::new(&backup_path, b"the staged defaults"),
-        &LockPolicy::none(),
-    )
-    .expect("verified-backup publication");
+    .expect("unique verified backup");
+    let _content_addressed_backup = publish_verified_backup(VerifiedBackup::content_addressed(
+        &backup_path,
+        b"the staged defaults",
+    ))
+    .expect("content-addressed verified backup");
+    let _content_addressed_reuse = publish_verified_backup(VerifiedBackup::content_addressed(
+        &backup_path,
+        b"the staged defaults",
+    ))
+    .expect("content-addressed verified backup reuse");
 
     // ADR-0006 prohibits creating a rollback generation for Local Ignore YAML
     // Data. That holds because the operations that path uses cannot express
