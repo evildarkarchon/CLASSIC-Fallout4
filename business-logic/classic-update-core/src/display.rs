@@ -9,18 +9,22 @@
 //! (`classic-tui`, `classic-iced`, etc.) apply their own Display Layout without
 //! duplicating prose or matching on [`crate::Classification`] to build strings.
 
+use crate::channel::AppUpdateOutcome;
 use crate::error::{Result, UpdateError};
 use crate::notification::{Classification, NotificationStatus, resolve_cta_url};
 use crate::yaml_update::{
-    ApprovedUpdate, FileInstallOutcome, RejectedManifestFile, RollbackOutcome, YamlManifestFile,
-    YamlUpdateReport, YamlUpdateStatus,
+    FileInstallOutcome, RejectedManifestFile, RollbackOutcome, YamlDataUpdateApproval,
+    YamlManifestFile, YamlUpdateReport, YamlUpdateStatus,
 };
+use classic_vocabulary::Vocabulary;
+use serde::{Deserialize, Serialize};
 
 /// Severity hint for update-channel Display Content.
 ///
 /// Frontends map this onto their own styling without naming colors or widgets
 /// in core.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UpdateDisplaySeverity {
     /// Neutral informational state.
     Info,
@@ -35,17 +39,56 @@ pub enum UpdateDisplaySeverity {
     Success,
 }
 
+impl Vocabulary for UpdateDisplaySeverity {
+    const VARIANTS: &'static [Self] = &[
+        Self::Info,
+        Self::Notice,
+        Self::Warning,
+        Self::Failure,
+        Self::Success,
+    ];
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Notice => "notice",
+            Self::Warning => "warning",
+            Self::Failure => "failure",
+            Self::Success => "success",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Info => "Info",
+            Self::Notice => "Notice",
+            Self::Warning => "Warning",
+            Self::Failure => "Failure",
+            Self::Success => "Success",
+        }
+    }
+}
+
+impl UpdateDisplaySeverity {
+    /// Returns the human-facing Display Label for this severity.
+    #[must_use]
+    pub fn display_label(self) -> &'static str {
+        Vocabulary::label(self)
+    }
+}
+
 /// Structured Display Content for a payload-free App Update Notification check
 /// outcome or error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppNotificationDisplayContent {
     /// Severity hint for frontend styling.
     pub severity: UpdateDisplaySeverity,
+    /// Terminal outcome of the check (`AppUpdateOutcome::Failed` on error).
+    pub outcome: AppUpdateOutcome,
     /// Underlying classification when the check produced a status; `None` for
     /// transport or validation errors.
     pub classification: Option<Classification>,
-    /// Short human-facing Display Label (from [`Classification::display_label`]
-    /// or `"Update check failed"` on error).
+    /// Short human-facing Display Label (from [`AppUpdateOutcome::display_label`]).
     pub label: &'static str,
     /// Single-line status summary suitable for status bars, banners, or inline
     /// status rows.
@@ -53,9 +96,9 @@ pub struct AppNotificationDisplayContent {
     /// Secondary detail lines (manifest body text, deprecation upgrade
     /// guidance, etc.).
     pub detail_lines: Vec<String>,
-    /// Validated `https://` call-to-action URL produced by [`resolve_cta_url`],
-    /// populated for actionable upgrade outcomes (`UpdateAvailable` and
-    /// `DeprecatedClient`). Never triggers binary download or auto-update.
+    /// Validated `https://` call-to-action URL populated if and only if
+    /// `is_actionable` is `true` (`UpdateAvailable` and `DeprecatedClient`).
+    /// Never triggers binary download or auto-update.
     pub cta_url: Option<String>,
     /// Whether this outcome invites the user to visit the releases page.
     pub is_actionable: bool,
@@ -64,8 +107,11 @@ pub struct AppNotificationDisplayContent {
 /// Produce structured Display Content for a payload-free App Update
 /// Notification status.
 #[must_use]
-pub fn describe_app_notification(status: &NotificationStatus) -> AppNotificationDisplayContent {
-    let label = status.classification.display_label();
+pub(crate) fn describe_app_notification(
+    status: &NotificationStatus,
+) -> AppNotificationDisplayContent {
+    let outcome = AppUpdateOutcome::from(status.classification);
+    let label = outcome.display_label();
     let display_title = status
         .display
         .as_ref()
@@ -84,6 +130,7 @@ pub fn describe_app_notification(status: &NotificationStatus) -> AppNotification
     match status.classification {
         Classification::UpToDate => AppNotificationDisplayContent {
             severity: UpdateDisplaySeverity::Success,
+            outcome,
             classification: Some(Classification::UpToDate),
             label,
             headline: "You are up to date".to_string(),
@@ -102,6 +149,7 @@ pub fn describe_app_notification(status: &NotificationStatus) -> AppNotification
                 .unwrap_or_default();
             AppNotificationDisplayContent {
                 severity: UpdateDisplaySeverity::Notice,
+                outcome,
                 classification: Some(Classification::UpdateAvailable),
                 label,
                 headline,
@@ -141,6 +189,7 @@ pub fn describe_app_notification(status: &NotificationStatus) -> AppNotification
             }
             AppNotificationDisplayContent {
                 severity: UpdateDisplaySeverity::Warning,
+                outcome,
                 classification: Some(Classification::DeprecatedClient),
                 label,
                 headline,
@@ -161,6 +210,7 @@ pub fn describe_app_notification(status: &NotificationStatus) -> AppNotification
             };
             AppNotificationDisplayContent {
                 severity: UpdateDisplaySeverity::Warning,
+                outcome,
                 classification: Some(Classification::Unknown),
                 label,
                 headline,
@@ -171,6 +221,7 @@ pub fn describe_app_notification(status: &NotificationStatus) -> AppNotification
         }
         Classification::NotPublished => AppNotificationDisplayContent {
             severity: UpdateDisplaySeverity::Info,
+            outcome,
             classification: Some(Classification::NotPublished),
             label,
             headline: "No update information available".to_string(),
@@ -184,19 +235,24 @@ pub fn describe_app_notification(status: &NotificationStatus) -> AppNotification
 /// Produce structured Display Content for a typed App Update Notification
 /// check error.
 #[must_use]
-pub fn describe_app_notification_error(error: &UpdateError) -> AppNotificationDisplayContent {
+pub(crate) fn describe_app_notification_error(
+    error: &UpdateError,
+) -> AppNotificationDisplayContent {
     describe_app_notification_error_message(&error.to_string())
 }
 
 /// Produce structured Display Content for an App Update Notification check
 /// error message when a caller already flattened the error string.
 #[must_use]
-pub fn describe_app_notification_error_message(message: &str) -> AppNotificationDisplayContent {
+pub(crate) fn describe_app_notification_error_message(
+    message: &str,
+) -> AppNotificationDisplayContent {
     let detail = non_empty_or(message, "unknown error");
     AppNotificationDisplayContent {
         severity: UpdateDisplaySeverity::Failure,
+        outcome: AppUpdateOutcome::Failed,
         classification: None,
-        label: "Update check failed",
+        label: AppUpdateOutcome::Failed.display_label(),
         headline: format!("Update check failed: {detail}"),
         detail_lines: Vec::new(),
         cta_url: None,
@@ -325,8 +381,7 @@ pub struct YamlRollbackFailureSummary {
     pub reason: String,
 }
 
-/// Structured Display Content for a `YAML Data Update Channel` rollback batch
-/// (the return value of [`crate::yaml_update::rollback_yaml_data_update`]).
+/// Structured Display Content for a `YAML Data Update Channel` rollback batch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct YamlRollbackDisplayContent {
     /// Severity hint for frontend styling.
@@ -346,7 +401,7 @@ pub struct YamlRollbackDisplayContent {
 /// Produce structured Display Content for a `YAML Data Update Channel` check
 /// outcome.
 #[must_use]
-pub fn describe_yaml_update_status(status: &YamlUpdateStatus) -> YamlCheckDisplayContent {
+pub(crate) fn describe_yaml_update_status(status: &YamlUpdateStatus) -> YamlCheckDisplayContent {
     match status {
         YamlUpdateStatus::Disabled => YamlCheckDisplayContent {
             severity: UpdateDisplaySeverity::Notice,
@@ -479,14 +534,14 @@ pub fn describe_yaml_update_status(status: &YamlUpdateStatus) -> YamlCheckDispla
 
 /// Produce structured Display Content for a typed YAML Data update check error.
 #[must_use]
-pub fn describe_yaml_update_check_error(error: &UpdateError) -> YamlCheckDisplayContent {
+pub(crate) fn describe_yaml_update_check_error(error: &UpdateError) -> YamlCheckDisplayContent {
     describe_yaml_update_check_error_message(&error.to_string())
 }
 
 /// Produce structured Display Content for a YAML Data update check error
 /// message.
 #[must_use]
-pub fn describe_yaml_update_check_error_message(message: &str) -> YamlCheckDisplayContent {
+pub(crate) fn describe_yaml_update_check_error_message(message: &str) -> YamlCheckDisplayContent {
     let detail = non_empty_or(message, "unknown error");
     YamlCheckDisplayContent {
         severity: UpdateDisplaySeverity::Failure,
@@ -502,24 +557,26 @@ pub fn describe_yaml_update_check_error_message(message: &str) -> YamlCheckDispl
 }
 
 /// Produce confirmation prompt copy before applying a user-reviewed
-/// [`ApprovedUpdate`].
+/// [`YamlDataUpdateApproval`].
 #[must_use]
-pub fn describe_yaml_apply_confirmation(approved: &ApprovedUpdate) -> YamlOperationConfirmation {
-    let mut detail_lines = Vec::with_capacity(1 + approved.file_names.len());
+pub(crate) fn describe_yaml_apply_confirmation(
+    approval: &YamlDataUpdateApproval,
+) -> YamlOperationConfirmation {
+    let mut detail_lines = Vec::with_capacity(1 + approval.len());
     detail_lines
         .push("Previously installed copies are retained for one-step rollback.".to_string());
-    detail_lines.extend(approved.file_names.iter().cloned());
+    detail_lines.extend(approval.files().iter().map(|file| file.name.clone()));
 
     YamlOperationConfirmation {
         title: "Apply YAML Data Updates",
         summary: format!(
             "Download and install {} from release {}?",
             counted(
-                approved.file_names.len() as u64,
+                approval.len() as u64,
                 "approved YAML Data file",
                 "approved YAML Data files"
             ),
-            approved.release_tag
+            approval.release_tag()
         ),
         detail_lines,
     }
@@ -527,7 +584,7 @@ pub fn describe_yaml_apply_confirmation(approved: &ApprovedUpdate) -> YamlOperat
 
 /// Produce confirmation prompt copy before rolling back updated YAML Data.
 #[must_use]
-pub fn describe_yaml_rollback_confirmation() -> YamlOperationConfirmation {
+pub(crate) fn describe_yaml_rollback_confirmation() -> YamlOperationConfirmation {
     YamlOperationConfirmation {
         title: "Rollback YAML Data Update",
         summary: "Restore the previously installed copy of each updated YAML Data file?"
@@ -541,7 +598,7 @@ pub fn describe_yaml_rollback_confirmation() -> YamlOperationConfirmation {
 
 /// Produce structured Display Content for a completed YAML Data apply report.
 #[must_use]
-pub fn describe_yaml_apply_report(report: &YamlUpdateReport) -> YamlApplyDisplayContent {
+pub(crate) fn describe_yaml_apply_report(report: &YamlUpdateReport) -> YamlApplyDisplayContent {
     let mut installed_lines = Vec::with_capacity(report.installed.len());
     let mut failed_lines = Vec::with_capacity(report.failed.len());
 
@@ -607,7 +664,7 @@ pub fn describe_yaml_apply_report(report: &YamlUpdateReport) -> YamlApplyDisplay
 
 /// Produce structured Display Content for a typed YAML Data apply error.
 #[must_use]
-pub fn describe_yaml_apply_error(error: &UpdateError) -> YamlApplyDisplayContent {
+pub(crate) fn describe_yaml_apply_error(error: &UpdateError) -> YamlApplyDisplayContent {
     match error {
         UpdateError::UpdateCheckDisabled => YamlApplyDisplayContent {
             severity: UpdateDisplaySeverity::Notice,
@@ -662,7 +719,7 @@ pub fn describe_yaml_apply_error(error: &UpdateError) -> YamlApplyDisplayContent
 /// Produce structured Display Content for a flattened YAML Data apply error
 /// message.
 #[must_use]
-pub fn describe_yaml_apply_error_message(message: &str) -> YamlApplyDisplayContent {
+pub(crate) fn describe_yaml_apply_error_message(message: &str) -> YamlApplyDisplayContent {
     let detail = non_empty_or(message, "unknown error");
     YamlApplyDisplayContent {
         severity: UpdateDisplaySeverity::Failure,
@@ -676,10 +733,9 @@ pub fn describe_yaml_apply_error_message(message: &str) -> YamlApplyDisplayConte
     }
 }
 
-/// Produce structured Display Content for the per-file outcomes returned by
-/// [`crate::yaml_update::rollback_yaml_data_update`].
+/// Produce structured Display Content for per-file YAML Data rollback outcomes.
 #[must_use]
-pub fn describe_yaml_rollback_outcomes(
+pub(crate) fn describe_yaml_rollback_outcomes(
     outcomes: &[(String, Result<RollbackOutcome>)],
 ) -> YamlRollbackDisplayContent {
     let mut rolled_back = Vec::new();

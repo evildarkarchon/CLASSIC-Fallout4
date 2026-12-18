@@ -10,7 +10,6 @@ fn main() {
         "src/scangame.rs",
         "src/xse.rs",
         "src/path.rs",
-        "src/web.rs",
         "src/update.rs",
         "src/message.rs",
         "src/markdown.rs",

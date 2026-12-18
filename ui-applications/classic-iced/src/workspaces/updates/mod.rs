@@ -11,9 +11,9 @@ pub mod workflow;
 use std::path::{Path, PathBuf};
 
 use classic_update_core::{
-    AppNotificationDisplayContent, ApprovedUpdate, Classification, YamlApplyDisplayContent,
-    YamlCheckDisplayContent, YamlRollbackDisplayContent, describe_yaml_apply_confirmation,
-    describe_yaml_rollback_confirmation, resolve_cta_url,
+    AppNotificationDisplayContent, AppUpdateOutcome, YamlApplyDisplayContent,
+    YamlCheckDisplayContent, YamlDataCheck, YamlDataUpdateApproval, YamlRollbackDisplayContent,
+    yaml_rollback_confirmation,
 };
 use classic_user_settings_core::UserSettings;
 use iced::Task;
@@ -21,11 +21,21 @@ use iced::Task;
 use crate::shell::modals::{ActiveModal, DecisionKind};
 use crate::shell::signal::ShellSignal;
 
-/// Structured result of checking the `YAML Data Update Channel`.
+/// Cloneable Display Content and optional review-bound approval produced by a
+/// `YAML Data Update Channel` check.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct YamlCheckOutcome {
+pub struct YamlCheckResult {
     pub display: YamlCheckDisplayContent,
-    pub approved: Option<ApprovedUpdate>,
+    pub approval: Option<YamlDataUpdateApproval>,
+}
+
+impl From<YamlDataCheck> for YamlCheckResult {
+    fn from(check: YamlDataCheck) -> Self {
+        Self {
+            display: check.display,
+            approval: check.approval.filter(|approval| !approval.is_empty()),
+        }
+    }
 }
 
 /// Pure presentation state for payload-free App Update Notifications.
@@ -69,10 +79,7 @@ impl AppUpdateState {
     /// Has no effect on persistent `DeprecatedClient` warnings.
     pub fn dismiss_banner(&mut self) {
         if let Some(display) = &self.latest_display
-            && matches!(
-                display.classification,
-                Some(Classification::UpdateAvailable)
-            )
+            && display.outcome == AppUpdateOutcome::UpdateAvailable
         {
             self.banner_dismissed_for_session = true;
         }
@@ -82,27 +89,27 @@ impl AppUpdateState {
     ///
     /// - `DeprecatedClient`: always shown, `dismissible == false` (persistent warning).
     /// - `UpdateAvailable`: shown until dismissed for the session, `dismissible == true`.
-    /// - All other classifications or errors: `None` (no top banner).
+    /// - All other outcomes or errors: `None` (no top banner).
     #[must_use]
     pub fn active_banner(&self) -> Option<(&AppNotificationDisplayContent, bool)> {
         let display = self.latest_display.as_ref()?;
-        match display.classification {
-            Some(Classification::DeprecatedClient) => Some((display, false)),
-            Some(Classification::UpdateAvailable) if !self.banner_dismissed_for_session => {
+        match display.outcome {
+            AppUpdateOutcome::DeprecatedClient => Some((display, false)),
+            AppUpdateOutcome::UpdateAvailable if !self.banner_dismissed_for_session => {
                 Some((display, true))
             }
             _ => None,
         }
     }
 
-    /// Resolves and validates an actionable CTA URL through `classic-update-core::resolve_cta_url`
-    /// so only safe `https://` release links are ever opened.
+    /// Returns the core-validated `https://` call-to-action URL when this notification is
+    /// actionable.
     #[must_use]
-    pub fn validated_cta_url(display: &AppNotificationDisplayContent) -> Option<String> {
-        if !display.is_actionable && display.cta_url.is_none() {
-            return None;
-        }
-        Some(resolve_cta_url(display.cta_url.as_deref()))
+    pub fn actionable_cta_url(display: &AppNotificationDisplayContent) -> Option<&str> {
+        display
+            .is_actionable
+            .then_some(display.cta_url.as_deref())
+            .flatten()
     }
 }
 
@@ -129,7 +136,7 @@ impl YamlDataOperation {
 pub struct YamlDataUpdateState {
     pub operation: YamlDataOperation,
     pub check_display: Option<YamlCheckDisplayContent>,
-    pub approved_update: Option<ApprovedUpdate>,
+    pub approval: Option<YamlDataUpdateApproval>,
     pub apply_display: Option<YamlApplyDisplayContent>,
     pub rollback_display: Option<YamlRollbackDisplayContent>,
     pub lock_notice: Option<String>,
@@ -150,9 +157,9 @@ impl YamlDataUpdateState {
         !self.operation.is_busy()
             && !scan_or_recovery_active
             && self
-                .approved_update
+                .approval
                 .as_ref()
-                .is_some_and(|approved| !approved.file_names.is_empty())
+                .is_some_and(|approval| !approval.is_empty())
     }
 
     /// Returns `true` when `Rollback Data Update` can be opened for confirmation.
@@ -184,7 +191,7 @@ pub enum Message {
     DismissAppUpdateBanner,
     OpenReleaseUrl(String),
     YamlDataCheck,
-    YamlDataChecked(YamlCheckOutcome),
+    YamlDataChecked(YamlCheckResult),
     YamlDataRequestApply,
     YamlDataApplied(YamlApplyDisplayContent),
     YamlDataRequestRollback,
@@ -205,7 +212,7 @@ pub enum Effect {
     ApplyYamlDataUpdates {
         classic_root: PathBuf,
         enabled: bool,
-        approved: ApprovedUpdate,
+        approval: YamlDataUpdateApproval,
     },
     RollbackYamlDataUpdate,
 }
@@ -322,7 +329,7 @@ impl UpdatesWorkspace {
     #[must_use]
     pub fn confirm_yaml_apply(
         &mut self,
-        approved: ApprovedUpdate,
+        approval: YamlDataUpdateApproval,
         ctx: UpdatesContext<'_>,
     ) -> Outcome {
         if ctx.shutting_down {
@@ -341,13 +348,13 @@ impl UpdatesWorkspace {
         self.yaml_updates.lock_notice = None;
         self.yaml_updates.rollback_display = None;
         self.yaml_updates.operation = YamlDataOperation::Applying;
-        let status = format!("Applying YAML Data updates ({})…", approved.release_tag);
+        let status = format!("Applying YAML Data updates ({})…", approval.release_tag());
 
         Outcome {
             effects: vec![Effect::ApplyYamlDataUpdates {
                 classic_root: ctx.classic_root.to_path_buf(),
                 enabled: ctx.update_check_enabled,
-                approved,
+                approval,
             }],
             signals: vec![ShellSignal::SetBottomStatus(status)],
         }
@@ -400,7 +407,7 @@ impl UpdatesWorkspace {
                     return Outcome::empty();
                 }
                 if is_manual {
-                    if display.classification.is_none() {
+                    if display.outcome == AppUpdateOutcome::Failed {
                         let headline = &display.headline;
                         tracing::warn!(
                             headline = %headline,
@@ -409,7 +416,7 @@ impl UpdatesWorkspace {
                     }
                     Outcome::signal(ShellSignal::SetBottomStatus(display.headline))
                 } else {
-                    if display.classification.is_none() {
+                    if display.outcome == AppUpdateOutcome::Failed {
                         let headline = &display.headline;
                         tracing::warn!(
                             headline = %headline,
@@ -425,19 +432,19 @@ impl UpdatesWorkspace {
             }
             Message::OpenReleaseUrl(url) => Outcome::signal(ShellSignal::OpenExternalUrl(url)),
             Message::YamlDataCheck => self.begin_yaml_data_check(ctx),
-            Message::YamlDataChecked(outcome) => {
+            Message::YamlDataChecked(result) => {
                 self.yaml_updates.operation = YamlDataOperation::Idle;
                 self.yaml_updates.lock_notice = None;
-                let headline = outcome.display.headline.clone();
-                self.yaml_updates.check_display = Some(outcome.display);
-                self.yaml_updates.approved_update = outcome.approved;
+                let headline = result.display.headline.clone();
+                self.yaml_updates.check_display = Some(result.display);
+                self.yaml_updates.approval = result.approval;
                 Outcome::signal(ShellSignal::SetBottomStatus(headline))
             }
             Message::YamlDataRequestApply => self.request_yaml_data_apply_confirmation(ctx),
             Message::YamlDataApplied(display) => {
                 self.yaml_updates.operation = YamlDataOperation::Idle;
                 self.yaml_updates.lock_notice = None;
-                self.yaml_updates.approved_update = None;
+                self.yaml_updates.approval = None;
                 let headline = display.headline.clone();
                 self.yaml_updates.apply_display = Some(display);
                 Outcome::signal(ShellSignal::SetBottomStatus(headline))
@@ -446,7 +453,7 @@ impl UpdatesWorkspace {
             Message::YamlDataRolledBack(display) => {
                 self.yaml_updates.operation = YamlDataOperation::Idle;
                 self.yaml_updates.lock_notice = None;
-                self.yaml_updates.approved_update = None;
+                self.yaml_updates.approval = None;
                 let headline = display.headline.clone();
                 self.yaml_updates.rollback_display = Some(display);
                 Outcome::signal(ShellSignal::SetBottomStatus(headline))
@@ -483,7 +490,7 @@ impl UpdatesWorkspace {
         if !self.yaml_updates.can_check() || ctx.shutting_down {
             return Outcome::empty();
         }
-        self.yaml_updates.approved_update = None;
+        self.yaml_updates.approval = None;
         self.yaml_updates.apply_display = None;
         self.yaml_updates.rollback_display = None;
         self.yaml_updates.lock_notice = None;
@@ -513,18 +520,18 @@ impl UpdatesWorkspace {
         if !self.yaml_updates.can_apply(false) {
             return Outcome::empty();
         }
-        let Some(approved) = self.yaml_updates.approved_update.clone() else {
+        let Some(approval) = self.yaml_updates.approval.clone() else {
             return Outcome::empty();
         };
 
-        let confirm = describe_yaml_apply_confirmation(&approved);
+        let confirm = approval.confirmation();
         let mut body_parts = vec![confirm.summary];
         for line in confirm.detail_lines {
             body_parts.push(line);
         }
 
         Outcome::signal(ShellSignal::OpenModal(ActiveModal::Decision {
-            kind: DecisionKind::ApplyYamlDataUpdates { approved },
+            kind: DecisionKind::ApplyYamlDataUpdates { approval },
             title: confirm.title.to_string(),
             body: body_parts.join("\n\n"),
             confirm_label: "Apply Data Updates".to_string(),
@@ -547,7 +554,7 @@ impl UpdatesWorkspace {
             return Outcome::empty();
         }
 
-        let confirm = describe_yaml_rollback_confirmation();
+        let confirm = yaml_rollback_confirmation();
         let mut body_parts = vec![confirm.summary];
         for line in confirm.detail_lines {
             body_parts.push(line);

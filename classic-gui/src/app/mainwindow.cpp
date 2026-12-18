@@ -127,11 +127,24 @@ QString resolveExistingXseLogPath(const QString& yamlData, const QString& game, 
     }
 }
 
-void logUpdateCheckFailure(const QString& errorMessage)
+void logUpdateCheckFailure(const QString& headline)
 {
-    const QString detail = errorMessage.isEmpty() ? QStringLiteral("unknown error") : errorMessage;
-    const std::string message = (QStringLiteral("Update check failed: ") + detail).toStdString();
-    classic::message::log_warning(message);
+    const QString text = headline.isEmpty() ? QStringLiteral("Update check failed") : headline;
+    classic::message::log_warning(text.toStdString());
+}
+
+QString formatAppUpdateBody(const AppUpdateDisplayResult& result)
+{
+    QStringList blocks;
+    if (!result.headline.isEmpty()) {
+        blocks.push_back(result.headline);
+    }
+    for (const QString& line : result.detailLines) {
+        if (!line.isEmpty()) {
+            blocks.push_back(line);
+        }
+    }
+    return blocks.join(QStringLiteral("\n\n"));
 }
 
 QString localYamlFilePath(const QString& dataDir, const QString& game)
@@ -1667,101 +1680,62 @@ void MainWindow::checkForUpdates(bool explicitCheck)
     auto* worker = new UpdateWorker();
 
     // Wire completion signal (queued connection across threads). The worker
-    // emits a QVariantMap shaped like classic::update::NotificationStatusDto
-    // — classification + latestVersion + published_at + optional display
-    // payload + parseError/errorMessage. Keys are defined as constants on
-    // UpdateWorker so we don't sprinkle string literals through the UI.
-    connect(worker, &UpdateWorker::updateCheckCompleted, this, [this, explicitCheck](const QVariantMap& result) {
-        if (explicitCheck) {
-            m_btnCheckUpdates->setEnabled(true);
-            m_btnCheckUpdates->setText(QStringLiteral("CHECK UPDATES"));
-        }
+    // emits a typed `AppUpdateDisplayResult` carrying core-owned Display
+    // Content, frozen Vocabulary Tokens, and a pre-validated `https://` CTA URL
+    // when actionable.
+    connect(worker, &UpdateWorker::updateCheckCompleted, this,
+            [this, explicitCheck](const AppUpdateDisplayResult& result) {
+                if (explicitCheck) {
+                    m_btnCheckUpdates->setEnabled(true);
+                    m_btnCheckUpdates->setText(QStringLiteral("CHECK UPDATES"));
+                }
 
-        const QString classification = result.value(UpdateWorker::kKeyClassification).toString();
-        const QString latestVersion = result.value(UpdateWorker::kKeyLatestVersion).toString();
-        const QString displayTitle = result.value(UpdateWorker::kKeyDisplayTitle).toString();
-        const QString displayBody = result.value(UpdateWorker::kKeyDisplayBody).toString();
-        const QString displayCtaUrl = result.value(UpdateWorker::kKeyDisplayCtaUrl).toString();
-        const QString minSupported = result.value(UpdateWorker::kKeyMinSupportedVersion).toString();
-        const QString parseError = result.value(UpdateWorker::kKeyParseError).toString();
-        const QString errorMessage = result.value(UpdateWorker::kKeyErrorMessage).toString();
+                const QString title = result.label.isEmpty() ? QStringLiteral("Update Check") : result.label;
+                const QString body = formatAppUpdateBody(result);
 
-        if (classification == QLatin1String(UpdateWorker::kClassificationError)) {
-            const QString detail = errorMessage.isEmpty() ? QStringLiteral("unknown error") : errorMessage;
-            setStatusMessage(QStringLiteral("Update check failed"));
-            logUpdateCheckFailure(errorMessage);
-            if (explicitCheck) {
-                QMessageBox::warning(this, QStringLiteral("Update Check Failed"),
-                                     QStringLiteral("Update check failed: ") + detail);
-            }
-        } else if (classification == QLatin1String(UpdateWorker::kClassificationUpdateAvailable)) {
-            setStatusMessage(QStringLiteral("Update available: v") + latestVersion);
-            QString body = QStringLiteral("A new version is available: v%1").arg(latestVersion);
-            if (!displayTitle.isEmpty()) {
-                body += QStringLiteral("\n\n") + displayTitle;
-            }
-            if (!displayBody.isEmpty()) {
-                body += QStringLiteral("\n\n") + displayBody;
-            }
-            body += QStringLiteral("\n\nOpen the GitHub releases page now?");
-            auto response = QMessageBox::question(this, QStringLiteral("Update Available"), body,
-                                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-            if (response == QMessageBox::Yes) {
-                // `displayCtaUrl` originates from the remote
-                // app-notification manifest (see
-                // `docs/api/app-update-notification-delivery.md`).
-                // Even though the manifest is published from our own
-                // Pages/Releases infrastructure, restrict the scheme
-                // to HTTPS as defense-in-depth: a compromised or
-                // misconfigured publish could otherwise hand the
-                // system default handler a `file://`, `javascript:`,
-                // `data:`, or — the Codex adversarial-review motivator
-                // — a cleartext `http://` downgrade at exactly the
-                // moment the user is being asked to fetch an update.
-                // The publish-side and Rust runtime validators reject
-                // non-HTTPS first; this branch is the third line of
-                // defense if either is bypassed.
-                const QString fallbackUrl =
-                    QStringLiteral("https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/latest");
-                QUrl candidate(displayCtaUrl);
-                const QString scheme = candidate.scheme().toLower();
-                const bool ctaAcceptable =
-                    !displayCtaUrl.isEmpty() && candidate.isValid() && scheme == QLatin1String("https");
-                QDesktopServices::openUrl(ctaAcceptable ? candidate : QUrl(fallbackUrl));
-            }
-        } else if (classification == QLatin1String(UpdateWorker::kClassificationDeprecated)) {
-            setStatusMessage(QStringLiteral("Client deprecated — upgrade required"));
-            QMessageBox::warning(
-                this, QStringLiteral("Client Deprecated"),
-                QStringLiteral("This CLASSIC build is below the minimum supported version (v%1).\n"
-                               "Upgrade to v%2 to keep receiving support.")
-                    .arg(minSupported.isEmpty() ? QStringLiteral("unknown") : minSupported, latestVersion));
-        } else if (classification == QLatin1String(UpdateWorker::kClassificationUnknown)) {
-            if (explicitCheck) {
-                setStatusMessage(QStringLiteral("Update check inconclusive"));
-                QMessageBox::information(this, QStringLiteral("Update Check"),
-                                         parseError.isEmpty()
-                                             ? QStringLiteral("Update check returned an unknown status.")
-                                             : QStringLiteral("Update check inconclusive: ") + parseError);
-            }
-        } else if (classification == QLatin1String(UpdateWorker::kClassificationNotPublished)) {
-            if (explicitCheck) {
-                setStatusMessage(QStringLiteral("No update information available"));
-                QMessageBox::information(this, QStringLiteral("Update Check"),
-                                         QStringLiteral("No update information is currently available."));
-            }
-        } else if (explicitCheck) {
-            // UpToDate (or any unexpected classification treated as
-            // "nothing to show"). Only surface a dialog on user-initiated
-            // checks to avoid a popup on startup.
-            setStatusMessage(QStringLiteral("You are up to date"));
-            QMessageBox::information(this, QStringLiteral("Update Check"),
-                                     QStringLiteral("You are running the latest version."));
-        }
+                if (result.outcome == QLatin1String(UpdateWorker::kOutcomeFailed)) {
+                    setStatusMessage(result.headline);
+                    logUpdateCheckFailure(result.headline);
+                    if (explicitCheck) {
+                        QMessageBox::warning(this, title, body);
+                    }
+                } else if (result.isActionable) {
+                    setStatusMessage(result.headline);
+                    const bool hasCta = !result.ctaUrl.isEmpty();
+                    QString prompt = body;
+                    if (hasCta) {
+                        prompt += QStringLiteral("\n\nOpen the release page in your browser?");
+                    }
 
-        // Clean up the worker thread
-        m_threadManager->stopWorker(QStringLiteral("updateCheck"));
-    });
+                    if (result.outcome == QLatin1String(UpdateWorker::kOutcomeDeprecatedClient)) {
+                        if (hasCta) {
+                            const auto response = QMessageBox::warning(
+                                this, title, prompt, QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+                            if (response == QMessageBox::Yes) {
+                                QDesktopServices::openUrl(QUrl(result.ctaUrl));
+                            }
+                        } else {
+                            QMessageBox::warning(this, title, body);
+                        }
+                    } else if (hasCta) {
+                        const auto response = QMessageBox::question(
+                            this, title, prompt, QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+                        if (response == QMessageBox::Yes) {
+                            QDesktopServices::openUrl(QUrl(result.ctaUrl));
+                        }
+                    } else {
+                        QMessageBox::information(this, title, body);
+                    }
+                } else if (explicitCheck) {
+                    // Non-actionable outcomes (`up_to_date`, `not_published`, `unknown`):
+                    // stay quiet on background startup checks, surface Display Content on explicit checks.
+                    setStatusMessage(result.headline);
+                    QMessageBox::information(this, title, body);
+                }
+
+                // Clean up the worker thread
+                m_threadManager->stopWorker(QStringLiteral("updateCheck"));
+            });
 
     // Start the background check via ThreadManager
     QString currentVersion = QApplication::applicationVersion();

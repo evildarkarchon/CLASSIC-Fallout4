@@ -12,7 +12,7 @@ use classic_scangame_core::{
 };
 use classic_scanlog_core::is_restricted_path;
 use classic_shared_core::GameId;
-use classic_update_core::ApprovedUpdate;
+use classic_update_core::YamlDataUpdateApproval;
 use classic_user_settings_core::UserSettings;
 use classic_xse_core::{XseType, is_xse_installed};
 use iced::window;
@@ -69,7 +69,7 @@ pub enum DecisionKind {
     /// Permanent deletion confirmation for the active Autoscan Report in the `Results` workspace.
     DeleteReport { path: PathBuf },
     /// Reviewed confirmation before applying approved `YAML Data Update Channel` files.
-    ApplyYamlDataUpdates { approved: ApprovedUpdate },
+    ApplyYamlDataUpdates { approval: YamlDataUpdateApproval },
     /// Confirmation before rolling back previously applied `YAML Data Update Channel` files.
     RollbackYamlDataUpdate,
     /// Overwrite confirmation when creating a backup for a target that already has a snapshot.

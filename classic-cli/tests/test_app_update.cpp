@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Catch2 policy tests for the native CLI app-update path.
+// Catch2 policy, presentation, and bridge tests for the native CLI app-update path.
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -47,6 +47,17 @@ fs::path make_settings_root(const std::string& settings_yaml) {
     settings.close();
 
     return root;
+}
+
+classic::update::AppUpdateCheckDto make_app_check_dto(const char* outcome, const char* severity, const char* label,
+                                                      const char* headline) {
+    classic::update::AppUpdateCheckDto dto{};
+    dto.outcome = outcome;
+    dto.severity = severity;
+    dto.label = label;
+    dto.headline = headline;
+    dto.is_actionable = false;
+    return dto;
 }
 
 } // namespace
@@ -115,17 +126,124 @@ TEST_CASE("App update rejects an invalid working-directory fallback",
     REQUIRE_FALSE(settings_created);
 }
 
-TEST_CASE("CXX check_app_notification rejects an invalid installed semver before transport",
+TEST_CASE("CXX check_app_updates rejects an invalid installed semver before transport",
           "[bridge][update][app]") {
-    const auto status = classic::update::check_app_notification("test-owner", "fixture", "invalid");
+    const auto check = classic::update::check_app_updates("invalid");
 
-    REQUIRE(std::string(status.classification) == "error");
-    REQUIRE(std::string(status.error_message).rfind("installed version `invalid` is not a valid semver:", 0) == 0);
-    REQUIRE(std::string(status.latest_version).empty());
-    REQUIRE(std::string(status.published_at).empty());
-    REQUIRE(std::string(status.min_supported_version).empty());
-    REQUIRE(std::string(status.display_title).empty());
-    REQUIRE(std::string(status.display_body).empty());
-    REQUIRE(std::string(status.display_cta_url).empty());
-    REQUIRE(std::string(status.parse_error).empty());
+    REQUIRE(std::string(check.outcome) == "failed");
+    REQUIRE(std::string(check.severity) == "failure");
+    REQUIRE_FALSE(std::string(check.label).empty());
+    REQUIRE(std::string(check.headline).rfind("Update check failed: ", 0) == 0);
+    REQUIRE(std::string(check.headline).find("invalid") != std::string::npos);
+    REQUIRE(check.detail_lines.empty());
+    REQUIRE(std::string(check.cta_url).empty());
+    REQUIRE_FALSE(check.is_actionable);
+
+    const auto presentation = present_app_update_check(check);
+    REQUIRE(presentation.exit_code == 1);
+    REQUIRE(presentation.lines.size() == 1u);
+    REQUIRE(presentation.lines[0].error);
+    REQUIRE(presentation.lines[0].text == std::string(check.headline));
+}
+
+TEST_CASE("present_app_update_check maps frozen outcome tokens and renders Display Content verbatim",
+          "[cli][update][app]") {
+    SECTION("up_to_date exits 0 on stdout and suppresses CTA when not actionable") {
+        auto dto = make_app_check_dto("up_to_date", "success", "Up to date", "You are up to date");
+        dto.cta_url = "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases";
+        dto.is_actionable = false;
+
+        const auto presentation = present_app_update_check(dto);
+        REQUIRE(presentation.exit_code == 0);
+        REQUIRE(presentation.lines.size() == 1u);
+        REQUIRE_FALSE(presentation.lines[0].error);
+        REQUIRE(presentation.lines[0].text == "You are up to date");
+    }
+
+    SECTION("update_available exits 0 on stdout and prints verbatim detail lines and See CTA") {
+        auto dto = make_app_check_dto("update_available", "notice", "Update available",
+                                      "Update available: v9.3.0 — Maintenance release");
+        dto.detail_lines.push_back("Bug fixes and updated databases.");
+        dto.cta_url = "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/tag/v9.3.0";
+        dto.is_actionable = true;
+
+        const auto presentation = present_app_update_check(dto);
+        REQUIRE(presentation.exit_code == 0);
+        REQUIRE(presentation.lines.size() == 3u);
+        REQUIRE_FALSE(presentation.lines[0].error);
+        REQUIRE(presentation.lines[0].text == "Update available: v9.3.0 — Maintenance release");
+        REQUIRE_FALSE(presentation.lines[1].error);
+        REQUIRE(presentation.lines[1].text == "Bug fixes and updated databases.");
+        REQUIRE_FALSE(presentation.lines[2].error);
+        REQUIRE(presentation.lines[2].text ==
+                "See: https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/tag/v9.3.0");
+    }
+
+    SECTION("deprecated_client exits 0 on stdout with verbatim guidance and See CTA") {
+        auto dto = make_app_check_dto("deprecated_client", "warning", "Client deprecated",
+                                      "Client deprecated (min v9.0.0); upgrade to v9.3.0");
+        dto.detail_lines.push_back("Upgrade to v9.3.0 to continue receiving support.");
+        dto.cta_url = "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases";
+        dto.is_actionable = true;
+
+        const auto presentation = present_app_update_check(dto);
+        REQUIRE(presentation.exit_code == 0);
+        REQUIRE(presentation.lines.size() == 3u);
+        REQUIRE_FALSE(presentation.lines[0].error);
+        REQUIRE(presentation.lines[0].text == "Client deprecated (min v9.0.0); upgrade to v9.3.0");
+        REQUIRE_FALSE(presentation.lines[1].error);
+        REQUIRE(presentation.lines[1].text == "Upgrade to v9.3.0 to continue receiving support.");
+        REQUIRE_FALSE(presentation.lines[2].error);
+        REQUIRE(presentation.lines[2].text == "See: https://github.com/evildarkarchon/CLASSIC-Fallout4/releases");
+    }
+
+    SECTION("not_published exits 0 on stdout") {
+        const auto dto = make_app_check_dto("not_published", "info", "Not published",
+                                            "No update information available");
+
+        const auto presentation = present_app_update_check(dto);
+        REQUIRE(presentation.exit_code == 0);
+        REQUIRE(presentation.lines.size() == 1u);
+        REQUIRE_FALSE(presentation.lines[0].error);
+        REQUIRE(presentation.lines[0].text == "No update information available");
+    }
+
+    SECTION("unknown exits 1 on stderr") {
+        const auto dto = make_app_check_dto("unknown", "warning", "Unknown status",
+                                            "Update check returned unknown status: unsupported version");
+
+        const auto presentation = present_app_update_check(dto);
+        REQUIRE(presentation.exit_code == 1);
+        REQUIRE(presentation.lines.size() == 1u);
+        REQUIRE(presentation.lines[0].error);
+        REQUIRE(presentation.lines[0].text == "Update check returned unknown status: unsupported version");
+    }
+
+    SECTION("failed exits 1 on stderr") {
+        const auto dto = make_app_check_dto("failed", "failure", "Update check failed",
+                                            "Update check failed: timeout");
+
+        const auto presentation = present_app_update_check(dto);
+        REQUIRE(presentation.exit_code == 1);
+        REQUIRE(presentation.lines.size() == 1u);
+        REQUIRE(presentation.lines[0].error);
+        REQUIRE(presentation.lines[0].text == "Update check failed: timeout");
+    }
+
+    SECTION("unrecognized outcome token exits 1 on stderr") {
+        const auto with_headline =
+            make_app_check_dto("future_outcome", "warning", "Future", "Future channel status");
+        const auto p1 = present_app_update_check(with_headline);
+        REQUIRE(p1.exit_code == 1);
+        REQUIRE(p1.lines.size() == 1u);
+        REQUIRE(p1.lines[0].error);
+        REQUIRE(p1.lines[0].text == "Future channel status");
+
+        const auto empty_headline = make_app_check_dto("future_outcome", "warning", "", "");
+        const auto p2 = present_app_update_check(empty_headline);
+        REQUIRE(p2.exit_code == 1);
+        REQUIRE(p2.lines.size() == 1u);
+        REQUIRE(p2.lines[0].error);
+        REQUIRE(p2.lines[0].text.find("future_outcome") != std::string::npos);
+    }
 }

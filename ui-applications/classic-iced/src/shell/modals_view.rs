@@ -251,12 +251,12 @@ fn view_about_modal<'a>(
                 .size(12)
                 .color(palette::TEXT_SECONDARY),
         );
-        if let Some(cta_url) = AppUpdateState::validated_cta_url(display) {
+        if let Some(cta_url) = AppUpdateState::actionable_cta_url(display) {
             updates_col = updates_col.push(
                 button(text("Open Releases").font(theme::INTER_BOLD).size(12))
                     .padding([4, 10])
                     .style(theme::link_button)
-                    .on_press(Message::OpenExternalUrl(cta_url)),
+                    .on_press(Message::OpenExternalUrl(cta_url.to_string())),
             );
         }
     }

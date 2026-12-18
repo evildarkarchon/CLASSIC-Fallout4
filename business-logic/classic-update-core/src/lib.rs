@@ -1,97 +1,84 @@
-//! CLASSIC Update Core - Pure Rust business logic for auto-update system
+//! CLASSIC Update Core — Deep first-party update channels for CLASSIC.
 //!
-//! This crate provides high-performance update checking with:
-//! - GitHub API integration for release monitoring
-//! - Version comparison and change detection
-//! - Rate limiting and error handling
+//! This crate owns both first-party update channels in pure Rust:
 //!
-//! Pure Rust business logic only; the C++ bridge is a separate adapter crate.
+//! 1. **App Update Notification** — payload-free binary release notifications
+//!    with validated `https://` CTA guidance (never binary auto-download or
+//!    auto-update).
+//! 2. **YAML Data Update Channel** — manual, user-reviewed check, apply (gated
+//!    by an immutable [`YamlDataUpdateApproval`]), and synchronous one-step
+//!    rollback for curated YAML Data.
 //!
-//! # Architecture
+//! # Two-Tier Interface
 //!
-//! This is the `-core` crate containing pure Rust business logic. Frontends reach it
-//! through the separate C++ bridge crate, following the **SEPARATION OF CONCERNS** rule.
+//! - **Tier 1 (production defaults)** — zero-setup free functions
+//!   ([`check_app_updates`], [`check_yaml_data_updates`],
+//!   [`apply_yaml_data_updates`], [`rollback_yaml_data_updates`],
+//!   [`yaml_rollback_confirmation`]) backed by a shared pooled HTTP client and
+//!   OS local app-data caching.
+//! - **Tier 2 (custom override seam)** — [`UpdateChannel::custom`] with
+//!   [`UpdateOverrides`] for local HTTP test servers or alternate mirrors
+//!   without mutating process environment variables or reading ambient
+//!   credentials.
 //!
 //! # Examples
 //!
-//! ## GitHub Release Checking
-//!
 //! ```rust,no_run
-//! use classic_update_core::github::GithubClient;
+//! use std::path::Path;
+//! use classic_update_core::{
+//!     AppUpdateOutcome, check_app_updates, check_yaml_data_updates,
+//!     apply_yaml_data_updates, rollback_yaml_data_updates,
+//! };
 //!
-//! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-//! let client = GithubClient::new("evildarkarchon", "CLASSIC-Fallout4")?;
-//!
-//! // Check latest release
-//! let latest = client.get_latest_release().await?;
-//! println!("Latest version: {}", latest.tag_name);
-//!
-//! // Check if update available
-//! if client.has_update("v8.0.0", &latest.tag_name)? {
-//!     println!("Update available: {}", latest.name);
-//!     println!("Release notes:\n{}", latest.body);
+//! # async fn example() {
+//! let app = check_app_updates("9.2.0").await;
+//! if app.outcome == AppUpdateOutcome::UpdateAvailable {
+//!     println!("{}", app.display.headline);
 //! }
-//! # Ok(())
+//!
+//! let check = check_yaml_data_updates(Path::new("/path/to/CLASSIC"), true).await;
+//! if let Some(approval) = check.approval {
+//!     let applied = apply_yaml_data_updates(Path::new("/path/to/CLASSIC"), true, &approval).await;
+//!     println!("{}", applied.display.headline);
+//! }
+//!
+//! let rolled_back = rollback_yaml_data_updates();
+//! println!("{}", rolled_back.display.headline);
 //! # }
 //! ```
-//!
-//! # Performance Characteristics
-//!
-//! - **GitHub API**: 5-10x faster than Python requests with native async
-//! - **Version Comparison**: 20x faster with native semver
-//! - **Async I/O**: Non-blocking operations for concurrent checks
-//!
-//! # Thread Safety
-//!
-//! All update clients are thread-safe and can be used from multiple threads
-//! or async tasks. HTTP clients use connection pooling for efficiency.
-//!
-//! # Rate Limiting
-//!
-//! The module respects rate limits from the GitHub API:
-//! - GitHub: Returns `RateLimitExceeded` error with retry-after duration
-//!
-//! Always check for `UpdateError::RateLimitExceeded` and handle appropriately.
 
+pub mod channel;
+pub mod contract;
 pub mod display;
-pub mod endpoints;
 pub mod error;
-pub mod github;
-pub(crate) mod manifest_fetch;
-pub mod notification;
-pub mod yaml_update;
 
-// Re-export key types for convenience
+pub(crate) mod clock;
+pub(crate) mod github;
+pub(crate) mod manifest_fetch;
+pub(crate) mod notification;
+pub(crate) mod notification_cache;
+pub(crate) mod yaml_update;
+
+// Tier-1 zero-setup production defaults & Tier-2 custom override seam
+pub use channel::{
+    AppUpdateCheck, AppUpdateOutcome, NotificationCacheOverride, UpdateCacheOverride,
+    UpdateChannel, UpdateOverrides, YamlApplyOutcome, YamlCheckOutcome, YamlDataApply,
+    YamlDataCheck, YamlDataRollback, YamlRollbackOutcome, apply_yaml_data_updates,
+    check_app_updates, check_yaml_data_updates, rollback_yaml_data_updates,
+    yaml_rollback_confirmation,
+};
+
+// Structured Display Content and Vocabulary types
 pub use display::{
     AppNotificationDisplayContent, UpdateDisplaySeverity, YamlApplyDisplayContent,
     YamlCheckDisplayContent, YamlCompatibleFileSummary, YamlIncompatibleFileSummary,
     YamlOperationConfirmation, YamlRollbackDisplayContent, YamlRollbackFailureSummary,
-    describe_app_notification, describe_app_notification_error,
-    describe_app_notification_error_message, describe_yaml_apply_confirmation,
-    describe_yaml_apply_error, describe_yaml_apply_error_message, describe_yaml_apply_report,
-    describe_yaml_rollback_confirmation, describe_yaml_rollback_outcomes,
-    describe_yaml_update_check_error, describe_yaml_update_check_error_message,
-    describe_yaml_update_status,
 };
-pub use endpoints::{UpdateEndpointConfig, check_app_notification_configured};
 pub use error::{Result, UpdateError};
-pub use github::{GithubAsset, GithubClient, GithubRelease};
-pub use notification::{
-    AppNotificationDisplay, AppNotificationManifest, Classification, DEFAULT_RELEASES_URL,
-    NotificationStatus, build_app_notification_pages_url, check_app_notification,
-    check_app_notification_with, check_app_notification_with_env, classify,
-    fetch_app_notification_manifest, fetch_via_releases_fallback, resolve_cta_url,
-};
-pub use yaml_update::{
-    ApprovedUpdate, CACHED_MANIFEST_FILENAME, ClientSchemaEntry, ClientSchemaSet, ETAG_FILENAME,
-    FileInstallOutcome, MAX_MANIFEST_VERSION, RejectedManifestFile, RollbackOutcome,
-    SignatureDescriptor, UpdateCheckConfig, YamlManifest, YamlManifestFile, YamlUpdateReport,
-    YamlUpdateStatus, apply_yaml_update, apply_yaml_update_with_decision, check_yaml_update,
-    classify_manifest, download_release_asset, fetch_yaml_manifest, rollback_yaml_update,
-    validate_manifest,
-};
+pub use notification::Classification;
+pub use yaml_update::{ApprovedYamlFile, YamlDataUpdateApproval};
 
-/// Version of the classic-update-core crate.
+/// Version of the `classic-update-core` crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(test)]

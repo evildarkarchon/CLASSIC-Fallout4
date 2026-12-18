@@ -20,7 +20,7 @@ use classic_scanlog_core::scan_run::contract::{
 };
 use classic_scanlog_core::validate_custom_scan_folder;
 use classic_shared_core::get_runtime;
-use classic_update_core::{AppNotificationDisplayContent, NotificationStatus};
+use classic_update_core::{AppNotificationDisplayContent, AppUpdateCheck};
 use classic_user_settings_core::{
     AutomaticBootstrapOutcome, AutomaticMigrationOutcome, CommitEligibility,
     FrontendStateTransition, LegacyTuiStateImportOutcome, TuiRememberedStateTransition,
@@ -361,7 +361,7 @@ pub enum AsyncMessage {
         /// The settled run, or the typed failure settling reported.
         outcome: Box<Result<SettledRunResult, ResumeError>>,
     },
-    UpdateResult(Result<NotificationStatus, String>),
+    UpdateResult(Box<AppUpdateCheck>),
     BackupStatuses([bool; 4]),
     BackupComplete(String),
     BackupError(String),
@@ -413,7 +413,7 @@ pub struct App {
     pub local_ignore_recovery_scroll: u16,
     pub status_clear_at: Option<Instant>,
     pub update_checking: bool,
-    pub last_update_notification: Option<NotificationStatus>,
+    pub last_update_check: Option<AppUpdateCheck>,
     pub last_update_display: Option<AppNotificationDisplayContent>,
     pub papyrus_active: bool,
     pub pending_backup_remove: Option<BackupType>,
@@ -555,7 +555,7 @@ impl App {
             local_ignore_recovery_scroll: 0,
             status_clear_at: None,
             update_checking: false,
-            last_update_notification: None,
+            last_update_check: None,
             last_update_display: None,
             papyrus_active: false,
             pending_backup_remove: None,
@@ -685,8 +685,8 @@ impl App {
                     }
                 }
             }
-            AsyncMessage::UpdateResult(result) => {
-                self.apply_update_result(result);
+            AsyncMessage::UpdateResult(check) => {
+                self.apply_update_result(*check);
             }
             AsyncMessage::BackupStatuses(statuses) => {
                 self.backup_exists = statuses;

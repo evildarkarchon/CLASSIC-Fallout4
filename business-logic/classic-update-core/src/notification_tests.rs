@@ -1928,3 +1928,119 @@ mod cta_url_resolution {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Deterministic FixedClock fallback-cache TTL orchestrator tests
+// ---------------------------------------------------------------------------
+
+mod fixed_clock_fallback_ttl {
+    use super::*;
+    use crate::clock::tests::FixedClock;
+    use tempfile::TempDir;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn orchestrator_reuses_fallback_within_6h_ttl_and_refetches_after_expiry() {
+        let mut server = mockito::Server::new_async().await;
+        let pages_url = format!("{}/app-notification/manifest-latest.json", server.url());
+        let cache = TempDir::new().unwrap();
+
+        let pages_down = server
+            .mock("GET", "/app-notification/manifest-latest.json")
+            .with_status(503)
+            .expect(3)
+            .create_async()
+            .await;
+
+        let asset_url = format!("{}/assets/manifest.json", server.url());
+        let releases_body = serde_json::json!([{
+            "tag_name": "app-notification-v9.3.0",
+            "name": "Notification",
+            "body": "",
+            "prerelease": false,
+            "draft": false,
+            "html_url": "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/tag/app-notification-v9.3.0",
+            "assets": [{
+                "name": "manifest.json",
+                "size": 128,
+                "browser_download_url": asset_url,
+                "content_type": "application/json",
+                "download_count": 1
+            }],
+            "created_at": "2026-07-18T00:00:00Z",
+            "published_at": "2026-07-18T00:00:00Z"
+        }])
+        .to_string();
+
+        // Releases API must be hit twice: once to seed the cache, skipped during the
+        // in-TTL check, and hit a second time once FixedClock advances past 6 hours.
+        let releases_mock = server
+            .mock(
+                "GET",
+                mockito::Matcher::Regex(
+                    r"^/repos/evildarkarchon/CLASSIC-Fallout4/releases.*".into(),
+                ),
+            )
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(releases_body)
+            .expect(2)
+            .create_async()
+            .await;
+
+        let asset_mock = server
+            .mock("GET", "/assets/manifest.json")
+            .with_status(200)
+            .with_body(
+                r#"{"manifest_version":"1.0","release_tag":"v9.3.0","latest_version":"9.3.0","published_at":"2026-07-18T00:00:00Z"}"#,
+            )
+            .expect(2)
+            .create_async()
+            .await;
+
+        let client =
+            GithubClient::with_base_url("evildarkarchon", "CLASSIC-Fallout4", server.url(), None)
+                .unwrap();
+
+        // 1. Cold cache + Pages 503 -> hits Releases fallback and seeds marker + body.
+        let first = check_app_notification_with_clock(
+            &client,
+            &pages_url,
+            Some(cache.path()),
+            "9.2.0",
+            &SystemClock,
+        )
+        .await
+        .expect("first fallback check succeeds");
+        assert_eq!(first.classification, Classification::UpdateAvailable);
+
+        // 2. Within 6h TTL -> Pages 503 reuses cached fallback without calling Releases API.
+        let within_ttl = FixedClock(SystemTime::now() + Duration::from_secs(5 * 60 * 60));
+        let second = check_app_notification_with_clock(
+            &client,
+            &pages_url,
+            Some(cache.path()),
+            "9.2.0",
+            &within_ttl,
+        )
+        .await
+        .expect("in-TTL check reuses fallback cache");
+        assert_eq!(second.classification, Classification::UpdateAvailable);
+
+        // 3. Past 6h TTL -> Pages 503 bypasses expired cache and re-fetches Releases API.
+        let past_ttl = FixedClock(SystemTime::now() + Duration::from_secs(6 * 60 * 60 + 60));
+        let third = check_app_notification_with_clock(
+            &client,
+            &pages_url,
+            Some(cache.path()),
+            "9.2.0",
+            &past_ttl,
+        )
+        .await
+        .expect("expired-TTL check refetches Releases API");
+        assert_eq!(third.classification, Classification::UpdateAvailable);
+
+        pages_down.assert_async().await;
+        releases_mock.assert_async().await;
+        asset_mock.assert_async().await;
+    }
+}

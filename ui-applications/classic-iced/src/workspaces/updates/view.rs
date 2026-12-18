@@ -28,8 +28,8 @@ pub fn view_active_app_update_banner<'a>(
 
 /// Non-blocking App Update Notification banner rendered beneath the top context strip.
 ///
-/// Renders `classic-update-core`'s Display Content and `resolve_cta_url`-validated `https://` CTA:
-/// dismissible for the session on `UpdateAvailable`, persistent warning on `Deprecated`.
+/// Renders `classic-update-core`'s Display Content and pre-validated `https://` CTA:
+/// dismissible for the session on `UpdateAvailable`, persistent warning on `DeprecatedClient`.
 pub fn view_app_update_banner<'a>(
     display: &'a AppNotificationDisplayContent,
     dismissible: bool,
@@ -63,7 +63,7 @@ pub fn view_app_update_banner<'a>(
     .align_y(Alignment::Center)
     .width(Length::Fill);
 
-    if let Some(cta_url) = AppUpdateState::validated_cta_url(display) {
+    if let Some(cta_url) = AppUpdateState::actionable_cta_url(display) {
         content = content.push(
             button(text("Open Releases").font(theme::INTER_BOLD).size(12))
                 .padding([4, 12])
@@ -72,7 +72,7 @@ pub fn view_app_update_banner<'a>(
                 } else {
                     theme::warn_button
                 })
-                .on_press(Message::OpenReleaseUrl(cta_url)),
+                .on_press(Message::OpenReleaseUrl(cta_url.to_string())),
         );
     }
 
@@ -302,13 +302,13 @@ fn view_app_notification_card(display: &AppNotificationDisplayContent) -> Elemen
         );
     }
 
-    if let Some(cta_url) = AppUpdateState::validated_cta_url(display) {
+    if let Some(cta_url) = AppUpdateState::actionable_cta_url(display) {
         card_col = card_col.push(
             row![
                 button(text("Open Releases Page").font(theme::INTER_BOLD).size(12))
                     .padding([5, 12])
                     .style(theme::secondary_button)
-                    .on_press(Message::OpenReleaseUrl(cta_url.clone())),
+                    .on_press(Message::OpenReleaseUrl(cta_url.to_string())),
                 text(cta_url)
                     .font(theme::MONOSPACE)
                     .size(11)

@@ -53,8 +53,8 @@ pub enum UpdateError {
     /// A fetched manifest is structurally invalid (missing required field,
     /// empty `files` array, malformed sub-field, etc.).
     ///
-    /// Produced by `yaml_update::fetch_yaml_manifest` when the manifest
-    /// deserializes but fails post-parse validation.
+    /// Produced when a fetched YAML Data manifest deserializes but fails
+    /// post-parse validation.
     #[error("manifest invalid: {reason}")]
     ManifestInvalid {
         /// Human-readable diagnostic identifying the offending field or shape.
@@ -62,9 +62,8 @@ pub enum UpdateError {
     },
 
     /// The fetched manifest carries a `manifest_version` the client does not
-    /// know how to parse. The client declares its `MAX_MANIFEST_VERSION`
-    /// constant in `yaml_update`; newer servers emitting a higher version
-    /// number must stay backward-compatible or the client refuses the manifest.
+    /// know how to parse. Newer servers emitting a higher version number must
+    /// stay backward-compatible or the client refuses the manifest.
     #[error("manifest_version {found} not supported (max supported: {max_supported})")]
     ManifestUnsupportedVersion {
         /// The `manifest_version` the server sent.
@@ -74,10 +73,8 @@ pub enum UpdateError {
     },
 
     /// SHA-256 of a downloaded file disagrees with the manifest-declared
-    /// value. Produced by `yaml_update::apply_yaml_update` when
-    /// `install_atomic` returns `FileIOError::ChecksumMismatch`; surfaced as
-    /// an update-layer error so GUI/CLI callers can pattern-match without
-    /// reaching into the file-io crate's error taxonomy.
+    /// value. Produced during YAML Data apply when `install_atomic` returns
+    /// `FileIOError::ChecksumMismatch`.
     #[error("SHA-256 mismatch for {file}: expected {expected}, got {actual}")]
     ChecksumMismatch {
         /// Manifest-declared file name (e.g. `CLASSIC Main.yaml`).
@@ -92,11 +89,10 @@ pub enum UpdateError {
     /// caller (bridge, binding, CLI) must surface this as a user-visible
     /// message and not retry silently. No HTTP was issued.
     ///
-    /// Produced by `yaml_update::apply_yaml_update_with_decision` when the
-    /// passed `UpdateCheckConfig` is disabled. Apply deliberately refuses
-    /// to run without an explicit enabled flag — the check-time decision
-    /// alone is not enough, because the user may toggle the setting off
-    /// between review and apply.
+    /// Produced when [`crate::apply_yaml_data_updates`] is invoked with
+    /// `enabled == false`. Apply deliberately refuses to run without an
+    /// explicit enabled flag — the check-time approval alone is not enough,
+    /// because the user may toggle the setting off between review and apply.
     #[error("update check is disabled; apply refused")]
     UpdateCheckDisabled,
 
@@ -105,10 +101,9 @@ pub enum UpdateError {
     /// is tagged `manifest`. Installing anyway would replace files the
     /// user never reviewed. No files were installed.
     ///
-    /// Produced by `yaml_update::apply_yaml_update_with_decision` when
-    /// `YamlManifest::release_tag` differs from
-    /// `ApprovedUpdate::release_tag`. The GUI / CLI should prompt the
-    /// user to re-check and re-review.
+    /// Produced when [`crate::apply_yaml_data_updates`] fetches a live
+    /// manifest whose `release_tag` differs from the approved release tag.
+    /// The GUI / CLI should prompt the user to re-check and re-review.
     #[error(
         "approved release `{approved}` does not match current manifest release `{manifest}`; re-check required"
     )]
@@ -154,7 +149,8 @@ pub enum UpdateError {
     /// `Ok(NotificationStatus { classification: NotPublished, .. })` instead
     /// of this variant.
     ///
-    /// Produced by [`crate::notification::check_app_notification`].
+    /// Produced by [`crate::check_app_updates`] (and
+    /// [`crate::UpdateChannel::check_app_updates`]).
     #[error("notification fetch failed — pages: {pages_error}; releases: {releases_error}")]
     NotificationFetchFailed {
         /// Human-readable description of the Pages-leg failure.

@@ -1,10 +1,15 @@
-//! Standalone integration tests for `check_app_notification_configured` covering
-//! classification, ETag/304 cache revalidation, malformed/protocol-error fallbacks,
-//! request timeout enforcement, unsupported manifest versions, invalid installed
-//! versions, and unpublished notification channels against local mock HTTP servers.
+//! Standalone integration tests for App Update Notification checks through
+//! [`UpdateChannel::custom`] and [`UpdateOverrides::for_local_server`], covering
+//! classification, Display Content, ETag/304 cache revalidation, Releases API
+//! fallback, malformed/protocol-error fallbacks, timeout enforcement,
+//! unsupported manifest versions, invalid installed versions, and unpublished
+//! channels against local mock HTTP servers.
 
 use classic_shared_core::get_runtime;
-use classic_update_core::{Classification, UpdateError, check_app_notification_configured};
+use classic_update_core::{
+    AppUpdateOutcome, Classification, NotificationCacheOverride, UpdateChannel,
+    UpdateDisplaySeverity, UpdateError, UpdateOverrides,
+};
 use serde_json::json;
 use std::fs;
 use std::path::Path;
@@ -16,13 +21,15 @@ use tokio::sync::oneshot;
 const VALID_MANIFEST_BODY: &str = r#"{"manifest_version":"1.0","release_tag":"v9.2.0","latest_version":"9.2.0","published_at":"2026-09-01T00:00:00Z","min_supported_version":"9.0.0","display":{"title":"Update available","body":"Fixture release notes","cta_url":"https://example.invalid/releases/v9.2.0"}}"#;
 const FIXTURE_ETAG: &str = "\"fixture-v1\"";
 
-fn endpoint_config(api_base_url: &str, pages_url: &str, timeout_ms: u64) -> String {
-    json!({
-        "github_api_base_url": api_base_url,
-        "notification_pages_url": pages_url,
-        "timeout_ms": timeout_ms,
-    })
-    .to_string()
+fn channel_with_explicit_cache(base_url: &str, cache_dir: &Path, timeout_ms: u64) -> UpdateChannel {
+    UpdateChannel::custom(
+        UpdateOverrides::for_local_server(base_url)
+            .with_notification_cache(NotificationCacheOverride::ExplicitDir(
+                cache_dir.to_path_buf(),
+            ))
+            .with_timeout(Duration::from_millis(timeout_ms)),
+    )
+    .expect("custom channel should build")
 }
 
 fn cache_file_names(cache_dir: &Path) -> Vec<String> {
@@ -56,11 +63,11 @@ fn assert_persisted_manifest_and_etag(cache_dir: &Path) {
 }
 
 #[test]
-fn configured_notification_available_classifies_and_persists_cache() {
+fn notification_available_classifies_builds_display_and_persists_cache() {
     get_runtime().block_on(async {
         let mut server = mockito::Server::new_async().await;
         let pages_mock = server
-            .mock("GET", "/available/pages")
+            .mock("GET", "/app-notification/manifest-latest.json")
             .match_header("authorization", mockito::Matcher::Missing)
             .with_status(200)
             .with_header("etag", FIXTURE_ETAG)
@@ -68,39 +75,35 @@ fn configured_notification_available_classifies_and_persists_cache() {
             .create_async()
             .await;
         let api_mock = server
-            .mock("GET", mockito::Matcher::Regex(r"^/api/.*".into()))
+            .mock("GET", mockito::Matcher::Regex(r"^/repos/.*".into()))
             .expect(0)
             .create_async()
             .await;
 
         let cache = TempDir::new().unwrap();
-        let config = endpoint_config(
-            &format!("{}/api", server.url()),
-            &format!("{}/available/pages", server.url()),
-            3_000,
-        );
-        let status = check_app_notification_configured(
-            "test-owner",
-            "updates",
-            "9.1.0",
-            &config,
-            &cache.path().to_string_lossy(),
-        )
-        .await
-        .expect("available notification check should succeed");
+        let channel = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
+        let result = channel.check_app_updates("9.1.0").await;
 
-        assert_eq!(status.classification, Classification::UpdateAvailable);
-        assert_eq!(status.latest_version, "9.2.0");
-        assert_eq!(status.published_at, "2026-09-01T00:00:00Z");
-        assert_eq!(status.min_supported_version.as_deref(), Some("9.0.0"));
-        let display = status.display.expect("display metadata should be present");
-        assert_eq!(display.title, "Update available");
-        assert_eq!(display.body, "Fixture release notes");
+        assert_eq!(result.outcome, AppUpdateOutcome::UpdateAvailable);
+        assert!(result.error().is_none());
+        assert_eq!(result.latest_version.as_deref(), Some("9.2.0"));
+        assert_eq!(result.published_at.as_deref(), Some("2026-09-01T00:00:00Z"));
+        assert_eq!(result.min_supported_version.as_deref(), Some("9.0.0"));
+        assert_eq!(result.display.severity, UpdateDisplaySeverity::Notice);
         assert_eq!(
-            display.cta_url.as_deref(),
+            result.display.classification,
+            Some(Classification::UpdateAvailable)
+        );
+        assert_eq!(
+            result.display.headline,
+            "Update available: v9.2.0 — Update available"
+        );
+        assert_eq!(result.display.detail_lines, vec!["Fixture release notes"]);
+        assert_eq!(
+            result.display.cta_url.as_deref(),
             Some("https://example.invalid/releases/v9.2.0")
         );
-        assert!(status.parse_error.is_none());
+        assert!(result.display.is_actionable);
         assert_persisted_manifest_and_etag(cache.path());
 
         pages_mock.assert_async().await;
@@ -109,11 +112,11 @@ fn configured_notification_available_classifies_and_persists_cache() {
 }
 
 #[test]
-fn configured_notification_current_classifies_up_to_date_and_persists_cache() {
+fn notification_current_classifies_up_to_date_and_persists_cache() {
     get_runtime().block_on(async {
         let mut server = mockito::Server::new_async().await;
         let pages_mock = server
-            .mock("GET", "/current/pages")
+            .mock("GET", "/app-notification/manifest-latest.json")
             .match_header("authorization", mockito::Matcher::Missing)
             .with_status(200)
             .with_header("etag", FIXTURE_ETAG)
@@ -122,35 +125,25 @@ fn configured_notification_current_classifies_up_to_date_and_persists_cache() {
             .await;
 
         let cache = TempDir::new().unwrap();
-        let config = endpoint_config(
-            &format!("{}/api", server.url()),
-            &format!("{}/current/pages", server.url()),
-            3_000,
-        );
-        let status = check_app_notification_configured(
-            "test-owner",
-            "updates",
-            "9.2.0",
-            &config,
-            &cache.path().to_string_lossy(),
-        )
-        .await
-        .expect("up-to-date notification check should succeed");
+        let channel = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
+        let result = channel.check_app_updates("9.2.0").await;
 
-        assert_eq!(status.classification, Classification::UpToDate);
-        assert_eq!(status.latest_version, "9.2.0");
-        assert!(status.parse_error.is_none());
+        assert_eq!(result.outcome, AppUpdateOutcome::UpToDate);
+        assert_eq!(result.latest_version.as_deref(), Some("9.2.0"));
+        assert_eq!(result.display.severity, UpdateDisplaySeverity::Success);
+        assert!(!result.display.is_actionable);
+        assert_eq!(result.display.cta_url, None);
         assert_persisted_manifest_and_etag(cache.path());
         pages_mock.assert_async().await;
     });
 }
 
 #[test]
-fn configured_notification_deprecated_classifies_deprecated_client_and_persists_cache() {
+fn notification_deprecated_classifies_deprecated_client_with_actionable_cta() {
     get_runtime().block_on(async {
         let mut server = mockito::Server::new_async().await;
         let pages_mock = server
-            .mock("GET", "/deprecated/pages")
+            .mock("GET", "/app-notification/manifest-latest.json")
             .match_header("authorization", mockito::Matcher::Missing)
             .with_status(200)
             .with_header("etag", FIXTURE_ETAG)
@@ -159,36 +152,29 @@ fn configured_notification_deprecated_classifies_deprecated_client_and_persists_
             .await;
 
         let cache = TempDir::new().unwrap();
-        let config = endpoint_config(
-            &format!("{}/api", server.url()),
-            &format!("{}/deprecated/pages", server.url()),
-            3_000,
-        );
-        let status = check_app_notification_configured(
-            "test-owner",
-            "updates",
-            "8.0.0",
-            &config,
-            &cache.path().to_string_lossy(),
-        )
-        .await
-        .expect("deprecated notification check should succeed");
+        let channel = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
+        let result = channel.check_app_updates("8.0.0").await;
 
-        assert_eq!(status.classification, Classification::DeprecatedClient);
-        assert_eq!(status.latest_version, "9.2.0");
-        assert_eq!(status.min_supported_version.as_deref(), Some("9.0.0"));
-        assert!(status.parse_error.is_none());
+        assert_eq!(result.outcome, AppUpdateOutcome::DeprecatedClient);
+        assert_eq!(result.latest_version.as_deref(), Some("9.2.0"));
+        assert_eq!(result.min_supported_version.as_deref(), Some("9.0.0"));
+        assert_eq!(result.display.severity, UpdateDisplaySeverity::Warning);
+        assert!(result.display.is_actionable);
+        assert_eq!(
+            result.display.cta_url.as_deref(),
+            Some("https://example.invalid/releases/v9.2.0")
+        );
         assert_persisted_manifest_and_etag(cache.path());
         pages_mock.assert_async().await;
     });
 }
 
 #[test]
-fn configured_notification_cache_revalidation_sends_if_none_match_and_reuses_body_on_304() {
+fn notification_cache_revalidation_sends_if_none_match_and_reuses_body_on_304() {
     get_runtime().block_on(async {
         let mut server = mockito::Server::new_async().await;
         let first_mock = server
-            .mock("GET", "/revalidate/pages")
+            .mock("GET", "/app-notification/manifest-latest.json")
             .match_header("if-none-match", mockito::Matcher::Missing)
             .match_header("authorization", mockito::Matcher::Missing)
             .with_status(200)
@@ -198,7 +184,7 @@ fn configured_notification_cache_revalidation_sends_if_none_match_and_reuses_bod
             .create_async()
             .await;
         let second_mock = server
-            .mock("GET", "/revalidate/pages")
+            .mock("GET", "/app-notification/manifest-latest.json")
             .match_header("if-none-match", FIXTURE_ETAG)
             .match_header("authorization", mockito::Matcher::Missing)
             .with_status(304)
@@ -206,40 +192,20 @@ fn configured_notification_cache_revalidation_sends_if_none_match_and_reuses_bod
             .create_async()
             .await;
         let api_mock = server
-            .mock("GET", mockito::Matcher::Regex(r"^/api/.*".into()))
+            .mock("GET", mockito::Matcher::Regex(r"^/repos/.*".into()))
             .expect(0)
             .create_async()
             .await;
 
         let cache = TempDir::new().unwrap();
-        let config = endpoint_config(
-            &format!("{}/api", server.url()),
-            &format!("{}/revalidate/pages", server.url()),
-            3_000,
-        );
-        let cache_str = cache.path().to_string_lossy().into_owned();
+        let channel = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
 
-        let first = check_app_notification_configured(
-            "test-owner",
-            "updates",
-            "9.1.0",
-            &config,
-            &cache_str,
-        )
-        .await
-        .expect("initial 200 fetch should succeed");
-        let second = check_app_notification_configured(
-            "test-owner",
-            "updates",
-            "9.1.0",
-            &config,
-            &cache_str,
-        )
-        .await
-        .expect("conditional 304 revalidation should reuse cached manifest");
+        let first = channel.check_app_updates("9.1.0").await;
+        let second = channel.check_app_updates("9.1.0").await;
 
-        assert_eq!(first, second);
-        assert_eq!(second.classification, Classification::UpdateAvailable);
+        assert_eq!(first.outcome, AppUpdateOutcome::UpdateAvailable);
+        assert_eq!(second.outcome, AppUpdateOutcome::UpdateAvailable);
+        assert_eq!(first.display, second.display);
         assert_persisted_manifest_and_etag(cache.path());
         first_mock.assert_async().await;
         second_mock.assert_async().await;
@@ -248,11 +214,71 @@ fn configured_notification_cache_revalidation_sends_if_none_match_and_reuses_bod
 }
 
 #[test]
-fn configured_notification_malformed_pages_falls_back_to_api_and_surfaces_fetch_failed() {
+fn notification_pages_outage_falls_back_to_releases_api_and_seeds_cache() {
     get_runtime().block_on(async {
         let mut server = mockito::Server::new_async().await;
         let pages_mock = server
-            .mock("GET", "/malformed/pages")
+            .mock("GET", "/app-notification/manifest-latest.json")
+            .with_status(503)
+            .create_async()
+            .await;
+        let asset_url = format!("{}/assets/manifest.json", server.url());
+        let releases_body = json!([{
+            "tag_name": "app-notification-v9.2.0",
+            "name": "Notification",
+            "body": "",
+            "prerelease": false,
+            "draft": false,
+            "html_url": "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/tag/app-notification-v9.2.0",
+            "assets": [{
+                "name": "manifest.json",
+                "size": VALID_MANIFEST_BODY.len(),
+                "browser_download_url": asset_url,
+                "content_type": "application/json",
+                "download_count": 1
+            }],
+            "created_at": "2026-09-01T00:00:00Z",
+            "published_at": "2026-09-01T00:00:00Z"
+        }])
+        .to_string();
+        let api_mock = server
+            .mock(
+                "GET",
+                mockito::Matcher::Regex(
+                    r"^/repos/evildarkarchon/CLASSIC-Fallout4/releases.*".into(),
+                ),
+            )
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(releases_body)
+            .create_async()
+            .await;
+        let asset_mock = server
+            .mock("GET", "/assets/manifest.json")
+            .with_status(200)
+            .with_body(VALID_MANIFEST_BODY)
+            .create_async()
+            .await;
+
+        let cache = TempDir::new().unwrap();
+        let channel = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
+        let result = channel.check_app_updates("9.1.0").await;
+
+        assert_eq!(result.outcome, AppUpdateOutcome::UpdateAvailable);
+        assert!(cache.path().join("fallback.marker").is_file());
+        assert!(cache.path().join("manifest-latest.json").is_file());
+        pages_mock.assert_async().await;
+        api_mock.assert_async().await;
+        asset_mock.assert_async().await;
+    });
+}
+
+#[test]
+fn notification_malformed_pages_falls_back_to_api_and_surfaces_fetch_failed() {
+    get_runtime().block_on(async {
+        let mut server = mockito::Server::new_async().await;
+        let pages_mock = server
+            .mock("GET", "/app-notification/manifest-latest.json")
             .with_status(200)
             .with_body("{broken")
             .create_async()
@@ -261,7 +287,7 @@ fn configured_notification_malformed_pages_falls_back_to_api_and_surfaces_fetch_
             .mock(
                 "GET",
                 mockito::Matcher::Regex(
-                    r"^/malformed/api/repos/test-owner/updates/releases.*".into(),
+                    r"^/repos/evildarkarchon/CLASSIC-Fallout4/releases.*".into(),
                 ),
             )
             .with_status(503)
@@ -269,24 +295,18 @@ fn configured_notification_malformed_pages_falls_back_to_api_and_surfaces_fetch_
             .await;
 
         let cache = TempDir::new().unwrap();
-        let config = endpoint_config(
-            &format!("{}/malformed/api", server.url()),
-            &format!("{}/malformed/pages", server.url()),
-            3_000,
-        );
-        let err = check_app_notification_configured(
-            "test-owner",
-            "updates",
-            "9.1.0",
-            &config,
-            &cache.path().to_string_lossy(),
-        )
-        .await
-        .expect_err("malformed pages plus 503 API must return fetch failure");
+        let channel = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
+        let result = channel.check_app_updates("9.1.0").await;
 
+        assert_eq!(result.outcome, AppUpdateOutcome::Failed);
+        assert_eq!(result.display.severity, UpdateDisplaySeverity::Failure);
         assert!(
-            matches!(err, UpdateError::NotificationFetchFailed { .. }),
-            "expected NotificationFetchFailed, got {err:?}"
+            matches!(
+                result.error(),
+                Some(UpdateError::NotificationFetchFailed { .. })
+            ),
+            "expected NotificationFetchFailed, got {:?}",
+            result.error()
         );
         assert!(cache_file_names(cache.path()).is_empty());
         pages_mock.assert_async().await;
@@ -295,11 +315,11 @@ fn configured_notification_malformed_pages_falls_back_to_api_and_surfaces_fetch_
 }
 
 #[test]
-fn configured_notification_protocol_error_on_both_legs_surfaces_fetch_failed() {
+fn notification_protocol_error_on_both_legs_surfaces_fetch_failed() {
     get_runtime().block_on(async {
         let mut server = mockito::Server::new_async().await;
         let pages_mock = server
-            .mock("GET", "/protocol/pages")
+            .mock("GET", "/app-notification/manifest-latest.json")
             .with_status(503)
             .create_async()
             .await;
@@ -307,7 +327,7 @@ fn configured_notification_protocol_error_on_both_legs_surfaces_fetch_failed() {
             .mock(
                 "GET",
                 mockito::Matcher::Regex(
-                    r"^/protocol/api/repos/test-owner/updates/releases.*".into(),
+                    r"^/repos/evildarkarchon/CLASSIC-Fallout4/releases.*".into(),
                 ),
             )
             .with_status(503)
@@ -315,25 +335,14 @@ fn configured_notification_protocol_error_on_both_legs_surfaces_fetch_failed() {
             .await;
 
         let cache = TempDir::new().unwrap();
-        let config = endpoint_config(
-            &format!("{}/protocol/api", server.url()),
-            &format!("{}/protocol/pages", server.url()),
-            3_000,
-        );
-        let err = check_app_notification_configured(
-            "test-owner",
-            "updates",
-            "9.1.0",
-            &config,
-            &cache.path().to_string_lossy(),
-        )
-        .await
-        .expect_err("503 on both legs must return fetch failure");
+        let channel = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
+        let result = channel.check_app_updates("9.1.0").await;
 
-        assert!(
-            matches!(err, UpdateError::NotificationFetchFailed { .. }),
-            "expected NotificationFetchFailed, got {err:?}"
-        );
+        assert_eq!(result.outcome, AppUpdateOutcome::Failed);
+        assert!(matches!(
+            result.error(),
+            Some(UpdateError::NotificationFetchFailed { .. })
+        ));
         assert!(cache_file_names(cache.path()).is_empty());
         pages_mock.assert_async().await;
         api_mock.assert_async().await;
@@ -341,7 +350,7 @@ fn configured_notification_protocol_error_on_both_legs_surfaces_fetch_failed() {
 }
 
 #[test]
-fn configured_notification_timeout_on_stalling_pages_and_api_surfaces_fetch_failed() {
+fn notification_timeout_on_stalling_pages_and_api_surfaces_fetch_failed() {
     get_runtime().block_on(async {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -349,8 +358,6 @@ fn configured_notification_timeout_on_stalling_pages_and_api_surfaces_fetch_fail
         let addr = listener.local_addr().expect("listener address");
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
 
-        // Hold accepted sockets open without sending any response bytes until shutdown,
-        // forcing both the Pages and Releases API legs to hit the configured `timeout_ms`.
         let server_task = tokio::spawn(async move {
             let mut held_sockets = Vec::new();
             loop {
@@ -369,79 +376,58 @@ fn configured_notification_timeout_on_stalling_pages_and_api_surfaces_fetch_fail
         });
 
         let cache = TempDir::new().unwrap();
-        let config = endpoint_config(
-            &format!("http://{addr}/timeout/api"),
-            &format!("http://{addr}/timeout/pages"),
-            150,
-        );
+        let channel = channel_with_explicit_cache(&format!("http://{addr}"), cache.path(), 150);
 
         let started = Instant::now();
-        let err = check_app_notification_configured(
-            "test-owner",
-            "updates",
-            "9.1.0",
-            &config,
-            &cache.path().to_string_lossy(),
-        )
-        .await
-        .expect_err("stalling pages and API legs must time out");
+        let result = channel.check_app_updates("9.1.0").await;
         let elapsed = started.elapsed();
 
         let _ = shutdown_tx.send(());
         let _ = server_task.await;
 
+        assert_eq!(result.outcome, AppUpdateOutcome::Failed);
         assert!(
-            matches!(err, UpdateError::NotificationFetchFailed { .. }),
-            "expected NotificationFetchFailed on timeout, got {err:?}"
+            matches!(
+                result.error(),
+                Some(UpdateError::NotificationFetchFailed { .. })
+            ),
+            "expected NotificationFetchFailed on timeout, got {:?}",
+            result.error()
         );
         assert!(
             elapsed < Duration::from_secs(5),
-            "configured 150ms timeout should prevent waiting for the default 30s timeout (took {elapsed:?})"
+            "configured 150ms timeout should prevent waiting for default 30s (took {elapsed:?})"
         );
         assert!(cache_file_names(cache.path()).is_empty());
     });
 }
 
 #[test]
-fn configured_notification_unsupported_manifest_version_short_circuits_api() {
+fn notification_unsupported_manifest_version_short_circuits_api() {
     get_runtime().block_on(async {
         let mut server = mockito::Server::new_async().await;
         let unsupported = VALID_MANIFEST_BODY.replace("\"1.0\"", "\"2.0\"");
         let pages_mock = server
-            .mock("GET", "/unsupported/pages")
+            .mock("GET", "/app-notification/manifest-latest.json")
             .with_status(200)
             .with_body(unsupported)
             .create_async()
             .await;
         let api_mock = server
-            .mock(
-                "GET",
-                mockito::Matcher::Regex(r"^/unsupported/api/.*".into()),
-            )
+            .mock("GET", mockito::Matcher::Regex(r"^/repos/.*".into()))
             .expect(0)
             .create_async()
             .await;
 
         let cache = TempDir::new().unwrap();
-        let config = endpoint_config(
-            &format!("{}/unsupported/api", server.url()),
-            &format!("{}/unsupported/pages", server.url()),
-            3_000,
-        );
-        let err = check_app_notification_configured(
-            "test-owner",
-            "updates",
-            "9.1.0",
-            &config,
-            &cache.path().to_string_lossy(),
-        )
-        .await
-        .expect_err("unsupported manifest major version must fail");
+        let channel = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
+        let result = channel.check_app_updates("9.1.0").await;
 
-        assert!(
-            matches!(err, UpdateError::ManifestUnsupportedVersion { .. }),
-            "expected ManifestUnsupportedVersion, got {err:?}"
-        );
+        assert_eq!(result.outcome, AppUpdateOutcome::Failed);
+        assert!(matches!(
+            result.error(),
+            Some(UpdateError::ManifestUnsupportedVersion { .. })
+        ));
         assert!(cache_file_names(cache.path()).is_empty());
         pages_mock.assert_async().await;
         api_mock.assert_async().await;
@@ -449,40 +435,29 @@ fn configured_notification_unsupported_manifest_version_short_circuits_api() {
 }
 
 #[test]
-fn configured_notification_invalid_installed_version_fails_before_network() {
+fn notification_invalid_installed_version_fails_before_network() {
     get_runtime().block_on(async {
         let mut server = mockito::Server::new_async().await;
         let pages_mock = server
-            .mock("GET", "/invalid/pages")
+            .mock("GET", "/app-notification/manifest-latest.json")
             .expect(0)
             .create_async()
             .await;
         let api_mock = server
-            .mock("GET", mockito::Matcher::Regex(r"^/invalid/api/.*".into()))
+            .mock("GET", mockito::Matcher::Regex(r"^/repos/.*".into()))
             .expect(0)
             .create_async()
             .await;
 
         let cache = TempDir::new().unwrap();
-        let config = endpoint_config(
-            &format!("{}/invalid/api", server.url()),
-            &format!("{}/invalid/pages", server.url()),
-            3_000,
-        );
-        let err = check_app_notification_configured(
-            "test-owner",
-            "updates",
-            "bad",
-            &config,
-            &cache.path().to_string_lossy(),
-        )
-        .await
-        .expect_err("invalid installed version must fail before any HTTP call");
+        let channel = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
+        let result = channel.check_app_updates("bad").await;
 
-        assert!(
-            matches!(err, UpdateError::NotificationInstalledVersionParse { .. }),
-            "expected NotificationInstalledVersionParse, got {err:?}"
-        );
+        assert_eq!(result.outcome, AppUpdateOutcome::Failed);
+        assert!(matches!(
+            result.error(),
+            Some(UpdateError::NotificationInstalledVersionParse { .. })
+        ));
         assert!(cache_file_names(cache.path()).is_empty());
         pages_mock.assert_async().await;
         api_mock.assert_async().await;
@@ -490,18 +465,20 @@ fn configured_notification_invalid_installed_version_fails_before_network() {
 }
 
 #[test]
-fn configured_notification_absent_pages_404_and_empty_releases_returns_not_published() {
+fn notification_absent_pages_404_and_empty_releases_returns_not_published() {
     get_runtime().block_on(async {
         let mut server = mockito::Server::new_async().await;
         let pages_mock = server
-            .mock("GET", "/absent/pages")
+            .mock("GET", "/app-notification/manifest-latest.json")
             .with_status(404)
             .create_async()
             .await;
         let api_mock = server
             .mock(
                 "GET",
-                mockito::Matcher::Regex(r"^/absent/api/repos/test-owner/updates/releases.*".into()),
+                mockito::Matcher::Regex(
+                    r"^/repos/evildarkarchon/CLASSIC-Fallout4/releases.*".into(),
+                ),
             )
             .with_status(200)
             .with_header("content-type", "application/json")
@@ -510,27 +487,21 @@ fn configured_notification_absent_pages_404_and_empty_releases_returns_not_publi
             .await;
 
         let cache = TempDir::new().unwrap();
-        let config = endpoint_config(
-            &format!("{}/absent/api", server.url()),
-            &format!("{}/absent/pages", server.url()),
-            3_000,
-        );
-        let status = check_app_notification_configured(
-            "test-owner",
-            "updates",
-            "9.1.0",
-            &config,
-            &cache.path().to_string_lossy(),
-        )
-        .await
-        .expect("404 pages + empty releases should classify as NotPublished");
+        let channel = channel_with_explicit_cache(&server.url(), cache.path(), 3_000);
+        let result = channel.check_app_updates("9.1.0").await;
 
-        assert_eq!(status.classification, Classification::NotPublished);
-        assert!(status.latest_version.is_empty());
-        assert!(status.published_at.is_empty());
-        assert!(status.min_supported_version.is_none());
-        assert!(status.display.is_none());
-        assert!(status.parse_error.is_none());
+        assert_eq!(result.outcome, AppUpdateOutcome::NotPublished);
+        assert!(result.error().is_none());
+        assert_eq!(result.latest_version, None);
+        assert_eq!(result.published_at, None);
+        assert_eq!(result.min_supported_version, None);
+        assert_eq!(result.display.severity, UpdateDisplaySeverity::Info);
+        assert_eq!(
+            result.display.classification,
+            Some(Classification::NotPublished)
+        );
+        assert!(!result.display.is_actionable);
+        assert_eq!(result.display.cta_url, None);
         assert!(cache_file_names(cache.path()).is_empty());
         pages_mock.assert_async().await;
         api_mock.assert_async().await;

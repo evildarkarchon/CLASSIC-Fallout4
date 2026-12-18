@@ -418,12 +418,9 @@ fn the_generated_manifest_passes_the_real_client_validation() {
         .0
         .expect("manifest runs");
 
-    let manifest: classic_update_core::YamlManifest = serde_json::from_slice(
-        &std::fs::read(staging.join("manifest.json")).expect("manifest written"),
-    )
-    .expect("client parses the manifest");
+    let bytes = std::fs::read(staging.join("manifest.json")).expect("manifest written");
 
-    classic_update_core::validate_manifest(&manifest, "evildarkarchon", "CLASSIC-Fallout4")
+    classic_update_core::contract::validate_yaml_data_manifest_json(&bytes)
         .expect("client accepts the manifest");
 }
 

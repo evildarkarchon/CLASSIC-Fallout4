@@ -6,8 +6,7 @@ This page describes the cross-crate app-update notification flow. Companion to [
 
 For per-crate APIs:
 
-- [`classic-update-core`](classic-update-core.md) — `notification` module (`AppNotificationManifest`, `Classification` + `Vocabulary`, `DEFAULT_RELEASES_URL`, `resolve_cta_url`, `NotificationStatus`, `check_app_notification`) and `display` module (`AppNotificationDisplayContent`, `describe_app_notification`, `describe_app_notification_error`)
-- [`classic-path-core`](classic-path-core.md) — `notification_cache_dir`, `ensure_notification_cache_dir`
+- [`classic-update-core`](classic-update-core.md) — deepened first-party interface ([ADR-0018](../adr/0018-deepened-first-party-update-channels.md)): Tier-1 `check_app_updates(installed_version) -> AppUpdateCheck`, Tier-2 `UpdateChannel::custom(UpdateOverrides)`, `AppUpdateOutcome` / `Classification` + `Vocabulary`, `AppNotificationDisplayContent`, private relocated `notification_cache` (using `classic_shared_core::path_core::user_cache_root_with_env`), and `classic_update_core::contract::validate_app_notification_manifest_json` for `xtask` publish-agreement tests
 
 ---
 
@@ -37,66 +36,60 @@ Native CLI policy adds a read-only preflight before the network flow below. `--c
 
 ```
 ┌───────────────────────────────────────────────────────────────────┐
-│ check_app_notification(owner, repo, installed_version):           │
-│   1. GET https://<owner>.github.io/<repo>/app-notification/       │
-│      manifest-latest.json (Pages, sends If-None-Match when a      │
-│      cached ETag exists).                                         │
-│   2. On 200/304: parse, validate, classify. On success, clear     │
+│ check_app_updates(installed_version) -> AppUpdateCheck:           │
+│   1. Uses internal pooled HTTP client and first-party coordinates │
+│      (`evildarkarchon/CLASSIC-Fallout4`).                         │
+│   2. GET https://evildarkarchon.github.io/CLASSIC-Fallout4/       │
+│      app-notification/manifest-latest.json (Pages, sends          │
+│      If-None-Match when a cached ETag exists).                    │
+│   3. On 200/304: parse, validate, classify. On success, clear     │
 │      any stale fallback marker so the body is Pages-authoritative │
 │      again.                                                       │
-│   3. On manifest_version MAJOR > client max: surface              │
-│      `ManifestUnsupportedVersion` directly — short-circuit past   │
-│      the Releases fallback (same-schema asset would fail there).  │
-│   4. On other Pages failure: if a fresh fallback cache exists     │
-│      (marker present + body valid + within TTL), classify from    │
+│   4. On manifest_version MAJOR > client max: fold                 │
+│      `ManifestUnsupportedVersion` directly into `Failed` —        │
+│      short-circuit past the Releases fallback (same-schema asset  │
+│      would fail there).                                           │
+│   5. On other Pages failure: if a fresh fallback cache exists     │
+│      (marker present + body valid + within 6h TTL), classify from │
 │      cache and skip the Releases API — avoids rate-limit thrash   │
 │      during prolonged Pages outages. Otherwise hit Releases.      │
-│      Pages 404 is carried as NotFound so absence can be            │
+│      Pages 404 is carried as NotFound so absence can be           │
 │      distinguished from a Pages outage.                           │
-│   5. Releases fallback: list releases filtered by the             │
+│   6. Releases fallback: list releases filtered by the             │
 │      `app-notification-v*` prefix, newest tag, download           │
 │      `manifest.json`, parse, validate, classify, and seed the     │
 │      Pages cache (body + fallback marker, ETag cleared). Typed    │
-│      schema and validation rejections propagate directly.          │
-│   6. If Pages reports NotFound and Releases also finds no         │
+│      schema and validation rejections propagate directly.         │
+│   7. If Pages reports NotFound and Releases also finds no         │
 │      `app-notification-v*` release, purge the fallback cache      │
-│      (marker + body + ETag) and return NotPublished, so a later   │
+│      (marker + body + ETag) and return `NotPublished`, so a later │
 │      Pages outage cannot resurrect the unpublished manifest. A    │
 │      matching release missing `manifest.json` is a broken publish │
 │      and remains a fetch failure.                                 │
-│   7. Returns NotificationStatus { classification, latest_version, │
-│      published_at, min_supported_version?, display?, parse_error? │
-│      }.                                                           │
+│   8. Returns total `AppUpdateCheck { outcome, display,            │
+│      latest_version?, published_at?, min_supported_version? }`    │
+│      plus `.error() -> Option<&UpdateError>`.                     │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
-### Classification outcomes
+### Classification and outcome values
 
-Produced by `classic_update_core::notification::classify(installed, &manifest)`, except `NotPublished`, which is produced by the Pages/Releases fetch orchestrator when no manifest exists on either channel:
+Internal classification produces `Classification`, lifted into `AppUpdateOutcome` (which adds `Failed` for operational/decode/parse failures):
 
-| Classification | Vocabulary Token | Display Label | When | Caller SHOULD |
+| Outcome / Classification | Vocabulary Token | Display Label | When | Caller SHOULD |
 | --- | --- | --- | --- | --- |
-| `UpToDate` | `up_to_date` | `Up to date` | `installed >= latest_version` (covers CI pre-release builds "ahead of latest") | Report current; no user action needed. |
-| `UpdateAvailable` | `update_available` | `Update available` | `installed < latest_version` AND not deprecated | Surface display payload if present; open `resolve_cta_url(cta_url)` if user chooses. |
-| `DeprecatedClient` | `deprecated_client` | `Client deprecated` | `installed < min_supported_version` | Warn the user; recommend upgrade to `latest_version` via `resolve_cta_url(cta_url)`. |
-| `Unknown` | `unknown` | `Unknown status` | Direct `classify` callers pass an installed version or manifest `latest_version` that fails SemVer parse. Public `check_app_notification()` validates those inputs first and raises typed errors instead of returning `Unknown` for them. | Surface `parse_error`; do NOT silently treat as `UpToDate`. |
-| `NotPublished` | `not_published` | `Not published` | Pages returned `404 Not Found` and the Releases fallback found no matching `app-notification-v*` release. Manifest fields and `parse_error` are empty/absent. A matching notification release missing `manifest.json` is a broken publish and remains an error. | Treat as a benign success, not `UpToDate` and not an error; silent/background checks should not interrupt the user. |
+| `UpToDate` | `up_to_date` | `Up to date` | `installed >= latest_version` (covers CI pre-release builds "ahead of latest") | Render `display` verbatim; no user action needed. |
+| `UpdateAvailable` | `update_available` | `Update available` | `installed < latest_version` AND not deprecated | Render `display` verbatim; open pre-validated `display.cta_url` if user chooses. |
+| `DeprecatedClient` | `deprecated_client` | `Client deprecated` | `installed < min_supported_version` | Render `display` verbatim; recommend upgrade via pre-validated `display.cta_url`. |
+| `Unknown` | `unknown` | `Unknown status` | Version classification cannot establish ordering | Render `display` verbatim; do NOT silently treat as `UpToDate`. |
+| `NotPublished` | `not_published` | `Not published` | Pages returned `404 Not Found` and the Releases fallback found no matching `app-notification-v*` release. A matching notification release missing `manifest.json` is a broken publish and returns `Failed`. | Treat as a benign success, not `UpToDate` and not an error; silent/background checks should not interrupt the user. |
+| `Failed` (`AppUpdateOutcome` only) | `failed` | `Update check failed` | Network, cache I/O, manifest decode/version, or installed-version parse error (`.error()` is `Some(&UpdateError)`) | Render `display` verbatim; surface non-zero exit in CLI or failure status in UI. |
 
-`Classification` implements [`classic_vocabulary::Vocabulary`](classic-vocabulary.md) and exposes `Classification::display_label()`. Pure Rust frontends (`classic-tui`, and future `classic-iced`) render update outcomes via `classic_update_core::describe_app_notification` / `describe_app_notification_error*` and validate CTA links through `classic_update_core::resolve_cta_url` (which rejects any non-`https://` scheme and falls back to `DEFAULT_RELEASES_URL`) rather than writing local `Classification` naming tables or prose.
+Both `Classification` and `AppUpdateOutcome` implement [`classic_vocabulary::Vocabulary`](classic-vocabulary.md) and expose `display_label()`. Every frontend (`classic-iced`, `classic-tui`, `classic-cli`, and `classic-gui` via `classic::update::check_app_updates`) consumes `AppNotificationDisplayContent` directly, where `cta_url` is already `https://`-validated (falling back to the canonical GitHub Releases URL) and populated iff `is_actionable` is true.
 
 ### Cache layout
 
-Cache files live under the platform cache directory via
-`classic_path_core::notification_cache_dir(owner, repo)`. The resolver is
-namespaced by GitHub `<owner>/<repo>` so a check against repo A cannot
-seed repo B's manifest body, ETag, or fallback marker. Owner and repo
-segments are validated against the GitHub-allowed character set
-(`A-Za-z0-9._-`); any segment containing path separators, traversal
-markers (`.`/`..`), whitespace, or characters outside that set is
-rejected with a typed `PathError::InvalidPath`. Pre-namespacing caches at
-the unscoped `.../app-notification/` location are deliberately ignored
-rather than migrated — they are throwaway per-user state and the next
-successful check repopulates the new namespaced location.
+Cache storage is owned privately by `classic-update-core` (`notification_cache`, relocated from `classic-path-core` under [ADR-0018](../adr/0018-deepened-first-party-update-channels.md)) and resolves its OS root through `classic_shared_core::path_core::user_cache_root_with_env()`. The path is namespaced by `<owner>/<repo>` (`evildarkarchon/CLASSIC-Fallout4`) with segment validation against the GitHub-allowed character set (`A-Za-z0-9._-`). Pre-namespacing caches at the unscoped `.../app-notification/` location are deliberately ignored rather than migrated — they are throwaway per-user state and the next successful check repopulates the namespaced location.
 
 ```
 <platform-cache>/CLASSIC/app-notification/<owner>/<repo>/
@@ -116,13 +109,13 @@ When `fallback.marker` is present and its mtime is within TTL, a subsequent Page
 
 ## 3. Error contract (CXX bridge)
 
-The C++ bridge propagates the single unified `UpdateError` family (design decision D-05) with notification-specific variants `NotificationFetchFailed`, `NotificationDecode`, `NotificationInstalledVersionParse`, `NotificationCacheIo`. The notification path can also surface shared manifest-validation variants: `ManifestInvalid` when a fetched notification manifest violates cross-field invariants, and `ManifestUnsupportedVersion` when it advertises a newer `manifest_version` major. The shape it exposes follows the established bridge idiom:
+`classic::update::check_app_updates(installed_version)` never throws; it projects the total `AppUpdateCheck` onto `AppUpdateCheckDto` carrying frozen **Vocabulary Tokens** (`outcome`, `severity`) and core-owned **Display Content** (`label`, `headline`, `detail_lines`, `cta_url`, `is_actionable`). Underlying `UpdateError` variants (`NotificationFetchFailed`, `NotificationDecode`, `NotificationInstalledVersionParse`, `NotificationCacheIo`, `ManifestInvalid`, `ManifestUnsupportedVersion`) all map to `outcome == "failed"` with `severity == "failure"` and Rust-authored headline/detail lines.
 
-| Surface | Error shape |
+| Surface | Failure shape |
 | --- | --- |
-| C++ (CXX) | `NotificationStatusDto { classification = "error", error_message = "<Display>", …empty-string sentinels… }` |
+| C++ (CXX) | `AppUpdateCheckDto { outcome = "failed", severity = "failure", label = "Update check failed", headline = ..., detail_lines = ..., cta_url = "", is_actionable = false }` |
 
-Absence is not a failure: Pages `404 Not Found` plus no matching Releases manifest returns `Ok(NotificationStatus { classification: NotPublished, .. })`. CXX/GUI/CLI use the success string `"not_published"`. It represents a benign outcome and MUST NOT be surfaced as an exception, rejected promise, stderr line, non-zero exit, or warning dialog.
+Absence is not a failure: Pages `404 Not Found` plus no matching Releases manifest returns `AppUpdateOutcome::NotPublished` (`outcome == "not_published"`, `severity == "info"`, `is_actionable == false`). It represents a benign outcome and MUST NOT be surfaced as an exception, stderr line, non-zero exit, or warning dialog.
 
 Full precedent + examples: [`error-contract.md`](error-contract.md).
 
@@ -174,41 +167,24 @@ No database state, no `.prev` swap, no per-file rollback is required (and none i
 
 ---
 
-## 5. Relation to the binary-release update check
+## 5. Relation to the legacy binary-release check
 
-The notification channel **replaces** the old `GithubClient::get_latest_release` + `has_update` pathway on user-facing surfaces (TUI, CLI `--check-app-update`, GUI `CHECK UPDATES` button + Settings dialog). The old `GithubClient` surface is retained as `#[deprecated]` for compat-only diagnostic tooling; it no longer drives any user-visible update check.
+The notification channel replaced the old `GithubClient::get_latest_release` + `has_update` pathway on every user-facing surface (`classic-iced`, `classic-tui`, `classic-cli`, and `classic-gui`). Under [ADR-0018](../adr/0018-deepened-first-party-update-channels.md), `GithubClient` moved crate-private and those deprecated methods were retired outright.
 
-For the native CLI, notification delivery is downstream of typed User Settings policy: a disabled or untrusted Update Check preference never enters the notification channel. This policy gate is separate from notification classifications such as `NotPublished`; disabled means no fetch was attempted, while `NotPublished` is a benign result after both publish channels report absence.
+For the native CLI, notification delivery is downstream of typed User Settings policy: a disabled or untrusted Update Check preference never enters the notification channel. This policy gate is separate from notification outcomes such as `NotPublished`; disabled means no fetch was attempted, while `NotPublished` is a benign result after both publish channels report absence.
 
 ---
 
 ## See also
 
-- [`classic-update-core.md`](classic-update-core.md) — full `notification` module surface.
-- [`yaml-update-delivery.md`](yaml-update-delivery.md) — the adjacent (payload-carrying) YAML data delivery channel.
+- [`classic-update-core.md`](classic-update-core.md) — full two-tier `classic-update-core` interface.
+- [`yaml-update-delivery.md`](yaml-update-delivery.md) — the adjacent (payload-carrying) YAML Data Update Channel.
 - [`error-contract.md`](error-contract.md) — CXX bridge error shape conventions.
 
+---
 
-## Supported endpoint configuration
+## Custom endpoint & cache overrides (`UpdateChannel::custom`)
 
-Hosts using GitHub-compatible mirrors or an explicit notification manifest can call
-`check_app_notification_configured(owner, repo, installed_version, config_json, cache_dir)`.
-It is Rust API only: the CXX bridge does not export it, because no frontend calls it
-(#309). Return DTOs and typed failure conventions are identical to the default
-notification check. All parsing, validation, fallback,
-classification, and cache persistence remain in Rust.
+The former `check_app_notification_configured` and `UpdateEndpointConfig` exports were retired under [ADR-0018](../adr/0018-deepened-first-party-update-channels.md) in favor of the uniform Tier-2 seam `UpdateChannel::custom(UpdateOverrides)` (Rust-only; not exported on the CXX bridge under ADR-0013).
 
-`config_json` is a JSON object with optional `github_api_base_url` (default
-`https://api.github.com`), `notification_pages_url` (default repository GitHub Pages
-manifest), `timeout_ms` (default 30000, inclusive range 1–300000), and `token`
-(default null). Unknown fields are rejected. URLs must use HTTP or HTTPS and cannot
-contain embedded credentials or fragments. The GitHub API root omits `/repos/...`.
-The token is explicit; this operation never loads dotenv or ambient `GITHUB_TOKEN`.
-Pages requests retain their 5-second cap and also honor a shorter configured timeout.
-Existing default entry points retain their endpoint and credential behavior.
-
-An empty cache directory disables cache reads and writes. A nonempty directory is
-caller-owned storage for the existing manifest body, ETag, and fallback marker;
-cache behavior is otherwise unchanged. Configuration failures precede network I/O.
-Rust callers may construct `UpdateEndpointConfig` directly and use
-`GithubClient::with_endpoint_config` when reusing a client for release operations.
+`UpdateOverrides` accepts explicit `releases_base_url` (default `https://api.github.com`), optional `app_notification_pages_url`, `timeout` (`1ms..=300_000ms`, default 30s; Pages requests cap at 5s and honor shorter timeouts), explicit `token` (`None` by default; `UpdateChannel::custom` never reads `dotenvy` or ambient `GITHUB_TOKEN`), and `UpdateCacheOverride { user_cache_root, app_notification_cache: NotificationCacheOverride }` (`UnderUserCacheRoot`, `ExplicitDir(PathBuf)`, or `Disabled`). URL and timeout validation run eagerly inside `UpdateChannel::custom` before any network or cache I/O.

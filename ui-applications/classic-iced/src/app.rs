@@ -1417,14 +1417,14 @@ impl App {
             DecisionKind::DeleteReport { path } => {
                 self.reduce_results(results::Message::ConfirmDelete(path))
             }
-            DecisionKind::ApplyYamlDataUpdates { approved } => {
+            DecisionKind::ApplyYamlDataUpdates { approval } => {
                 let ctx = UpdatesContext {
                     classic_root: &self.classic_root,
                     update_check_enabled: self.settings.update_preferences().update_check(),
                     is_scan_or_recovery_active: self.scan.is_busy(),
                     shutting_down: self.shell.shutting_down,
                 };
-                let outcome = self.updates.confirm_yaml_apply(approved, ctx);
+                let outcome = self.updates.confirm_yaml_apply(approval, ctx);
                 self.apply_updates_outcome(outcome)
             }
             DecisionKind::RollbackYamlDataUpdate => {

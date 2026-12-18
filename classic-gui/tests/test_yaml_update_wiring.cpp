@@ -1,21 +1,9 @@
-// Qt Test coverage for yaml-update-delivery Section 12 — verifies the
-// settings-dialog controller wiring for the YAML data-update flow.
-//
-// Why this is a source-inspection test, not a runtime test:
-//   - The live `yaml_data_check_update` / `yaml_data_apply_update` paths hit GitHub
-//     Pages over HTTPS; we already cover the FFI round-trip in
-//     `test_yaml_update_bridge.cpp` (bridge reachability) and in the
-//     Rust-side `update.rs` unit tests (business-logic correctness).
-//   - The remaining risk at the GUI layer is *wiring drift* — a later
-//     refactor dropping the `Update Check` setting from the `enabled`
-//     argument, or accidentally removing the confirm prompt before
-//     `yaml_data_apply_update`, or leaving the Apply button permanently
-//     enabled. Those mistakes don't break a unit test of the bridge, but
-//     they do change the source. A source-inspection test catches them
-//     in the PR where they're introduced.
+// Qt Test coverage for ADR-0018 + yaml-update-delivery Section 12 — verifies
+// the GUI and CLI wiring against the deepened first-party `classic::update`
+// CXX bridge seams.
 //
 // Running requires the full MSVC + vcpkg + Qt 6 environment via
-// `classic-gui/build_gui.ps1 -Test`.
+// `pwsh -ExecutionPolicy Bypass -File classic-gui/build_gui.ps1 -Test`.
 
 #include <QFile>
 #include <QRegularExpression>
@@ -25,59 +13,37 @@ class YamlUpdateWiringTests : public QObject {
     Q_OBJECT
 
 private slots:
-    // 12.1: the Updates tab must build three distinct buttons (check / apply /
-    // rollback) and connect each to its dedicated slot. Regression guard
-    // against a future refactor that, say, folds apply into the check handler.
+    // The Updates tab must build three distinct YAML update buttons and wire each to its dedicated slot.
     void settings_dialog_wires_yaml_update_buttons_to_dedicated_slots();
 
-    // 12.1: the check slot must call the first-party bridge helper. Protects
-    // against reintroducing native Pages URL / tag prefix / schema builders.
+    // Check dispatches asynchronously with explicit Installation Root + enabled flag to the deepened bridge.
     void settings_dialog_check_slot_calls_first_party_bridge_helper();
 
-    // 12.4: the check slot must forward `Update Check: false` by passing
-    // `m_chkUpdateCheck->isChecked()` as the `enabled` argument. The bridge
-    // itself short-circuits to `tag=Disabled` in that case, so this is the
-    // sole wiring point that actually honors the setting in the GUI.
+    // Check forwards `m_chkUpdateCheck->isChecked()` and `m_installationRoot` through to `check_yaml_data_updates`.
     void settings_dialog_check_slot_forwards_update_check_setting();
 
-    // Both successful check outcomes must use the same incompatible-file
-    // population path so their diagnostics cannot drift apart.
-    void yaml_update_worker_reuses_incompatible_file_population();
+    // App update checks in SettingsDialog run asynchronously via UpdateWorker with zero classic::web or prose drift.
+    void settings_dialog_and_mainwindow_use_deepened_async_app_updates();
 
-    // 12.1: the apply slot must show a confirm dialog BEFORE calling the
-    // bridge. An accidental re-order ("apply then confirm") would make the
-    // bridge install files that the user declined.
+    // Apply shows core-owned `apply_confirmation` BEFORE dispatching `doApply` with explicit root + paired approval.
     void settings_dialog_apply_slot_confirms_before_install();
 
-    // 12.2: the rollback slot must show a confirm dialog and call the bridge.
-    // The "disabled when no .prev" UX nuance is deferred (the bridge returns
-    // a graceful outcome); at minimum the rollback path must reach the bridge
-    // and handle the graceful-no-prev return.
-    void settings_dialog_rollback_slot_calls_bridge_and_handles_no_prev();
+    // Rollback obtains core-owned confirmation via `yaml_data_rollback_confirmation` and calls `rollback_yaml_data_updates`.
+    void settings_dialog_rollback_slot_calls_bridge_and_uses_core_confirmation();
 
-    /// Verifies that YAML worker operations cannot overlap and that rollback
-    /// visibly disables every YAML action until its result handler runs.
+    // YAML worker operations cannot overlap and rollback disables all YAML buttons until completion.
     void settings_dialog_serializes_yaml_update_actions();
 
-    // 12.1 + 12.4: the Apply button must start disabled (nothing to apply
-    // until a successful Check reveals updates). After a check that returns
-    // tag=UpdateAvailable with >=1 compatible file, Apply must be re-enabled.
-    // This guards the two places Apply's enabled state changes.
+    // Apply starts disabled and re-enables only when `result.canApply && !result.approval.isEmpty()`.
     void settings_dialog_apply_button_starts_disabled_and_re_enables_on_update();
 
-    // 12.3: the CLI must register both flags and dispatch them to the
-    // dedicated handlers BEFORE running the scan pipeline. An accidental
-    // re-order would run the scan first and never reach the YAML update
-    // handlers.
+    // CLI registers all three YAML update flags and dispatches before running scan.
     void cli_registers_yaml_update_flags_and_dispatches_before_scan();
 
-    // 12.4 (CLI): the CLI handler must read the typed Update Check preference
-    // and pass it through to the bridge's `enabled` argument. Without this,
-    // the CLI would always hit the network regardless of user opt-out.
+    // CLI reads typed Update Check preference and forwards installation root + enabled to `check_yaml_data_updates`.
     void cli_handler_reads_update_check_setting_and_forwards_to_bridge();
 
-    // Native callers must use first-party bridge helpers instead of duplicating
-    // the channel URL, tag namespace, shippable file list, or schema ranges.
+    // Native callers use deepened first-party bridge helpers with zero recipe duplication, TAG_* switches, or classic::web.
     void native_yaml_update_callers_use_first_party_bridge_helpers();
 };
 
@@ -99,10 +65,15 @@ bool containsNativeYamlRecipeDuplication(const QString& source)
         QStringLiteral("YamlClientSchemaEntryDto"),
         QStringLiteral("kYamlPagesUrl"),
         QStringLiteral("kYamlTagPrefix"),
+        QStringLiteral("kYamlTagDisabled"),
+        QStringLiteral("kYamlTagUpdateAvailable"),
+        QStringLiteral("TAG_DISABLED"),
+        QStringLiteral("TAG_UPDATE_AVAILABLE"),
         QStringLiteral("https://evildarkarchon.github.io/CLASSIC-Fallout4/yaml-data/manifest-latest.json"),
         QStringLiteral("\"yaml-data-v\""),
         QStringLiteral("accepted_major"),
         QStringLiteral("accepted_minimum_minor"),
+        QStringLiteral("decision stale:"),
     };
     for (const auto& needle : forbidden) {
         if (source.contains(needle)) {
@@ -110,6 +81,13 @@ bool containsNativeYamlRecipeDuplication(const QString& source)
         }
     }
     return false;
+}
+
+bool containsRetiredWebSurface(const QString& source)
+{
+    return source.contains(QStringLiteral("classic::web")) ||
+           source.contains(QStringLiteral("classic_cxx_bridge/web.h")) ||
+           source.contains(QStringLiteral("web_get_user_agent"));
 }
 
 } // namespace
@@ -136,17 +114,13 @@ void YamlUpdateWiringTests::settings_dialog_wires_yaml_update_buttons_to_dedicat
 
 void YamlUpdateWiringTests::settings_dialog_check_slot_calls_first_party_bridge_helper()
 {
-    // Post-async-refactor: the bridge call itself lives in the worker
-    // translation unit. The dialog dispatches to the worker via
-    // `QMetaObject::invokeMethod` with a named slot. This test covers
-    // both halves of the split so regressions in either file surface.
     const QString worker = readFile(QStringLiteral("src/workers/yamlupdateworker.cpp"));
     QVERIFY2(!worker.isEmpty(), "yamlupdateworker.cpp must be readable");
 
-    QVERIFY2(worker.contains(QStringLiteral("classic::update::yaml_data_check_update(")),
-             "YamlUpdateWorker::doCheck should call the first-party yaml_data_check_update bridge");
+    QVERIFY2(worker.contains(QStringLiteral("classic::update::check_yaml_data_updates(")),
+             "YamlUpdateWorker::doCheck should call the deepened check_yaml_data_updates bridge");
     QVERIFY2(!containsNativeYamlRecipeDuplication(worker),
-             "YamlUpdateWorker must not duplicate Pages URL, tag prefix, or schema entries");
+             "YamlUpdateWorker must not duplicate Pages URL, tag prefix, numeric tags, or schema entries");
 
     const QString dialog = readFile(QStringLiteral("src/app/settingsdialog.cpp"));
     QVERIFY2(!dialog.isEmpty(), "settingsdialog.cpp must be readable");
@@ -159,35 +133,59 @@ void YamlUpdateWiringTests::settings_dialog_check_slot_forwards_update_check_set
     const QString dialog = readFile(QStringLiteral("src/app/settingsdialog.cpp"));
     QVERIFY2(!dialog.isEmpty(), "settingsdialog.cpp must be readable");
 
-    // The check slot must read the checkbox and pass the value as the
-    // `enabled` arg to the worker. Regex allows whitespace/reformatting.
-    const QRegularExpression gating(
-        QStringLiteral(R"(m_chkUpdateCheck\s*&&\s*m_chkUpdateCheck->isChecked\(\))"));
+    const QRegularExpression gating(QStringLiteral(R"(m_chkUpdateCheck\s*&&\s*m_chkUpdateCheck->isChecked\(\))"));
     QVERIFY2(gating.match(dialog).hasMatch(),
              "onCheckForYamlUpdates should derive `enabled` from m_chkUpdateCheck->isChecked()");
 
-    const QRegularExpression invoke(
-        QStringLiteral(R"(invokeMethod\(\s*m_yamlUpdateWorker\s*,\s*"doCheck"[^)]*Q_ARG\(\s*bool\s*,\s*enabled\s*\))"));
+    const QRegularExpression invoke(QStringLiteral(
+        R"(invokeMethod\(\s*m_yamlUpdateWorker\s*,\s*"doCheck"[^;]*Q_ARG\(\s*QString\s*,\s*m_installationRoot\s*\)[^;]*Q_ARG\(\s*bool\s*,\s*enabled\s*\))"));
     QVERIFY2(invoke.match(dialog).hasMatch(),
-             "onCheckForYamlUpdates must forward the Update Check setting as the bool arg to doCheck");
+             "onCheckForYamlUpdates must forward explicit m_installationRoot and enabled to doCheck");
 
-    // And the worker must actually pass `enabled` through to the first-party
-    // bridge helper.
     const QString worker = readFile(QStringLiteral("src/workers/yamlupdateworker.cpp"));
-    const QRegularExpression call(
-        QStringLiteral(R"(yaml_data_check_update\(\s*enabled\s*\))"));
+    const QRegularExpression call(QStringLiteral(R"(check_yaml_data_updates\([^;]*,\s*enabled\s*\))"));
     QVERIFY2(call.match(worker).hasMatch(),
-             "YamlUpdateWorker::doCheck must pass the enabled flag through to yaml_data_check_update");
+             "YamlUpdateWorker::doCheck must forward explicit Installation Root and enabled to check_yaml_data_updates");
 }
 
-void YamlUpdateWiringTests::yaml_update_worker_reuses_incompatible_file_population()
+void YamlUpdateWiringTests::settings_dialog_and_mainwindow_use_deepened_async_app_updates()
 {
-    const QString worker = readFile(QStringLiteral("src/workers/yamlupdateworker.cpp"));
-    QVERIFY2(!worker.isEmpty(), "yamlupdateworker.cpp must be readable");
+    const QString dialog = readFile(QStringLiteral("src/app/settingsdialog.cpp"));
+    QVERIFY2(!dialog.isEmpty(), "settingsdialog.cpp must be readable");
 
-    QCOMPARE(worker.count(QStringLiteral("populateIncompatibleFiles();")), 2);
-    QCOMPARE(worker.count(QStringLiteral("result.incompatibleFileNames.push_back")), 1);
-    QCOMPARE(worker.count(QStringLiteral("result.incompatibleReasons.push_back")), 1);
+    const qsizetype checkStart = dialog.indexOf(QStringLiteral("void SettingsDialog::onCheckForUpdates()"));
+    QVERIFY2(checkStart >= 0, "onCheckForUpdates must exist");
+    const qsizetype nextFn = dialog.indexOf(QStringLiteral("\nvoid SettingsDialog::"), checkStart + 1);
+    const QString body = dialog.mid(checkStart, (nextFn < 0 ? dialog.size() : nextFn) - checkStart);
+
+    QVERIFY2(body.contains(QStringLiteral("invokeMethod(m_appUpdateWorker, \"checkForUpdates\"")),
+             "SettingsDialog::onCheckForUpdates must dispatch asynchronously via UpdateWorker");
+    QVERIFY2(!dialog.contains(QStringLiteral("classic::update::check_app_updates")),
+             "SettingsDialog must not call classic::update::check_app_updates synchronously on the UI thread");
+    QVERIFY2(!dialog.contains(QStringLiteral("check_app_notification")),
+             "SettingsDialog must not reference retired check_app_notification");
+    QVERIFY2(!dialog.contains(QStringLiteral("classic_cxx_bridge/update.h")),
+             "SettingsDialog should leave all CXX update bridge calls in worker translation units");
+
+    const QString updateWorker = readFile(QStringLiteral("src/workers/updateworker.cpp"));
+    QVERIFY2(!updateWorker.isEmpty(), "updateworker.cpp must be readable");
+    QVERIFY2(updateWorker.contains(QStringLiteral("classic::update::check_app_updates(")),
+             "UpdateWorker must call classic::update::check_app_updates");
+    QVERIFY2(!updateWorker.contains(QStringLiteral("evildarkarchon")) &&
+                 !updateWorker.contains(QStringLiteral("CLASSIC-Fallout4")),
+             "UpdateWorker must not hardcode GitHub owner/repo slugs");
+    QVERIFY2(!containsRetiredWebSurface(updateWorker), "UpdateWorker must not reference retired classic::web");
+
+    const QString mainWindow = readFile(QStringLiteral("src/app/mainwindow.cpp"));
+    QVERIFY2(!mainWindow.isEmpty(), "mainwindow.cpp must be readable");
+    QVERIFY2(!mainWindow.contains(QStringLiteral("QVariantMap")) ||
+                 !mainWindow.contains(QStringLiteral("updateCheckCompleted, this, [this, explicitCheck](const QVariantMap")),
+             "MainWindow must consume typed AppUpdateDisplayResult rather than QVariantMap");
+    QVERIFY2(!mainWindow.contains(QStringLiteral("scheme == QLatin1String(\"https\")")),
+             "MainWindow must trust core-validated ctaUrl without duplicating HTTPS scheme validation");
+    QVERIFY2(mainWindow.contains(QStringLiteral("QDesktopServices::openUrl(QUrl(result.ctaUrl))")),
+             "MainWindow should open pre-validated result.ctaUrl when actionable");
+    QVERIFY2(!containsRetiredWebSurface(mainWindow), "MainWindow must not reference retired classic::web");
 }
 
 void YamlUpdateWiringTests::settings_dialog_apply_slot_confirms_before_install()
@@ -200,26 +198,27 @@ void YamlUpdateWiringTests::settings_dialog_apply_slot_confirms_before_install()
     const qsizetype nextFn = source.indexOf(QStringLiteral("\nvoid SettingsDialog::"), applyStart + 1);
     const QString body = source.mid(applyStart, (nextFn < 0 ? source.size() : nextFn) - applyStart);
 
-    // Post-async-refactor: confirm must happen before dispatch to the
-    // worker (which is what actually calls the bridge). An accidental
-    // reorder would kick off a download before the user confirmed.
     const qsizetype confirmIdx = body.indexOf(QStringLiteral("QMessageBox::question"));
     const qsizetype dispatchIdx = body.indexOf(QStringLiteral("invokeMethod(m_yamlUpdateWorker, \"doApply\""));
     QVERIFY2(confirmIdx >= 0, "onApplyYamlUpdates should show a confirm dialog");
+    QVERIFY2(body.contains(QStringLiteral("m_pendingApplyConfirmation")),
+             "onApplyYamlUpdates must render core-owned apply_confirmation copy");
     QVERIFY2(dispatchIdx >= 0, "onApplyYamlUpdates should dispatch the apply work to the worker");
     QVERIFY2(confirmIdx < dispatchIdx,
              "onApplyYamlUpdates must confirm BEFORE dispatching the apply — order matters");
+    QVERIFY2(body.contains(QStringLiteral("Q_ARG(QString, m_installationRoot)")) &&
+                 body.contains(QStringLiteral("Q_ARG(YamlDataUpdateApproval, m_pendingApproval)")),
+             "onApplyYamlUpdates must forward explicit m_installationRoot and paired m_pendingApproval");
 
-    // And the worker must call the bridge with the approved decision.
     const QString worker = readFile(QStringLiteral("src/workers/yamlupdateworker.cpp"));
-    QVERIFY2(worker.contains(QStringLiteral("classic::update::yaml_data_apply_update(")),
-             "YamlUpdateWorker::doApply should call the first-party yaml_data_apply_update bridge");
-    QVERIFY2(worker.contains(QStringLiteral("approvedTag")) &&
-                 worker.contains(QStringLiteral("approvedNames")),
-             "YamlUpdateWorker::doApply must forward the approved release tag and file names");
+    QVERIFY2(worker.contains(QStringLiteral("classic::update::apply_yaml_data_updates(")),
+             "YamlUpdateWorker::doApply should call the deepened apply_yaml_data_updates bridge");
+    QVERIFY2(worker.contains(QStringLiteral("YamlApprovedFileDto")) &&
+                 worker.contains(QStringLiteral("YamlDataUpdateApprovalDto")),
+             "YamlUpdateWorker::doApply must marshal paired YamlApprovedFileDto entries");
 }
 
-void YamlUpdateWiringTests::settings_dialog_rollback_slot_calls_bridge_and_handles_no_prev()
+void YamlUpdateWiringTests::settings_dialog_rollback_slot_calls_bridge_and_uses_core_confirmation()
 {
     const QString dialog = readFile(QStringLiteral("src/app/settingsdialog.cpp"));
     QVERIFY2(!dialog.isEmpty(), "settingsdialog.cpp must be readable");
@@ -227,28 +226,22 @@ void YamlUpdateWiringTests::settings_dialog_rollback_slot_calls_bridge_and_handl
     const qsizetype rollbackStart = dialog.indexOf(QStringLiteral("void SettingsDialog::onRollbackYamlUpdate()"));
     QVERIFY2(rollbackStart >= 0, "onRollbackYamlUpdate must exist");
     const qsizetype nextFn = dialog.indexOf(QStringLiteral("\nvoid SettingsDialog::"), rollbackStart + 1);
-    const QString body = dialog.mid(rollbackStart,
-                                    (nextFn < 0 ? dialog.size() : nextFn) - rollbackStart);
+    const QString body = dialog.mid(rollbackStart, (nextFn < 0 ? dialog.size() : nextFn) - rollbackStart);
 
-    // The slot dispatches the actual work to the worker; the handler
-    // (`onYamlRollbackFinished`) surfaces the "no previous version" text.
-    QVERIFY2(body.contains(QStringLiteral("invokeMethod(m_yamlUpdateWorker, \"doRollback\"")),
-             "onRollbackYamlUpdate should dispatch to the worker's doRollback slot");
-    QVERIFY2(dialog.contains(QStringLiteral("No previous version")),
-             "SettingsDialog must surface a \"no previous version\" message for the graceful-no-prev outcome");
+    const qsizetype confirmFetchIdx = body.indexOf(QStringLiteral("YamlUpdateWorker::rollbackConfirmation()"));
+    const qsizetype confirmDialogIdx = body.indexOf(QStringLiteral("QMessageBox::question"));
+    const qsizetype dispatchIdx = body.indexOf(QStringLiteral("invokeMethod(m_yamlUpdateWorker, \"doRollback\""));
+    QVERIFY2(confirmFetchIdx >= 0 && confirmDialogIdx > confirmFetchIdx && dispatchIdx > confirmDialogIdx,
+             "onRollbackYamlUpdate must fetch core rollback confirmation and confirm before dispatching doRollback");
 
-    // And the worker does the actual bridge call + categorization.
     const QString worker = readFile(QStringLiteral("src/workers/yamlupdateworker.cpp"));
-    QVERIFY2(worker.contains(QStringLiteral("classic::update::yaml_data_rollback_update(")),
-             "YamlUpdateWorker::doRollback should call the first-party yaml_data_rollback_update bridge");
-    QVERIFY2(worker.contains(QStringLiteral("rolled_back")),
-             "YamlUpdateWorker::doRollback should inspect rolled_back results");
-    QVERIFY2(worker.contains(QStringLiteral("no_previous_version")),
-             "YamlUpdateWorker::doRollback should inspect no_previous_version results");
-    QVERIFY2(worker.contains(QStringLiteral("failed_files")),
-             "YamlUpdateWorker::doRollback should inspect failed_files results");
-    QVERIFY2(worker.contains(QStringLiteral("failure_reasons")),
-             "YamlUpdateWorker::doRollback should inspect failure_reasons results");
+    QVERIFY2(worker.contains(QStringLiteral("classic::update::yaml_data_rollback_confirmation()")),
+             "YamlUpdateWorker::rollbackConfirmation should call classic::update::yaml_data_rollback_confirmation");
+    QVERIFY2(worker.contains(QStringLiteral("classic::update::rollback_yaml_data_updates()")),
+             "YamlUpdateWorker::doRollback should call classic::update::rollback_yaml_data_updates");
+    QVERIFY2(worker.contains(QStringLiteral("dto.outcome")) && worker.contains(QStringLiteral("dto.severity")) &&
+                 worker.contains(QStringLiteral("dto.headline")) && worker.contains(QStringLiteral("dto.detail_lines")),
+             "YamlUpdateWorker::doRollback should project core Display Content and frozen tokens");
 }
 
 void YamlUpdateWiringTests::settings_dialog_serializes_yaml_update_actions()
@@ -297,10 +290,9 @@ void YamlUpdateWiringTests::settings_dialog_serializes_yaml_update_actions()
     const QString finishedBody = functionBody(QStringLiteral("void SettingsDialog::onYamlRollbackFinished"));
     QVERIFY2(finishedBody.contains(QStringLiteral("m_btnCheckYamlUpdates->setEnabled(true)")),
              "Rollback completion must restore Check");
-    QVERIFY2(finishedBody.contains(QStringLiteral("m_approvedReleaseTag.clear()")) &&
-                 finishedBody.contains(QStringLiteral("m_approvedFileNames.clear()")) &&
-                 finishedBody.contains(QStringLiteral("m_approvedFileSha256.clear()")),
-             "Rollback completion must invalidate the reviewed decision because the installed state changed");
+    QVERIFY2(finishedBody.contains(QStringLiteral("m_pendingApproval.clear()")) &&
+                 finishedBody.contains(QStringLiteral("m_pendingApplyConfirmation.clear()")),
+             "Rollback completion must invalidate the reviewed approval because the installed state changed");
     QVERIFY2(finishedBody.contains(QStringLiteral("m_btnApplyYamlUpdates->setEnabled(false)")),
              "Rollback completion must keep Apply disabled until a fresh Check reviews the new installed state");
     QVERIFY2(finishedBody.contains(QStringLiteral("m_btnRollbackYamlUpdates->setEnabled(true)")),
@@ -312,22 +304,18 @@ void YamlUpdateWiringTests::settings_dialog_apply_button_starts_disabled_and_re_
     const QString source = readFile(QStringLiteral("src/app/settingsdialog.cpp"));
     QVERIFY2(!source.isEmpty(), "settingsdialog.cpp must be readable");
 
-    // The tab-building code must call setEnabled(false) on the Apply button
-    // at construction time — the disabled-by-default UX invariant.
-    const QRegularExpression initialDisabled(
-        QStringLiteral(R"(m_btnApplyYamlUpdates->setEnabled\(false\))"));
+    const QRegularExpression initialDisabled(QStringLiteral(R"(m_btnApplyYamlUpdates->setEnabled\(false\))"));
     QVERIFY2(initialDisabled.match(source).hasMatch(),
              "Apply button must start disabled (nothing to apply until Check reveals updates)");
 
-    // Post-async-refactor: the re-enable happens in the queued-result
-    // handler, not in the button slot. Anchor the test on the handler.
     const qsizetype handlerStart = source.indexOf(QStringLiteral("void SettingsDialog::onYamlCheckFinished"));
     QVERIFY2(handlerStart >= 0, "onYamlCheckFinished must exist to receive worker results");
     const qsizetype nextFn = source.indexOf(QStringLiteral("\nvoid SettingsDialog::"), handlerStart + 1);
-    const QString body = source.mid(handlerStart,
-                                    (nextFn < 0 ? source.size() : nextFn) - handlerStart);
-    QVERIFY2(body.contains(QStringLiteral("m_btnApplyYamlUpdates->setEnabled(count > 0)")),
-             "onYamlCheckFinished must re-enable Apply when compatible files are available");
+    const QString body = source.mid(handlerStart, (nextFn < 0 ? source.size() : nextFn) - handlerStart);
+    QVERIFY2(body.contains(QStringLiteral("result.canApply && !result.approval.isEmpty()")),
+             "onYamlCheckFinished must gate Apply strictly on result.canApply && !result.approval.isEmpty()");
+    QVERIFY2(body.contains(QStringLiteral("m_btnApplyYamlUpdates->setEnabled(true)")),
+             "onYamlCheckFinished must re-enable Apply when compatible updates are approved");
 }
 
 void YamlUpdateWiringTests::cli_registers_yaml_update_flags_and_dispatches_before_scan()
@@ -368,42 +356,43 @@ void YamlUpdateWiringTests::cli_handler_reads_update_check_setting_and_forwards_
     QVERIFY2(handlerSource.contains(QStringLiteral("read_update_check_setting")),
              "CLI handler should use a dedicated setting-reader helper");
 
-    // The `enabled` variable derived from the setting must be forwarded to
-    // the first-party YAML Data check helper.
-    const QRegularExpression forward(
-        QStringLiteral(R"(yaml_data_check_update\(\s*enabled\s*\))"));
+    const QRegularExpression forward(QStringLiteral(R"(check_yaml_data_updates\([^;]*,\s*enabled\s*\))"));
     QVERIFY2(forward.match(handlerSource).hasMatch(),
-             "CLI handler must pass the Update Check setting to yaml_data_check_update");
+             "CLI handler must pass the explicit Installation Root and Update Check setting to check_yaml_data_updates");
 }
 
 void YamlUpdateWiringTests::native_yaml_update_callers_use_first_party_bridge_helpers()
 {
     const QString cliSource = readFile(QStringLiteral("../classic-cli/src/yaml_update.cpp"));
     QVERIFY2(!cliSource.isEmpty(), "classic-cli/src/yaml_update.cpp must be readable");
-    QVERIFY2(cliSource.contains(QStringLiteral("classic::update::yaml_data_check_update(")),
-             "CLI check path should call yaml_data_check_update");
-    QVERIFY2(cliSource.contains(QStringLiteral("classic::update::yaml_data_apply_update(")),
-             "CLI apply path should call yaml_data_apply_update");
-    QVERIFY2(cliSource.contains(QStringLiteral("classic::update::yaml_data_rollback_update(")),
-             "CLI rollback path should call yaml_data_rollback_update");
+    QVERIFY2(cliSource.contains(QStringLiteral("classic::update::check_yaml_data_updates(")),
+             "CLI check path should call check_yaml_data_updates");
+    QVERIFY2(cliSource.contains(QStringLiteral("classic::update::apply_yaml_data_updates(")),
+             "CLI apply path should call apply_yaml_data_updates");
+    QVERIFY2(cliSource.contains(QStringLiteral("classic::update::rollback_yaml_data_updates(")),
+             "CLI rollback path should call rollback_yaml_data_updates");
     QVERIFY2(!containsNativeYamlRecipeDuplication(cliSource),
-             "CLI must not duplicate YAML Data channel constants or schema entries");
+             "CLI must not duplicate YAML Data channel constants, numeric tags, or schema entries");
 
     const QString dialogSource = readFile(QStringLiteral("src/app/settingsdialog.cpp"));
     QVERIFY2(!dialogSource.isEmpty(), "settingsdialog.cpp must be readable");
     QVERIFY2(!containsNativeYamlRecipeDuplication(dialogSource),
-             "SettingsDialog must not duplicate YAML Data channel constants or schema entries");
+             "SettingsDialog must not duplicate YAML Data channel constants, numeric tags, or schema entries");
+    QVERIFY2(!containsRetiredWebSurface(dialogSource), "SettingsDialog must not reference retired classic::web");
 
     const QString workerSource = readFile(QStringLiteral("src/workers/yamlupdateworker.cpp"));
     QVERIFY2(!workerSource.isEmpty(), "yamlupdateworker.cpp must be readable");
-    QVERIFY2(workerSource.contains(QStringLiteral("classic::update::yaml_data_check_update(")),
-             "YamlUpdateWorker check path should call yaml_data_check_update");
-    QVERIFY2(workerSource.contains(QStringLiteral("classic::update::yaml_data_apply_update(")),
-             "YamlUpdateWorker apply path should call yaml_data_apply_update");
-    QVERIFY2(workerSource.contains(QStringLiteral("classic::update::yaml_data_rollback_update(")),
-             "YamlUpdateWorker rollback path should call yaml_data_rollback_update");
+    QVERIFY2(workerSource.contains(QStringLiteral("classic::update::check_yaml_data_updates(")),
+             "YamlUpdateWorker check path should call check_yaml_data_updates");
+    QVERIFY2(workerSource.contains(QStringLiteral("classic::update::apply_yaml_data_updates(")),
+             "YamlUpdateWorker apply path should call apply_yaml_data_updates");
+    QVERIFY2(workerSource.contains(QStringLiteral("classic::update::rollback_yaml_data_updates(")),
+             "YamlUpdateWorker rollback path should call rollback_yaml_data_updates");
+    QVERIFY2(workerSource.contains(QStringLiteral("classic::update::yaml_data_rollback_confirmation(")),
+             "YamlUpdateWorker should call yaml_data_rollback_confirmation");
     QVERIFY2(!containsNativeYamlRecipeDuplication(workerSource),
-             "YamlUpdateWorker must not duplicate YAML Data channel constants or schema entries");
+             "YamlUpdateWorker must not duplicate YAML Data channel constants, numeric tags, or schema entries");
+    QVERIFY2(!containsRetiredWebSurface(workerSource), "YamlUpdateWorker must not reference retired classic::web");
 }
 
 QTEST_MAIN(YamlUpdateWiringTests)

@@ -422,6 +422,29 @@
           "from_yaml_paths",
           "PathBacked"
         ]
+      },
+      {
+        "path": "business-logic/classic-update-core/src/lib.rs",
+        "symbols": [
+          "GithubClient",
+          "check_yaml_update",
+          "apply_yaml_update",
+          "apply_yaml_update_with_decision",
+          "rollback_yaml_update",
+          "check_app_notification",
+          "check_app_notification_configured",
+          "UpdateCheckConfig",
+          "ApprovedUpdate",
+          "describe_app_notification",
+          "describe_yaml_update_status"
+        ]
+      },
+      {
+        "path": "business-logic/classic-path-core/src/lib.rs",
+        "symbols": [
+          "notification_cache_dir",
+          "ensure_notification_cache_dir"
+        ]
       }
     ],
     "cxx": [
@@ -497,6 +520,31 @@
           "yaml_ops_new",
           "yaml_ops_load_file",
           "yaml_ops_get_string"
+        ]
+      },
+      {
+        "path": "cpp-bindings/classic-cpp-bridge/src/lib.rs",
+        "symbols": [
+          "pub mod web"
+        ]
+      },
+      {
+        "path": "cpp-bindings/classic-cpp-bridge/src/web.rs",
+        "symbols": [
+          "web_get_user_agent"
+        ],
+        "optional": true
+      },
+      {
+        "path": "cpp-bindings/classic-cpp-bridge/src/update.rs",
+        "symbols": [
+          "check_app_notification",
+          "yaml_data_check_update",
+          "yaml_data_apply_update",
+          "yaml_data_rollback_update",
+          "NotificationStatusDto",
+          "YamlUpdateStatusDto",
+          "TAG_DISABLED"
         ]
       }
     ]

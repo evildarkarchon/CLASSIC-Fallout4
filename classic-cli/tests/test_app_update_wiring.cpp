@@ -19,21 +19,25 @@ std::string read_source(const char* relative_path) {
 
 } // namespace
 
-TEST_CASE("App update not_published classification is benign", "[app_update]") {
+TEST_CASE("App update CLI calls deepened check_app_updates without hardcoded repo coordinates", "[app_update]") {
     const std::string source = read_source("src/app_update.cpp");
-    REQUIRE(source.find("kClassificationNotPublished") != std::string::npos);
 
-    const auto branch_start = source.find(
-        "is_classification(status.classification, kClassificationNotPublished)");
-    REQUIRE(branch_start != std::string::npos);
+    REQUIRE(source.find("classic::update::check_app_updates(") != std::string::npos);
+    REQUIRE(source.find("check_app_notification") == std::string::npos);
+    REQUIRE(source.find("\"evildarkarchon\"") == std::string::npos);
+    REQUIRE(source.find("\"CLASSIC-Fallout4\"") == std::string::npos);
+    REQUIRE(source.find("kOutcomeNotPublished") != std::string::npos);
+    REQUIRE(source.find("kOutcomeFailed") != std::string::npos);
+}
 
-    const auto branch_end = source.find(
-        "is_classification(status.classification, kClassificationError)", branch_start);
-    REQUIRE(branch_end != std::string::npos);
+TEST_CASE("YAML update CLI calls deepened explicit-root bridge entry points without numeric tags", "[yaml_update]") {
+    const std::string source = read_source("src/yaml_update.cpp");
 
-    const std::string branch = source.substr(branch_start, branch_end - branch_start);
-    REQUIRE(branch.find("No update information is currently published.") != std::string::npos);
-    REQUIRE(branch.find("return 0") != std::string::npos);
-    REQUIRE(branch.find("stderr") == std::string::npos);
-    REQUIRE(branch.find("return 1") == std::string::npos);
+    REQUIRE(source.find("classic::update::check_yaml_data_updates(") != std::string::npos);
+    REQUIRE(source.find("classic::update::apply_yaml_data_updates(") != std::string::npos);
+    REQUIRE(source.find("classic::update::rollback_yaml_data_updates()") != std::string::npos);
+    REQUIRE(source.find("yaml_data_check_update") == std::string::npos);
+    REQUIRE(source.find("yaml_data_apply_update") == std::string::npos);
+    REQUIRE(source.find("yaml_data_rollback_update") == std::string::npos);
+    REQUIRE(source.find("kYamlTag") == std::string::npos);
 }

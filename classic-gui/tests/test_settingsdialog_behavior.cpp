@@ -132,6 +132,8 @@ private slots:
     void reset_uses_rust_owned_defaults_and_clears_dependent_executable();
     /// Verifies that rollback invalidates the reviewed update decision and disables Apply.
     void rollback_requires_a_fresh_update_check_before_apply();
+    /// Verifies that YAML check/apply and app-update handlers render core Display Content verbatim.
+    void update_handlers_render_display_content_and_respect_recheck();
 };
 
 void SettingsDialogBehaviorTests::cancel_discards_widget_changes_without_writing()
@@ -414,20 +416,79 @@ void SettingsDialogBehaviorTests::rollback_requires_a_fresh_update_check_before_
     QVERIFY(apply);
 
     YamlCheckResult check;
-    check.status = QStringLiteral("updateAvailable");
-    check.releaseTag = QStringLiteral("yaml-data-v2");
-    check.compatibleFileNames = {QStringLiteral("CLASSIC Fallout4.yaml")};
-    check.compatibleFileSha256 = {QString(64, QLatin1Char('a'))};
+    check.outcome = QStringLiteral("update_available");
+    check.severity = QStringLiteral("notice");
+    check.headline = QStringLiteral("1 compatible YAML Data file available in release yaml-data-v2.");
+    check.compatibleFiles = {QStringLiteral("CLASSIC Fallout4.yaml (schema 2.2, 1024 bytes)")};
+    check.canApply = true;
+    check.approval.releaseTag = QStringLiteral("yaml-data-v2");
+    check.approval.files = {YamlApprovedFile{QStringLiteral("CLASSIC Fallout4.yaml"), QString(64, QLatin1Char('a'))}};
+    check.applyConfirmation.title = QStringLiteral("Apply YAML Data Updates");
+    check.applyConfirmation.summary = QStringLiteral("Download and install 1 approved YAML Data file?");
     QVERIFY(QMetaObject::invokeMethod(&dialog, "onYamlCheckFinished", Qt::DirectConnection,
                                       Q_ARG(YamlCheckResult, check)));
     QVERIFY(apply->isEnabled());
 
     YamlRollbackResult rollback;
-    rollback.rolledBack = check.compatibleFileNames;
+    rollback.outcome = QStringLiteral("rolled_back");
+    rollback.severity = QStringLiteral("success");
+    rollback.headline = QStringLiteral("Rolled back 1 YAML Data file.");
+    rollback.detailLines = {QStringLiteral("Rolled back CLASSIC Fallout4.yaml.")};
     QVERIFY(QMetaObject::invokeMethod(&dialog, "onYamlRollbackFinished", Qt::DirectConnection,
                                       Q_ARG(YamlRollbackResult, rollback)));
 
     QVERIFY(!apply->isEnabled());
+}
+
+void SettingsDialogBehaviorTests::update_handlers_render_display_content_and_respect_recheck()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    writeSettings(root.path(), dialogSettings());
+    SettingsDialog dialog(root.path(), nullptr);
+    auto* apply = findButton(dialog, QStringLiteral("Apply Data Updates"));
+    auto* checkNow = findButton(dialog, QStringLiteral("Check for Updates Now"));
+    QVERIFY(apply);
+    QVERIFY(checkNow);
+
+    YamlCheckResult check;
+    check.outcome = QStringLiteral("update_available");
+    check.severity = QStringLiteral("notice");
+    check.headline = QStringLiteral("1 compatible YAML Data file available in release yaml-data-v3.");
+    check.compatibleFiles = {QStringLiteral("CLASSIC Main.yaml (schema 2.2, 512 bytes)")};
+    check.incompatibleFiles = {QStringLiteral("CLASSIC Future.yaml (schema 3.0 — requires newer CLASSIC)")};
+    check.upgradeNotice = QStringLiteral("Upgrade CLASSIC to consume the newer YAML Data.");
+    check.canApply = true;
+    check.approval.releaseTag = QStringLiteral("yaml-data-v3");
+    check.approval.files = {YamlApprovedFile{QStringLiteral("CLASSIC Main.yaml"), QString(64, QLatin1Char('b'))}};
+    check.applyConfirmation.title = QStringLiteral("Apply YAML Data Updates");
+    check.applyConfirmation.summary = QStringLiteral("Download and install 1 approved YAML Data file?");
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "onYamlCheckFinished", Qt::DirectConnection,
+                                      Q_ARG(YamlCheckResult, check)));
+    QVERIFY(apply->isEnabled());
+
+    YamlApplyResult staleApply;
+    staleApply.outcome = QStringLiteral("stale_approval");
+    staleApply.severity = QStringLiteral("warning");
+    staleApply.headline = QStringLiteral("Approved YAML Data release yaml-data-v3 is stale; live release is yaml-data-v4.");
+    staleApply.detailLines = {QStringLiteral("Run \"Check for Data Updates\" again to review the latest release before applying.")};
+    staleApply.requiresRecheck = true;
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "onYamlApplyFinished", Qt::DirectConnection,
+                                      Q_ARG(YamlApplyResult, staleApply)));
+    QVERIFY(!apply->isEnabled());
+
+    AppUpdateDisplayResult appUpdate;
+    appUpdate.outcome = QStringLiteral("update_available");
+    appUpdate.severity = QStringLiteral("notice");
+    appUpdate.label = QStringLiteral("Update available");
+    appUpdate.headline = QStringLiteral("Update available: v9.3.0");
+    appUpdate.detailLines = {QStringLiteral("Release notes summary.")};
+    appUpdate.ctaUrl = QStringLiteral("https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/tag/v9.3.0");
+    appUpdate.isActionable = true;
+    checkNow->setEnabled(false);
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "onAppUpdateCheckFinished", Qt::DirectConnection,
+                                      Q_ARG(AppUpdateDisplayResult, appUpdate)));
+    QVERIFY(checkNow->isEnabled());
 }
 
 QTEST_MAIN(SettingsDialogBehaviorTests)

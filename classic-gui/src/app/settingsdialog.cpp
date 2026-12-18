@@ -23,22 +23,154 @@
 #include "core/rust_qt_bridge.h"
 #include "core/signalhub.h"
 #include "widgets/toggleswitch.h"
+#include "workers/updateworker.h"
 #include "workers/yamlupdateworker.h"
 
-#include "classic_cxx_bridge/update.h"
 #include "classic_cxx_bridge/path.h"
 #include "rust/cxx.h"
 
+namespace {
+
+/// Maps frozen `UpdateDisplaySeverity` Vocabulary Tokens to the GUI dark-theme palette.
+QString updateSeverityColor(const QString& severity)
+{
+    if (severity == QLatin1String("notice")) {
+        return QStringLiteral("#5599dd");
+    }
+    if (severity == QLatin1String("warning")) {
+        return QStringLiteral("#e8b339");
+    }
+    if (severity == QLatin1String("failure")) {
+        return QStringLiteral("#ff6b6b");
+    }
+    if (severity == QLatin1String("success")) {
+        return QStringLiteral("#52ff52");
+    }
+    return QStringLiteral("#e0e0e0");
+}
+
+void applyUpdateSeverityStyle(QLabel* label, const QString& severity)
+{
+    if (!label) {
+        return;
+    }
+    if (severity.isEmpty()) {
+        label->setStyleSheet(QString());
+        return;
+    }
+    label->setStyleSheet(QStringLiteral("color: %1;").arg(updateSeverityColor(severity)));
+}
+
+QString formatConfirmationBody(const YamlOperationConfirmation& confirmation)
+{
+    QStringList sections;
+    if (!confirmation.summary.isEmpty()) {
+        sections.push_back(confirmation.summary);
+    }
+    if (!confirmation.detailLines.isEmpty()) {
+        sections.push_back(confirmation.detailLines.join(QLatin1Char('\n')));
+    }
+    return sections.join(QStringLiteral("\n\n"));
+}
+
+QString formatAppUpdateStatus(const AppUpdateDisplayResult& result)
+{
+    QStringList lines;
+    if (!result.headline.isEmpty()) {
+        lines.push_back(result.headline);
+    }
+    for (const QString& line : result.detailLines) {
+        if (!line.isEmpty()) {
+            lines.push_back(line);
+        }
+    }
+    if (result.isActionable && !result.ctaUrl.isEmpty()) {
+        lines.push_back(result.ctaUrl);
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+QString formatYamlCheckDisplay(const YamlCheckResult& result)
+{
+    QStringList lines;
+    if (!result.headline.isEmpty()) {
+        lines.push_back(result.headline);
+    }
+    for (const QString& line : result.detailLines) {
+        if (!line.isEmpty()) {
+            lines.push_back(line);
+        }
+    }
+    for (const QString& fileLine : result.compatibleFiles) {
+        if (!fileLine.isEmpty()) {
+            lines.push_back(QStringLiteral("• ") + fileLine);
+        }
+    }
+    for (const QString& fileLine : result.incompatibleFiles) {
+        if (!fileLine.isEmpty()) {
+            lines.push_back(QStringLiteral("• ") + fileLine);
+        }
+    }
+    if (!result.upgradeNotice.isEmpty()) {
+        lines.push_back(result.upgradeNotice);
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+QString formatYamlApplyDisplay(const YamlApplyResult& result)
+{
+    QStringList lines;
+    if (!result.headline.isEmpty()) {
+        lines.push_back(result.headline);
+    }
+    for (const QString& line : result.detailLines) {
+        if (!line.isEmpty()) {
+            lines.push_back(line);
+        }
+    }
+    for (const QString& line : result.installedLines) {
+        if (!line.isEmpty()) {
+            lines.push_back(QStringLiteral("• ") + line);
+        }
+    }
+    for (const QString& line : result.failedLines) {
+        if (!line.isEmpty()) {
+            lines.push_back(QStringLiteral("• ") + line);
+        }
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+QString formatYamlRollbackDisplay(const YamlRollbackResult& result)
+{
+    QStringList lines;
+    if (!result.headline.isEmpty()) {
+        lines.push_back(result.headline);
+    }
+    for (const QString& line : result.detailLines) {
+        if (!line.isEmpty()) {
+            lines.push_back(line);
+        }
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+} // namespace
+
 // ── Construction ───────────────────────────────────────────────────
 
-SettingsDialog::SettingsDialog(const QString& dataDir, SignalHub* signalHub, QWidget* parent)
+SettingsDialog::SettingsDialog(const QString& installationRoot, SignalHub* signalHub, QWidget* parent)
     : QDialog(parent)
-    , m_dataDir(dataDir)
+    , m_installationRoot(installationRoot)
     , m_signalHub(signalHub)
 {
-    // Register the YAML update result structs with Qt's meta system so
-    // queued signals across the worker thread can marshal them. Safe to
-    // call repeatedly — Qt deduplicates internally.
+    // Register the update result structs with Qt's meta system so queued
+    // signals across worker threads can marshal them. Safe to call repeatedly
+    // — Qt deduplicates internally.
+    qRegisterMetaType<AppUpdateDisplayResult>("AppUpdateDisplayResult");
+    qRegisterMetaType<YamlApprovedFile>("YamlApprovedFile");
+    qRegisterMetaType<YamlDataUpdateApproval>("YamlDataUpdateApproval");
+    qRegisterMetaType<YamlOperationConfirmation>("YamlOperationConfirmation");
     qRegisterMetaType<YamlCheckResult>("YamlCheckResult");
     qRegisterMetaType<YamlApplyResult>("YamlApplyResult");
     qRegisterMetaType<YamlRollbackResult>("YamlRollbackResult");
@@ -51,11 +183,13 @@ SettingsDialog::SettingsDialog(const QString& dataDir, SignalHub* signalHub, QWi
 
 SettingsDialog::~SettingsDialog()
 {
-    // Tear down the worker thread cleanly. `QThread::quit` returns as
-    // soon as the current slot finishes, so in-flight check/apply work
-    // runs to completion on this thread instead of being interrupted.
-    // `wait` blocks briefly on the UI thread during dialog close; the
-    // alternative (interrupting a network call mid-flight) is worse.
+    // Tear down worker threads cleanly. `QThread::quit` returns as soon as the
+    // current slot finishes, so in-flight check/apply work runs to completion
+    // instead of being interrupted.
+    if (m_appUpdateThread) {
+        m_appUpdateThread->quit();
+        m_appUpdateThread->wait();
+    }
     if (m_yamlUpdateThread) {
         m_yamlUpdateThread->quit();
         m_yamlUpdateThread->wait();
@@ -83,13 +217,13 @@ void SettingsDialog::reject()
 
 bool SettingsDialog::canCloseDialog()
 {
-    if (!m_yamlUpdateBusy) {
+    if (!m_yamlUpdateBusy && !m_appUpdateBusy) {
         return true;
     }
 
     QMessageBox::information(
-        this, QStringLiteral("Data Update In Progress"),
-        QStringLiteral("Please wait for the current data update operation to finish before closing Settings."));
+        this, QStringLiteral("Update In Progress"),
+        QStringLiteral("Please wait for the current update operation to finish before closing Settings."));
     return false;
 }
 
@@ -411,11 +545,11 @@ void SettingsDialog::setupUpdatesTab(QTabWidget* tabs)
 
 void SettingsDialog::loadSettings()
 {
-    if (m_dataDir.isEmpty())
+    if (m_installationRoot.isEmpty())
         return;
 
     try {
-        m_settingsSnapshot = classic::gui::GuiUserSettings::open(m_dataDir);
+        m_settingsSnapshot = classic::gui::GuiUserSettings::open(m_installationRoot);
         applySettingsToWidgets(m_settingsSnapshot);
 
     } catch (const std::exception& e) {
@@ -465,7 +599,7 @@ void SettingsDialog::applySettingsToWidgets(const classic::gui::GuiUserSettingsS
 
 bool SettingsDialog::saveSettings()
 {
-    if (m_dataDir.isEmpty())
+    if (m_installationRoot.isEmpty())
         return true;
 
     const QString rawUnsolvedDestination =
@@ -525,7 +659,8 @@ bool SettingsDialog::saveSettings()
         changes.formIdDatabaseSave =
             classic::gui::GuiFormIdDatabaseSave{m_settingsSnapshot.gameSetup.managedGame, selectedDatabases};
 
-        const auto result = classic::gui::GuiUserSettings::commit(m_dataDir, m_settingsSnapshot.revision, changes);
+        const auto result =
+            classic::gui::GuiUserSettings::commit(m_installationRoot, m_settingsSnapshot.revision, changes);
         if (result.status == QStringLiteral("conflict")) {
             QMessageBox::warning(this, QStringLiteral("User Settings Changed"),
                                  QStringLiteral("User Settings changed while the dialog was open. "
@@ -578,11 +713,12 @@ void SettingsDialog::resetToDefaults()
     // Keep reset non-persistent until OK while sourcing all policy from the Rust-owned registry.
     applySettingsToWidgets(classic::gui::GuiUserSettings::publishedDefaults());
     m_lblUpdateStatus->clear();
+    m_lblUpdateStatus->setStyleSheet(QString());
     m_btnApplyYamlUpdates->setEnabled(false);
     m_lblYamlUpdateStatus->clear();
-    m_approvedReleaseTag.clear();
-    m_approvedFileNames.clear();
-    m_approvedFileSha256.clear();
+    m_lblYamlUpdateStatus->setStyleSheet(QString());
+    m_pendingApproval.clear();
+    m_pendingApplyConfirmation.clear();
 }
 
 // ── Slot implementations ───────────────────────────────────────────
@@ -666,49 +802,44 @@ void SettingsDialog::onRemoveFormIdDb()
     }
 }
 
-void SettingsDialog::onCheckForUpdates()
+void SettingsDialog::ensureAppUpdateWorker()
 {
-    m_btnCheckNow->setEnabled(false);
-    m_lblUpdateStatus->setText(QStringLiteral("Checking for updates..."));
-
-    try {
-        const QString currentVersion = QApplication::applicationVersion();
-        auto status = classic::update::check_app_notification(
-            rust::Str("evildarkarchon"), rust::Str("CLASSIC-Fallout4"), classic::toRustString(currentVersion));
-
-        const std::string classification(status.classification);
-        if (classification == "error") {
-            const std::string errorMessage(status.error_message);
-            m_lblUpdateStatus->setText(QStringLiteral("Error: ") + (errorMessage.empty()
-                                                                        ? QStringLiteral("unknown error")
-                                                                        : QString::fromUtf8(errorMessage)));
-        } else if (classification == "update_available") {
-            const std::string title(status.display_title);
-            QString text = QStringLiteral("Update available: v") + classic::toQString(status.latest_version);
-            if (!title.empty()) {
-                text += QStringLiteral(" — ") + QString::fromUtf8(title);
-            }
-            m_lblUpdateStatus->setText(text);
-        } else if (classification == "deprecated_client") {
-            m_lblUpdateStatus->setText(QStringLiteral("Deprecated build; upgrade to v") +
-                                       classic::toQString(status.latest_version));
-        } else if (classification == "unknown") {
-            const std::string parseError(status.parse_error);
-            m_lblUpdateStatus->setText(
-                QStringLiteral("Update check inconclusive: ") +
-                (parseError.empty() ? QStringLiteral("unknown reason") : QString::fromUtf8(parseError)));
-        } else if (classification == "not_published") {
-            m_lblUpdateStatus->setText(QStringLiteral("No update information available."));
-        } else {
-            // "up_to_date" or any unexpected classification.
-            m_lblUpdateStatus->setText(QStringLiteral("You are up to date."));
-        }
-    } catch (const std::exception& e) {
-        m_lblUpdateStatus->setText(QStringLiteral("Update check failed: ") + QString::fromUtf8(e.what()));
-    } catch (...) {
-        m_lblUpdateStatus->setText(QStringLiteral("Update check failed: unknown error"));
+    if (m_appUpdateWorker) {
+        return;
     }
 
+    m_appUpdateThread = new QThread(this);
+    m_appUpdateWorker = new UpdateWorker();
+    m_appUpdateWorker->moveToThread(m_appUpdateThread);
+
+    connect(m_appUpdateThread, &QThread::finished, m_appUpdateWorker, &QObject::deleteLater);
+    connect(m_appUpdateWorker, &UpdateWorker::updateCheckCompleted, this, &SettingsDialog::onAppUpdateCheckFinished);
+
+    m_appUpdateThread->start();
+}
+
+void SettingsDialog::onCheckForUpdates()
+{
+    if (m_appUpdateBusy) {
+        return;
+    }
+
+    ensureAppUpdateWorker();
+    m_appUpdateBusy = true;
+    m_btnCheckNow->setEnabled(false);
+    m_lblUpdateStatus->setStyleSheet(QString());
+    m_lblUpdateStatus->setText(QStringLiteral("Checking for updates..."));
+
+    const QString currentVersion = QApplication::applicationVersion();
+    QMetaObject::invokeMethod(m_appUpdateWorker, "checkForUpdates", Qt::QueuedConnection,
+                              Q_ARG(QString, currentVersion));
+}
+
+void SettingsDialog::onAppUpdateCheckFinished(const AppUpdateDisplayResult& result)
+{
+    m_appUpdateBusy = false;
+    m_lblUpdateStatus->setText(formatAppUpdateStatus(result));
+    applyUpdateSeverityStyle(m_lblUpdateStatus, result.severity);
     m_btnCheckNow->setEnabled(true);
 }
 
@@ -753,23 +884,20 @@ void SettingsDialog::onCheckForYamlUpdates()
 
     m_btnCheckYamlUpdates->setEnabled(false);
     m_btnApplyYamlUpdates->setEnabled(false);
+    m_btnRollbackYamlUpdates->setEnabled(false);
+    m_lblYamlUpdateStatus->setStyleSheet(QString());
     m_lblYamlUpdateStatus->setText(QStringLiteral("Checking for data updates..."));
 
-    // Any non-UpdateAvailable branch clears the approved decision so a
-    // stale Check -> change setting -> Apply sequence cannot install a
-    // release the user never confirmed. Populated in the handler when
-    // the result lands with status == "updateAvailable".
-    m_approvedReleaseTag.clear();
-    m_approvedFileNames.clear();
-    m_approvedFileSha256.clear();
+    // Clear any prior review-bound approval before launching a fresh check.
+    m_pendingApproval.clear();
+    m_pendingApplyConfirmation.clear();
 
     const bool enabled = m_chkUpdateCheck && m_chkUpdateCheck->isChecked();
 
     // Fire-and-forget: the worker serializes the blocking bridge call on
-    // its own thread. The UI stays responsive because control returns
-    // here immediately. The result comes back via `checkFinished` ->
-    // `onYamlCheckFinished` on the UI thread.
-    QMetaObject::invokeMethod(m_yamlUpdateWorker, "doCheck", Qt::QueuedConnection, Q_ARG(bool, enabled));
+    // its own thread with the explicit Installation Root.
+    QMetaObject::invokeMethod(m_yamlUpdateWorker, "doCheck", Qt::QueuedConnection,
+                              Q_ARG(QString, m_installationRoot), Q_ARG(bool, enabled));
 }
 
 void SettingsDialog::onApplyYamlUpdates()
@@ -778,22 +906,17 @@ void SettingsDialog::onApplyYamlUpdates()
         return;
     }
 
-    // Refuse apply until a prior Check populated a reviewed decision.
-    // This is the UI-layer counterpart to `DecisionStale` in the core —
-    // we never want the user clicking Apply without first seeing the
-    // exact release tag and file list the install will target.
-    if (m_approvedReleaseTag.isEmpty() || m_approvedFileNames.isEmpty() ||
-        m_approvedFileSha256.size() != m_approvedFileNames.size()) {
+    // Refuse apply until a prior Check populated a review-bound approval.
+    if (m_pendingApproval.isEmpty()) {
         m_lblYamlUpdateStatus->setText(
             QStringLiteral("Please run \"Check for Data Updates\" first to review the files that will be installed."));
         return;
     }
 
-    const auto response =
-        QMessageBox::question(this, QStringLiteral("Apply Data Updates"),
-                              QStringLiteral("This will download and install updated CLASSIC data files. "
-                                             "The previously installed copy is retained for rollback. Proceed?"),
-                              QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    const QString title = m_pendingApplyConfirmation.title.isEmpty() ? QStringLiteral("Apply YAML Data Updates")
+                                                                     : m_pendingApplyConfirmation.title;
+    const auto response = QMessageBox::question(this, title, formatConfirmationBody(m_pendingApplyConfirmation),
+                                                QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
     if (response != QMessageBox::Yes) {
         return;
     }
@@ -804,19 +927,14 @@ void SettingsDialog::onApplyYamlUpdates()
     m_btnCheckYamlUpdates->setEnabled(false);
     m_btnApplyYamlUpdates->setEnabled(false);
     m_btnRollbackYamlUpdates->setEnabled(false);
+    m_lblYamlUpdateStatus->setStyleSheet(QString());
     m_lblYamlUpdateStatus->setText(QStringLiteral("Applying data updates..."));
 
     const bool enabled = m_chkUpdateCheck && m_chkUpdateCheck->isChecked();
 
-    // Hand the reviewed decision to the worker verbatim. The worker
-    // performs the download-and-install loop off the UI thread and reports
-    // back via `applyFinished` / `onYamlApplyFinished`. We deliberately do
-    // NOT clear `m_approved*` here — clearing happens only when the
-    // apply result arrives, so a user cancelling mid-flight (closing the
-    // dialog) does not leave the next session with a stale half-decision.
-    QMetaObject::invokeMethod(m_yamlUpdateWorker, "doApply", Qt::QueuedConnection, Q_ARG(bool, enabled),
-                              Q_ARG(QString, m_approvedReleaseTag), Q_ARG(QStringList, m_approvedFileNames),
-                              Q_ARG(QStringList, m_approvedFileSha256));
+    QMetaObject::invokeMethod(m_yamlUpdateWorker, "doApply", Qt::QueuedConnection,
+                              Q_ARG(QString, m_installationRoot), Q_ARG(bool, enabled),
+                              Q_ARG(YamlDataUpdateApproval, m_pendingApproval));
 }
 
 void SettingsDialog::onRollbackYamlUpdate()
@@ -825,11 +943,11 @@ void SettingsDialog::onRollbackYamlUpdate()
         return;
     }
 
-    const auto response =
-        QMessageBox::question(this, QStringLiteral("Rollback Data Update"),
-                              QStringLiteral("Restore the previously installed copy of each data file? "
-                                             "The current (newer) copy will be swapped out."),
-                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    const YamlOperationConfirmation confirmation = YamlUpdateWorker::rollbackConfirmation();
+    const QString title =
+        confirmation.title.isEmpty() ? QStringLiteral("Rollback YAML Data Update") : confirmation.title;
+    const auto response = QMessageBox::question(this, title, formatConfirmationBody(confirmation),
+                                                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (response != QMessageBox::Yes) {
         return;
     }
@@ -840,6 +958,7 @@ void SettingsDialog::onRollbackYamlUpdate()
     m_btnCheckYamlUpdates->setEnabled(false);
     m_btnApplyYamlUpdates->setEnabled(false);
     m_btnRollbackYamlUpdates->setEnabled(false);
+    m_lblYamlUpdateStatus->setStyleSheet(QString());
     m_lblYamlUpdateStatus->setText(QStringLiteral("Rolling back data updates..."));
 
     QMetaObject::invokeMethod(m_yamlUpdateWorker, "doRollback", Qt::QueuedConnection);
@@ -849,116 +968,53 @@ void SettingsDialog::onYamlCheckFinished(YamlCheckResult result)
 {
     m_yamlUpdateBusy = false;
 
-    if (result.status == QStringLiteral("disabled")) {
-        m_lblYamlUpdateStatus->setText(QStringLiteral(
-            "Data update check is disabled. Enable \"Check for Updates on Startup\" in the General tab."));
-    } else if (result.status == QStringLiteral("updateAvailable")) {
-        const auto count = result.compatibleFileNames.size();
-        m_lblYamlUpdateStatus->setText(
-            QStringLiteral("Update available: %1 compatible file(s) in release %2. Click \"Apply Data Updates\".")
-                .arg(static_cast<qulonglong>(count))
-                .arg(result.releaseTag));
-        m_btnApplyYamlUpdates->setEnabled(count > 0);
-        // Capture the decision atomically with the UI update so Apply
-        // cannot see a half-populated state via signal/slot reordering.
-        m_approvedReleaseTag = result.releaseTag;
-        m_approvedFileNames = result.compatibleFileNames;
-        m_approvedFileSha256 = result.compatibleFileSha256;
-    } else if (result.status == QStringLiteral("upToDate")) {
-        // Distinguish "nothing newer" from "newer data exists but this
-        // client cannot consume it" (manifest contains only higher-schema
-        // files). The second case needs a client upgrade, not a data
-        // refresh, so hiding it behind a generic "up to date" label gives
-        // the user the wrong remediation signal.
-        if (result.incompatibleFileNames.isEmpty()) {
-            m_lblYamlUpdateStatus->setText(
-                QStringLiteral("Your data files are up to date (release %1).").arg(result.releaseTag));
-        } else {
-            const auto incompatibleCount = result.incompatibleFileNames.size();
-            m_lblYamlUpdateStatus->setText(
-                QStringLiteral("Your installed data files are current, but release %1 advertises "
-                               "%2 file(s) this CLASSIC build cannot install. Upgrade CLASSIC to "
-                               "consume the newer data.")
-                    .arg(result.releaseTag)
-                    .arg(static_cast<qulonglong>(incompatibleCount)));
-        }
-    } else if (result.status == QStringLiteral("unknown")) {
-        m_lblYamlUpdateStatus->setText(QStringLiteral("Update status unknown: ") + result.detail);
-    } else if (result.status == QStringLiteral("error")) {
-        m_lblYamlUpdateStatus->setText(QStringLiteral("Data update check failed: ") + result.detail);
+    m_lblYamlUpdateStatus->setText(formatYamlCheckDisplay(result));
+    applyUpdateSeverityStyle(m_lblYamlUpdateStatus, result.severity);
+
+    if (result.canApply && !result.approval.isEmpty()) {
+        m_pendingApproval = result.approval;
+        m_pendingApplyConfirmation = result.applyConfirmation;
+        m_btnApplyYamlUpdates->setEnabled(true);
     } else {
-        m_lblYamlUpdateStatus->setText(
-            QStringLiteral("Data update check returned an unrecognised status: %1").arg(result.status));
+        m_pendingApproval.clear();
+        m_pendingApplyConfirmation.clear();
+        m_btnApplyYamlUpdates->setEnabled(false);
     }
 
     m_btnCheckYamlUpdates->setEnabled(true);
+    m_btnRollbackYamlUpdates->setEnabled(true);
 }
 
 void SettingsDialog::onYamlApplyFinished(YamlApplyResult result)
 {
     m_yamlUpdateBusy = false;
 
-    const auto installed = result.installed;
-    const auto failed = result.failed;
-
-    if (installed > 0 && failed == 0) {
-        m_lblYamlUpdateStatus->setText(
-            QStringLiteral("Installed %1 data file(s). Previous versions are retained for rollback.")
-                .arg(static_cast<qulonglong>(installed)));
-    } else if (installed > 0 && failed > 0) {
-        m_lblYamlUpdateStatus->setText(QStringLiteral("Installed %1 file(s); %2 failed. Check logs for details.")
-                                           .arg(static_cast<qulonglong>(installed))
-                                           .arg(static_cast<qulonglong>(failed)));
-    } else if (failed > 0) {
-        QString detail = result.errorMessage.isEmpty() ? result.firstFailureReason : result.errorMessage;
-        m_lblYamlUpdateStatus->setText(detail.isEmpty() ? QStringLiteral("No data files were installed.")
-                                                        : QStringLiteral("No data files were installed: ") + detail);
-    } else {
-        // Empty report: either nothing compatible to apply, or the bridge
-        // surfaced a typed error (update check disabled, decision stale).
-        m_lblYamlUpdateStatus->setText(result.errorMessage.isEmpty()
-                                           ? QStringLiteral("No compatible data updates to apply.")
-                                           : result.errorMessage);
-    }
+    m_lblYamlUpdateStatus->setText(formatYamlApplyDisplay(result));
+    applyUpdateSeverityStyle(m_lblYamlUpdateStatus, result.severity);
 
     m_btnCheckYamlUpdates->setEnabled(true);
     m_btnRollbackYamlUpdates->setEnabled(true);
-    // Apply button stays disabled until the user runs Check again.
-    //
-    // Clearing the approved decision here enforces the "one Check per
-    // Apply" invariant: if the user clicks Apply a second time without
-    // re-checking, `onApplyYamlUpdates` short-circuits on the empty
-    // decision guard rather than re-using whatever was last reviewed.
-    m_approvedReleaseTag.clear();
-    m_approvedFileNames.clear();
-    m_approvedFileSha256.clear();
+
+    // Clear the reviewed approval after any apply outcome (including
+    // `requiresRecheck` / `"stale_approval"`), so Apply always requires a fresh Check.
+    if (result.requiresRecheck || !m_pendingApproval.isEmpty()) {
+        m_pendingApproval.clear();
+        m_pendingApplyConfirmation.clear();
+    }
+    m_btnApplyYamlUpdates->setEnabled(false);
 }
 
 void SettingsDialog::onYamlRollbackFinished(YamlRollbackResult result)
 {
     m_yamlUpdateBusy = false;
 
-    QStringList summary;
-    if (!result.rolledBack.isEmpty()) {
-        summary << QStringLiteral("Rolled back %1 file(s).").arg(result.rolledBack.size());
-    }
-    if (!result.noPreviousVersion.isEmpty()) {
-        summary << QStringLiteral("No previous version to roll back to: ") +
-                       result.noPreviousVersion.join(QStringLiteral(", "));
-    }
-    if (!result.errors.isEmpty()) {
-        summary << QStringLiteral("Errors: ") + result.errors.join(QStringLiteral("; "));
-    }
-    if (summary.isEmpty()) {
-        summary << QStringLiteral("Rollback completed with no changes.");
-    }
-    m_lblYamlUpdateStatus->setText(summary.join(QStringLiteral(" ")));
+    m_lblYamlUpdateStatus->setText(formatYamlRollbackDisplay(result));
+    applyUpdateSeverityStyle(m_lblYamlUpdateStatus, result.severity);
 
     m_btnCheckYamlUpdates->setEnabled(true);
-    // Rollback changes the installed-state base of any reviewed decision, so Apply requires a fresh Check.
-    m_approvedReleaseTag.clear();
-    m_approvedFileNames.clear();
-    m_approvedFileSha256.clear();
+    // Rollback changes the installed-state base of any reviewed approval, so Apply requires a fresh Check.
+    m_pendingApproval.clear();
+    m_pendingApplyConfirmation.clear();
     m_btnApplyYamlUpdates->setEnabled(false);
     m_btnRollbackYamlUpdates->setEnabled(true);
 }

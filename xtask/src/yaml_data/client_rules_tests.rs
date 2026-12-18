@@ -4,7 +4,7 @@
 use super::*;
 use classic_config_core::client_schema_ranges::parse_client_schema_ranges;
 use classic_shared_core::yaml::SchemaVersion;
-use classic_update_core::yaml_update::validate_cache_file_name;
+use classic_update_core::contract::validate_yaml_cache_file_name;
 use yaml_rust2::YamlLoader;
 
 /// Cache basenames: the retired Python suite's tables plus edge cases.
@@ -49,7 +49,7 @@ fn cache_basename_rule_agrees_with_classic_update_core() {
     for name in CACHE_NAMES {
         assert_eq!(
             is_valid_cache_file_name(name),
-            validate_cache_file_name(name).is_ok(),
+            validate_yaml_cache_file_name(name).is_ok(),
             "cache basename {name:?}"
         );
     }

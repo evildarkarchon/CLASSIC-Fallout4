@@ -5,132 +5,135 @@
 #include "classic_cxx_bridge/update.h"
 #include "rust/cxx.h"
 
-#include <cstdint>
 #include <exception>
-#include <string>
 
 namespace {
 
-// Kept in lockstep with the bridge discriminator constants in
-// `cpp-bindings/classic-cpp-bridge/src/update.rs`. Duplicated rather than
-// cross-included so the worker does not pull in the full settings-dialog
-// translation unit.
-constexpr std::uint32_t kYamlTagDisabled = 0u;
-constexpr std::uint32_t kYamlTagUpdateAvailable = 1u;
-constexpr std::uint32_t kYamlTagUpToDate = 2u;
-constexpr std::uint32_t kYamlTagUnknown = 3u;
-constexpr std::uint32_t kYamlTagError = 4u;
+QStringList toQStringList(const rust::Vec<rust::String>& values)
+{
+    QStringList out;
+    out.reserve(static_cast<qsizetype>(values.size()));
+    for (const auto& value : values) {
+        out.push_back(classic::toQString(value));
+    }
+    return out;
+}
+
+YamlOperationConfirmation toConfirmation(const classic::update::YamlOperationConfirmationDto& dto)
+{
+    YamlOperationConfirmation confirmation;
+    confirmation.title = classic::toQString(dto.title);
+    confirmation.summary = classic::toQString(dto.summary);
+    confirmation.detailLines = toQStringList(dto.detail_lines);
+    return confirmation;
+}
+
+YamlDataUpdateApproval toApproval(const classic::update::YamlDataUpdateApprovalDto& dto)
+{
+    YamlDataUpdateApproval approval;
+    approval.releaseTag = classic::toQString(dto.release_tag);
+    approval.files.reserve(static_cast<qsizetype>(dto.files.size()));
+    for (const auto& file : dto.files) {
+        approval.files.push_back(YamlApprovedFile{classic::toQString(file.name), classic::toQString(file.sha256)});
+    }
+    return approval;
+}
+
+classic::update::YamlDataUpdateApprovalDto toApprovalDto(const YamlDataUpdateApproval& approval)
+{
+    classic::update::YamlDataUpdateApprovalDto dto{};
+    dto.release_tag = classic::toRustString(approval.releaseTag);
+    dto.files.reserve(static_cast<std::size_t>(approval.files.size()));
+    for (const auto& file : approval.files) {
+        classic::update::YamlApprovedFileDto entry{};
+        entry.name = classic::toRustString(file.name);
+        entry.sha256 = classic::toRustString(file.sha256);
+        dto.files.push_back(std::move(entry));
+    }
+    return dto;
+}
 
 } // namespace
 
 YamlUpdateWorker::YamlUpdateWorker(QObject* parent)
     : QObject(parent)
 {
+    qRegisterMetaType<YamlApprovedFile>("YamlApprovedFile");
+    qRegisterMetaType<YamlDataUpdateApproval>("YamlDataUpdateApproval");
+    qRegisterMetaType<YamlOperationConfirmation>("YamlOperationConfirmation");
+    qRegisterMetaType<YamlCheckResult>("YamlCheckResult");
+    qRegisterMetaType<YamlApplyResult>("YamlApplyResult");
+    qRegisterMetaType<YamlRollbackResult>("YamlRollbackResult");
 }
 
-void YamlUpdateWorker::doCheck(bool enabled)
+YamlOperationConfirmation YamlUpdateWorker::rollbackConfirmation()
+{
+    return toConfirmation(classic::update::yaml_data_rollback_confirmation());
+}
+
+void YamlUpdateWorker::doCheck(const QString& installationRoot, bool enabled)
 {
     YamlCheckResult result;
     try {
-        auto status = classic::update::yaml_data_check_update(enabled);
-        const auto populateIncompatibleFiles = [&result, &status]() {
-            result.incompatibleFileNames.reserve(static_cast<int>(status.incompatible_files.size()));
-            result.incompatibleReasons.reserve(static_cast<int>(status.incompatible_reasons.size()));
-            for (std::size_t i = 0; i < status.incompatible_files.size(); ++i) {
-                result.incompatibleFileNames.push_back(classic::toQString(status.incompatible_files[i].name));
-                result.incompatibleReasons.push_back(i < status.incompatible_reasons.size()
-                                                         ? classic::toQString(status.incompatible_reasons[i])
-                                                         : QString());
-            }
-        };
+        const QByteArray rootUtf8 = installationRoot.toUtf8();
+        const auto dto = classic::update::check_yaml_data_updates(
+            rust::Str(rootUtf8.constData(), static_cast<std::size_t>(rootUtf8.size())), enabled);
 
-        switch (status.tag) {
-        case kYamlTagDisabled:
-            result.status = QStringLiteral("disabled");
-            break;
-        case kYamlTagUpdateAvailable:
-            result.status = QStringLiteral("updateAvailable");
-            result.releaseTag = classic::toQString(status.release_tag);
-            result.compatibleFileNames.reserve(static_cast<int>(status.compatible_files.size()));
-            result.compatibleFileSha256.reserve(static_cast<int>(status.compatible_files.size()));
-            for (const auto& f : status.compatible_files) {
-                result.compatibleFileNames.push_back(classic::toQString(f.name));
-                result.compatibleFileSha256.push_back(classic::toQString(f.sha256));
-            }
-            populateIncompatibleFiles();
-            break;
-        case kYamlTagUpToDate:
-            result.status = QStringLiteral("upToDate");
-            result.releaseTag = classic::toQString(status.release_tag);
-            // Also carry incompatible-file diagnostics on upToDate. The core
-            // status model reports these even when no compatible file is
-            // newer, so the UI can distinguish "genuinely in sync" from
-            // "newer feed exists but this client cannot consume it".
-            populateIncompatibleFiles();
-            break;
-        case kYamlTagUnknown:
-            result.status = QStringLiteral("unknown");
-            result.detail = classic::toQString(status.unknown_reason);
-            break;
-        case kYamlTagError:
-            result.status = QStringLiteral("error");
-            result.detail = classic::toQString(status.error_message);
-            break;
-        default:
-            result.status = QStringLiteral("error");
-            result.detail = QStringLiteral("unrecognised status tag=%1").arg(status.tag);
-            break;
-        }
+        result.outcome = classic::toQString(dto.outcome);
+        result.severity = classic::toQString(dto.severity);
+        result.headline = classic::toQString(dto.headline);
+        result.detailLines = toQStringList(dto.detail_lines);
+        result.compatibleFiles = toQStringList(dto.compatible_files);
+        result.incompatibleFiles = toQStringList(dto.incompatible_files);
+        result.upgradeNotice = classic::toQString(dto.upgrade_notice);
+        result.canApply = dto.can_apply;
+        result.approval = toApproval(dto.approval);
+        result.applyConfirmation = toConfirmation(dto.apply_confirmation);
     } catch (const rust::Error& e) {
-        result.status = QStringLiteral("error");
-        result.detail = QString::fromUtf8(e.what());
+        result.outcome = QStringLiteral("failed");
+        result.severity = QStringLiteral("failure");
+        result.headline = QString::fromUtf8(e.what());
     } catch (const std::exception& e) {
-        result.status = QStringLiteral("error");
-        result.detail = QString::fromUtf8(e.what());
+        result.outcome = QStringLiteral("failed");
+        result.severity = QStringLiteral("failure");
+        result.headline = QString::fromUtf8(e.what());
     } catch (...) {
-        result.status = QStringLiteral("error");
-        result.detail = QStringLiteral("unknown error");
+        result.outcome = QStringLiteral("failed");
+        result.severity = QStringLiteral("failure");
+        result.headline = QStringLiteral("Unknown error");
     }
 
     emit checkFinished(result);
 }
 
-void YamlUpdateWorker::doApply(bool enabled, const QString& approvedReleaseTag, const QStringList& approvedFileNames,
-                               const QStringList& approvedFileSha256)
+void YamlUpdateWorker::doApply(const QString& installationRoot, bool enabled, const YamlDataUpdateApproval& approval)
 {
     YamlApplyResult result;
     try {
-        rust::Vec<rust::String> approvedNames;
-        rust::Vec<rust::String> approvedSha256;
-        approvedNames.reserve(static_cast<std::size_t>(approvedFileNames.size()));
-        approvedSha256.reserve(static_cast<std::size_t>(approvedFileSha256.size()));
-        for (const auto& n : approvedFileNames) {
-            approvedNames.push_back(rust::String(n.toStdString()));
-        }
-        for (const auto& sha256 : approvedFileSha256) {
-            approvedSha256.push_back(rust::String(sha256.toStdString()));
-        }
-        const rust::String approvedTag(approvedReleaseTag.toStdString());
+        const QByteArray rootUtf8 = installationRoot.toUtf8();
+        const auto approvalDto = toApprovalDto(approval);
+        const auto dto = classic::update::apply_yaml_data_updates(
+            rust::Str(rootUtf8.constData(), static_cast<std::size_t>(rootUtf8.size())), enabled, approvalDto);
 
-        classic::update::ApprovedUpdateDto approved{};
-        approved.release_tag = approvedTag;
-        approved.file_names = std::move(approvedNames);
-        approved.file_sha256 = std::move(approvedSha256);
-
-        auto report = classic::update::yaml_data_apply_update(enabled, approved);
-
-        result.installed = static_cast<qsizetype>(report.installed.size());
-        result.failed = static_cast<qsizetype>(report.failed.size());
-        if (!report.failed.empty()) {
-            result.firstFailureReason = classic::toQString(report.failed[0].failure_reason);
-        }
-        result.errorMessage = classic::toQString(report.error_message);
+        result.outcome = classic::toQString(dto.outcome);
+        result.severity = classic::toQString(dto.severity);
+        result.headline = classic::toQString(dto.headline);
+        result.detailLines = toQStringList(dto.detail_lines);
+        result.installedLines = toQStringList(dto.installed_lines);
+        result.failedLines = toQStringList(dto.failed_lines);
+        result.requiresRecheck = dto.requires_recheck;
     } catch (const rust::Error& e) {
-        result.errorMessage = QString::fromUtf8(e.what());
+        result.outcome = QStringLiteral("failed");
+        result.severity = QStringLiteral("failure");
+        result.headline = QString::fromUtf8(e.what());
     } catch (const std::exception& e) {
-        result.errorMessage = QString::fromUtf8(e.what());
+        result.outcome = QStringLiteral("failed");
+        result.severity = QStringLiteral("failure");
+        result.headline = QString::fromUtf8(e.what());
     } catch (...) {
-        result.errorMessage = QStringLiteral("unknown error");
+        result.outcome = QStringLiteral("failed");
+        result.severity = QStringLiteral("failure");
+        result.headline = QStringLiteral("Unknown error");
     }
 
     emit applyFinished(result);
@@ -140,25 +143,24 @@ void YamlUpdateWorker::doRollback()
 {
     YamlRollbackResult result;
     try {
-        auto report = classic::update::yaml_data_rollback_update();
-        for (const auto& fileName : report.rolled_back) {
-            result.rolledBack.push_back(classic::toQString(fileName));
-        }
-        for (const auto& fileName : report.no_previous_version) {
-            result.noPreviousVersion.push_back(classic::toQString(fileName));
-        }
-        for (std::size_t i = 0; i < report.failed_files.size(); ++i) {
-            const QString fileName = classic::toQString(report.failed_files[i]);
-            const QString reason = i < report.failure_reasons.size() ? classic::toQString(report.failure_reasons[i])
-                                                                     : QStringLiteral("unknown error");
-            result.errors.push_back(fileName + QStringLiteral(": ") + reason);
-        }
+        const auto dto = classic::update::rollback_yaml_data_updates();
+
+        result.outcome = classic::toQString(dto.outcome);
+        result.severity = classic::toQString(dto.severity);
+        result.headline = classic::toQString(dto.headline);
+        result.detailLines = toQStringList(dto.detail_lines);
     } catch (const rust::Error& e) {
-        result.errors.push_back(QString::fromUtf8(e.what()));
+        result.outcome = QStringLiteral("failed");
+        result.severity = QStringLiteral("failure");
+        result.headline = QString::fromUtf8(e.what());
     } catch (const std::exception& e) {
-        result.errors.push_back(QString::fromUtf8(e.what()));
+        result.outcome = QStringLiteral("failed");
+        result.severity = QStringLiteral("failure");
+        result.headline = QString::fromUtf8(e.what());
     } catch (...) {
-        result.errors.push_back(QStringLiteral("unknown error"));
+        result.outcome = QStringLiteral("failed");
+        result.severity = QStringLiteral("failure");
+        result.headline = QStringLiteral("Unknown error");
     }
 
     emit rollbackFinished(result);

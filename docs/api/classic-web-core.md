@@ -32,7 +32,7 @@ Do not use this crate for:
 - parsing arbitrary site-specific pages or APIs
 - owning network/runtime configuration
 
-Those concerns belong in callers or higher layers. In current source, this crate is mostly a stable helper surface for the CXX bridge and other lightweight consumers.
+Those concerns belong in callers or higher layers. In current source, this crate is a Rust-only helper surface (`classic::web` / `web.rs` left the CXX bridge under [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md) and [ADR-0018](../adr/0018-deepened-first-party-update-channels.md) once `classic-gui` stopped issuing direct HTTP calls).
 
 ---
 
@@ -264,7 +264,7 @@ Behavior worth knowing:
 8. `BETHINI PIE` — `https://www.nexusmods.com/site/mods/631`
 9. `WRYE BASH` — `https://www.nexusmods.com/fallout4/mods/20032`
 
-Consumed directly by `classic-tui` (and future Rust frontends).
+Consumed directly by `classic-tui` and `classic-iced`.
 
 ---
 
@@ -325,9 +325,8 @@ Related crates in this repository:
 
 Current collaboration pattern in the repo:
 
-- `classic-web-core` keeps the pure-Rust shared logic small
-- the CXX bridge (`classic::web`) exposes `web_get_user_agent()` for C++ callers
-- `classic-tui` consumes `CURATED_ARTICLES` directly for its Articles tab
+- `classic-web-core` keeps the pure-Rust shared logic small (Rust-only; `classic::web` and `web_get_user_agent()` were retired from `classic-cpp-bridge` under [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md) and [ADR-0018](../adr/0018-deepened-first-party-update-channels.md))
+- `classic-tui` and `classic-iced` consume `CURATED_ARTICLES` directly for their Articles views
 
 ---
 

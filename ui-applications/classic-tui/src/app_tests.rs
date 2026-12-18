@@ -1556,124 +1556,204 @@ fn poll_results_refreshes_when_snapshot_changes() {
     assert!(after > before);
 }
 
-#[test]
-fn update_result_ok_update_available_stores_status_and_formats_message() {
-    use classic_update_core::{AppNotificationDisplay, Classification, NotificationStatus};
+const EXPECTED_DEFAULT_RELEASES_URL: &str =
+    "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/latest";
 
-    let status = NotificationStatus {
-        classification: Classification::UpdateAvailable,
-        latest_version: "9.2.0".to_string(),
-        published_at: "2026-05-01T12:00:00Z".to_string(),
-        min_supported_version: None,
-        display: Some(AppNotificationDisplay {
-            title: "Security hotfix".to_string(),
-            body: "Fixes CVE-1234.".to_string(),
-            cta_url: Some("https://example.test/releases".to_string()),
-        }),
-        parse_error: None,
-    };
+fn check_app_updates_from_local_manifest(
+    installed_version: &str,
+    pages_status_and_body: Option<(&str, &str)>,
+    releases_status_and_body: (&str, &str),
+) -> classic_update_core::AppUpdateCheck {
+    use classic_update_core::{UpdateChannel, UpdateOverrides};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let pages_reply = pages_status_and_body.map(|(s, b)| (s.to_string(), b.to_string()));
+    let releases_reply = (
+        releases_status_and_body.0.to_string(),
+        releases_status_and_body.1.to_string(),
+    );
+
+    get_runtime().block_on(async move {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback test listener");
+        let addr = listener.local_addr().expect("local addr");
+        let server = tokio::spawn(async move {
+            // Serve up to 2 requests (Pages manifest, then optional Releases fallback).
+            for _ in 0..2 {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+                let (status, body) = if first_line.contains("/app-notification/manifest-latest.json")
+                {
+                    pages_reply
+                        .as_ref()
+                        .map(|(s, b)| (s.as_str(), b.as_str()))
+                        .unwrap_or(("404 Not Found", ""))
+                } else {
+                    (releases_reply.0.as_str(), releases_reply.1.as_str())
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+
+        let channel = UpdateChannel::custom(
+            UpdateOverrides::for_local_server(format!("http://{addr}")).without_cache(),
+        )
+        .expect("custom local channel");
+        let check = channel.check_app_updates(installed_version).await;
+        server.abort();
+        check
+    })
+}
+
+#[test]
+fn update_result_ok_update_available_stores_check_and_formats_message() {
+    use classic_update_core::{AppUpdateOutcome, Classification};
+
+    let manifest = r#"{
+        "manifest_version": "1.0",
+        "release_tag": "v9.2.0",
+        "latest_version": "9.2.0",
+        "published_at": "2026-05-01T12:00:00Z",
+        "display": {
+            "title": "Security hotfix",
+            "body": "Fixes CVE-1234.",
+            "cta_url": "https://example.test/releases"
+        }
+    }"#;
+    let check = check_app_updates_from_local_manifest(
+        "9.1.0",
+        Some(("200 OK", manifest)),
+        ("404 Not Found", "[]"),
+    );
 
     let mut app = App::new_for_testing();
     app.update_checking = true;
-    app.handle_async_message(AsyncMessage::UpdateResult(Ok(status.clone())));
+    app.handle_async_message(AsyncMessage::UpdateResult(Box::new(check)));
 
     assert_eq!(
         app.scan_status, "Update available: v9.2.0 — Security hotfix",
         "status bar should carry classification + title"
     );
     assert!(!app.update_checking, "update_checking should be cleared");
+    let stored = app
+        .last_update_check
+        .as_ref()
+        .expect("total AppUpdateCheck should persist on the App");
+    assert_eq!(stored.outcome, AppUpdateOutcome::UpdateAvailable);
+    assert_eq!(stored.latest_version.as_deref(), Some("9.2.0"));
     assert_eq!(
-        app.last_update_notification,
-        Some(status),
-        "structured notification should persist on the App",
+        stored.display.classification,
+        Some(Classification::UpdateAvailable)
     );
     assert!(app.status_clear_at.is_some());
 }
 
 #[test]
 fn update_result_ok_up_to_date_formats_message() {
-    use classic_update_core::{Classification, NotificationStatus};
-
-    let status = NotificationStatus {
-        classification: Classification::UpToDate,
-        latest_version: "9.1.0".to_string(),
-        published_at: "2026-03-01T00:00:00Z".to_string(),
-        min_supported_version: None,
-        display: None,
-        parse_error: None,
-    };
+    let manifest = r#"{
+        "manifest_version": "1.0",
+        "release_tag": "v9.1.0",
+        "latest_version": "9.1.0",
+        "published_at": "2026-03-01T00:00:00Z"
+    }"#;
+    let check = check_app_updates_from_local_manifest(
+        "9.1.0",
+        Some(("200 OK", manifest)),
+        ("404 Not Found", "[]"),
+    );
 
     let mut app = App::new_for_testing();
-    app.handle_async_message(AsyncMessage::UpdateResult(Ok(status)));
+    app.handle_async_message(AsyncMessage::UpdateResult(Box::new(check)));
 
     assert_eq!(app.scan_status, "You are up to date");
 }
 
 #[test]
 fn update_result_ok_not_published_formats_benign_message() {
-    use classic_update_core::{Classification, NotificationStatus};
+    use classic_update_core::AppUpdateOutcome;
 
-    let status = NotificationStatus {
-        classification: Classification::NotPublished,
-        latest_version: String::new(),
-        published_at: String::new(),
-        min_supported_version: None,
-        display: None,
-        parse_error: None,
-    };
+    let check = check_app_updates_from_local_manifest("9.1.0", None, ("200 OK", "[]"));
 
     let mut app = App::new_for_testing();
     app.update_checking = true;
-    app.handle_async_message(AsyncMessage::UpdateResult(Ok(status.clone())));
+    app.handle_async_message(AsyncMessage::UpdateResult(Box::new(check)));
 
     assert_eq!(app.scan_status, "No update information available");
     assert!(!app.scan_status.contains("failed"));
     assert!(!app.update_checking);
-    assert_eq!(app.last_update_notification, Some(status));
+    let stored = app
+        .last_update_check
+        .as_ref()
+        .expect("NotPublished check should persist on App");
+    assert_eq!(stored.outcome, AppUpdateOutcome::NotPublished);
 }
 
 #[test]
-fn update_result_err_formats_failure_and_clears_last_notification() {
-    let mut app = App::new_for_testing();
-    app.handle_async_message(AsyncMessage::UpdateResult(Err(
-        "network unreachable".to_string()
-    )));
+fn update_result_failed_formats_failure_and_retains_typed_error() {
+    use classic_update_core::{AppUpdateOutcome, UpdateDisplaySeverity, check_app_updates};
 
-    assert_eq!(
-        app.scan_status, "Update check failed: network unreachable",
-        "err branch should surface the underlying message"
+    // Blank installed_version fails validation cleanly without network I/O.
+    let check = get_runtime().block_on(check_app_updates("   "));
+
+    let mut app = App::new_for_testing();
+    app.handle_async_message(AsyncMessage::UpdateResult(Box::new(check)));
+
+    assert!(
+        app.scan_status.starts_with("Update check failed: "),
+        "failed outcome should surface core failure headline, got: {}",
+        app.scan_status
     );
-    assert_eq!(app.last_update_notification, None);
+    let stored = app
+        .last_update_check
+        .as_ref()
+        .expect("failed check should retain total AppUpdateCheck");
+    assert_eq!(stored.outcome, AppUpdateOutcome::Failed);
+    assert!(stored.error().is_some());
     let display = app
         .last_update_display
         .as_ref()
         .expect("error branch should populate structured display content");
-    assert_eq!(display.headline, "Update check failed: network unreachable");
+    assert_eq!(display.severity, UpdateDisplaySeverity::Failure);
+    assert_eq!(display.outcome, AppUpdateOutcome::Failed);
+    assert_eq!(display.classification, None);
     assert_eq!(display.cta_url, None);
 }
 
 #[test]
 fn update_result_deprecated_client_adopts_core_display_content_and_cta_fallback() {
-    use classic_update_core::{
-        AppNotificationDisplay, Classification, DEFAULT_RELEASES_URL, NotificationStatus,
-        UpdateDisplaySeverity,
-    };
+    use classic_update_core::{AppUpdateOutcome, Classification, UpdateDisplaySeverity};
 
-    let status = NotificationStatus {
-        classification: Classification::DeprecatedClient,
-        latest_version: "9.2.0".to_string(),
-        published_at: "2026-05-01T12:00:00Z".to_string(),
-        min_supported_version: Some("9.0.0".to_string()),
-        display: Some(AppNotificationDisplay {
-            title: "Upgrade required".to_string(),
-            body: "Old builds are no longer supported.".to_string(),
-            cta_url: Some("http://insecure.example/releases".to_string()),
-        }),
-        parse_error: None,
-    };
+    let manifest = r#"{
+        "manifest_version": "1.0",
+        "release_tag": "v9.2.0",
+        "latest_version": "9.2.0",
+        "published_at": "2026-05-01T12:00:00Z",
+        "min_supported_version": "9.0.0",
+        "display": {
+            "title": "Upgrade required",
+            "body": "Old builds are no longer supported."
+        }
+    }"#;
+    let check = check_app_updates_from_local_manifest(
+        "8.5.0",
+        Some(("200 OK", manifest)),
+        ("404 Not Found", "[]"),
+    );
 
     let mut app = App::new_for_testing();
-    app.handle_async_message(AsyncMessage::UpdateResult(Ok(status)));
+    app.handle_async_message(AsyncMessage::UpdateResult(Box::new(check)));
 
     assert_eq!(
         app.scan_status,
@@ -1684,6 +1764,7 @@ fn update_result_deprecated_client_adopts_core_display_content_and_cta_fallback(
         .as_ref()
         .expect("display content should be retained");
     assert_eq!(display.severity, UpdateDisplaySeverity::Warning);
+    assert_eq!(display.outcome, AppUpdateOutcome::DeprecatedClient);
     assert_eq!(
         display.label,
         Classification::DeprecatedClient.display_label()
@@ -1696,31 +1777,34 @@ fn update_result_deprecated_client_adopts_core_display_content_and_cta_fallback(
             "Old builds are no longer supported.",
         ]
     );
-    assert_eq!(display.cta_url.as_deref(), Some(DEFAULT_RELEASES_URL));
+    assert_eq!(
+        display.cta_url.as_deref(),
+        Some(EXPECTED_DEFAULT_RELEASES_URL)
+    );
 }
 
 #[test]
 fn update_result_display_preserves_valid_https_cta_and_omits_cta_when_not_actionable() {
-    use classic_update_core::{
-        AppNotificationDisplay, Classification, DEFAULT_RELEASES_URL, NotificationStatus,
-    };
-
     let mut app = App::new_for_testing();
     assert!(app.last_update_display.is_none());
 
-    let available = NotificationStatus {
-        classification: Classification::UpdateAvailable,
-        latest_version: "9.2.0".to_string(),
-        published_at: "2026-05-01T12:00:00Z".to_string(),
-        min_supported_version: None,
-        display: Some(AppNotificationDisplay {
-            title: "Release".to_string(),
-            body: String::new(),
-            cta_url: Some("https://example.invalid/releases/v9.2.0".to_string()),
-        }),
-        parse_error: None,
-    };
-    app.handle_async_message(AsyncMessage::UpdateResult(Ok(available)));
+    let available_manifest = r#"{
+        "manifest_version": "1.0",
+        "release_tag": "v9.2.0",
+        "latest_version": "9.2.0",
+        "published_at": "2026-05-01T12:00:00Z",
+        "display": {
+            "title": "Release",
+            "body": "",
+            "cta_url": "https://example.invalid/releases/v9.2.0"
+        }
+    }"#;
+    let available = check_app_updates_from_local_manifest(
+        "9.1.0",
+        Some(("200 OK", available_manifest)),
+        ("404 Not Found", "[]"),
+    );
+    app.handle_async_message(AsyncMessage::UpdateResult(Box::new(available)));
     assert_eq!(
         app.last_update_display
             .as_ref()
@@ -1728,31 +1812,31 @@ fn update_result_display_preserves_valid_https_cta_and_omits_cta_when_not_action
         Some("https://example.invalid/releases/v9.2.0")
     );
 
-    let fallback = NotificationStatus {
-        classification: Classification::UpdateAvailable,
-        latest_version: "9.2.0".to_string(),
-        published_at: "2026-05-01T12:00:00Z".to_string(),
-        min_supported_version: None,
-        display: None,
-        parse_error: None,
-    };
-    app.handle_async_message(AsyncMessage::UpdateResult(Ok(fallback)));
+    let fallback_manifest = r#"{
+        "manifest_version": "1.0",
+        "release_tag": "v9.2.0",
+        "latest_version": "9.2.0",
+        "published_at": "2026-05-01T12:00:00Z"
+    }"#;
+    let fallback = check_app_updates_from_local_manifest(
+        "9.1.0",
+        Some(("200 OK", fallback_manifest)),
+        ("404 Not Found", "[]"),
+    );
+    app.handle_async_message(AsyncMessage::UpdateResult(Box::new(fallback)));
     assert_eq!(
         app.last_update_display
             .as_ref()
             .and_then(|display| display.cta_url.as_deref()),
-        Some(DEFAULT_RELEASES_URL)
+        Some(EXPECTED_DEFAULT_RELEASES_URL)
     );
 
-    let up_to_date = NotificationStatus {
-        classification: Classification::UpToDate,
-        latest_version: "9.2.0".to_string(),
-        published_at: "2026-05-01T12:00:00Z".to_string(),
-        min_supported_version: None,
-        display: None,
-        parse_error: None,
-    };
-    app.handle_async_message(AsyncMessage::UpdateResult(Ok(up_to_date)));
+    let up_to_date = check_app_updates_from_local_manifest(
+        "9.2.0",
+        Some(("200 OK", fallback_manifest)),
+        ("404 Not Found", "[]"),
+    );
+    app.handle_async_message(AsyncMessage::UpdateResult(Box::new(up_to_date)));
     assert_eq!(
         app.last_update_display
             .as_ref()

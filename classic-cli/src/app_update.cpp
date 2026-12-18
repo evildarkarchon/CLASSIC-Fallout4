@@ -11,23 +11,26 @@
 #include <fmt/core.h>
 
 #include <string>
+#include <string_view>
 
 namespace {
 
-// ── Classification discriminator labels ──────────────────────────────
-//
-// Keep in sync with `CLASSIFICATION_*` constants in
-// `cpp-bindings/classic-cpp-bridge/src/update.rs`. Comparing against the
-// literal label rather than a numeric tag keeps the C++ side robust to
-// future additions — any unrecognised string falls through to the
-// default "unknown status" branch.
+// Frozen `AppUpdateOutcome` Vocabulary Tokens projected by `classic::update::check_app_updates`.
+constexpr std::string_view kOutcomeUpToDate = "up_to_date";
+constexpr std::string_view kOutcomeUpdateAvailable = "update_available";
+constexpr std::string_view kOutcomeDeprecatedClient = "deprecated_client";
+constexpr std::string_view kOutcomeNotPublished = "not_published";
+constexpr std::string_view kOutcomeUnknown = "unknown";
+constexpr std::string_view kOutcomeFailed = "failed";
 
-constexpr const char* kClassificationUpToDate = "up_to_date";
-constexpr const char* kClassificationUpdateAvailable = "update_available";
-constexpr const char* kClassificationDeprecated = "deprecated_client";
-constexpr const char* kClassificationUnknown = "unknown";
-constexpr const char* kClassificationNotPublished = "not_published";
-constexpr const char* kClassificationError = "error";
+bool is_benign_app_update_outcome(std::string_view outcome) {
+    return outcome == kOutcomeUpToDate || outcome == kOutcomeUpdateAvailable ||
+           outcome == kOutcomeDeprecatedClient || outcome == kOutcomeNotPublished;
+}
+
+bool is_known_failing_app_update_outcome(std::string_view outcome) {
+    return outcome == kOutcomeUnknown || outcome == kOutcomeFailed;
+}
 
 /// Open the typed Rust group and enforce its already safety-adjusted policy.
 ///
@@ -58,81 +61,10 @@ bool update_check_enabled_for_root(const std::string& classic_root) {
     return true;
 }
 
-bool is_classification(const rust::String& classification, const char* expected) {
-    return std::string(classification) == expected;
-}
-
-// Convert an empty-string sentinel DTO field to a human-readable fallback.
-// Empty-string sentinels on `NotificationStatusDto` indicate an absent
-// manifest field per `docs/api/error-contract.md`.
-std::string or_unknown(const rust::String& value) {
-    const std::string s(value);
-    return s.empty() ? std::string("unknown") : s;
-}
-
-int report_notification(const classic::update::NotificationStatusDto& status) {
-    if (is_classification(status.classification, kClassificationUpToDate)) {
-        fmt::print("You are up to date (latest v{}, published {}).\n", std::string(status.latest_version),
-                   or_unknown(status.published_at));
-        return 0;
+void write_presentation_lines(const std::vector<CliAppUpdateLine>& lines) {
+    for (const auto& line : lines) {
+        fmt::print(line.error ? stderr : stdout, "{}\n", line.text);
     }
-
-    if (is_classification(status.classification, kClassificationUpdateAvailable)) {
-        fmt::print("Update available: v{} (published {}).\n", std::string(status.latest_version),
-                   or_unknown(status.published_at));
-        // Optional display payload — present only when the publisher
-        // attached a `display` block. Empty-string sentinels on every
-        // display_* field mean the source manifest had no display object.
-        const std::string title(status.display_title);
-        const std::string body(status.display_body);
-        const std::string cta(status.display_cta_url);
-        if (!title.empty()) {
-            fmt::print("{}\n", title);
-        }
-        if (!body.empty()) {
-            fmt::print("{}\n", body);
-        }
-        if (!cta.empty()) {
-            fmt::print("See: {}\n", cta);
-        }
-        return 0;
-    }
-
-    if (is_classification(status.classification, kClassificationDeprecated)) {
-        fmt::print("Your CLASSIC build is deprecated.\n"
-                   "  minimum supported: v{}\n"
-                   "  latest:            v{} (published {})\n"
-                   "Upgrade to the latest release to continue receiving support.\n",
-                   or_unknown(status.min_supported_version), std::string(status.latest_version),
-                   or_unknown(status.published_at));
-        return 0;
-    }
-
-    if (is_classification(status.classification, kClassificationUnknown)) {
-        const std::string parse_error(status.parse_error);
-        if (!parse_error.empty()) {
-            fmt::print(stderr, "Update check inconclusive: {}\n", parse_error);
-        } else {
-            fmt::print(stderr, "Update check inconclusive (unknown classification).\n");
-        }
-        return 1;
-    }
-
-    if (is_classification(status.classification, kClassificationNotPublished)) {
-        fmt::print("No update information is currently published.\n");
-        return 0;
-    }
-
-    if (is_classification(status.classification, kClassificationError)) {
-        const std::string error_message(status.error_message);
-        fmt::print(stderr, "Update check failed: {}\n",
-                   error_message.empty() ? std::string("unknown error") : error_message);
-        return 1;
-    }
-
-    fmt::print(stderr, "Update check returned an unrecognised classification: {}\n",
-               std::string(status.classification));
-    return 1;
 }
 
 bool init_runtime_for_app_update() {
@@ -147,6 +79,39 @@ bool init_runtime_for_app_update() {
 }
 
 } // namespace
+
+CliAppUpdatePresentation present_app_update_check(const classic::update::AppUpdateCheckDto& check) {
+    const std::string outcome(check.outcome);
+    const std::string headline(check.headline);
+    const bool benign = is_benign_app_update_outcome(outcome);
+    const bool known_failure = is_known_failing_app_update_outcome(outcome);
+    const bool to_stderr = !benign;
+
+    CliAppUpdatePresentation presentation{};
+    presentation.exit_code = benign ? 0 : 1;
+
+    if (!headline.empty()) {
+        presentation.lines.push_back({to_stderr, headline});
+    } else if (!benign && !known_failure) {
+        presentation.lines.push_back({true, fmt::format("Unrecognized app update outcome: {}", outcome)});
+    }
+
+    for (const auto& detail : check.detail_lines) {
+        const std::string text(detail);
+        if (!text.empty()) {
+            presentation.lines.push_back({to_stderr, text});
+        }
+    }
+
+    if (benign && check.is_actionable) {
+        const std::string cta(check.cta_url);
+        if (!cta.empty()) {
+            presentation.lines.push_back({false, fmt::format("See: {}", cta)});
+        }
+    }
+
+    return presentation;
+}
 
 int run_check_app_update(const CliArgs& args) {
     return run_check_app_update(args, current_cli_process_location());
@@ -173,7 +138,7 @@ int run_check_app_update(const CliArgs& /*args*/, const CliProcessLocation& loca
     // in `CLASSIC Data/databases/CLASSIC Main.yaml` (see classic-cli/
     // CMakeLists.txt). That YAML field is the documented single source of
     // truth for the application version — the Qt GUI reads the same field
-    // at startup and feeds it to this same `check_app_notification` bridge
+    // at startup and feeds it to this same `check_app_updates` bridge
     // entry point. To bump the CLI's reported installed version, edit the
     // YAML; the CMake build picks up the new value at configure time and
     // fails if the CMake `project(... VERSION ...)` ever drifts from it.
@@ -182,12 +147,13 @@ int run_check_app_update(const CliArgs& /*args*/, const CliProcessLocation& loca
 #endif
     const std::string current_version = CLASSIC_CLI_VERSION;
 
-    int exit_code;
+    int exit_code = 1;
     try {
-        auto status =
-            classic::update::check_app_notification(rust::Str("evildarkarchon"), rust::Str("CLASSIC-Fallout4"),
-                                                    rust::Str(current_version.c_str(), current_version.size()));
-        exit_code = report_notification(status);
+        const auto check =
+            classic::update::check_app_updates(rust::Str(current_version.c_str(), current_version.size()));
+        const auto presentation = present_app_update_check(check);
+        write_presentation_lines(presentation.lines);
+        exit_code = presentation.exit_code;
     } catch (const rust::Error& e) {
         fmt::print(stderr, "App update check failed: {}\n", std::string(e.what()));
         exit_code = 1;

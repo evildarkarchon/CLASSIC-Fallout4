@@ -183,6 +183,7 @@ add_classic_gui_qt_test(classic-gui-test-settings-dialog-behavior
     ${CMAKE_SOURCE_DIR}/src/core/guiusersettings.cpp
     ${CMAKE_SOURCE_DIR}/src/core/signalhub.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/toggleswitch.cpp
+    ${CMAKE_SOURCE_DIR}/src/workers/updateworker.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/yamlupdateworker.cpp
 )
 target_link_libraries(classic-gui-test-settings-dialog-behavior PRIVATE Qt6::Network)

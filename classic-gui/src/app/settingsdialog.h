@@ -17,22 +17,24 @@
 // QGenericArgument and pass them by value to the matching slot. That
 // requires the complete definition of every slot argument type here, not
 // just a forward declaration; otherwise moc_settingsdialog.cpp fails with
-// "use of undefined type". Pulling the worker header in gives MOC the
-// full `YamlCheckResult` / `YamlApplyResult` / `YamlRollbackResult`
-// layouts without adding any dependency on the worker's bridge includes,
-// which live in yamlupdateworker.cpp.
+// "use of undefined type". Pulling the worker headers in gives MOC the
+// full `AppUpdateDisplayResult` / `YamlCheckResult` / `YamlApplyResult` /
+// `YamlRollbackResult` layouts without adding any dependency on the
+// workers' bridge includes, which live in their `.cpp` translation units.
+#include "../workers/updateworker.h"
 #include "../workers/yamlupdateworker.h"
 
 class QThread;
 class QCloseEvent;
 class SignalHub;
+class UpdateWorker;
 class YamlUpdateWorker;
 
 class SettingsDialog : public QDialog {
     Q_OBJECT
 
 public:
-    explicit SettingsDialog(const QString& dataDir, SignalHub* signalHub, QWidget* parent = nullptr);
+    explicit SettingsDialog(const QString& installationRoot, SignalHub* signalHub, QWidget* parent = nullptr);
     ~SettingsDialog() override;
 
 protected:
@@ -68,6 +70,9 @@ private:
     /// changes nothing and Reset followed by OK still detects concurrent edits.
     void resetToDefaults();
 
+    /// Lazily construct the app-update worker + its QThread on first use.
+    void ensureAppUpdateWorker();
+
     /// Lazily construct the YAML-update worker + its QThread on first use.
     /// Kept lazy so the thread is only paid for when the user opens the
     /// Updates tab and clicks something. Safe to call repeatedly; subsequent
@@ -84,6 +89,7 @@ private slots:
     void onAddFormIdDb();
     void onRemoveFormIdDb();
     void onCheckForUpdates();
+    void onAppUpdateCheckFinished(const AppUpdateDisplayResult& result);
     void onCheckForYamlUpdates();
     void onApplyYamlUpdates();
     void onRollbackYamlUpdate();
@@ -96,7 +102,7 @@ private slots:
     void onYamlRollbackFinished(YamlRollbackResult result);
 
 private:
-    QString m_dataDir;
+    QString m_installationRoot;
     SignalHub* m_signalHub;
     classic::gui::GuiUserSettingsSnapshot m_settingsSnapshot;
 
@@ -119,10 +125,13 @@ private:
     QLineEdit* m_editIniFolder = nullptr;
     QListWidget* m_listFormIdDbs = nullptr;
 
-    // Updates tab (binary updates)
+    // Updates tab (app update notifications)
     QCheckBox* m_chkUpdateCheck = nullptr;
     QLabel* m_lblUpdateStatus = nullptr;
     QPushButton* m_btnCheckNow = nullptr;
+    bool m_appUpdateBusy = false;
+    QThread* m_appUpdateThread = nullptr;
+    UpdateWorker* m_appUpdateWorker = nullptr;
 
     // Updates tab (YAML data updates — yaml-update-delivery Section 12)
     QPushButton* m_btnCheckYamlUpdates = nullptr;
@@ -130,15 +139,11 @@ private:
     QPushButton* m_btnRollbackYamlUpdates = nullptr;
     QLabel* m_lblYamlUpdateStatus = nullptr;
 
-    // Reviewed-decision token captured from the most recent
-    // `onCheckForYamlUpdates` call. Populated when the check returns
-    // `UpdateAvailable` and cleared otherwise. Used by
-    // `onApplyYamlUpdates` to prove that the install targets match what
-    // the user just saw on screen; see the "apply-with-decision" contract
-    // in `classic_update_core::apply_yaml_update_with_decision`.
-    QString m_approvedReleaseTag;
-    QStringList m_approvedFileNames;
-    QStringList m_approvedFileSha256;
+    // Review-bound approval + confirmation copy captured from the most recent
+    // `onCheckForYamlUpdates` call. Populated iff `result.canApply` is true
+    // and cleared otherwise.
+    YamlDataUpdateApproval m_pendingApproval;
+    YamlOperationConfirmation m_pendingApplyConfirmation;
     bool m_yamlUpdateBusy = false;
 
     // Dedicated worker thread for the YAML update check/apply/rollback

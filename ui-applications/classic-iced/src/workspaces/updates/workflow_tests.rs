@@ -1,127 +1,79 @@
 use std::path::Path;
 
+use classic_shared_core::get_runtime;
 use classic_update_core::{
-    AppNotificationDisplay, Classification, DEFAULT_RELEASES_URL, NotificationStatus,
-    RejectedManifestFile, UpdateDisplaySeverity, UpdateError, YamlManifest, YamlManifestFile,
-    YamlUpdateStatus,
+    ApprovedYamlFile, UpdateChannel, UpdateDisplaySeverity, UpdateOverrides, YamlApplyOutcome,
+    YamlCheckOutcome, YamlDataUpdateApproval, YamlRollbackOutcome, apply_yaml_data_updates,
+    check_yaml_data_updates,
 };
+use tempfile::TempDir;
 
 use super::*;
 
 #[test]
-fn describe_app_notification_result_maps_success_and_error_with_https_cta() {
-    let status = NotificationStatus {
-        classification: Classification::UpdateAvailable,
-        latest_version: "9.3.0".to_string(),
-        published_at: "2026-12-12T00:00:00Z".to_string(),
-        min_supported_version: None,
-        display: Some(AppNotificationDisplay {
-            title: "Winter release".to_string(),
-            body: "Performance updates.".to_string(),
-            cta_url: Some(
-                "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/tag/v9.3.0"
-                    .to_string(),
-            ),
-        }),
-        parse_error: None,
-    };
-    let ok_display = describe_app_notification_result(Ok(status));
-    assert_eq!(ok_display.severity, UpdateDisplaySeverity::Notice);
-    assert!(ok_display.is_actionable);
-    assert_eq!(
-        ok_display.cta_url.as_deref(),
-        Some("https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/tag/v9.3.0")
-    );
+fn yaml_check_result_from_disabled_and_empty_root_preserves_core_display_content() {
+    let disabled_check =
+        get_runtime().block_on(check_yaml_data_updates(Path::new(r"C:\CLASSIC"), false));
+    assert_eq!(disabled_check.outcome, YamlCheckOutcome::Disabled);
+    assert!(disabled_check.approval.is_none());
 
-    // Non-HTTPS CTA falls back cleanly to DEFAULT_RELEASES_URL via classic-update-core.
-    let bad_cta_status = NotificationStatus {
-        classification: Classification::DeprecatedClient,
-        latest_version: "10.0.0".to_string(),
-        published_at: "2026-12-12T00:00:00Z".to_string(),
-        min_supported_version: Some("9.5.0".to_string()),
-        display: Some(AppNotificationDisplay {
-            title: String::new(),
-            body: String::new(),
-            cta_url: Some("javascript:alert(1)".to_string()),
-        }),
-        parse_error: None,
-    };
-    let deprecated_display = describe_app_notification_result(Ok(bad_cta_status));
-    assert_eq!(deprecated_display.severity, UpdateDisplaySeverity::Warning);
+    let disabled_result = YamlCheckResult::from(disabled_check);
     assert_eq!(
-        deprecated_display.cta_url.as_deref(),
-        Some(DEFAULT_RELEASES_URL)
+        disabled_result.display.severity,
+        UpdateDisplaySeverity::Notice
     );
+    assert!(!disabled_result.display.can_apply);
+    assert!(disabled_result.approval.is_none());
 
-    let err_display =
-        describe_app_notification_result(Err(UpdateError::Generic("network offline".to_string())));
-    assert_eq!(err_display.severity, UpdateDisplaySeverity::Failure);
-    assert!(err_display.classification.is_none());
-    assert!(err_display.headline.contains("network offline"));
+    let empty_root_check = get_runtime().block_on(check_yaml_data_updates(Path::new(""), true));
+    assert_eq!(empty_root_check.outcome, YamlCheckOutcome::Failed);
+    assert!(empty_root_check.error().is_some());
+
+    let empty_root_result = YamlCheckResult::from(empty_root_check);
+    assert_eq!(
+        empty_root_result.display.severity,
+        UpdateDisplaySeverity::Failure
+    );
+    assert!(!empty_root_result.display.can_apply);
+    assert!(empty_root_result.approval.is_none());
 }
 
 #[test]
-fn describe_yaml_check_result_extracts_approved_decision_and_upgrade_notice() {
-    let manifest = YamlManifest {
-        manifest_version: 1,
-        release_tag: "yaml-data-v2026.12.12".to_string(),
-        published_at: "2026-12-12T12:00:00Z".to_string(),
-        files: Vec::new(),
-        signatures: Vec::new(),
-    };
-    let compat_file = YamlManifestFile {
-        name: "CLASSIC Main.yaml".to_string(),
-        schema_version: "1.0".to_string(),
-        min_client_schema: None,
-        max_client_schema: None,
-        sha256: "b".repeat(64),
-        size_bytes: 2048,
-        download_url: "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/download/yaml-data-v2026.12.12/CLASSIC.Main.yaml".to_string(),
-    };
-    let incompat_file = YamlManifestFile {
-        name: "CLASSIC Fallout4.yaml".to_string(),
-        schema_version: "2.0".to_string(),
-        min_client_schema: None,
-        max_client_schema: None,
-        sha256: "c".repeat(64),
-        size_bytes: 4096,
-        download_url: "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/download/yaml-data-v2026.12.12/CLASSIC.Fallout4.yaml".to_string(),
-    };
-
-    let outcome = describe_yaml_check_result(Ok(YamlUpdateStatus::UpdateAvailable {
-        manifest,
-        compatible_files: vec![compat_file],
-        incompatible_files: vec![RejectedManifestFile {
-            file: incompat_file,
-            reason: "schema 2.0 exceeds client maximum 1.9".to_string(),
+fn apply_yaml_data_updates_when_disabled_short_circuits_with_core_display_content() {
+    let approval = YamlDataUpdateApproval::try_from_parts(
+        "yaml-data-v2026.12.12".to_string(),
+        vec![ApprovedYamlFile {
+            name: "CLASSIC Main.yaml".to_string(),
+            sha256: "b".repeat(64),
         }],
-    }));
+    )
+    .expect("valid approval");
 
-    assert!(outcome.display.can_apply);
-    assert_eq!(
-        outcome.display.release_tag.as_deref(),
-        Some("yaml-data-v2026.12.12")
-    );
-    assert_eq!(outcome.display.compatible_files.len(), 1);
-    assert!(outcome.display.upgrade_notice.is_some());
-    let approved = outcome.approved.expect("should capture ApprovedUpdate");
-    assert_eq!(approved.release_tag, "yaml-data-v2026.12.12");
-    assert_eq!(approved.file_names, vec!["CLASSIC Main.yaml".to_string()]);
-    assert_eq!(approved.file_sha256, vec!["b".repeat(64)]);
-
-    let disabled = describe_yaml_check_result(Ok(YamlUpdateStatus::Disabled));
-    assert!(!disabled.display.can_apply);
-    assert!(disabled.approved.is_none());
+    let apply = get_runtime().block_on(apply_yaml_data_updates(
+        Path::new(r"C:\CLASSIC"),
+        false,
+        &approval,
+    ));
+    assert_eq!(apply.outcome, YamlApplyOutcome::Disabled);
+    assert_eq!(apply.display.severity, UpdateDisplaySeverity::Notice);
+    assert_eq!(apply.display.installed_count, 0);
+    assert_eq!(apply.display.failed_count, 0);
+    assert!(!apply.display.requires_recheck);
 }
 
 #[test]
-fn build_yaml_update_config_anchors_installation_root() {
-    let root = Path::new(r"C:\CLASSIC");
-    let cfg = build_yaml_update_config(root, true);
-    assert!(cfg.enabled);
-    assert_eq!(cfg.installation_root.as_deref(), Some(root));
+fn sandboxed_sync_rollback_runs_cleanly_on_spawn_blocking() {
+    let cache_root = TempDir::new().expect("temp cache root");
+    let channel =
+        UpdateChannel::custom(UpdateOverrides::default().with_cache_root(cache_root.path()))
+            .expect("custom channel");
 
-    let disabled = build_yaml_update_config(root, false);
-    assert!(!disabled.enabled);
-    assert_eq!(disabled.installation_root.as_deref(), Some(root));
+    let rollback = get_runtime().block_on(async move {
+        tokio::task::spawn_blocking(move || channel.rollback_yaml_data_updates())
+            .await
+            .expect("blocking rollback task should join")
+    });
+    assert_eq!(rollback.outcome, YamlRollbackOutcome::NoPreviousVersion);
+    assert_eq!(rollback.display.severity, UpdateDisplaySeverity::Info);
+    assert!(rollback.errors().is_empty());
 }

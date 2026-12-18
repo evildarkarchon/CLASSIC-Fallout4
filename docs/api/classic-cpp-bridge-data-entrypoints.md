@@ -20,7 +20,7 @@ Reference: [`AGENTS.md`](../../AGENTS.md).
 | `classic::files` | `src/files.rs` | game-target backup, file writing, and Autoscan Report discovery/reading (delegating to `classic_scanlog_core::report_discovery`) |
 | `classic::markdown` | `src/markdown.rs` | Qt dark-theme HTML rendering via `pulldown-cmark` (delegating report Markdown normalization to `classic_scan_presentation::normalize_report_content`) |
 | `classic::scanner` | `src/scanner.rs` | final tagged Crash Log Scan Run contract, the Crash Log Scan Launch that builds its requests, and Papyrus monitoring |
-| `classic::update` | `src/update.rs` | app notifications and first-party YAML Data update workflows |
+| `classic::update` | `src/update.rs` | first-party **App Update Notification** and **YAML Data Update Channel** operations projecting frozen **Vocabulary Tokens**, **Display Content**, and **YAML Data Update Approval** (ADR-0018) |
 
 No bridge namespace owns a second copy of Rust policy. In particular, C++ does
 not own complete-run discovery, adaptive scheduling, FCX state, report
@@ -146,28 +146,53 @@ delegating pure-`std` report normalization to
 
 ## `classic::update`
 
-Native CLI and GUI callers use the first-party YAML Data operations:
+Under [ADR-0018](../adr/0018-deepened-first-party-update-channels.md) and
+[ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md),
+`classic::update` exposes the five consumer-driven entry points backing
+`classic-cli` and `classic-gui`:
 
-- `yaml_data_check_update(enabled)`
-- `yaml_data_apply_update(enabled, approved)`
-- `yaml_data_rollback_update()`
+- `check_app_updates(installed_version) -> AppUpdateCheckDto` — payload-free
+  **App Update Notification** check on the shared Tokio runtime. Returns frozen
+  **Vocabulary Tokens** (`outcome`, `severity`), core-owned **Display Content**
+  (`label`, `headline`, `detail_lines`), and a pre-validated `https://`
+  `cta_url` (empty whenever `is_actionable` is false).
+- `check_yaml_data_updates(installation_root, enabled) -> YamlDataCheckDto` —
+  first-party **YAML Data Update Channel** check on the shared Tokio runtime
+  anchored to an explicit **Installation Root**. Projects `outcome`,
+  `severity`, `headline`, `detail_lines`, `compatible_files`,
+  `incompatible_files`, `upgrade_notice`, `can_apply`, and — when `can_apply`
+  is true — the paired `approval` (`YamlDataUpdateApprovalDto`) and
+  `apply_confirmation` (`YamlOperationConfirmationDto`).
+- `apply_yaml_data_updates(installation_root, enabled, approval) -> YamlDataApplyDto` —
+  reconstitutes `YamlDataUpdateApproval::try_from_parts(...)` (projecting a
+  `failed` Display Content DTO if malformed), then runs the user-reviewed
+  install on the shared Tokio runtime with explicit **Installation Root**.
+  Returns `outcome`, `severity`, `headline`, `detail_lines`,
+  `installed_lines`, `failed_lines`, and `requires_recheck`.
+- `rollback_yaml_data_updates() -> YamlDataRollbackDto` — synchronous
+  local-only rollback across the Rust-owned shippable target list (no Tokio
+  runtime call). Returns `outcome`, `severity`, `headline`, and `detail_lines`.
+- `yaml_data_rollback_confirmation() -> YamlOperationConfirmationDto` —
+  synchronous Rust-owned rollback confirmation copy (`title`, `summary`,
+  `detail_lines`).
 
-Rust owns the Pages URL, `yaml-data-v*` channel, shippable-file inventory,
-schema compatibility, config-inspected installed identity, and rollback targets.
-For first-party check/apply calls, Rust also discovers the Installation Root
-through config's shared
-[`locate_installation_root`](classic-config-core.md#installation-root-location),
-the same locator the GUI calls directly as
-`classic::config::locate_installation_root(executable_dir, working_dir)`
-(empty input = unavailable, empty result = no Installation Root). The bridge passes the accepted update policy
-and reviewed update identity through typed DTOs. The lower-level generic
-`yaml_*` operations, which took caller-supplied channel coordinates, and the
-binary-release `github_*` checks left the bridge with no frontend caller (#309).
+Every DTO uses frozen snake_case **Vocabulary Token** strings from
+`classic_vocabulary::Vocabulary::as_str()` (`outcome`, `severity`) and verbatim
+Rust **Display Content** (extending [ADR-0007](../adr/0007-rust-owns-crash-log-scan-run-display-content.md)):
+there are no numeric `TAG_*` discriminators, no bridge-authored prose or error
+prefixes, no parallel approval vectors (`YamlApprovedFileDto { name, sha256 }`
+pairs each approved file with its SHA-256), and no hidden Installation Root
+discovery inside `classic::update`. C++ frontends render the Display Content
+verbatim as thin **Display Layout** adapters.
 
-The app-notification helper `check_app_notification(...)` is independent of
-Crash Log Scan Runs. See [`yaml-update-delivery.md`](yaml-update-delivery.md) and
+The legacy update exports (`check_app_notification`, `yaml_data_check_update`,
+`yaml_data_apply_update`, `yaml_data_rollback_update`, `NotificationStatusDto`,
+`YamlUpdateStatusDto`) and `classic::web` (`web.rs` / `web_get_user_agent`)
+were retired under ADR-0018 and ADR-0013 and are locked out in
+`tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`). See
+[`yaml-update-delivery.md`](yaml-update-delivery.md) and
 [`app-update-notification-delivery.md`](app-update-notification-delivery.md) for
-their delivery contracts.
+the full delivery contracts.
 
 ---
 

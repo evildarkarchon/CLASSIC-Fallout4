@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! C++ Qt App  <-->  CXX FFI  <-->  classic-cpp-bridge (staticlib)  <-->  ~20 -core crates
-//!                                   13 bridge modules
+//!                                   12 bridge modules
 //!                                   Opaque types + shared DTOs
 //!                                   shared-runtime helpers for async wrapping
 //! ```
@@ -36,7 +36,7 @@
 //! - [`markdown`] - Markdown-to-HTML conversion for report display
 //!
 //! ## Utilities (Wave 5)
-//! - [`update`] - GitHub update checking
+//! - [`update`] - First-party App Update Notification and YAML Data Update Channel
 //! - [`message`] - Logging
 
 #[cfg(windows)]
@@ -63,8 +63,6 @@ pub mod settings;
 pub mod shared;
 #[cfg(windows)]
 pub mod update;
-#[cfg(windows)]
-pub mod web;
 #[cfg(windows)]
 pub mod xse;
 

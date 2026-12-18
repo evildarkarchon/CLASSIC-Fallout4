@@ -334,10 +334,13 @@ void ScanSettingsWiringTests::update_worker_declares_not_published_classificatio
              qPrintable(QStringLiteral("Unable to read %1").arg(headerPath)));
 
     const QString headerText = QString::fromUtf8(file.readAll());
-    QVERIFY2(headerText.contains(QStringLiteral("kClassificationNotPublished")),
-             "UpdateWorker should declare the not_published classification constant");
+    QVERIFY2(headerText.contains(QStringLiteral("kOutcomeNotPublished")),
+             "UpdateWorker should declare the not_published outcome token constant");
     QVERIFY2(headerText.contains(QStringLiteral("\"not_published\"")),
-             "UpdateWorker constant should match the CXX bridge classification label");
+             "UpdateWorker constant should match the frozen CXX bridge outcome token");
+    QVERIFY2(headerText.contains(QStringLiteral("kOutcomeFailed")) &&
+                 headerText.contains(QStringLiteral("\"failed\"")),
+             "UpdateWorker should declare the frozen failed outcome token constant");
 }
 
 void ScanSettingsWiringTests::mainwindow_handles_not_published_without_error_dialog()
@@ -348,17 +351,15 @@ void ScanSettingsWiringTests::mainwindow_handles_not_published_without_error_dia
              qPrintable(QStringLiteral("Unable to read %1").arg(sourcePath)));
 
     const QString sourceText = QString::fromUtf8(file.readAll());
-    const qsizetype branchStart = sourceText.indexOf(QStringLiteral("kClassificationNotPublished"));
-    QVERIFY2(branchStart >= 0, "MainWindow should branch on the not_published classification");
+    const qsizetype branchStart = sourceText.indexOf(QStringLiteral("} else if (explicitCheck) {"));
+    QVERIFY2(branchStart >= 0, "MainWindow should handle non-actionable outcomes only on explicitCheck");
 
-    const qsizetype nextBranch = sourceText.indexOf(QStringLiteral("} else if (explicitCheck)"), branchStart);
-    QVERIFY2(nextBranch > branchStart, "not_published should be handled before the generic explicit-check branch");
+    const qsizetype branchEnd = sourceText.indexOf(QStringLiteral("m_threadManager->stopWorker"), branchStart);
+    QVERIFY2(branchEnd > branchStart, "non-actionable explicitCheck branch should terminate before worker cleanup");
 
-    const QString branch = sourceText.mid(branchStart, nextBranch - branchStart);
-    QVERIFY2(branch.contains(QStringLiteral("if (explicitCheck)")),
-             "not_published should stay silent for startup/background checks");
+    const QString branch = sourceText.mid(branchStart, branchEnd - branchStart);
     QVERIFY2(branch.contains(QStringLiteral("QMessageBox::information")),
-             "explicit not_published checks should show an informational dialog");
+             "explicit non-actionable checks (including not_published) should show an informational dialog");
     QVERIFY2(!branch.contains(QStringLiteral("QMessageBox::warning")),
              "not_published must not reach the warning/error dialog path");
 }
@@ -371,23 +372,19 @@ void ScanSettingsWiringTests::mainwindow_shows_error_details_for_explicit_update
              qPrintable(QStringLiteral("Unable to read %1").arg(sourcePath)));
 
     const QString sourceText = QString::fromUtf8(file.readAll());
-    const qsizetype branchStart = sourceText.indexOf(QStringLiteral("kClassificationError"));
-    QVERIFY2(branchStart >= 0, "MainWindow should branch on the error classification");
+    const qsizetype branchStart = sourceText.indexOf(QStringLiteral("kOutcomeFailed"));
+    QVERIFY2(branchStart >= 0, "MainWindow should branch on the frozen failed outcome token");
 
     const qsizetype nextBranch = sourceText.indexOf(QStringLiteral("} else if"), branchStart);
-    QVERIFY2(nextBranch > branchStart, "error classification should be handled in its own branch");
+    QVERIFY2(nextBranch > branchStart, "failed outcome should be handled in its own branch");
 
     const QString branch = sourceText.mid(branchStart, nextBranch - branchStart);
-    QVERIFY2(branch.contains(QStringLiteral("logUpdateCheckFailure(errorMessage)")),
-             "update-check failures should still be logged");
+    QVERIFY2(branch.contains(QStringLiteral("logUpdateCheckFailure(result.headline)")),
+             "update-check failures should still be logged using core Display Content");
     QVERIFY2(branch.contains(QStringLiteral("if (explicitCheck)")),
              "manual update-check failures should be separated from background checks");
-    QVERIFY2(branch.contains(QStringLiteral("QMessageBox::warning")),
-             "manual update-check failures should show a warning dialog");
-    QVERIFY2(branch.contains(QStringLiteral("errorMessage.isEmpty()")),
-             "manual update-check failures should include the detailed error when available");
-    QVERIFY2(branch.contains(QStringLiteral("Update check failed: ")),
-             "manual update-check failures should show the same failure context as the log");
+    QVERIFY2(branch.contains(QStringLiteral("QMessageBox::warning(this, title, body)")),
+             "manual update-check failures should show a warning dialog with core Display Content");
 }
 
 void ScanSettingsWiringTests::settings_dialog_handles_not_published_as_benign()
@@ -398,16 +395,15 @@ void ScanSettingsWiringTests::settings_dialog_handles_not_published_as_benign()
              qPrintable(QStringLiteral("Unable to read %1").arg(sourcePath)));
 
     const QString sourceText = QString::fromUtf8(file.readAll());
-    const qsizetype branchStart = sourceText.indexOf(QStringLiteral("classification == \"not_published\""));
-    QVERIFY2(branchStart >= 0, "SettingsDialog should handle not_published separately");
+    const qsizetype slotStart = sourceText.indexOf(QStringLiteral("void SettingsDialog::onAppUpdateCheckFinished("));
+    QVERIFY2(slotStart >= 0, "SettingsDialog should handle async app-update completions via onAppUpdateCheckFinished");
 
-    const qsizetype nextBranch = sourceText.indexOf(QStringLiteral("} else {"), branchStart);
-    QVERIFY2(nextBranch > branchStart, "not_published should be handled before the generic fallback branch");
-
-    const QString branch = sourceText.mid(branchStart, nextBranch - branchStart);
-    QVERIFY2(branch.contains(QStringLiteral("No update information available.")),
-             "SettingsDialog should show a benign not_published message");
-    QVERIFY2(!branch.contains(QStringLiteral("Error:")), "SettingsDialog must not render not_published as an error");
+    const qsizetype nextFn = sourceText.indexOf(QStringLiteral("\nvoid SettingsDialog::"), slotStart + 1);
+    const QString slotBody = sourceText.mid(slotStart, (nextFn < 0 ? sourceText.size() : nextFn) - slotStart);
+    QVERIFY2(slotBody.contains(QStringLiteral("formatAppUpdateStatus(result)")),
+             "SettingsDialog should render core-owned AppUpdateDisplayResult verbatim");
+    QVERIFY2(!slotBody.contains(QStringLiteral("Error:")),
+             "SettingsDialog must not invent bespoke Error: prefixes for app-update outcomes");
 }
 
 void ScanSettingsWiringTests::mainwindow_blocks_game_files_scan_when_paths_unresolved()

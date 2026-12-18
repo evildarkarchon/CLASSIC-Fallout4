@@ -1,38 +1,15 @@
-//! Standalone isolated-cache integration tests for single-file and first-party bulk
-//! YAML Data rollback (`rollback_yaml_update` and `rollback_yaml_data_update`).
+//! Isolated-cache integration tests for synchronous first-party YAML Data
+//! rollback through [`UpdateChannel::rollback_yaml_data_updates`].
 //!
-//! Runs in its own integration test binary with a mutex around `temp_env::with_vars`
-//! so process-level cache-root overrides never touch the host's real cache directory
-//! or race with sibling tests.
+//! Zero process environment mutation (`std::env::set_var` / `temp_env`): every
+//! test runs in parallel against its own sandboxed [`TempDir`] cache root.
 
-use classic_shared_core::get_runtime;
-use classic_update_core::yaml_update::rollback_yaml_data_update;
-use classic_update_core::{RollbackOutcome, UpdateError, rollback_yaml_update};
+use classic_update_core::{
+    UpdateChannel, UpdateDisplaySeverity, UpdateOverrides, YamlRollbackOutcome,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use tempfile::TempDir;
-
-static CACHE_ENV_LOCK: Mutex<()> = Mutex::new(());
-
-fn with_isolated_cache<T>(action: impl FnOnce(&Path) -> T) -> T {
-    let _guard = CACHE_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let temp = TempDir::new().expect("isolated cache root should be created");
-    let cache_root = temp.path().join("cache");
-    fs::create_dir_all(&cache_root).expect("cache root should be created");
-    let cache_str = cache_root.to_string_lossy().into_owned();
-    temp_env::with_vars(
-        [
-            ("LOCALAPPDATA", Some(cache_str.as_str())),
-            ("APPDATA", Some(cache_str.as_str())),
-            ("XDG_CACHE_HOME", Some(cache_str.as_str())),
-            ("HOME", Some(cache_str.as_str())),
-        ],
-        || action(&cache_root),
-    )
-}
 
 fn yaml_cache_dir(cache_root: &Path) -> PathBuf {
     cache_root.join("CLASSIC").join("yaml-cache")
@@ -45,138 +22,132 @@ fn write_file(path: &Path, content: &[u8]) {
     fs::write(path, content).expect("fixture file should be written");
 }
 
-#[test]
-fn rollback_yaml_update_swaps_current_and_previous_generations() {
-    with_isolated_cache(|cache_root| {
-        let dir = yaml_cache_dir(cache_root);
-        let current = dir.join("fixture.yaml");
-        let previous = dir.join("fixture.yaml.prev");
-        write_file(&current, b"current\n");
-        write_file(&previous, b"previous\n");
-
-        let outcome =
-            rollback_yaml_update("fixture.yaml").expect("rollback with .prev should succeed");
-        assert!(matches!(
-            outcome,
-            RollbackOutcome::RolledBack { ref file_name } if file_name == "fixture.yaml"
-        ));
-        assert_eq!(fs::read(&current).unwrap(), b"previous\n");
-        assert_eq!(fs::read(&previous).unwrap(), b"current\n");
-    });
+fn channel_for_cache(cache_root: &Path) -> UpdateChannel {
+    UpdateChannel::custom(
+        UpdateOverrides::for_local_server("http://127.0.0.1:1").with_cache_root(cache_root),
+    )
+    .expect("custom channel should build")
 }
 
 #[test]
-fn rollback_yaml_update_reports_no_previous_and_leaves_current_intact() {
-    with_isolated_cache(|cache_root| {
-        let dir = yaml_cache_dir(cache_root);
-        let current = dir.join("fixture.yaml");
-        write_file(&current, b"current\n");
+fn rollback_swaps_present_and_reports_absent_in_canonical_target_order() {
+    let temp = TempDir::new().expect("tempdir");
+    let dir = yaml_cache_dir(temp.path());
+    let main = dir.join("CLASSIC Main.yaml");
+    let main_prev = dir.join("CLASSIC Main.yaml.prev");
+    write_file(&main, b"current-main\n");
+    write_file(&main_prev, b"previous-main\n");
 
-        let outcome = rollback_yaml_update("fixture.yaml")
-            .expect("rollback without .prev should return NoPreviousVersion");
-        assert!(matches!(
-            outcome,
-            RollbackOutcome::NoPreviousVersion { ref file_name } if file_name == "fixture.yaml"
-        ));
-        assert_eq!(fs::read(&current).unwrap(), b"current\n");
-    });
+    let channel = channel_for_cache(temp.path());
+    let result = channel.rollback_yaml_data_updates();
+
+    assert_eq!(result.outcome, YamlRollbackOutcome::RolledBack);
+    assert_eq!(result.display.severity, UpdateDisplaySeverity::Success);
+    assert_eq!(result.display.rolled_back, vec!["CLASSIC Main.yaml"]);
+    assert_eq!(
+        result.display.no_previous_version,
+        vec!["CLASSIC Fallout4.yaml"]
+    );
+    assert!(result.display.failed.is_empty());
+    assert!(result.errors().is_empty());
+    assert_eq!(fs::read(&main).unwrap(), b"previous-main\n");
+    assert_eq!(fs::read(&main_prev).unwrap(), b"current-main\n");
 }
 
 #[test]
-fn rollback_yaml_update_refuses_traversal_and_leaves_outside_files_intact() {
-    with_isolated_cache(|cache_root| {
-        let outside = cache_root.join("CLASSIC").join("outside.yaml");
-        let outside_prev = cache_root.join("CLASSIC").join("outside.yaml.prev");
-        write_file(&outside, b"outside-current\n");
-        write_file(&outside_prev, b"outside-previous\n");
+fn rollback_restores_both_first_party_files_when_both_have_prev() {
+    let temp = TempDir::new().expect("tempdir");
+    let dir = yaml_cache_dir(temp.path());
+    let main = dir.join("CLASSIC Main.yaml");
+    let main_prev = dir.join("CLASSIC Main.yaml.prev");
+    let game = dir.join("CLASSIC Fallout4.yaml");
+    let game_prev = dir.join("CLASSIC Fallout4.yaml.prev");
+    write_file(&main, b"new-main\n");
+    write_file(&main_prev, b"old-main\n");
+    write_file(&game, b"new-game\n");
+    write_file(&game_prev, b"old-game\n");
 
-        let err = rollback_yaml_update("../outside.yaml")
-            .expect_err("path traversal name must be refused");
-        assert!(
-            matches!(
-                err,
-                UpdateError::ManifestInvalid { ref reason }
-                    if reason.contains("not a valid plain cache-dir basename")
-            ),
-            "expected ManifestInvalid basename refusal, got {err:?}"
-        );
-        assert_eq!(fs::read(&outside).unwrap(), b"outside-current\n");
-        assert_eq!(fs::read(&outside_prev).unwrap(), b"outside-previous\n");
-    });
+    let channel = channel_for_cache(temp.path());
+    let result = channel.rollback_yaml_data_updates();
+
+    assert_eq!(result.outcome, YamlRollbackOutcome::RolledBack);
+    assert_eq!(
+        result.display.rolled_back,
+        vec!["CLASSIC Main.yaml", "CLASSIC Fallout4.yaml"]
+    );
+    assert!(result.display.no_previous_version.is_empty());
+    assert!(result.errors().is_empty());
+    assert_eq!(fs::read(&main).unwrap(), b"old-main\n");
+    assert_eq!(fs::read(&game).unwrap(), b"old-game\n");
 }
 
 #[test]
-fn rollback_yaml_update_refuses_local_ignore_and_leaves_files_intact() {
-    with_isolated_cache(|cache_root| {
-        let dir = yaml_cache_dir(cache_root);
-        let current = dir.join("CLASSIC Ignore.yaml");
-        let previous = dir.join("CLASSIC Ignore.yaml.prev");
-        write_file(&current, b"private\n");
-        write_file(&previous, b"older private\n");
+fn rollback_reports_no_previous_version_for_empty_cache_and_leaves_local_ignore_untouched() {
+    let temp = TempDir::new().expect("tempdir");
+    let dir = yaml_cache_dir(temp.path());
+    let ignore = dir.join("CLASSIC Ignore.yaml");
+    let ignore_prev = dir.join("CLASSIC Ignore.yaml.prev");
+    write_file(&ignore, b"private\n");
+    write_file(&ignore_prev, b"older-private\n");
 
-        let err = rollback_yaml_update("CLASSIC Ignore.yaml")
-            .expect_err("Local Ignore rollback must be refused");
-        assert!(
-            matches!(
-                err,
-                UpdateError::Generic(ref msg)
-                    if msg == "rollback refused: Local Ignore YAML Data is user-owned"
-            ),
-            "expected user-owned refusal, got {err:?}"
-        );
-        assert_eq!(fs::read(&current).unwrap(), b"private\n");
-        assert_eq!(fs::read(&previous).unwrap(), b"older private\n");
-    });
+    let channel = channel_for_cache(temp.path());
+    let result = channel.rollback_yaml_data_updates();
+
+    assert_eq!(result.outcome, YamlRollbackOutcome::NoPreviousVersion);
+    assert_eq!(result.display.severity, UpdateDisplaySeverity::Info);
+    assert!(result.display.rolled_back.is_empty());
+    assert_eq!(
+        result.display.no_previous_version,
+        vec!["CLASSIC Main.yaml", "CLASSIC Fallout4.yaml"]
+    );
+    assert!(result.errors().is_empty());
+    assert_eq!(fs::read(&ignore).unwrap(), b"private\n");
+    assert_eq!(fs::read(&ignore_prev).unwrap(), b"older-private\n");
 }
 
 #[test]
-fn rollback_yaml_data_update_rolls_back_present_and_reports_absent_in_order() {
-    with_isolated_cache(|cache_root| {
-        let dir = yaml_cache_dir(cache_root);
-        let main = dir.join("CLASSIC Main.yaml");
-        let main_prev = dir.join("CLASSIC Main.yaml.prev");
-        write_file(&main, b"current-main\n");
-        write_file(&main_prev, b"previous-main\n");
+fn rollback_reports_failed_when_cache_root_is_unset_without_reading_os_env() {
+    let channel = UpdateChannel::custom(
+        UpdateOverrides::for_local_server("http://127.0.0.1:1").without_cache(),
+    )
+    .expect("custom channel should build");
 
-        let outcomes = get_runtime().block_on(rollback_yaml_data_update());
-        assert_eq!(outcomes.len(), 2);
-
-        assert_eq!(outcomes[0].0, "CLASSIC Main.yaml");
-        assert!(matches!(
-            outcomes[0].1,
-            Ok(RollbackOutcome::RolledBack { ref file_name }) if file_name == "CLASSIC Main.yaml"
-        ));
-
-        assert_eq!(outcomes[1].0, "CLASSIC Fallout4.yaml");
-        assert!(matches!(
-            outcomes[1].1,
-            Ok(RollbackOutcome::NoPreviousVersion { ref file_name })
-                if file_name == "CLASSIC Fallout4.yaml"
-        ));
-
-        assert_eq!(fs::read(&main).unwrap(), b"previous-main\n");
-        assert_eq!(fs::read(&main_prev).unwrap(), b"current-main\n");
-    });
+    let result = channel.rollback_yaml_data_updates();
+    assert_eq!(result.outcome, YamlRollbackOutcome::Failed);
+    assert_eq!(result.display.severity, UpdateDisplaySeverity::Failure);
+    assert_eq!(result.errors().len(), 2);
+    assert_eq!(result.errors()[0].0, "CLASSIC Main.yaml");
+    assert_eq!(result.errors()[1].0, "CLASSIC Fallout4.yaml");
 }
 
 #[test]
-fn rollback_yaml_data_update_reports_no_previous_for_empty_cache() {
-    with_isolated_cache(|_cache_root| {
-        let outcomes = get_runtime().block_on(rollback_yaml_data_update());
-        assert_eq!(outcomes.len(), 2);
+fn rollback_reports_partial_failure_when_one_target_rollback_scratch_is_blocked() {
+    let temp = TempDir::new().expect("tempdir");
+    let dir = yaml_cache_dir(temp.path());
+    write_file(&dir.join("CLASSIC Main.yaml"), b"new-main\n");
+    write_file(&dir.join("CLASSIC Main.yaml.prev"), b"old-main\n");
+    write_file(&dir.join("CLASSIC Fallout4.yaml"), b"new-game\n");
+    write_file(&dir.join("CLASSIC Fallout4.yaml.prev"), b"old-game\n");
+    // Planting a directory at `<target>.rollback.tmp` causes `remove_file` on the
+    // rollback scratch path to fail deterministically on both Windows and POSIX.
+    fs::create_dir_all(dir.join("CLASSIC Fallout4.yaml.rollback.tmp")).expect("blocking dir");
 
-        assert_eq!(outcomes[0].0, "CLASSIC Main.yaml");
-        assert!(matches!(
-            outcomes[0].1,
-            Ok(RollbackOutcome::NoPreviousVersion { ref file_name })
-                if file_name == "CLASSIC Main.yaml"
-        ));
+    let channel = channel_for_cache(temp.path());
+    let result = channel.rollback_yaml_data_updates();
 
-        assert_eq!(outcomes[1].0, "CLASSIC Fallout4.yaml");
-        assert!(matches!(
-            outcomes[1].1,
-            Ok(RollbackOutcome::NoPreviousVersion { ref file_name })
-                if file_name == "CLASSIC Fallout4.yaml"
-        ));
-    });
+    assert_eq!(result.outcome, YamlRollbackOutcome::PartialFailure);
+    assert_eq!(result.display.severity, UpdateDisplaySeverity::Warning);
+    assert_eq!(result.display.rolled_back, vec!["CLASSIC Main.yaml"]);
+    assert_eq!(result.display.failed.len(), 1);
+    assert_eq!(result.display.failed[0].file_name, "CLASSIC Fallout4.yaml");
+    assert_eq!(result.errors().len(), 1);
+    assert_eq!(result.errors()[0].0, "CLASSIC Fallout4.yaml");
+    assert_eq!(
+        fs::read(dir.join("CLASSIC Main.yaml")).unwrap(),
+        b"old-main\n"
+    );
+    assert_eq!(
+        fs::read(dir.join("CLASSIC Fallout4.yaml")).unwrap(),
+        b"new-game\n"
+    );
 }
