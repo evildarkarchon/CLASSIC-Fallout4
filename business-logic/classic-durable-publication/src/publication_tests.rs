@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    Durability, STAGING_PREFIX, VerifiedBackup, fault, install_verified, publish,
-    publish_verified_backup, publish_with_verified_backup, rollback_generation_path, stage,
+    Durability, Rollback, STAGING_PREFIX, VerifiedBackup, fault, install_verified, publish,
+    publish_verified_backup, publish_with_verified_backup, rollback_generation_path,
+    rollback_installed, stage,
 };
 use crate::error::{PublicationError, PublicationStage};
 use crate::identity::ContentIdentity;
@@ -912,13 +913,23 @@ fn no_publication_operation_can_produce_a_rollback_generation() {
     let fixture = Fixture::new();
     let target = fixture.seed("CLASSIC Ignore.yaml", b"the malformed original");
     let backup_path = fixture.path("CLASSIC Ignore.yaml.bak");
+    let standalone_backup_path = fixture.path("CLASSIC Ignore.yaml.standalone.bak");
 
     let _replacement =
         publish(&target, b"the defaults", &LockPolicy::none()).expect("plain publication");
+    let _staged = stage(&target, b"the staged defaults")
+        .expect("staging")
+        .publish()
+        .expect("staged publication");
+    let _standalone_backup = publish_verified_backup(VerifiedBackup::new(
+        &standalone_backup_path,
+        b"the staged defaults",
+    ))
+    .expect("standalone verified backup");
     let _backed = publish_with_verified_backup(
         &target,
         b"the defaults again",
-        VerifiedBackup::new(&backup_path, b"the defaults"),
+        VerifiedBackup::new(&backup_path, b"the staged defaults"),
         &LockPolicy::none(),
     )
     .expect("verified-backup publication");
@@ -930,4 +941,287 @@ fn no_publication_operation_can_produce_a_rollback_generation() {
         !rollback_generation_path(&target).exists(),
         "only install_verified may create a rollback generation"
     );
+    assert!(
+        !rollback_generation_path(&backup_path).exists(),
+        "verified backup publication must never create a rollback generation"
+    );
+    assert!(
+        !rollback_generation_path(&standalone_backup_path).exists(),
+        "standalone verified backup must never create a rollback generation"
+    );
+
+    // Structural guard: the `.prev` string literal is defined in exactly one
+    // place in `publication.rs` (`ROLLBACK_GENERATION_SUFFIX`).
+    let source = include_str!("publication.rs");
+    assert_eq!(
+        source.matches("\".prev\"").count(),
+        1,
+        "`.prev` literal must appear only at ROLLBACK_GENERATION_SUFFIX"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// rollback_installed
+// ---------------------------------------------------------------------------
+
+#[test]
+fn rollback_installed_returns_no_previous_version_without_modifying_disk_when_prev_is_absent() {
+    let fixture = Fixture::new();
+    let target = fixture.seed("CLASSIC Main.yaml", b"only installed copy");
+
+    let outcome = rollback_installed(&target, &LockPolicy::none())
+        .expect("rollback without .prev should succeed as NoPreviousVersion");
+
+    assert!(matches!(outcome, Rollback::NoPreviousVersion));
+    assert_eq!(fixture.read("CLASSIC Main.yaml"), b"only installed copy");
+    assert!(!rollback_generation_path(&target).exists());
+    assert!(!fixture.path("CLASSIC Main.yaml.rollback.tmp").exists());
+
+    // Also when neither target nor .prev exists, nothing is created.
+    let absent = fixture.path("CLASSIC Fallout4.yaml");
+    let absent_outcome = rollback_installed(&absent, &LockPolicy::none())
+        .expect("rollback of absent target without .prev should return NoPreviousVersion");
+    assert!(matches!(absent_outcome, Rollback::NoPreviousVersion));
+    assert!(!absent.exists());
+    assert!(!rollback_generation_path(&absent).exists());
+}
+
+#[test]
+fn rollback_installed_swaps_target_and_prev_and_reports_durability() {
+    let fixture = Fixture::new();
+    let target = fixture.seed("CLASSIC Main.yaml", b"current generation");
+    fixture.seed("CLASSIC Main.yaml.prev", b"previous generation");
+
+    let Rollback::RolledBack(first) =
+        rollback_installed(&target, &LockPolicy::none()).expect("rollback swap")
+    else {
+        panic!("expected Rollback::RolledBack");
+    };
+
+    assert!(first.durability().is_durable());
+    assert!(first.into_durability().is_durable());
+    assert_eq!(fixture.read("CLASSIC Main.yaml"), b"previous generation");
+    assert_eq!(fixture.read("CLASSIC Main.yaml.prev"), b"current generation");
+    assert!(
+        !fixture.path("CLASSIC Main.yaml.rollback.tmp").exists(),
+        "rollback scratch file must not remain after swap"
+    );
+
+    // A second rollback swaps the pair back cleanly.
+    let Rollback::RolledBack(second) =
+        rollback_installed(&target, &LockPolicy::none()).expect("second rollback swap")
+    else {
+        panic!("expected Rollback::RolledBack on second swap");
+    };
+
+    assert!(second.into_durability().is_durable());
+    assert_eq!(fixture.read("CLASSIC Main.yaml"), b"current generation");
+    assert_eq!(fixture.read("CLASSIC Main.yaml.prev"), b"previous generation");
+    assert!(!fixture.path("CLASSIC Main.yaml.rollback.tmp").exists());
+}
+
+#[test]
+fn rollback_installed_promotes_prev_when_target_is_absent() {
+    let fixture = Fixture::new();
+    let target = fixture.path("CLASSIC Main.yaml");
+    fixture.seed("CLASSIC Main.yaml.prev", b"interrupted install previous");
+
+    let Rollback::RolledBack(outcome) =
+        rollback_installed(&target, &LockPolicy::none()).expect("absent-target promotion")
+    else {
+        panic!("expected Rollback::RolledBack when promoting .prev");
+    };
+
+    assert!(outcome.durability().is_durable());
+    assert!(outcome.into_durability().is_durable());
+    assert_eq!(
+        fixture.read("CLASSIC Main.yaml"),
+        b"interrupted install previous"
+    );
+    assert!(
+        !rollback_generation_path(&target).exists(),
+        "promoting .prev moves it onto target without leaving .prev behind"
+    );
+}
+
+#[test]
+fn rollback_installed_recovers_from_stale_rollback_tmp_file() {
+    // Case 1: both target and .prev exist alongside a leftover .rollback.tmp.
+    let fixture = Fixture::new();
+    let target = fixture.seed("CLASSIC Main.yaml", b"current");
+    fixture.seed("CLASSIC Main.yaml.prev", b"previous");
+    let stale_scratch = fixture.seed("CLASSIC Main.yaml.rollback.tmp", b"stale leftover");
+
+    let Rollback::RolledBack(outcome) = rollback_installed(&target, &LockPolicy::none())
+        .expect("rollback must clear stale .rollback.tmp before swapping")
+    else {
+        panic!("expected Rollback::RolledBack");
+    };
+    assert!(outcome.into_durability().is_durable());
+    assert_eq!(fixture.read("CLASSIC Main.yaml"), b"previous");
+    assert_eq!(fixture.read("CLASSIC Main.yaml.prev"), b"current");
+    assert!(!stale_scratch.exists());
+
+    // Case 2: prior swap was interrupted after moving target -> .rollback.tmp,
+    // leaving target absent, .prev present, and .rollback.tmp stale.
+    let interrupted = Fixture::new();
+    let target2 = interrupted.path("CLASSIC Fallout4.yaml");
+    interrupted.seed("CLASSIC Fallout4.yaml.prev", b"previous generation");
+    let stale_scratch2 = interrupted.seed("CLASSIC Fallout4.yaml.rollback.tmp", b"interrupted target");
+
+    let Rollback::RolledBack(outcome2) = rollback_installed(&target2, &LockPolicy::none())
+        .expect("rollback must clean up stale .rollback.tmp when promoting .prev")
+    else {
+        panic!("expected Rollback::RolledBack");
+    };
+    assert!(outcome2.into_durability().is_durable());
+    assert_eq!(
+        interrupted.read("CLASSIC Fallout4.yaml"),
+        b"previous generation"
+    );
+    assert!(!rollback_generation_path(&target2).exists());
+    assert!(
+        !stale_scratch2.exists(),
+        "stale .rollback.tmp from an interrupted swap must be removed"
+    );
+}
+
+#[test]
+fn rollback_installed_reports_uncertain_durability_rather_than_failing() {
+    // Swap case
+    let fixture = Fixture::new();
+    let target = fixture.seed("CLASSIC Main.yaml", b"current");
+    fixture.seed("CLASSIC Main.yaml.prev", b"previous");
+
+    let Rollback::RolledBack(swapped) = ({
+        let _fault = fault::fail_directory_sync();
+        rollback_installed(&target, &LockPolicy::none())
+            .expect("an uncertain barrier during swap is a value, not an error")
+    }) else {
+        panic!("expected Rollback::RolledBack");
+    };
+    assert_eq!(fixture.read("CLASSIC Main.yaml"), b"previous");
+    assert_eq!(fixture.read("CLASSIC Main.yaml.prev"), b"current");
+    assert!(matches!(swapped.durability(), Durability::Unknown(_)));
+    assert_eq!(
+        swapped
+            .into_durability()
+            .unknown_source()
+            .map(std::io::Error::kind),
+        Some(std::io::ErrorKind::PermissionDenied)
+    );
+
+    // Absent-target promotion case
+    let promoted_fixture = Fixture::new();
+    let absent_target = promoted_fixture.path("CLASSIC Fallout4.yaml");
+    promoted_fixture.seed("CLASSIC Fallout4.yaml.prev", b"previous only");
+
+    let Rollback::RolledBack(promoted) = ({
+        let _fault = fault::fail_directory_sync();
+        rollback_installed(&absent_target, &LockPolicy::none())
+            .expect("an uncertain barrier during promotion is a value, not an error")
+    }) else {
+        panic!("expected Rollback::RolledBack");
+    };
+    assert_eq!(
+        promoted_fixture.read("CLASSIC Fallout4.yaml"),
+        b"previous only"
+    );
+    assert!(!rollback_generation_path(&absent_target).exists());
+    assert!(matches!(promoted.durability(), Durability::Unknown(_)));
+}
+
+#[test]
+fn rollback_installed_takes_and_releases_the_requested_sibling_lock() {
+    let fixture = Fixture::new();
+    let target = fixture.seed("CLASSIC Main.yaml", b"v2");
+    fixture.seed("CLASSIC Main.yaml.prev", b"v1");
+    let policy = LockPolicy::sibling(".install.lock");
+
+    let _first = rollback_installed(&target, &policy).expect("first rollback");
+    let _second = rollback_installed(&target, &policy)
+        .expect("second rollback must not block on a released lock");
+
+    assert_eq!(fixture.read("CLASSIC Main.yaml"), b"v2");
+    assert_eq!(fixture.read("CLASSIC Main.yaml.prev"), b"v1");
+    assert!(
+        policy
+            .lock_path(&target)
+            .expect("sibling lock path")
+            .exists()
+    );
+
+    let missing_dir_target = fixture.path("missing-dir").join("CLASSIC Main.yaml");
+    let lock_error = rollback_installed(&missing_dir_target, &policy)
+        .expect_err("missing lock parent directory must surface as LockOpen");
+    assert!(matches!(lock_error, PublicationError::LockOpen { .. }));
+}
+
+#[test]
+fn rollback_installed_serializes_against_install_verified_under_the_same_lock() {
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
+    let fixture = Fixture::new();
+    let target = fixture.seed("CLASSIC Main.yaml", b"V2");
+    let prev = fixture.seed("CLASSIC Main.yaml.prev", b"V1");
+    let staged = fixture.seed("CLASSIC Main.yaml.tmp.V3", b"V3");
+    let policy = LockPolicy::sibling(".install.lock");
+
+    let barrier = Arc::new(Barrier::new(2));
+
+    let barrier_install = Arc::clone(&barrier);
+    let target_install = target.clone();
+    let policy_install = policy.clone();
+    let handle_install = thread::spawn(move || {
+        let digest = digest_of(b"V3");
+        barrier_install.wait();
+        install_verified(&target_install, &staged, &digest, &policy_install)
+    });
+
+    let barrier_rollback = Arc::clone(&barrier);
+    let target_rollback = target.clone();
+    let policy_rollback = policy.clone();
+    let handle_rollback = thread::spawn(move || {
+        barrier_rollback.wait();
+        rollback_installed(&target_rollback, &policy_rollback)
+    });
+
+    let install_result = handle_install.join().expect("install thread");
+    let rollback_result = handle_rollback.join().expect("rollback thread");
+
+    assert!(install_result.is_ok(), "install failed: {install_result:?}");
+    assert!(
+        rollback_result.is_ok(),
+        "rollback failed: {rollback_result:?}"
+    );
+
+    // Either install ran first (target=V2, .prev=V3) or rollback ran first (target=V3, .prev=V1).
+    let final_target = std::fs::read(&target).expect("final target");
+    let final_prev = std::fs::read(&prev).expect("final .prev");
+    let pair = (final_target.as_slice(), final_prev.as_slice());
+    assert!(
+        pair == (b"V2".as_slice(), b"V3".as_slice())
+            || pair == (b"V3".as_slice(), b"V1".as_slice()),
+        "expected serialized install/rollback pair, got target={:?}, prev={:?}",
+        String::from_utf8_lossy(&final_target),
+        String::from_utf8_lossy(&final_prev)
+    );
+}
+
+#[test]
+fn rollback_installed_reports_publish_stage_failure_when_stale_scratch_cannot_be_removed() {
+    let fixture = Fixture::new();
+    let target = fixture.seed("CLASSIC Main.yaml", b"current");
+    fixture.seed("CLASSIC Main.yaml.prev", b"previous");
+    let blocking_dir = fixture.path("CLASSIC Main.yaml.rollback.tmp");
+    std::fs::create_dir(&blocking_dir).expect("create blocking directory at scratch path");
+
+    let error = rollback_installed(&target, &LockPolicy::none())
+        .expect_err("a directory at the scratch path cannot be removed with remove_file");
+
+    assert_eq!(error.stage(), Some(PublicationStage::Publish));
+    assert_eq!(error.path(), blocking_dir);
+    assert_eq!(fixture.read("CLASSIC Main.yaml"), b"current");
+    assert_eq!(fixture.read("CLASSIC Main.yaml.prev"), b"previous");
 }

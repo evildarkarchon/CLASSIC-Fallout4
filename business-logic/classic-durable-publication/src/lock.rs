@@ -104,13 +104,11 @@ impl LockPolicy {
     /// Returns `Ok(None)` for [`LockPolicy::none`]. The returned guard must
     /// stay in scope for the whole sequence it protects.
     ///
-    /// The publication operations call this for themselves, so a caller only
-    /// reaches for it directly to put a *neighbouring* operation under the
-    /// same lock — `classic-config-core`'s `rollback` is that case: it
-    /// performs no publication of its own, but it moves the same files an
-    /// install moves and must serialize against it. Using this rather than a
-    /// second hand-rolled lock is what makes "one cross-process lock
-    /// implementation" true rather than aspirational.
+    /// The publication and rollback operations call this for themselves, so a
+    /// caller only reaches for it directly when a single lock must span
+    /// multiple operations or a caller-side check between them. Using this
+    /// rather than a second hand-rolled lock is what makes "one cross-process
+    /// lock implementation" true rather than aspirational.
     ///
     /// # Errors
     ///

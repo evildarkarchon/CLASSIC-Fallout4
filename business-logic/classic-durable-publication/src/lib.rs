@@ -48,6 +48,11 @@
 //!   preserving one rollback generation. It is the only operation here that
 //!   creates a rollback generation, and the only one that starts from bytes
 //!   this crate did not write.
+//! - [`rollback_installed`] reverses that step under the same lock: it swaps
+//!   `target` with `<target>.prev` through a sibling `.rollback.tmp` scratch
+//!   file (clearing any stale scratch file first), promotes `<target>.prev`
+//!   when `target` is absent, or returns [`Rollback::NoPreviousVersion`]
+//!   without modifying disk when no rollback generation exists.
 //!
 //! These are separate named operations over one shared implementation rather
 //! than one operation with a policy struct, because a policy matrix would make
@@ -55,7 +60,7 @@
 //!
 //! # Concurrency contract
 //!
-//! The three locking operations take a [`LockPolicy`] and honour it
+//! The locking operations take a [`LockPolicy`] and honour it
 //! identically:
 //!
 //! - [`LockPolicy::sibling`] acquires an exclusive cross-process lock on a
@@ -92,11 +97,13 @@
 //!
 //! Rollback generations are a narrower case. The `.prev` convention is YAML
 //! Data Update Channel policy, and it lives here only inside
-//! [`install_verified`] — never in [`publish`] or
-//! [`publish_with_verified_backup`]. That placement is load-bearing: it is how
-//! ADR-0006's prohibition on creating that state for Local Ignore YAML Data
-//! holds structurally, because the operation that caller uses cannot produce
-//! a rollback generation at all.
+//! [`install_verified`], [`rollback_installed`], and
+//! [`rollback_generation_path`] — never in [`publish`], [`stage`],
+//! [`publish_verified_backup`], or [`publish_with_verified_backup`]. That
+//! placement is load-bearing: it is how ADR-0006's prohibition on creating
+//! that state for Local Ignore YAML Data holds structurally, because the
+//! operations that caller uses cannot produce or touch a rollback generation
+//! at all.
 //!
 //! # Error contract
 //!
@@ -113,7 +120,8 @@ pub use error::{PublicationError, PublicationStage};
 pub use identity::ContentIdentity;
 pub use lock::{LockPolicy, PublicationLock};
 pub use publication::{
-    Durability, Install, Publication, PublishedBackup, StagedPublication, VerifiedBackup,
-    VerifiedBackupPublication, install_verified, publish, publish_verified_backup,
-    publish_with_verified_backup, rollback_generation_path, stage,
+    Durability, Install, Publication, PublishedBackup, Rollback, RollbackPublication,
+    StagedPublication, VerifiedBackup, VerifiedBackupPublication, install_verified, publish,
+    publish_verified_backup, publish_with_verified_backup, rollback_generation_path,
+    rollback_installed, stage,
 };

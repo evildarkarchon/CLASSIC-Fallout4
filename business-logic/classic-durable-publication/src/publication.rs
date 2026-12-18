@@ -241,6 +241,49 @@ impl Install {
     }
 }
 
+/// A completed rollback of an installed target from its rollback generation.
+///
+/// `#[must_use]` for the same reason as [`Publication`] and [`Install`]: it
+/// carries the parent-directory durability outcome, which is the one thing a
+/// caller can accidentally drop.
+#[must_use]
+#[derive(Debug)]
+pub struct RollbackPublication {
+    durability: Durability,
+}
+
+impl RollbackPublication {
+    /// Return whether the namespace entry reached the durability barrier.
+    #[must_use]
+    pub const fn durability(&self) -> &Durability {
+        &self.durability
+    }
+
+    /// Consume the rollback publication and return only its durability outcome.
+    ///
+    /// Callers that deliberately discard durability uncertainty should do so
+    /// through this method, so the discard is a named expression rather than
+    /// an omitted error check.
+    #[must_use]
+    pub fn into_durability(self) -> Durability {
+        self.durability
+    }
+}
+
+/// Outcome of rolling back an installed target to its rollback generation.
+///
+/// `#[must_use]` because [`Rollback::RolledBack`] carries a
+/// [`RollbackPublication`] with a [`Durability`] outcome that must not be
+/// dropped by omission.
+#[must_use]
+#[derive(Debug)]
+pub enum Rollback {
+    /// Rollback completed: the previous generation is now visible at `target`.
+    RolledBack(RollbackPublication),
+    /// No `<target>.prev` rollback generation existed; nothing changed on disk.
+    NoPreviousVersion,
+}
+
 /// Whether a publication may replace an existing entry at its final path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PublicationMode {
@@ -262,12 +305,14 @@ const STAGING_SUFFIX: &str = ".tmp";
 /// Suffix naming the single rollback generation kept beside an install target.
 ///
 /// This literal is deliberately the *only* place `.prev` appears in this
-/// crate, and it is reachable from [`install_verified`] alone. Rollback
+/// crate, and it is reachable from [`install_verified`],
+/// [`rollback_installed`], and [`rollback_generation_path`] alone. Rollback
 /// generations are YAML Data Update Channel policy, not a general durability
-/// feature, and keeping them out of [`publish`] and
-/// [`publish_with_verified_backup`] is how ADR-0006's prohibition on creating
-/// that state for Local Ignore YAML Data holds structurally rather than by
-/// convention: the operation that path uses simply cannot produce one.
+/// feature, and keeping them out of [`publish`], [`stage`],
+/// [`publish_verified_backup`], and [`publish_with_verified_backup`] is how
+/// ADR-0006's prohibition on creating that state for Local Ignore YAML Data
+/// holds structurally rather than by convention: the operations that path uses
+/// simply cannot produce or touch one.
 const ROLLBACK_GENERATION_SUFFIX: &str = ".prev";
 
 /// Durably publish complete bytes at `target`, replacing whatever is there.
@@ -549,6 +594,99 @@ pub fn install_verified(
         created_rollback_generation,
         durability,
     })
+}
+
+/// Suffix naming the sibling scratch file used during a three-step rollback swap.
+const ROLLBACK_SCRATCH_SUFFIX: &str = ".rollback.tmp";
+
+/// Return the sibling scratch path used while swapping `target` and `<target>.prev`.
+fn rollback_scratch_path(target: &Path) -> PathBuf {
+    let mut path = target.as_os_str().to_os_string();
+    path.push(ROLLBACK_SCRATCH_SUFFIX);
+    PathBuf::from(path)
+}
+
+/// Move one file during a rollback using the platform's durable rename primitive.
+#[cfg(unix)]
+fn move_rollback_file(from: &Path, to: &Path) -> Result<(), PublicationError> {
+    std::fs::rename(from, to)
+        .map_err(|source| PublicationError::stage_failure(PublicationStage::Publish, to, source))
+}
+
+/// Move one file during a rollback using a write-through move on non-Unix platforms.
+#[cfg(not(unix))]
+fn move_rollback_file(from: &Path, to: &Path) -> Result<(), PublicationError> {
+    atomicwrites::replace_atomic(from, to)
+        .map_err(|source| PublicationError::stage_failure(PublicationStage::Publish, to, source))
+}
+
+/// Open `target`'s parent directory on Unix so namespace durability can be
+/// synchronized after the rollback moves complete.
+#[cfg(unix)]
+fn open_rollback_parent_directory(target: &Path) -> Result<Option<File>, PublicationError> {
+    let parent = match target.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    File::open(parent).map(Some).map_err(|source| {
+        PublicationError::stage_failure(PublicationStage::Publish, target, source)
+    })
+}
+
+/// Non-Unix platforms do not synchronize directory handles separately.
+#[cfg(not(unix))]
+fn open_rollback_parent_directory(_target: &Path) -> Result<Option<File>, PublicationError> {
+    Ok(None)
+}
+
+/// Roll back `target` to its `<target>.prev` rollback generation.
+///
+/// Under the acquired `lock`:
+///
+/// - If `<target>.prev` does not exist, returns [`Rollback::NoPreviousVersion`]
+///   without modifying disk.
+/// - If both `target` and `<target>.prev` exist, swaps them through a sibling
+///   `.rollback.tmp` scratch file (removing any stale `.rollback.tmp` first)
+///   and reports parent-directory [`Durability`].
+/// - If `<target>.prev` exists and `target` is absent (interrupted-install
+///   recovery), promotes `<target>.prev` to `target` and reports
+///   parent-directory [`Durability`].
+///
+/// # Concurrency
+///
+/// `lock` is acquired before checking `<target>.prev` and held across the
+/// entire rollback sequence, so a concurrent [`install_verified`] using the
+/// same [`LockPolicy`] cannot interleave its rotation with the rollback moves.
+///
+/// # Errors
+///
+/// Returns [`PublicationError::LockOpen`] or [`PublicationError::LockAcquire`]
+/// when a requested lock cannot be taken, and [`PublicationError::Stage`] with
+/// [`PublicationStage::Publish`] when stale-scratch cleanup or any move fails.
+pub fn rollback_installed(target: &Path, lock: &LockPolicy) -> Result<Rollback, PublicationError> {
+    let _lock = lock.acquire(target)?;
+    let previous = rollback_generation_path(target);
+    if !previous.exists() {
+        return Ok(Rollback::NoPreviousVersion);
+    }
+
+    let parent_directory = open_rollback_parent_directory(target)?;
+    let scratch = rollback_scratch_path(target);
+    if scratch.exists() {
+        std::fs::remove_file(&scratch).map_err(|source| {
+            PublicationError::stage_failure(PublicationStage::Publish, &scratch, source)
+        })?;
+    }
+    if target.exists() {
+        move_rollback_file(target, &scratch)?;
+        move_rollback_file(&previous, target)?;
+        move_rollback_file(&scratch, &previous)?;
+    } else {
+        move_rollback_file(&previous, target)?;
+    }
+
+    let durability = published_durability(parent_directory.as_ref());
+    Ok(Rollback::RolledBack(RollbackPublication { durability }))
 }
 
 /// Calculate a staged file's identity and reject it if the digest differs.
