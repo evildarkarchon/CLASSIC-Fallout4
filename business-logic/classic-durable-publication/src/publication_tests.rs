@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    Durability, Rollback, STAGING_PREFIX, VerifiedBackup, fault, install_verified, publish,
-    publish_verified_backup, publish_with_verified_backup, rollback_generation_path,
-    rollback_installed, stage,
+    Durability, PublishIfAbsent, Rollback, STAGING_PREFIX, VerifiedBackup, fault, install_verified,
+    publish, publish_if_absent, publish_verified_backup, publish_with_verified_backup,
+    rollback_generation_path, rollback_installed, stage,
 };
 use crate::error::{PublicationError, PublicationStage};
 use crate::identity::ContentIdentity;
@@ -912,9 +912,14 @@ fn the_rollback_generation_path_is_a_sibling_of_the_whole_target_name() {
 fn no_publication_operation_can_produce_a_rollback_generation() {
     let fixture = Fixture::new();
     let target = fixture.seed("CLASSIC Ignore.yaml", b"the malformed original");
+    let absent_target = fixture.path("CLASSIC Ignore Created.yaml");
     let backup_path = fixture.path("CLASSIC Ignore.yaml.bak");
     let standalone_backup_path = fixture.path("CLASSIC Ignore.yaml.standalone.bak");
 
+    let _created = publish_if_absent(&absent_target, b"seeded defaults", &LockPolicy::none())
+        .expect("no-clobber creation");
+    let _existing = publish_if_absent(&target, b"ignored defaults", &LockPolicy::none())
+        .expect("no-clobber existing check");
     let _replacement =
         publish(&target, b"the defaults", &LockPolicy::none()).expect("plain publication");
     let _staged = stage(&target, b"the staged defaults")
@@ -937,6 +942,10 @@ fn no_publication_operation_can_produce_a_rollback_generation() {
     // ADR-0006 prohibits creating a rollback generation for Local Ignore YAML
     // Data. That holds because the operations that path uses cannot express
     // one, not because the caller remembers not to ask.
+    assert!(
+        !rollback_generation_path(&absent_target).exists(),
+        "publish_if_absent must never create a rollback generation"
+    );
     assert!(
         !rollback_generation_path(&target).exists(),
         "only install_verified may create a rollback generation"
@@ -1224,4 +1233,240 @@ fn rollback_installed_reports_publish_stage_failure_when_stale_scratch_cannot_be
     assert_eq!(error.path(), blocking_dir);
     assert_eq!(fixture.read("CLASSIC Main.yaml"), b"current");
     assert_eq!(fixture.read("CLASSIC Main.yaml.prev"), b"previous");
+}
+
+// ---------------------------------------------------------------------------
+// publish_if_absent
+// ---------------------------------------------------------------------------
+
+#[test]
+fn publish_if_absent_creates_an_absent_target_and_reports_identity_and_durability() {
+    let fixture = Fixture::new();
+    let target = fixture.path("CLASSIC Ignore.yaml");
+
+    let outcome = publish_if_absent(&target, b"seeded defaults", &LockPolicy::none())
+        .expect("no-clobber creation into an absent path");
+
+    let PublishIfAbsent::Published(publication) = outcome else {
+        panic!("expected Published for an absent target");
+    };
+    assert_eq!(fixture.read("CLASSIC Ignore.yaml"), b"seeded defaults");
+    assert_eq!(
+        publication.identity(),
+        &ContentIdentity::from_bytes(b"seeded defaults")
+    );
+    assert!(publication.durability().is_durable());
+    assert!(publication.into_durability().is_durable());
+    assert!(
+        staging_artifacts(fixture.root()).is_empty(),
+        "the staging file must be consumed by publication"
+    );
+}
+
+#[test]
+fn publish_if_absent_does_not_clobber_an_existing_target_and_cleans_up_staging() {
+    let fixture = Fixture::new();
+    let target = fixture.seed("CLASSIC Ignore.yaml", b"existing winner");
+
+    let outcome = publish_if_absent(&target, b"losing defaults", &LockPolicy::none())
+        .expect("an existing target is an expected AlreadyExists outcome");
+
+    assert!(
+        matches!(outcome, PublishIfAbsent::AlreadyExists),
+        "expected AlreadyExists, got {outcome:?}"
+    );
+    assert_eq!(
+        fixture.read("CLASSIC Ignore.yaml"),
+        b"existing winner",
+        "existing content must never be clobbered"
+    );
+    assert!(
+        staging_artifacts(fixture.root()).is_empty(),
+        "the losing staging file must be cleaned up best-effort"
+    );
+}
+
+#[test]
+fn publish_if_absent_concurrent_creators_preserve_one_winner_without_leftover_staging() {
+    use std::sync::{Arc, Barrier};
+
+    let fixture = Fixture::new();
+    let target = fixture.path("CLASSIC Ignore.yaml");
+    let payloads: [&'static [u8]; 4] = [
+        b"winner-candidate-one",
+        b"winner-candidate-two",
+        b"winner-candidate-three",
+        b"winner-candidate-four",
+    ];
+    let barrier = Arc::new(Barrier::new(payloads.len()));
+
+    let handles: Vec<_> = payloads
+        .into_iter()
+        .map(|payload| {
+            let target = target.clone();
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                let outcome = publish_if_absent(&target, payload, &LockPolicy::none())
+                    .expect("concurrent no-clobber creator must not fail");
+                (payload, outcome)
+            })
+        })
+        .collect();
+
+    let mut published_winners = Vec::new();
+    let mut already_exists_count = 0usize;
+    for handle in handles {
+        let (payload, outcome) = handle.join().expect("creator thread must not panic");
+        match outcome {
+            PublishIfAbsent::Published(publication) => {
+                assert_eq!(publication.identity(), &ContentIdentity::from_bytes(payload));
+                assert!(publication.into_durability().is_durable());
+                published_winners.push(payload);
+            }
+            PublishIfAbsent::AlreadyExists => {
+                already_exists_count += 1;
+            }
+        }
+    }
+
+    assert_eq!(
+        published_winners.len(),
+        1,
+        "exactly one concurrent creator must win"
+    );
+    assert_eq!(
+        already_exists_count,
+        payloads.len() - 1,
+        "every other concurrent creator must observe AlreadyExists"
+    );
+    assert_eq!(
+        fixture.read("CLASSIC Ignore.yaml"),
+        published_winners[0],
+        "on-disk bytes must match the winning creator verbatim"
+    );
+    assert!(
+        staging_artifacts(fixture.root()).is_empty(),
+        "all losing creators must clean up their staging files"
+    );
+}
+
+#[test]
+fn publish_if_absent_reports_create_stage_error_when_parent_is_missing() {
+    let fixture = Fixture::new();
+    let target = fixture.path("missing-parent").join("CLASSIC Ignore.yaml");
+
+    let error = publish_if_absent(&target, b"seeded", &LockPolicy::none())
+        .expect_err("a missing parent directory cannot hold a staging file");
+
+    assert_eq!(error.stage(), Some(PublicationStage::Create));
+    assert_eq!(error.path(), target);
+    assert_eq!(
+        error.io_source().map(std::io::Error::kind),
+        Some(std::io::ErrorKind::NotFound)
+    );
+}
+
+#[test]
+fn publish_if_absent_cleans_up_staging_artifact_when_publish_step_fails() {
+    let fixture = Fixture::new();
+    // Staging uses a short unique prefix in `fixture.root()`, so Create/Write/Flush/Sync all
+    // succeed while moving onto an overlong filename fails at the Publish stage on both Windows
+    // and Unix without returning AlreadyExists.
+    let target = fixture.path(&"a".repeat(300));
+
+    let error = publish_if_absent(&target, b"seeded", &LockPolicy::none())
+        .expect_err("an overlong target filename must fail at the publish stage");
+
+    assert_eq!(error.stage(), Some(PublicationStage::Publish));
+    assert_eq!(error.path(), target);
+    assert_ne!(
+        error.io_source().map(std::io::Error::kind),
+        Some(std::io::ErrorKind::AlreadyExists)
+    );
+    assert!(
+        staging_artifacts(fixture.root()).is_empty(),
+        "a failed publish step must remove its staging file best-effort"
+    );
+}
+
+#[test]
+fn publish_if_absent_reports_uncertain_durability_without_failing() {
+    let fixture = Fixture::new();
+    let target = fixture.path("CLASSIC Ignore.yaml");
+
+    let _fault = fault::fail_directory_sync();
+    let outcome = publish_if_absent(&target, b"seeded", &LockPolicy::none())
+        .expect("uncertain namespace durability is reported as data, not an error");
+
+    let PublishIfAbsent::Published(publication) = outcome else {
+        panic!("expected Published when target was absent");
+    };
+    assert_eq!(fixture.read("CLASSIC Ignore.yaml"), b"seeded");
+    assert!(matches!(publication.durability(), Durability::Unknown(_)));
+    assert_eq!(
+        publication
+            .durability()
+            .unknown_source()
+            .map(std::io::Error::kind),
+        Some(std::io::ErrorKind::PermissionDenied)
+    );
+}
+
+#[test]
+fn publish_if_absent_takes_and_releases_the_requested_lock() {
+    let fixture = Fixture::new();
+    let target = fixture.path("CLASSIC Ignore.yaml");
+    let policy = LockPolicy::sibling(".create.lock");
+
+    let first = publish_if_absent(&target, b"first", &policy).expect("first creation");
+    assert!(matches!(first, PublishIfAbsent::Published(_)));
+
+    let second = publish_if_absent(&target, b"second", &policy)
+        .expect("second creation must not block on a released lock");
+    assert!(matches!(second, PublishIfAbsent::AlreadyExists));
+    assert_eq!(fixture.read("CLASSIC Ignore.yaml"), b"first");
+    assert!(
+        policy
+            .lock_path(&target)
+            .expect("sibling lock path")
+            .exists()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn publish_if_absent_falls_back_to_create_new_when_unix_atomic_move_is_unsupported() {
+    let fixture = Fixture::new();
+    let target = fixture.path("CLASSIC Ignore.yaml");
+
+    let _fault = fault::fail_unix_atomic_move();
+    let first = publish_if_absent(&target, b"fallback winner", &LockPolicy::none())
+        .expect("Unix create_new fallback should publish into an absent target");
+    let PublishIfAbsent::Published(publication) = first else {
+        panic!("expected Published from Unix create_new fallback");
+    };
+    assert_eq!(fixture.read("CLASSIC Ignore.yaml"), b"fallback winner");
+    assert_eq!(
+        publication.identity(),
+        &ContentIdentity::from_bytes(b"fallback winner")
+    );
+    assert!(publication.into_durability().is_durable());
+    assert!(
+        staging_artifacts(fixture.root()).is_empty(),
+        "Unix create_new fallback must remove the staging file after publishing"
+    );
+
+    let second = publish_if_absent(&target, b"fallback loser", &LockPolicy::none())
+        .expect("Unix create_new fallback must treat an existing target as AlreadyExists");
+    assert!(matches!(second, PublishIfAbsent::AlreadyExists));
+    assert_eq!(
+        fixture.read("CLASSIC Ignore.yaml"),
+        b"fallback winner",
+        "Unix create_new fallback must not clobber an existing file"
+    );
+    assert!(
+        staging_artifacts(fixture.root()).is_empty(),
+        "Unix create_new fallback must clean up the staging file on AlreadyExists"
+    );
 }
