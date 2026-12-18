@@ -101,6 +101,10 @@ _Avoid_: backup path string, automatic repair, `.prev` rollback
 The first-party distribution channel through which CLASSIC clients discover, review, install, and roll back newer YAML Data. It is the maintained update path for curated YAML Data, not a generic arbitrary data feed.
 _Avoid_: YAML updater, data update constants, update feed
 
+**YAML Data Update Approval**:
+The immutable, review-bound record of release tag, file names, and SHA-256 digests captured from a **YAML Data Update Channel** check that authorizes one user-reviewed install. Applying it fails as stale if the channel rotates to another release or an approved asset's digest changes.
+_Avoid_: update approval DTO, apply token, unreviewed apply
+
 **App Update Notification**:
 The payload-free first-party notification channel through which CLASSIC clients learn that a newer CLASSIC binary release is available or that the installed client version is deprecated. It advises the user without downloading, installing, or rolling back binary assets, and is distinct from the YAML Data Update Channel.
 _Avoid_: app updater, binary auto-update, version banner, update feed
