@@ -212,7 +212,7 @@ Each value is trimmed; an absent, non-string, or blank value is `None`. The read
 
 `classic_config_core::persist_game_local_paths(path, game_root, docs_root)` writes runtime-discovered paths to an explicit Game Local YAML path. `game_root` and `docs_root` are independent `Option<&Path>` updates: `None` leaves the corresponding key unchanged, and supplying neither path is a no-op that does not create a file.
 
-The writer creates parent directories when needed, merges an existing multi-document YAML stream, updates only `Game_Info.Root_Folder_Game` and `Game_Info.Root_Folder_Docs`, and preserves unrelated content. It never reads or writes `CLASSIC Settings.yaml`.
+The writer creates parent directories when needed, merges an existing multi-document YAML stream, updates only `Game_Info.Root_Folder_Game` and `Game_Info.Root_Folder_Docs`, and preserves unrelated content. It serializes the updated document with `YamlOperations::dump_yaml`, publishes it inside blocking work through [`classic-durable-publication`](classic-durable-publication.md)'s `publish(..., &LockPolicy::none())` (keeping user-editable `CLASSIC Data` free of permanent lock files, logging a warning and explicitly consuming `into_durability()` if namespace durability is `Durability::Unknown`), and calls `classic_shared_core::yaml::invalidate_yaml_cache_entry(path)` immediately after publication so same-tick `read_game_local_facts()` calls observe fresh facts. It never reads or writes `CLASSIC Settings.yaml`.
 
 The C++ bridge exposes the same operation as CXX `save_local_yaml_paths(...)`. It only converts optional path values and delegates document behavior to the Rust writer.
 
@@ -484,7 +484,7 @@ Building a `YamlDataCore` backfills crashgen name, latest crashgen version, XSE 
 
 1. A caller supplies an explicit Game Local YAML path and either or both runtime path updates.
 2. `persist_game_local_paths()` returns without I/O when neither update is supplied; otherwise it creates the parent directory and merges only the Game Local document when it already exists.
-3. The supplied path keys are updated and unrelated Game Local keys are preserved before the document is saved.
+3. The supplied path keys are updated and unrelated Game Local keys are preserved, serialized via `YamlOperations::dump_yaml`, published via `classic_durable_publication::publish(..., &LockPolicy::none())` (warning on `Durability::Unknown`), and evicted from the YAML-file cache with `invalidate_yaml_cache_entry()`.
 
 This flow is independent from User Settings and never opens or saves that document.
 
@@ -549,7 +549,7 @@ That shared-runtime rule matters for contributors: if you extend this crate, kee
 
 - [`classic-shared-core`](../../foundation/classic-shared-core) - shared Tokio runtime via `get_runtime`
 - [`classic-shared-core`](classic-shared-core.md#generic-yaml-yaml) - generic YAML loaders, document merging, the mtime-aware YAML-file cache, and `schema_version` compatibility used by YAML Data loading (the former `classic-settings-core` re-export facade over these items was retired in issue #257; import them from `classic_shared_core::yaml`)
-- [`classic-durable-publication`](classic-durable-publication.md) - staging, verified backup, and atomic publish sequence for the Local Ignore reset critical section (backup location, conflict policy, and the reset lock stay in this crate), plus the durability sequence under `install_atomic`, the `.prev` rollback generation, and the install lock that `rollback` also takes
+- [`classic-durable-publication`](classic-durable-publication.md) - staging, verified backup, and atomic publish sequence for the Local Ignore reset critical section (backup location, conflict policy, and the reset lock stay in this crate), lock-free Durable Publication for `persist_game_local_paths`, plus the durability sequence under `install_atomic`, the `.prev` rollback generation, and the install lock that `rollback` also takes
 - [`classic-vocabulary`](classic-vocabulary.md) - the Vocabulary Token contract this crate implements for its Installed YAML Data and Local Ignore enums
 - [`classic-version-registry-core`](../../business-logic/classic-version-registry-core) - version metadata and fallback resolution
 - [`classic-file-io-core`](classic-file-io-core.md) - supplies `FileIOError`, the typed error of the install and rollback operations owned here

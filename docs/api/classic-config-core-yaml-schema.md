@@ -129,7 +129,7 @@ Game Local readers and `persist_game_local_paths` use only these keys in `CLASSI
 | `Game_Info.Root_Folder_Game` | string path | no | persisted runtime-discovered game root |
 | `Game_Info.Root_Folder_Docs` | string path | no | persisted runtime-discovered documents root |
 
-`classic_config_core::persist_game_local_paths(path, game_root, docs_root)` creates the local YAML file when needed, preserves unrelated existing YAML keys, leaves a key unchanged when its update is `None`, and skips file creation entirely when both updates are `None`. The operation does not read or write `CLASSIC Settings.yaml`.
+`classic_config_core::persist_game_local_paths(path, game_root, docs_root)` creates the local YAML file when needed, preserves unrelated existing YAML keys, leaves a key unchanged when its update is `None`, and skips file creation entirely when both updates are `None`. Updates are published via Durable Publication with `LockPolicy::none()` (leaving no lock files in `CLASSIC Data`) and immediately invalidate `path` in the process-global YAML-file cache. The operation does not read or write `CLASSIC Settings.yaml`.
 
 ---
 

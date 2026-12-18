@@ -17,14 +17,14 @@ This document describes the different caching patterns used in the CLASSIC Rust 
 
 **Location**: `foundation/classic-shared-core/src/yaml/file_cache.rs` and `operations.rs` (moved from `classic-settings-core`, which absorbed the former `classic-yaml-core` in v9.1.0 Phase 1 and retired in #257)
 
-**Store**: one private `LazyLock`-backed process-global bounded `quick_cache` store (capacity `128`). `YamlOperations` is a zero-sized handle whose `load_yaml_file` and `save_yaml_file` methods read, populate, and invalidate this process-global store directly; `yaml_cache_stats()`, `reset_yaml_cache_stats()`, and `clear_global_yaml_cache()` provide test/probe observability and cleanup. (`YamlFileCacheScope` and the separate logical-key YAML cache were retired in #339.)
+**Store**: one private `LazyLock`-backed process-global bounded `quick_cache` store (capacity `128`). `YamlOperations` is a zero-sized handle whose `load_yaml_file` method reads and populates this process-global store directly; `invalidate_yaml_cache_entry(path)`, `yaml_cache_stats()`, `reset_yaml_cache_stats()`, and `clear_global_yaml_cache()` provide single-entry eviction, test/probe observability, and cleanup. (`YamlFileCacheScope` and the separate logical-key YAML cache were retired in #339; `YamlOperations::save_yaml_file` was retired in #416 / ADR-0019.)
 
 **Purpose**: Cache parsed YAML files with automatic invalidation when the source file changes.
 
 **Key Features**:
 - Stores file modification timestamp alongside cached data
 - Automatically reloads when file is newer than cache
-- Invalidates the cached entry when saved through `YamlOperations::save_yaml_file`
+- Supports explicit single-path eviction via `invalidate_yaml_cache_entry(path)` after durable writes without resetting hit/miss stats or evicting unrelated entries
 
 **Data Structure**:
 ```rust

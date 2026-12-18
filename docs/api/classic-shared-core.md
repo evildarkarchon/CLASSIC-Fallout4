@@ -598,18 +598,17 @@ No loader applies merge-key resolution automatically; it is opt-in.
 
 ### `YamlOperations`
 
-`YamlOperations` is a zero-sized integration handle for parsing, serializing, saving, and reading dot-path values from single YAML documents over the process-global path/mtime-aware file cache. It moved here from `classic-settings-core` (issue #240); that crate retired in issue #257, and `YamlFileCacheScope`, the cache toggle, and unused batch/ordered extractors were removed in issue #339.
+`YamlOperations` is a zero-sized integration handle for parsing, serializing, cached file reads, and dot-path access over single YAML documents. It moved here from `classic-settings-core` (issue #240); that crate retired in issue #257, `YamlFileCacheScope`, the cache toggle, and unused batch/ordered extractors were removed in issue #339, and `save_yaml_file` was retired in issue #416 ([ADR-0019](../adr/0019-consolidate-durable-publication.md)) so YAML persistence flows through Durable Publication with explicit single-entry cache invalidation.
 
 Construction:
 
 - `YamlOperations::new()` / `YamlOperations::default()` - zero-sized handle (`Copy`, `Clone`, `Debug`, `Default`)
 
-Parsing and file I/O:
+Parsing, serialization, and cached file reads:
 
 - `parse_yaml(content) -> Result<Yaml, YamlError>`
 - `dump_yaml(yaml) -> Result<String, YamlError>`
 - `load_yaml_file(path) -> Result<Yaml, YamlError>`
-- `save_yaml_file(path, yaml) -> Result<(), YamlError>`
 
 Generic nested access helpers:
 
@@ -634,7 +633,7 @@ Behavior worth knowing:
 
 ### YAML-file cache
 
-`load_yaml_file(path)` and `save_yaml_file(path, yaml)` always use one private `LazyLock`-backed process-global path/mtime cache store (fixed capacity `128`).
+`load_yaml_file(path)` always uses one private `LazyLock`-backed process-global path/mtime cache store (fixed capacity `128`).
 
 `load_yaml_file(path)` flow:
 
@@ -642,16 +641,17 @@ Behavior worth knowing:
 2. If an entry exists and the file's current modification time is not newer than the cached one, count a hit and return a clone.
 3. Otherwise remove any stale entry, count a miss, read with `std::fs::read_to_string`, parse with `YamlLoader`, keep the first document, and insert it with its mtime.
 
-`save_yaml_file(path, yaml)` serializes with `dump_yaml()`, writes `path.with_extension("yaml.tmp")`, renames it onto the target, and removes the target path from the process-global cache.
+`invalidate_yaml_cache_entry(path)` removes a single path from the process-global store without resetting hit/miss counters or evicting unrelated entries. Callers that replace a cached YAML file on disk (such as **Game Local Facts** persistence through Durable Publication) call it immediately after publication so a same-tick `load_yaml_file(path)` observes the new bytes. `YamlOperations::save_yaml_file` was retired under [ADR-0019](../adr/0019-consolidate-durable-publication.md) and is locked out in `tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`).
 
-Observability and cache management (used by unit tests and cache-bypass sentinel probes):
+Observability and cache management (used by durable writers, unit tests, and cache-bypass sentinel probes):
 
 - `YamlCacheStats` - `hits`, `misses`, `hit_rate`, `size`, `capacity` (`Serialize`, exactly these five fields)
 - `yaml_cache_stats()` - counters plus current size and capacity (`128`)
+- `invalidate_yaml_cache_entry(path)` - remove one cached entry; unrelated entries and counters stay
 - `reset_yaml_cache_stats()` - reset hit/miss counters only; entries stay
 - `clear_global_yaml_cache()` - remove all entries; counters stay
 
-Cache-bypass note: `classic-version-registry-core` and `classic-user-settings-core` do not use `load_yaml_file` or `save_yaml_file` (they call `YamlOperations::new()` only for stateless parse, dump, and dot-path helpers). Core probes assert that `yaml_cache_stats()` stays unchanged across their operations.
+Cache-bypass note: `classic-version-registry-core` and `classic-user-settings-core` do not use `load_yaml_file` (they call `YamlOperations::new()` only for stateless parse, dump, and dot-path helpers). Core probes assert that `yaml_cache_stats()` stays unchanged across their operations.
 
 ### C++ bridge surface
 
