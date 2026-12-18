@@ -2177,7 +2177,7 @@ where
         ) {
             CandidateAttempt::Selected(selected) => return Ok(selected),
             CandidateAttempt::Missing => {
-                let previous = cache_dir.join(format!("{file_name}.prev"));
+                let previous = durable_publication::rollback_generation_path(&canonical);
                 match inspect_candidate_with(
                     role,
                     InstalledYamlDataProvenance::Previous,

@@ -2833,3 +2833,54 @@ fn scan_and_inspection_loaders_still_accept_valid_main_without_help_popup_main()
     .expect("scan load should accept valid Main YAML omitting CLASSIC_Interface.help_popup_main");
     assert!(matches!(outcome, InstalledYamlDataLoadOutcome::Ready(_)));
 }
+
+#[test]
+fn read_only_prev_fallback_uses_durable_publication_rollback_generation_path() {
+    // Structural check: `installed_yaml_data.rs` delegates `.prev` derivation
+    // to `classic_durable_publication::rollback_generation_path` rather than
+    // spelling `.prev` inline.
+    let source = include_str!("installed_yaml_data.rs");
+    assert!(
+        !source.contains(".prev\""),
+        "installed_yaml_data.rs must derive `.prev` via rollback_generation_path, not spell the suffix inline"
+    );
+    assert!(
+        source.contains("rollback_generation_path("),
+        "installed_yaml_data.rs must delegate `.prev` path lookup to rollback_generation_path"
+    );
+
+    // Behavioral check: load_installed_yaml_data reads the `.prev` path derived
+    // by `rollback_generation_path` read-only when the canonical file is absent.
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install(installation.path());
+    write_existing_local_ignore(installation.path());
+    let cache = cache_dir(cache_root.path());
+    std::fs::create_dir_all(&cache).expect("cache directory should be created");
+    let canonical = cache.join("CLASSIC Main.yaml");
+    let previous = classic_durable_publication::rollback_generation_path(&canonical);
+    let previous_main = MAIN_YAML.replace("Bundled autoscan", "Previous fallback autoscan");
+    std::fs::write(&previous, &previous_main).expect("previous Main should be written");
+
+    let InstalledYamlDataLoadOutcome::Ready(snapshot) = load_installed_yaml_data_with_env(
+        InstalledYamlDataLoadRequest {
+            installation_root: installation.path().to_path_buf(),
+            game: GameId::Fallout4,
+            selected_game_version: "1.10.163".to_string(),
+        },
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("valid .prev should be loaded read-only when canonical is absent") else {
+        panic!("expected Ready snapshot");
+    };
+
+    assert_eq!(
+        snapshot.main().provenance(),
+        InstalledYamlDataProvenance::Previous
+    );
+    assert!(!canonical.exists(), "load must never promote .prev");
+    assert_eq!(
+        std::fs::read_to_string(&previous).expect(".prev must remain on disk"),
+        previous_main
+    );
+}

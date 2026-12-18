@@ -36,7 +36,7 @@ fn clean_install_no_existing_target() {
     let outcome = install_atomic(&target, &tmp, &sha256_hex(content)).unwrap();
     assert!(target.exists());
     assert!(!outcome.created_prev);
-    assert!(!prev_path_for(&target).exists());
+    assert!(!durable_publication::rollback_generation_path(&target).exists());
     assert_eq!(read_file(&target), content);
 }
 
@@ -53,7 +53,10 @@ fn install_over_existing_file_creates_prev() {
 
     assert!(outcome.created_prev);
     assert_eq!(read_file(&target), b"new-content");
-    assert_eq!(read_file(&prev_path_for(&target)), b"old-content");
+    assert_eq!(
+        read_file(&durable_publication::rollback_generation_path(&target)),
+        b"old-content"
+    );
 }
 
 #[test]
@@ -61,7 +64,7 @@ fn install_over_existing_prev_clobbers_old_prev() {
     let dir = tempdir().unwrap();
     let target = dir.path().join("file.yaml");
     let tmp = dir.path().join("file.yaml.new");
-    let prev = prev_path_for(&target);
+    let prev = durable_publication::rollback_generation_path(&target);
 
     write_file(&target, b"v2");
     write_file(&prev, b"ancient-v0");
@@ -79,7 +82,7 @@ fn sha256_mismatch_deletes_tmp_and_preserves_state() {
     let dir = tempdir().unwrap();
     let target = dir.path().join("file.yaml");
     let tmp = dir.path().join("file.yaml.new");
-    let prev = prev_path_for(&target);
+    let prev = durable_publication::rollback_generation_path(&target);
 
     write_file(&target, b"keep-me");
     write_file(&prev, b"keep-prev");
@@ -124,7 +127,7 @@ fn sha256_case_insensitive() {
 fn rollback_with_prev_swaps_files() {
     let dir = tempdir().unwrap();
     let target = dir.path().join("file.yaml");
-    let prev = prev_path_for(&target);
+    let prev = durable_publication::rollback_generation_path(&target);
 
     write_file(&target, b"current");
     write_file(&prev, b"previous");
@@ -147,14 +150,14 @@ fn rollback_without_prev_returns_no_previous_version() {
 
     // Target should be untouched.
     assert_eq!(read_file(&target), b"only");
-    assert!(!prev_path_for(&target).exists());
+    assert!(!durable_publication::rollback_generation_path(&target).exists());
 }
 
 #[test]
 fn rollback_promotes_prev_when_target_missing() {
     let dir = tempdir().unwrap();
     let target = dir.path().join("file.yaml");
-    let prev = prev_path_for(&target);
+    let prev = durable_publication::rollback_generation_path(&target);
     write_file(&prev, b"recovered");
 
     let outcome = rollback(&target).unwrap();
@@ -272,7 +275,7 @@ fn concurrent_installs_preserve_known_good_prev() {
     // Invariant: `.prev` must exist (we installed over an existing target
     // twice; the first install promotes ORIGINAL, the second promotes
     // the first install's payload).
-    let prev = prev_path_for(&target);
+    let prev = durable_publication::rollback_generation_path(&target);
     assert!(
         prev.exists(),
         "installing over an existing target twice must leave `.prev` populated"
@@ -311,7 +314,7 @@ fn concurrent_install_and_rollback_serialize_cleanly() {
     let dir = tempdir().unwrap();
     let dir_path: PathBuf = dir.path().to_path_buf();
     let target = dir_path.join("file.yaml");
-    let prev = prev_path_for(&target);
+    let prev = durable_publication::rollback_generation_path(&target);
 
     // Initial state: target holds V2, .prev holds V1 (steady-state
     // after a prior successful install).
@@ -361,4 +364,55 @@ fn concurrent_install_and_rollback_serialize_cleanly() {
         String::from_utf8_lossy(&final_bytes),
         String::from_utf8_lossy(&prev_bytes),
     );
+}
+
+#[test]
+fn rollback_recovers_from_stale_rollback_tmp() {
+    // Both target and .prev present with a leftover .rollback.tmp.
+    let dir = tempdir().unwrap();
+    let target = dir.path().join("file.yaml");
+    let prev = durable_publication::rollback_generation_path(&target);
+    let scratch = dir.path().join("file.yaml.rollback.tmp");
+    write_file(&target, b"current");
+    write_file(&prev, b"previous");
+    write_file(&scratch, b"stale");
+
+    let outcome = rollback(&target).unwrap();
+    assert_eq!(
+        outcome,
+        RollbackOutcome::RolledBack {
+            target: target.clone()
+        }
+    );
+    assert_eq!(read_file(&target), b"previous");
+    assert_eq!(read_file(&prev), b"current");
+    assert!(!scratch.exists());
+
+    // Target absent (interrupted swap after step 1), .prev and stale .rollback.tmp present.
+    let dir2 = tempdir().unwrap();
+    let target2 = dir2.path().join("file.yaml");
+    let prev2 = durable_publication::rollback_generation_path(&target2);
+    let scratch2 = dir2.path().join("file.yaml.rollback.tmp");
+    write_file(&prev2, b"previous-only");
+    write_file(&scratch2, b"interrupted-target");
+
+    let outcome2 = rollback(&target2).unwrap();
+    assert_eq!(
+        outcome2,
+        RollbackOutcome::RolledBack {
+            target: target2.clone()
+        }
+    );
+    assert_eq!(read_file(&target2), b"previous-only");
+    assert!(!prev2.exists());
+    assert!(
+        !scratch2.exists(),
+        "stale .rollback.tmp must be cleaned up when promoting .prev"
+    );
+}
+
+#[test]
+fn rollback_rejects_target_without_parent_directory() {
+    let err = rollback(Path::new("/")).unwrap_err();
+    assert!(matches!(err, FileIOError::InvalidPath(_)));
 }
