@@ -370,3 +370,57 @@ fn map_lock_error_projects_open_and_acquire_failures() {
     });
     assert_eq!(map_lock_error(acquire).code(), "migration_lock_failed");
 }
+
+#[test]
+fn held_commit_lock_blocks_migration_apply_until_released() {
+    let root = tempfile::tempdir().unwrap();
+    let settings_path = root.path().join(CANONICAL_RELATIVE_PATH);
+    let original = b"update_check: true\nfcx_mode: false\n";
+    std::fs::write(&settings_path, original).unwrap();
+    let MigrationPlanningOutcome::Planned(plan) = UserSettings::open(root.path()).plan_migration()
+    else {
+        panic!("the supported flat shape must produce a migration plan");
+    };
+
+    let held_lock = acquire_commit_lock(&settings_path).unwrap();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let root_path = root.path().to_path_buf();
+
+    let worker = std::thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        let outcome = plan.apply(&root_path);
+        done_tx.send(outcome).unwrap();
+    });
+
+    started_rx.recv().unwrap();
+    assert!(
+        matches!(
+            done_rx.recv_timeout(std::time::Duration::from_millis(100)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ),
+        "migration apply must block while the User Settings commit lock is held"
+    );
+    assert_eq!(
+        std::fs::read(&settings_path).unwrap(),
+        original,
+        "blocked migration apply must not modify live settings before acquiring the lock"
+    );
+
+    drop(held_lock);
+
+    let outcome = done_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("migration apply must unblock once the commit lock is released")
+        .expect("unblocked migration apply must succeed");
+    worker.join().unwrap();
+
+    let UserSettingsMigrationApplyOutcome::Applied(receipt) = outcome else {
+        panic!("unchanged migration must apply after lock release");
+    };
+    assert_eq!(std::fs::read(receipt.backup_path()).unwrap(), original);
+    assert_eq!(
+        UserSettings::open(root.path()).revision(),
+        receipt.published_revision()
+    );
+}

@@ -1165,12 +1165,9 @@ fn acquire_local_ignore_reset_lock(
     durable_publication::LockPolicy::at(lock_path).acquire(path)
 }
 
-/// Project a neutral publication lock failure onto [`LocalIgnoreResetError::Lock`].
-fn project_reset_lock_error(
-    local_ignore_path: &Path,
-    error: durable_publication::PublicationError,
-) -> LocalIgnoreResetError {
-    let source = match error {
+/// Unwrap or wrap a neutral [`durable_publication::PublicationError`] as [`std::io::Error`].
+fn publication_error_to_io_error(error: durable_publication::PublicationError) -> std::io::Error {
+    match error {
         durable_publication::PublicationError::LockOpen { source, .. }
         | durable_publication::PublicationError::LockAcquire { source, .. }
         | durable_publication::PublicationError::Stage { source, .. }
@@ -1180,10 +1177,17 @@ fn project_reset_lock_error(
         | durable_publication::PublicationError::BackupMismatch { .. }) => {
             std::io::Error::other(other)
         }
-    };
+    }
+}
+
+/// Project a neutral publication lock failure onto [`LocalIgnoreResetError::Lock`].
+fn project_reset_lock_error(
+    local_ignore_path: &Path,
+    error: durable_publication::PublicationError,
+) -> LocalIgnoreResetError {
     LocalIgnoreResetError::Lock {
         path: local_ignore_path.to_path_buf(),
-        source,
+        source: publication_error_to_io_error(error),
     }
 }
 
@@ -1940,20 +1944,9 @@ fn project_local_ignore_create_error(
     path: &Path,
     error: durable_publication::PublicationError,
 ) -> InstalledYamlDataLoadError {
-    let source = match error {
-        durable_publication::PublicationError::Stage { source, .. }
-        | durable_publication::PublicationError::LockOpen { source, .. }
-        | durable_publication::PublicationError::LockAcquire { source, .. }
-        | durable_publication::PublicationError::BackupUnreadable { source, .. }
-        | durable_publication::PublicationError::StagedUnreadable { source, .. } => source,
-        other @ (durable_publication::PublicationError::DigestMismatch { .. }
-        | durable_publication::PublicationError::BackupMismatch { .. }) => {
-            std::io::Error::other(other)
-        }
-    };
     InstalledYamlDataLoadError::LocalIgnoreCreate {
         path: path.to_path_buf(),
-        source,
+        source: publication_error_to_io_error(error),
     }
 }
 

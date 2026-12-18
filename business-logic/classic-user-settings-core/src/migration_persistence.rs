@@ -1,6 +1,6 @@
 //! Explicit, conflict-safe publication and restoration of approved User Settings migrations.
 
-use crate::commit::{acquire_commit_lock, format_publication_error};
+use crate::commit::{PublicationErrorCodes, acquire_commit_lock, format_publication_error};
 use crate::{MigrationEndpoint, Revision, SourceLocation, UserSettings, UserSettingsMigrationPlan};
 use classic_durable_publication as durable_publication;
 use sha2::{Digest, Sha256};
@@ -500,78 +500,70 @@ fn hex_digest(bytes: &[u8]) -> String {
     encoded
 }
 
+const BACKUP_PUBLICATION_ERROR_CODES: PublicationErrorCodes = PublicationErrorCodes {
+    create: "migration_backup_create_failed",
+    write: "migration_backup_write_failed",
+    flush: "migration_backup_flush_failed",
+    sync: "migration_backup_sync_failed",
+    publish: "migration_backup_replace_failed",
+    backup_verify: "migration_backup_verify_failed",
+    lock_open: "migration_lock_open_failed",
+    lock_acquire: "migration_lock_failed",
+    other: "migration_persistence_failed",
+};
+
+const PUBLISH_PUBLICATION_ERROR_CODES: PublicationErrorCodes = PublicationErrorCodes {
+    create: "migration_publish_create_failed",
+    write: "migration_publish_write_failed",
+    flush: "migration_publish_flush_failed",
+    sync: "migration_publish_sync_failed",
+    publish: "migration_publish_replace_failed",
+    backup_verify: "migration_persistence_failed",
+    lock_open: "migration_lock_open_failed",
+    lock_acquire: "migration_lock_failed",
+    other: "migration_persistence_failed",
+};
+
+const RESTORE_PUBLICATION_ERROR_CODES: PublicationErrorCodes = PublicationErrorCodes {
+    create: "migration_restore_create_failed",
+    write: "migration_restore_write_failed",
+    flush: "migration_restore_flush_failed",
+    sync: "migration_restore_sync_failed",
+    publish: "migration_restore_replace_failed",
+    backup_verify: "migration_persistence_failed",
+    lock_open: "migration_lock_open_failed",
+    lock_acquire: "migration_lock_failed",
+    other: "migration_persistence_failed",
+};
+
 /// Projects a neutral verified-backup failure onto this crate's stable migration backup codes.
 fn map_backup_publication_error(
     error: &durable_publication::PublicationError,
 ) -> UserSettingsMigrationError {
-    let code = match error {
-        durable_publication::PublicationError::Stage { stage, .. } => match stage {
-            durable_publication::PublicationStage::Create => "migration_backup_create_failed",
-            durable_publication::PublicationStage::Write => "migration_backup_write_failed",
-            durable_publication::PublicationStage::Flush => "migration_backup_flush_failed",
-            durable_publication::PublicationStage::Sync => "migration_backup_sync_failed",
-            durable_publication::PublicationStage::Publish => "migration_backup_replace_failed",
-        },
-        durable_publication::PublicationError::BackupUnreadable { .. }
-        | durable_publication::PublicationError::BackupMismatch { .. } => {
-            "migration_backup_verify_failed"
-        }
-        durable_publication::PublicationError::LockOpen { .. } => "migration_lock_open_failed",
-        durable_publication::PublicationError::LockAcquire { .. } => "migration_lock_failed",
-        durable_publication::PublicationError::StagedUnreadable { .. }
-        | durable_publication::PublicationError::DigestMismatch { .. } => {
-            "migration_persistence_failed"
-        }
-    };
-    UserSettingsMigrationError::new(code, format_publication_error(error))
+    UserSettingsMigrationError::new(
+        BACKUP_PUBLICATION_ERROR_CODES.code_for(error),
+        format_publication_error(error),
+    )
 }
 
 /// Projects a neutral durable publication failure onto this crate's stable migration publish codes.
 fn map_publish_publication_error(
     error: &durable_publication::PublicationError,
 ) -> UserSettingsMigrationError {
-    let code = match error {
-        durable_publication::PublicationError::Stage { stage, .. } => match stage {
-            durable_publication::PublicationStage::Create => "migration_publish_create_failed",
-            durable_publication::PublicationStage::Write => "migration_publish_write_failed",
-            durable_publication::PublicationStage::Flush => "migration_publish_flush_failed",
-            durable_publication::PublicationStage::Sync => "migration_publish_sync_failed",
-            durable_publication::PublicationStage::Publish => "migration_publish_replace_failed",
-        },
-        durable_publication::PublicationError::LockOpen { .. } => "migration_lock_open_failed",
-        durable_publication::PublicationError::LockAcquire { .. } => "migration_lock_failed",
-        durable_publication::PublicationError::BackupUnreadable { .. }
-        | durable_publication::PublicationError::BackupMismatch { .. }
-        | durable_publication::PublicationError::StagedUnreadable { .. }
-        | durable_publication::PublicationError::DigestMismatch { .. } => {
-            "migration_persistence_failed"
-        }
-    };
-    UserSettingsMigrationError::new(code, format_publication_error(error))
+    UserSettingsMigrationError::new(
+        PUBLISH_PUBLICATION_ERROR_CODES.code_for(error),
+        format_publication_error(error),
+    )
 }
 
 /// Projects a neutral durable publication failure onto this crate's stable migration restore codes.
 fn map_restore_publication_error(
     error: &durable_publication::PublicationError,
 ) -> UserSettingsMigrationError {
-    let code = match error {
-        durable_publication::PublicationError::Stage { stage, .. } => match stage {
-            durable_publication::PublicationStage::Create => "migration_restore_create_failed",
-            durable_publication::PublicationStage::Write => "migration_restore_write_failed",
-            durable_publication::PublicationStage::Flush => "migration_restore_flush_failed",
-            durable_publication::PublicationStage::Sync => "migration_restore_sync_failed",
-            durable_publication::PublicationStage::Publish => "migration_restore_replace_failed",
-        },
-        durable_publication::PublicationError::LockOpen { .. } => "migration_lock_open_failed",
-        durable_publication::PublicationError::LockAcquire { .. } => "migration_lock_failed",
-        durable_publication::PublicationError::BackupUnreadable { .. }
-        | durable_publication::PublicationError::BackupMismatch { .. }
-        | durable_publication::PublicationError::StagedUnreadable { .. }
-        | durable_publication::PublicationError::DigestMismatch { .. } => {
-            "migration_persistence_failed"
-        }
-    };
-    UserSettingsMigrationError::new(code, format_publication_error(error))
+    UserSettingsMigrationError::new(
+        RESTORE_PUBLICATION_ERROR_CODES.code_for(error),
+        format_publication_error(error),
+    )
 }
 
 /// Maps the shared coordination failure into the migration error namespace.

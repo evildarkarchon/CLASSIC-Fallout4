@@ -641,15 +641,21 @@ fn move_rollback_file(from: &Path, to: &Path) -> Result<(), PublicationError> {
         .map_err(|source| PublicationError::stage_failure(PublicationStage::Publish, to, source))
 }
 
+/// Open `path`'s parent directory on Unix, falling back to `.` for bare filenames.
+#[cfg(unix)]
+fn open_parent_directory(path: &Path) -> std::io::Result<File> {
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    File::open(parent)
+}
+
 /// Open `target`'s parent directory on Unix so namespace durability can be
 /// synchronized after the rollback moves complete.
 #[cfg(unix)]
 fn open_rollback_parent_directory(target: &Path) -> Result<Option<File>, PublicationError> {
-    let parent = match target.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    File::open(parent).map(Some).map_err(|source| {
+    open_parent_directory(target).map(Some).map_err(|source| {
         PublicationError::stage_failure(PublicationStage::Publish, target, source)
     })
 }
@@ -777,11 +783,7 @@ fn rotate_rollback_generation(target: &Path) -> Result<bool, PublicationError> {
 fn reuse_parent_durability(path: &Path) -> Durability {
     #[cfg(unix)]
     {
-        let parent = match path.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent,
-            _ => Path::new("."),
-        };
-        match File::open(parent) {
+        match open_parent_directory(path) {
             Ok(directory) => published_durability(Some(&directory)),
             Err(source) => Durability::Unknown(source),
         }
@@ -923,10 +925,9 @@ fn publish_staged_path(
     target: &Path,
     mode: PublicationMode,
 ) -> Result<Durability, PublicationError> {
-    let parent = target.parent().unwrap_or_else(|| Path::new("."));
     // Open the parent before the move so the post-publish synchronization uses
     // a handle that was valid at publish time.
-    let directory = File::open(parent).map_err(|source| {
+    let directory = open_parent_directory(target).map_err(|source| {
         PublicationError::stage_failure(PublicationStage::Publish, target, source)
     })?;
     match mode {
@@ -1035,7 +1036,7 @@ fn published_durability(directory: Option<&File>) -> Durability {
 
 // Test-only fault injection lives in a sibling file so this production module
 // keeps no test bodies, fixtures, or helpers inline. See `publication_fault.rs`
-// for why these two outcomes need injection at all.
+// for why these outcomes need injection at all.
 #[rustfmt::skip]
 #[cfg(test)] #[path = "publication_fault.rs"] mod fault;
 

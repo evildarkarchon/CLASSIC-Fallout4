@@ -614,12 +614,12 @@ fn field_yaml_value(field: &UserSettingsUpdateField) -> Yaml {
 /// the way out.
 use durable_publication::PublicationStage;
 
-/// Projects a publication stage onto the error code this crate publishes for it.
+/// Projects a publication stage onto the error code this crate publishes for commit operations.
 ///
 /// This is an extension rather than a rename because the two vocabularies genuinely disagree at
-/// the end. The shared module's terminal stage is `Publish`; this crate has always published
-/// `commit_replace_failed`, and every operation-specific code in `migration_persistence` and
-/// `legacy_tui_state_import` is derived from that string. Collapsing onto the shared type must
+/// the end. The shared module's terminal stage is `Publish`, while this crate has always
+/// published `commit_replace_failed` for User Settings commits (and `legacy_tui_state_import`
+/// derives its commit-stage error codes from that code). Collapsing onto the shared type must
 /// not collapse that name with it.
 trait CommitPublicationStage {
     /// Returns the public error code corresponding to this publication stage.
@@ -637,14 +637,54 @@ impl CommitPublicationStage for PublicationStage {
             Self::Flush => "commit_temp_flush_failed",
             Self::Sync => "commit_temp_sync_failed",
             // The shared vocabulary calls this stage `Publish`. Mapping it to anything but
-            // `commit_replace_failed` would silently retire that published code and every
-            // operation code derived from it, across every binding at once.
+            // `commit_replace_failed` would silently retire that published code across every
+            // binding at once.
             Self::Publish => "commit_replace_failed",
         }
     }
 
     fn failure(self, detail: impl fmt::Display) -> UserSettingsCommitError {
         UserSettingsCommitError::new(self.error_code(), detail.to_string())
+    }
+}
+
+/// Stable error-code table for projecting a neutral [`durable_publication::PublicationError`]
+/// into an operation-specific error namespace without repeating the variant match.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PublicationErrorCodes {
+    pub(crate) create: &'static str,
+    pub(crate) write: &'static str,
+    pub(crate) flush: &'static str,
+    pub(crate) sync: &'static str,
+    pub(crate) publish: &'static str,
+    pub(crate) backup_verify: &'static str,
+    pub(crate) lock_open: &'static str,
+    pub(crate) lock_acquire: &'static str,
+    pub(crate) other: &'static str,
+}
+
+impl PublicationErrorCodes {
+    /// Selects the stable error code for `error` exhaustively so any new shared error variant
+    /// fails compilation here rather than silently inheriting a fallback code.
+    pub(crate) const fn code_for(
+        &self,
+        error: &durable_publication::PublicationError,
+    ) -> &'static str {
+        match error {
+            durable_publication::PublicationError::Stage { stage, .. } => match stage {
+                durable_publication::PublicationStage::Create => self.create,
+                durable_publication::PublicationStage::Write => self.write,
+                durable_publication::PublicationStage::Flush => self.flush,
+                durable_publication::PublicationStage::Sync => self.sync,
+                durable_publication::PublicationStage::Publish => self.publish,
+            },
+            durable_publication::PublicationError::BackupUnreadable { .. }
+            | durable_publication::PublicationError::BackupMismatch { .. } => self.backup_verify,
+            durable_publication::PublicationError::LockOpen { .. } => self.lock_open,
+            durable_publication::PublicationError::LockAcquire { .. } => self.lock_acquire,
+            durable_publication::PublicationError::StagedUnreadable { .. }
+            | durable_publication::PublicationError::DigestMismatch { .. } => self.other,
+        }
     }
 }
 
@@ -665,9 +705,8 @@ pub(crate) fn map_publication_error(
 ) -> UserSettingsCommitError {
     let message = format_publication_error(error);
     match error {
-        // Built through `CommitPublicationStage::failure` rather than by naming a code here, so
-        // that a real stage failure and the one a test fake stands in for are constructed
-        // identically.
+        // Built through `CommitPublicationStage::failure` so every commit stage projection goes
+        // through the single stage-to-code mapping above.
         durable_publication::PublicationError::Stage { stage, .. } => stage.failure(message),
         // Unreachable while this seam passes `LockPolicy::none`, but mapped rather than panicked
         // on so that a future policy change cannot turn into an abort.
