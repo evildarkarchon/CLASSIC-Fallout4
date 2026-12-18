@@ -85,12 +85,7 @@ An immutable proposal produced from one Installed YAML Data Snapshot when Local 
 _Avoid_: retry flag, mutable recovery request, unguarded reset
 
 **Durable Publication**:
-The act of making complete bytes visible at a canonical path such that a crash
-cannot leave partial content behind: staged in the target's own directory,
-synchronized, then atomically published. It reports whether the namespace entry
-reached the platform's durability barrier, and may pair the publication with a
-re-read byte-exact verified backup. It does not own backup location, conflict
-policy, or rollback generations.
+The act of making complete bytes visible at a canonical path such that a crash cannot leave partial content behind, whether replacing an existing file, creating one only if absent, publishing a re-read byte-exact verified backup, or rotating and swapping the single rollback generation reserved for **YAML Data Update Channel** installs. It reports whether the namespace entry reached the platform's durability barrier and does not own backup location, conflict policy, or multi-generation rollback history.
 _Avoid_: atomic write, safe save, file swap, `.prev`
 
 **Local Ignore Reset Result**:
