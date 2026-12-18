@@ -161,6 +161,58 @@ fn settings_backup_durability_unknown_fails_closed_before_modifying_live_setting
 }
 
 #[test]
+fn legacy_backup_durability_unknown_on_content_addressed_reuse_fails_closed_before_modifying_live_settings()
+ {
+    let root = tempfile::tempdir().unwrap();
+    let (settings_path, legacy_path, settings_bytes, legacy_bytes) = install_sources(root.path());
+
+    // Pre-seed a byte-exact existing backup so import hits the content-addressed reuse path.
+    let target_backup = backup_path(root.path(), &legacy_bytes);
+    std::fs::create_dir_all(target_backup.parent().unwrap()).unwrap();
+    std::fs::write(&target_backup, &legacy_bytes).unwrap();
+
+    let _faults = fault::install(fault::ImportFaults {
+        legacy_backup_durability_unknown: true,
+        ..fault::ImportFaults::default()
+    });
+    let error = import_legacy_tui_state(root.path(), &legacy_path)
+        .expect_err("unproven legacy backup durability on reuse must fail closed");
+
+    assert_eq!(error.code(), "legacy_tui_state_backup_temp_sync_failed");
+    assert_eq!(std::fs::read(&settings_path).unwrap(), settings_bytes);
+    assert_eq!(std::fs::read(&target_backup).unwrap(), legacy_bytes);
+}
+
+#[test]
+fn settings_backup_durability_unknown_on_content_addressed_reuse_fails_closed_before_modifying_live_settings()
+ {
+    let root = tempfile::tempdir().unwrap();
+    let (settings_path, legacy_path, settings_bytes, _) = install_sources(root.path());
+
+    // Pre-seed a byte-exact existing pre-import settings backup so import hits reuse.
+    let target_settings_backup = settings_backup_path(root.path(), &settings_bytes);
+    std::fs::create_dir_all(target_settings_backup.parent().unwrap()).unwrap();
+    std::fs::write(&target_settings_backup, &settings_bytes).unwrap();
+
+    let _faults = fault::install(fault::ImportFaults {
+        settings_backup_durability_unknown: true,
+        ..fault::ImportFaults::default()
+    });
+    let error = import_legacy_tui_state(root.path(), &legacy_path)
+        .expect_err("unproven pre-import settings backup durability on reuse must fail closed");
+
+    assert_eq!(
+        error.code(),
+        "legacy_tui_state_settings_backup_temp_sync_failed"
+    );
+    assert_eq!(std::fs::read(&settings_path).unwrap(), settings_bytes);
+    assert_eq!(
+        std::fs::read(&target_settings_backup).unwrap(),
+        settings_bytes
+    );
+}
+
+#[test]
 fn failed_restore_reopen_verification_rolls_back_the_imported_document() {
     let root = tempfile::tempdir().unwrap();
     let (settings_path, legacy_path, _, _) = install_sources(root.path());

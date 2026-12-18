@@ -70,7 +70,7 @@
 //!
 //! Both take that lock through the one shared implementation in
 //! `classic-durable-publication`, on the same lock filename as before, by
-//! passing [`install_lock_policy`] into `install_verified` and
+//! passing `install_lock_policy` into `install_verified` and
 //! `rollback_installed`.
 
 use classic_durable_publication::{self as durable_publication, LockPolicy};

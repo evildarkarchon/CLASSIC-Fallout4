@@ -1,6 +1,6 @@
 //! Deliberately unpublished fault injection, reachable only under `cfg(test)`.
 //!
-//! Two of `publication`'s outcomes have no portable filesystem condition that
+//! Three of `publication`'s outcomes have no portable filesystem condition that
 //! provokes them on demand:
 //!
 //! - A directory synchronization failure. `fsync` on a directory handle does
@@ -10,6 +10,10 @@
 //!   is precisely a filesystem or device that lied about a completed write —
 //!   the condition the reread exists to catch, and one no cooperating
 //!   filesystem will reproduce.
+//! - A Unix no-clobber atomic move refusal (`FAIL_UNIX_ATOMIC_MOVE`,
+//!   `#[cfg(unix)]`). Modern local Unix filesystems support `RENAME_NOREPLACE`
+//!   or hard links, so exercising the portable `create_new` fallback on CI
+//!   requires simulating an unsupported filesystem.
 //!
 //! These hooks are not exposed on the crate's interface. A caller that wants
 //! to test its own stage mapping should unit-test its error mapper directly
