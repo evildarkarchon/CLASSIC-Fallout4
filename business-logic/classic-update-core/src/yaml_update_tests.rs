@@ -3,6 +3,17 @@
 
 use super::*;
 
+impl ClientSchemaSet {
+    pub(crate) fn insert(
+        &mut self,
+        name: impl Into<String>,
+        accepted: SchemaCompat,
+        installed: Option<SchemaVersion>,
+    ) {
+        self.insert_with_sha256(name, accepted, installed, None);
+    }
+}
+
 #[test]
 fn parse_yaml_data_tag_base_date() {
     assert_eq!(
@@ -280,28 +291,9 @@ fn ensure_path_in_cache_rejects_sibling() {
 }
 
 #[test]
-fn update_check_config_uses_explicit_installation_root_directly() {
-    let default_enabled = UpdateCheckConfig::enabled();
-    assert!(default_enabled.enabled);
-    assert!(default_enabled.installation_root.is_none());
-
-    let default_disabled = UpdateCheckConfig::disabled();
-    assert!(!default_disabled.enabled);
-    assert!(default_disabled.installation_root.is_none());
-
-    let root = PathBuf::from("/install/CLASSIC");
-    let cfg = UpdateCheckConfig::enabled().with_installation_root(root.clone());
-    assert!(cfg.enabled);
-    assert_eq!(cfg.installation_root.as_deref(), Some(root.as_path()));
-    assert_eq!(resolve_installation_root(&cfg), Some(root));
-
-    // Explicit paths are used verbatim without peeling legacy `CLASSIC Data/databases` hints.
-    let databases_subdir = PathBuf::from("/install/CLASSIC/CLASSIC Data/databases");
-    let subdir_cfg = UpdateCheckConfig::enabled().with_installation_root(databases_subdir.clone());
-    assert_eq!(
-        resolve_installation_root(&subdir_cfg),
-        Some(databases_subdir)
-    );
+fn validate_installation_root_rejects_empty_and_accepts_non_empty() {
+    assert!(validate_installation_root(Path::new("")).is_err());
+    assert!(validate_installation_root(Path::new("/install/CLASSIC")).is_ok());
 }
 
 #[test]
@@ -442,33 +434,33 @@ fn client_schema_bounds_reject_inverted_interval() {
 }
 
 // ---------------------------------------------------------------------------
-// approved_file_sha_map validation
+// YamlDataUpdateApproval::try_from_parts validation
 // ---------------------------------------------------------------------------
 
 #[test]
-fn approved_file_sha_map_rejects_mismatched_lengths() {
-    let approved = ApprovedUpdate {
-        release_tag: "yaml-data-v2026.04.17".into(),
-        file_names: vec!["CLASSIC Main.yaml".into()],
-        file_sha256: vec![],
-    };
-    let err = approved_file_sha_map(&approved).unwrap_err();
-    let msg = format!("{err}");
-    assert!(
-        msg.contains("1 file names") && msg.contains("0 file digests"),
-        "got: {msg}"
-    );
+fn approval_try_from_parts_rejects_empty_release_tag() {
+    let err = YamlDataUpdateApproval::try_from_parts(
+        "   ".into(),
+        vec![ApprovedYamlFile {
+            name: "CLASSIC Main.yaml".into(),
+            sha256: "a".repeat(64),
+        }],
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("release_tag"));
 }
 
 #[test]
-fn approved_file_sha_map_rejects_invalid_digest() {
+fn approval_try_from_parts_rejects_invalid_digest() {
     for bad_digest in ["not-hex", &"a".repeat(63), &"a".repeat(65)] {
-        let approved = ApprovedUpdate {
-            release_tag: "yaml-data-v2026.04.17".into(),
-            file_names: vec!["CLASSIC Main.yaml".into()],
-            file_sha256: vec![bad_digest.into()],
-        };
-        let err = approved_file_sha_map(&approved).unwrap_err();
+        let err = YamlDataUpdateApproval::try_from_parts(
+            "yaml-data-v2026.04.17".into(),
+            vec![ApprovedYamlFile {
+                name: "CLASSIC Main.yaml".into(),
+                sha256: bad_digest.into(),
+            }],
+        )
+        .unwrap_err();
         let msg = format!("{err}");
         assert!(
             msg.contains("digest for `CLASSIC Main.yaml` is not 64 hex chars"),
@@ -478,45 +470,73 @@ fn approved_file_sha_map_rejects_invalid_digest() {
 }
 
 #[test]
-fn approved_file_sha_map_rejects_duplicate_names() {
-    let approved = ApprovedUpdate {
-        release_tag: "yaml-data-v2026.04.17".into(),
-        file_names: vec!["CLASSIC Main.yaml".into(), "CLASSIC Main.yaml".into()],
-        file_sha256: vec!["a".repeat(64), "b".repeat(64)],
-    };
-    let err = approved_file_sha_map(&approved).unwrap_err();
-    let msg = format!("{err}");
-    assert!(
-        msg.contains("duplicate approved file `CLASSIC Main.yaml`"),
-        "got: {msg}"
-    );
+fn approval_try_from_parts_rejects_duplicate_and_case_duplicate_names() {
+    let err = YamlDataUpdateApproval::try_from_parts(
+        "yaml-data-v2026.04.17".into(),
+        vec![
+            ApprovedYamlFile {
+                name: "CLASSIC Main.yaml".into(),
+                sha256: "a".repeat(64),
+            },
+            ApprovedYamlFile {
+                name: "classic main.yaml".into(),
+                sha256: "b".repeat(64),
+            },
+        ],
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("duplicate approved file"));
 }
 
 #[test]
-fn approved_file_sha_map_accepts_valid() {
-    let approved = ApprovedUpdate {
-        release_tag: "yaml-data-v2026.04.17".into(),
-        file_names: vec!["CLASSIC Main.yaml".into(), "CLASSIC Fallout4.yaml".into()],
-        file_sha256: vec!["a".repeat(64), "b".repeat(64)],
-    };
-    let map = approved_file_sha_map(&approved).unwrap();
-    assert_eq!(map.len(), 2);
-    assert_eq!(map.get("CLASSIC Main.yaml"), Some(&"a".repeat(64).as_str()));
+fn approval_try_from_parts_rejects_traversal_and_local_ignore() {
+    assert!(matches!(
+        YamlDataUpdateApproval::try_from_parts(
+            "yaml-data-v2026.04.17".into(),
+            vec![ApprovedYamlFile {
+                name: "../escape.yaml".into(),
+                sha256: "a".repeat(64),
+            }],
+        ),
+        Err(UpdateError::ManifestInvalid { .. })
+    ));
+
+    let err = YamlDataUpdateApproval::try_from_parts(
+        "yaml-data-v2026.04.17".into(),
+        vec![ApprovedYamlFile {
+            name: "CLASSIC Ignore.yaml".into(),
+            sha256: "a".repeat(64),
+        }],
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("user-owned"));
+}
+
+#[test]
+fn approval_try_from_parts_accepts_valid_and_uppercase_hex() {
+    let approval = YamlDataUpdateApproval::try_from_parts(
+        "yaml-data-v2026.04.17".into(),
+        vec![
+            ApprovedYamlFile {
+                name: "CLASSIC Main.yaml".into(),
+                sha256: "A".repeat(64),
+            },
+            ApprovedYamlFile {
+                name: "CLASSIC Fallout4.yaml".into(),
+                sha256: "b".repeat(64),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(approval.release_tag(), "yaml-data-v2026.04.17");
+    assert_eq!(approval.len(), 2);
+    assert!(!approval.is_empty());
+    let map = approval.sha_by_name();
+    assert_eq!(map.get("CLASSIC Main.yaml"), Some(&"A".repeat(64).as_str()));
     assert_eq!(
         map.get("CLASSIC Fallout4.yaml"),
         Some(&"b".repeat(64).as_str())
     );
-}
-
-#[test]
-fn approved_file_sha_map_accepts_uppercase_hex() {
-    let approved = ApprovedUpdate {
-        release_tag: "yaml-data-v2026.04.17".into(),
-        file_names: vec!["CLASSIC Main.yaml".into()],
-        file_sha256: vec!["A".repeat(64)],
-    };
-    let map = approved_file_sha_map(&approved).unwrap();
-    assert_eq!(map.get("CLASSIC Main.yaml"), Some(&"A".repeat(64).as_str()));
 }
 
 /// Regression for Codex adversarial review finding: update detection must
@@ -735,7 +755,192 @@ async fn local_ignore_is_refused_before_install_network_or_disk_work() {
 
 #[test]
 fn local_ignore_is_refused_before_rollback_cache_resolution() {
-    let error = rollback_yaml_update("ClAsSiC IgNoRe.YaMl")
+    let empty_env = |_: &str| None;
+    let error = rollback_yaml_update_with_env("ClAsSiC IgNoRe.YaMl", &empty_env)
         .expect_err("Local Ignore rollback must be refused case-insensitively");
     assert!(error.to_string().contains("user-owned"));
+}
+
+#[test]
+fn rollback_rejects_path_traversal_before_cache_resolution() {
+    let empty_env = |_: &str| None;
+    let err = rollback_yaml_update_with_env("../outside.yaml", &empty_env)
+        .expect_err("path traversal must be refused");
+    assert!(matches!(err, UpdateError::ManifestInvalid { .. }));
+}
+
+// ---------------------------------------------------------------------------
+// Internal manifest validation, canonical asset URL, and classifier edge cases
+// ---------------------------------------------------------------------------
+
+fn sample_manifest() -> YamlManifest {
+    YamlManifest {
+        manifest_version: 1,
+        release_tag: "yaml-data-v2026.04.17".into(),
+        published_at: "2026-04-17T12:00:00Z".into(),
+        files: vec![YamlManifestFile {
+            name: "CLASSIC Main.yaml".into(),
+            schema_version: "1.0".into(),
+            sha256: "a".repeat(64),
+            size_bytes: 123,
+            min_client_schema: None,
+            max_client_schema: None,
+            download_url:
+                "https://github.com/owner/repo/releases/download/yaml-data-v2026.04.17/CLASSIC%20Main.yaml"
+                    .into(),
+        }],
+        signatures: vec![],
+    }
+}
+
+#[test]
+fn validate_manifest_rejects_unsupported_version_empty_files_bad_sha_and_bad_schema() {
+    let mut m = sample_manifest();
+    m.manifest_version = MAX_MANIFEST_VERSION + 1;
+    assert!(matches!(
+        validate_manifest(&m, "owner", "repo"),
+        Err(UpdateError::ManifestUnsupportedVersion { found, .. }) if found == MAX_MANIFEST_VERSION + 1
+    ));
+
+    let mut m = sample_manifest();
+    m.files.clear();
+    assert!(matches!(
+        validate_manifest(&m, "owner", "repo"),
+        Err(UpdateError::ManifestInvalid { .. })
+    ));
+
+    let mut m = sample_manifest();
+    m.files[0].sha256 = "notahash".into();
+    assert!(matches!(
+        validate_manifest(&m, "owner", "repo"),
+        Err(UpdateError::ManifestInvalid { .. })
+    ));
+
+    let mut m = sample_manifest();
+    m.files[0].schema_version = "v1.2".into();
+    assert!(matches!(
+        validate_manifest(&m, "owner", "repo"),
+        Err(UpdateError::ManifestInvalid { .. })
+    ));
+}
+
+#[test]
+fn validate_manifest_enforces_canonical_asset_url_template_and_custom_base() {
+    let m = sample_manifest();
+    validate_manifest(&m, "owner", "repo").expect("canonical github.com URL must validate");
+
+    for bad_url in [
+        "",
+        "https://evil.example.com/owner/repo/releases/download/yaml-data-v2026.04.17/CLASSIC%20Main.yaml",
+        "http://github.com/owner/repo/releases/download/yaml-data-v2026.04.17/CLASSIC%20Main.yaml",
+        "https://github.com/attacker/repo/releases/download/yaml-data-v2026.04.17/CLASSIC%20Main.yaml",
+        "https://github.com/owner/repo/releases/download/yaml-data-v1970.01.01/CLASSIC%20Main.yaml",
+        "https://github.com/owner/repo/releases/download/yaml-data-v2026.04.17/OTHER%20File.yaml",
+        "https://release-assets.github.com/owner/repo/releases/download/yaml-data-v2026.04.17/CLASSIC%20Main.yaml",
+        "https://github.com/owner/repo/releases/download/yaml-data-v2026.04.17/CLASSIC%20Main.yaml?redirect=evil",
+    ] {
+        let mut bad = sample_manifest();
+        bad.files[0].download_url = bad_url.into();
+        assert!(
+            matches!(
+                validate_manifest(&bad, "owner", "repo"),
+                Err(UpdateError::ManifestInvalid { .. })
+            ),
+            "bad URL must be rejected: {bad_url}"
+        );
+    }
+
+    // Local HTTP override base URL accepts matching local server URLs and rejects wrong port/host.
+    let mut local = sample_manifest();
+    local.files[0].download_url =
+        "http://127.0.0.1:45678/owner/repo/releases/download/yaml-data-v2026.04.17/CLASSIC%20Main.yaml"
+            .into();
+    validate_manifest_with_base(&local, "http://127.0.0.1:45678", "owner", "repo")
+        .expect("matching local asset base must validate");
+    assert!(
+        validate_manifest_with_base(&local, "http://127.0.0.1:9999", "owner", "repo").is_err(),
+        "mismatched port must be rejected"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn download_release_asset_enforces_canonical_url_template() {
+    let client = GithubClient::with_base_url("owner", "repo", "http://127.0.0.1:1", None).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("asset.tmp");
+
+    for bad_url in [
+        "https://evil.example.com/owner/repo/releases/download/yaml-data-v2026.04.17/CLASSIC%20Main.yaml",
+        "http://github.com/owner/repo/releases/download/yaml-data-v2026.04.17/CLASSIC%20Main.yaml",
+        "https://github.com/other/repo/releases/download/yaml-data-v2026.04.17/CLASSIC%20Main.yaml",
+    ] {
+        let err = download_release_asset(
+            &client,
+            bad_url,
+            &dest,
+            "yaml-data-v2026.04.17",
+            "CLASSIC Main.yaml",
+        )
+        .await
+        .expect_err("off-template asset URL must fail before network");
+        assert!(matches!(err, UpdateError::ManifestInvalid { .. }));
+    }
+}
+
+#[test]
+fn classify_manifest_handles_unknown_future_files_and_schema_compat_edge_cases() {
+    // Unknown file alone -> UpToDate with diagnostic (no perpetual update loop).
+    let m = sample_manifest();
+    let empty_set = ClientSchemaSet::new();
+    match classify_manifest(m, &empty_set).unwrap() {
+        YamlUpdateStatus::UpToDate {
+            incompatible_files, ..
+        } => {
+            assert_eq!(incompatible_files.len(), 1);
+            assert!(incompatible_files[0].reason.contains("unknown"));
+        }
+        other => panic!("expected UpToDate, got {other:?}"),
+    }
+
+    // Known file current + unknown future file -> UpToDate with future file diagnostic.
+    let mut m = sample_manifest();
+    m.files.push(YamlManifestFile {
+        name: "future.yaml".into(),
+        schema_version: "3.0".into(),
+        sha256: "b".repeat(64),
+        size_bytes: 42,
+        min_client_schema: None,
+        max_client_schema: None,
+        download_url:
+            "https://github.com/owner/repo/releases/download/yaml-data-v2026.04.17/future.yaml"
+                .into(),
+    });
+    let mut set = ClientSchemaSet::new();
+    set.insert(
+        "CLASSIC Main.yaml",
+        SchemaCompat::new(1, 0),
+        Some(SchemaVersion::new(1, 0)),
+    );
+    match classify_manifest(m, &set).unwrap() {
+        YamlUpdateStatus::UpToDate {
+            incompatible_files, ..
+        } => {
+            assert_eq!(incompatible_files.len(), 1);
+            assert_eq!(incompatible_files[0].file.name, "future.yaml");
+        }
+        other => panic!("expected UpToDate, got {other:?}"),
+    }
+
+    // Incompatible major -> UpToDate with MAJOR diagnostic.
+    let mut m = sample_manifest();
+    m.files[0].schema_version = "2.0".into();
+    match classify_manifest(m, &set).unwrap() {
+        YamlUpdateStatus::UpToDate {
+            incompatible_files, ..
+        } => {
+            assert_eq!(incompatible_files.len(), 1);
+            assert!(incompatible_files[0].reason.contains("MAJOR"));
+        }
+        other => panic!("expected UpToDate, got {other:?}"),
+    }
 }

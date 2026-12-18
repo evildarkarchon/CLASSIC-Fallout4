@@ -18,8 +18,6 @@ classic-vocabulary = { path = "../../foundation/classic-vocabulary" }
 # GitHub releases use proper semver with pre-release support (e.g., 8.0.0-beta.1),
 # while those helpers are designed for lenient game version parsing.
 
-# App-notification cache location
-classic-path-core = { path = "../classic-path-core" }
 # YAML update delivery dependencies. Config owns the per-user YAML cache
 # location, the shippable schema ranges, Installed YAML Data inspection, and
 # the verified install / one-step rollback operations (#248). File I/O
@@ -29,7 +27,6 @@ classic-config-core = { path = "../classic-config-core" }
 
 # Async runtime
 tokio = { workspace = true, features = ["full"] }
-futures = { workspace = true }
 
 # HTTP client
 reqwest = { workspace = true, features = ["json"] }
@@ -39,14 +36,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 # Error handling
-anyhow = { workspace = true }
 thiserror = { workspace = true }
 
 # Logging
 log = { workspace = true }
-
-# Environment loading
-dotenvy = "0.15"
 
 # Version comparison
 semver = "1.0"
@@ -56,7 +49,6 @@ url = "2.5"
 
 [dev-dependencies]
 tempfile = { workspace = true }
-temp-env = "0.3.6"
 mockito = "1.5"  # HTTP mocking for tests
 tokio = { workspace = true, features = ["full", "test-util"] }
 # Integration tests use FileHasher to compute bundled-file sha256 that must

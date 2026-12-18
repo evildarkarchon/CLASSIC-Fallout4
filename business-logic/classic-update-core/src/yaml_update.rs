@@ -51,17 +51,17 @@
 //! This module does not construct its own runtime (enforced by the
 //! workspace-wide ONE RUNTIME RULE).
 
+use crate::display::YamlOperationConfirmation;
 use crate::error::{Result, UpdateError};
-use crate::github::GithubClient;
+use crate::github::{DEFAULT_ASSET_DOWNLOAD_BASE_URL, GithubClient};
 use classic_config_core::{
     InstalledYamlDataInspection, InstalledYamlDataInspectionRequest, client_schemas,
-    inspect_installed_yaml_data, inspect_installed_yaml_data_with_env,
+    ensure_yaml_cache_dir_with_env, inspect_installed_yaml_data_with_env,
 };
 use classic_config_core::{RollbackOutcome as FsRollbackOutcome, install_atomic};
-use classic_config_core::{ensure_yaml_cache_dir, ensure_yaml_cache_dir_with_env};
 use classic_file_io_core::FileIOError;
 use classic_shared_core::GameId;
-use classic_shared_core::path_core::{PathError, non_empty_env_var};
+use classic_shared_core::path_core::PathError;
 use classic_shared_core::yaml::{Compatibility, SchemaCompat, SchemaVersion, schema_compat_check};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -70,7 +70,7 @@ use tokio::io::AsyncWriteExt;
 
 /// Highest `manifest_version` this client can parse. Bumped only when the
 /// manifest shape actually changes in a way existing clients cannot tolerate.
-pub const MAX_MANIFEST_VERSION: u32 = 1;
+pub(crate) const MAX_MANIFEST_VERSION: u32 = 1;
 
 /// GitHub Pages path segment for the first-party YAML Data manifest.
 const YAML_DATA_PAGES_PATH_SEGMENT: &str = "yaml-data/manifest-latest.json";
@@ -79,14 +79,7 @@ const YAML_DATA_PAGES_PATH_SEGMENT: &str = "yaml-data/manifest-latest.json";
 const LOCAL_IGNORE_YAML_FILE_NAME: &str = "CLASSIC Ignore.yaml";
 
 /// Release tag prefix owned by the first-party YAML Data Update Channel.
-const YAML_DATA_TAG_PREFIX: &str = "yaml-data-v";
-
-// Pages-cache constants live in [`crate::manifest_fetch`] now that two
-// channels (yaml-data and app-notification) both fetch through the shared
-// helper. Re-exported here so existing `classic_update_core::yaml_update::ETAG_FILENAME`
-// call sites and the crate-root `pub use` statement in `lib.rs` keep working
-// without adjustment.
-pub use crate::manifest_fetch::{CACHED_MANIFEST_FILENAME, ETAG_FILENAME};
+pub(crate) const YAML_DATA_TAG_PREFIX: &str = "yaml-data-v";
 
 // ---------------------------------------------------------------------------
 // DTOs
@@ -100,7 +93,7 @@ pub use crate::manifest_fetch::{CACHED_MANIFEST_FILENAME, ETAG_FILENAME};
 /// `"sigstore-bundle-v1"`, but the DTO shape is forward-compatible so new
 /// formats can be added without breaking existing clients.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SignatureDescriptor {
+pub(crate) struct SignatureDescriptor {
     /// Artifact-type tag (e.g. `"sigstore-bundle-v1"`).
     pub format: String,
     /// `"sha256:<hex>"` of the canonicalized manifest bytes the signature
@@ -119,7 +112,7 @@ pub struct SignatureDescriptor {
 /// pointer to a single release asset plus the metadata the client needs to
 /// decide whether to install it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct YamlManifestFile {
+pub(crate) struct YamlManifestFile {
     /// Canonical file name (e.g. `CLASSIC Main.yaml`). Matches the cache-dir
     /// target path exactly.
     pub name: String,
@@ -146,7 +139,7 @@ pub struct YamlManifestFile {
 
 /// The published `manifest.json` blob.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct YamlManifest {
+pub(crate) struct YamlManifest {
     /// Schema version of the *manifest itself* (independent from per-file
     /// schema versions). Checked against [`MAX_MANIFEST_VERSION`].
     pub manifest_version: u32,
@@ -176,7 +169,7 @@ pub struct YamlManifest {
 ///   file bytes. First-party callers populate it from config-owned inspection;
 ///   generic callers supply it directly when available.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClientSchemaEntry {
+pub(crate) struct ClientSchemaEntry {
     /// Compatibility range the client advertises for this file family.
     pub accepted: SchemaCompat,
     /// Currently-installed schema version, if any.
@@ -191,49 +184,20 @@ pub struct ClientSchemaEntry {
 }
 
 /// Per-filename `(accepted, installed)` pairs the caller tells
-/// [`check_yaml_update`] about. Keyed by the canonical file name
+/// [`check_yaml_update_with_cache_dir`] about. Keyed by the canonical file name
 /// (e.g. `"CLASSIC Main.yaml"`) so the manifest's `files[].name` can be
 /// matched directly.
 #[derive(Debug, Clone, Default)]
-pub struct ClientSchemaSet {
+pub(crate) struct ClientSchemaSet {
     entries: HashMap<String, ClientSchemaEntry>,
 }
 
 impl ClientSchemaSet {
-    /// Create an empty set. Callers populate it with [`Self::insert`] before
-    /// passing it to [`check_yaml_update`].
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    /// Record the accepted-compat range and optional installed version for a
-    /// single file. Reinserting under the same name replaces the entry.
-    ///
-    /// `installed_sha256` is left `None` on this path. Use
-    /// [`Self::insert_with_sha256`] when the caller holds an installed digest.
-    pub fn insert(
-        &mut self,
-        name: impl Into<String>,
-        accepted: SchemaCompat,
-        installed: Option<SchemaVersion>,
-    ) {
-        self.entries.insert(
-            name.into(),
-            ClientSchemaEntry {
-                accepted,
-                installed,
-                installed_sha256: None,
-            },
-        );
-    }
-
-    /// Like [`Self::insert`] but also records the installed file's SHA-256
-    /// so [`classify_manifest`] can use content identity as the freshness
-    /// signal. `installed_sha256` must be 64 lower-case hex chars when
-    /// `Some`; malformed values are accepted but will never equal a
-    /// manifest-declared sha (which is validated at the fetch boundary),
-    /// so in practice they behave the same as `None` for freshness.
-    pub fn insert_with_sha256(
+    pub(crate) fn insert_with_sha256(
         &mut self,
         name: impl Into<String>,
         accepted: SchemaCompat,
@@ -250,40 +214,24 @@ impl ClientSchemaSet {
         );
     }
 
-    /// Look up the entry for `name`, if any.
-    pub fn get(&self, name: &str) -> Option<&ClientSchemaEntry> {
+    pub(crate) fn get(&self, name: &str) -> Option<&ClientSchemaEntry> {
         self.entries.get(name)
-    }
-
-    /// Iterate `(name, entry)` pairs. Order is unspecified (HashMap-backed).
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &ClientSchemaEntry)> {
-        self.entries.iter().map(|(k, v)| (k.as_str(), v))
-    }
-
-    /// Total number of entries in the set.
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// Whether the set is empty.
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
     }
 }
 
 /// A manifest entry that the client rejected during check/apply, with a
-/// human-readable reason. Used inside [`YamlUpdateStatus::UpdateAvailable`].
+/// human-readable reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RejectedManifestFile {
+pub(crate) struct RejectedManifestFile {
     /// The original manifest entry, preserved so GUI / CLI can surface it.
     pub file: YamlManifestFile,
     /// Short diagnostic (e.g. `"incompatible MAJOR: file=2 client_accepted=1"`).
     pub reason: String,
 }
 
-/// Outcome of [`check_yaml_update`].
+/// Outcome of [`check_yaml_update_with_cache_dir`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum YamlUpdateStatus {
+pub(crate) enum YamlUpdateStatus {
     /// `Update Check: false` — nothing was fetched, no HTTP call was made.
     Disabled,
     /// At least one manifest file is compatible *and* represents a newer
@@ -337,14 +285,14 @@ pub enum YamlUpdateStatus {
 
 /// Per-file outcome inside [`YamlUpdateReport`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FileInstallOutcome {
+pub(crate) enum FileInstallOutcome {
     /// File was downloaded, hash-verified, atomically installed, and (if a
     /// prior copy existed) preserved as `<file>.prev`.
     Installed {
         /// Canonical file name.
         name: String,
         /// The schema version advertised by the manifest entry that was
-        /// installed (useful for later `check_yaml_update` diffs).
+        /// installed (useful for later YAML update checks).
         schema_version: String,
         /// Whether a `.prev` sibling was created.
         created_prev: bool,
@@ -360,98 +308,143 @@ pub enum FileInstallOutcome {
     },
 }
 
-/// Aggregate outcome of [`apply_yaml_update`]. Partial success is not an
+/// Aggregate outcome of [`apply_yaml_update_with_decision_and_env`]. Partial success is not an
 /// error: the successful subset is installed, and the failed subset is
 /// reported here for the GUI / CLI to surface.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct YamlUpdateReport {
+pub(crate) struct YamlUpdateReport {
     /// Files that were installed atomically.
     pub installed: Vec<FileInstallOutcome>,
     /// Files that were skipped or failed.
     pub failed: Vec<FileInstallOutcome>,
 }
 
-/// A user-reviewed update decision, produced from a prior
-/// [`check_yaml_update`] call and consumed by
-/// [`apply_yaml_update_with_decision`] to install exactly the approved set.
-///
-/// Review-and-apply is two logical steps separated by an unbounded amount
-/// of time (the user reads a confirmation dialog, switches tabs, goes to
-/// lunch). Between those steps the published manifest can rotate to a new
-/// `release_tag` — and a naive apply that re-fetches the live manifest and
-/// installs whatever it finds would silently install a release the user
-/// never saw. This type closes that hole by carrying the approved identity
-/// forward: apply refuses to run when the live manifest diverges.
-///
-/// `file_names` and `file_sha256` are parallel arrays describing the exact
-/// file identities the user approved at review time. Apply re-checks both
-/// dimensions against the freshly-fetched manifest before touching disk.
+/// One approved YAML Data file entry captured during a **YAML Data Update Channel**
+/// check and bound to a [`YamlDataUpdateApproval`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ApprovedUpdate {
-    /// Release tag the user reviewed — used as an identity check against
-    /// the freshly-fetched manifest's tag. A mismatch short-circuits with
-    /// [`UpdateError::DecisionStale`].
-    pub release_tag: String,
-    /// Canonical file names (e.g. `"CLASSIC Main.yaml"`) the user
-    /// approved.
-    pub file_names: Vec<String>,
-    /// Manifest-advertised SHA-256 digests for each approved file, aligned
-    /// by index with `file_names`.
-    pub file_sha256: Vec<String>,
+pub struct ApprovedYamlFile {
+    /// Canonical YAML Data file name (e.g. `"CLASSIC Main.yaml"`).
+    pub name: String,
+    /// Hex-encoded SHA-256 digest of the approved file bytes.
+    pub sha256: String,
 }
 
-impl ApprovedUpdate {
-    /// Construct an approved decision directly from the `UpdateAvailable`
-    /// variant the user just confirmed. Binding callers that only have
-    /// flat DTO fields available should build the struct literally.
-    pub fn from_status(status: &YamlUpdateStatus) -> Option<Self> {
+/// Immutable, review-bound **YAML Data Update Approval** captured from a
+/// **YAML Data Update Channel** check that authorizes one user-reviewed install.
+///
+/// Applying an approval fails as stale (`YamlApplyOutcome::StaleApproval`) if
+/// the channel rotates to another release tag or if an approved file's SHA-256
+/// digest changes between review and apply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YamlDataUpdateApproval {
+    release_tag: String,
+    files: Vec<ApprovedYamlFile>,
+}
+
+impl YamlDataUpdateApproval {
+    /// Construct a validated [`YamlDataUpdateApproval`] from flat parts (for
+    /// example across an FFI boundary).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UpdateError::Generic`] or [`UpdateError::ManifestInvalid`] if
+    /// `release_tag` is empty/blank, any file name is not a valid cache basename,
+    /// any file aliases user-owned Local Ignore YAML Data, any digest is not 64
+    /// ASCII hex characters, or duplicate file names appear (case-insensitively).
+    pub fn try_from_parts(release_tag: String, files: Vec<ApprovedYamlFile>) -> Result<Self> {
+        if release_tag.trim().is_empty() {
+            return Err(UpdateError::Generic(
+                "approved decision malformed: release_tag must not be empty".to_string(),
+            ));
+        }
+        let mut seen = std::collections::HashSet::with_capacity(files.len());
+        for file in &files {
+            validate_cache_file_name(&file.name)?;
+            if is_local_ignore_yaml_file_name(&file.name) {
+                return Err(UpdateError::Generic(
+                    "approved decision malformed: Local Ignore YAML Data is user-owned".to_string(),
+                ));
+            }
+            if file.sha256.len() != 64 || !file.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(UpdateError::Generic(format!(
+                    "approved decision malformed: digest for `{}` is not 64 hex chars",
+                    file.name
+                )));
+            }
+            let key = windows_normalized_cache_file_key(&file.name);
+            if !seen.insert(key) {
+                return Err(UpdateError::Generic(format!(
+                    "approved decision malformed: duplicate approved file `{}`",
+                    file.name
+                )));
+            }
+        }
+        Ok(Self { release_tag, files })
+    }
+
+    /// Construct an approval directly from a freshly-checked `UpdateAvailable`
+    /// status when at least one compatible file is present.
+    pub(crate) fn from_status(status: &YamlUpdateStatus) -> Option<Self> {
         match status {
             YamlUpdateStatus::UpdateAvailable {
                 manifest,
                 compatible_files,
                 ..
-            } => Some(Self {
+            } if !compatible_files.is_empty() => Some(Self {
                 release_tag: manifest.release_tag.clone(),
-                file_names: compatible_files.iter().map(|f| f.name.clone()).collect(),
-                file_sha256: compatible_files.iter().map(|f| f.sha256.clone()).collect(),
+                files: compatible_files
+                    .iter()
+                    .map(|f| ApprovedYamlFile {
+                        name: f.name.clone(),
+                        sha256: f.sha256.clone(),
+                    })
+                    .collect(),
             }),
             _ => None,
         }
     }
-}
 
-fn approved_file_sha_map(approved: &ApprovedUpdate) -> Result<HashMap<&str, &str>> {
-    if approved.file_names.len() != approved.file_sha256.len() {
-        return Err(UpdateError::Generic(format!(
-            "approved decision malformed: {} file names but {} file digests",
-            approved.file_names.len(),
-            approved.file_sha256.len()
-        )));
+    /// Release tag the user reviewed (e.g. `"yaml-data-v2026.07.18"`).
+    #[must_use]
+    pub fn release_tag(&self) -> &str {
+        &self.release_tag
     }
 
-    let mut approved_sha_by_name = HashMap::with_capacity(approved.file_names.len());
-    for (name, sha256) in approved.file_names.iter().zip(&approved.file_sha256) {
-        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(UpdateError::Generic(format!(
-                "approved decision malformed: digest for `{name}` is not 64 hex chars"
-            )));
-        }
-        if approved_sha_by_name
-            .insert(name.as_str(), sha256.as_str())
-            .is_some()
-        {
-            return Err(UpdateError::Generic(format!(
-                "approved decision malformed: duplicate approved file `{name}`"
-            )));
-        }
+    /// Ordered slice of approved YAML Data files and their reviewed SHA-256 digests.
+    #[must_use]
+    pub fn files(&self) -> &[ApprovedYamlFile] {
+        &self.files
     }
 
-    Ok(approved_sha_by_name)
+    /// Number of approved files in this approval.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    /// Whether this approval contains zero files.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// Produce confirmation prompt Display Content for applying this approval.
+    #[must_use]
+    pub fn confirmation(&self) -> YamlOperationConfirmation {
+        crate::display::describe_yaml_apply_confirmation(self)
+    }
+
+    pub(crate) fn sha_by_name(&self) -> HashMap<&str, &str> {
+        self.files
+            .iter()
+            .map(|file| (file.name.as_str(), file.sha256.as_str()))
+            .collect()
+    }
 }
 
-/// Outcome of [`rollback_yaml_update`].
+/// Outcome of rolling back a single YAML Data file.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RollbackOutcome {
+pub(crate) enum RollbackOutcome {
     /// `<cache>/<file_name>.prev` existed; the previous copy is now the
     /// canonical cache entry.
     RolledBack {
@@ -502,7 +495,7 @@ pub enum RollbackOutcome {
 ///   transport / parse failures.
 /// - [`UpdateError::NotFound`] — both Pages and the API fallback reported no
 ///   usable manifest.
-pub async fn fetch_yaml_manifest(
+pub(crate) async fn fetch_yaml_manifest(
     client: &GithubClient,
     pages_url: &str,
     tag_prefix: &str,
@@ -510,6 +503,7 @@ pub async fn fetch_yaml_manifest(
 ) -> Result<YamlManifest> {
     let owner = client.owner().to_string();
     let repo = client.repo().to_string();
+    let asset_base_url = client.asset_download_base_url().to_string();
     let tag_prefix_owned = tag_prefix.to_string();
     match crate::manifest_fetch::try_pages(
         client,
@@ -517,7 +511,7 @@ pub async fn fetch_yaml_manifest(
         cache_dir,
         parse_manifest,
         |manifest: &YamlManifest| {
-            validate_manifest(manifest, &owner, &repo)?;
+            validate_manifest_with_base(manifest, &asset_base_url, &owner, &repo)?;
             validate_release_tag_prefix(&manifest.release_tag, &tag_prefix_owned)
         },
     )
@@ -527,10 +521,6 @@ pub async fn fetch_yaml_manifest(
             return Ok(manifest);
         }
         Err(crate::manifest_fetch::PagesError::UnsupportedVersion(err)) => {
-            // The manifest parsed but declares a version this client cannot
-            // interpret. Falling back to the Releases API would almost
-            // certainly hit the same asset and fail identically, so surface
-            // the structural error directly instead of racing the API leg.
             return Err(err);
         }
         Err(crate::manifest_fetch::PagesError::Transport(err))
@@ -542,16 +532,21 @@ pub async fn fetch_yaml_manifest(
     }
 
     let manifest = fetch_from_releases_api(client, tag_prefix).await?;
-    validate_manifest(&manifest, client.owner(), client.repo())?;
+    validate_manifest_with_base(
+        &manifest,
+        client.asset_download_base_url(),
+        client.owner(),
+        client.repo(),
+    )?;
     validate_release_tag_prefix(&manifest.release_tag, tag_prefix)?;
     Ok(manifest)
 }
 
-fn parse_manifest(bytes: &[u8]) -> Result<YamlManifest> {
+pub(crate) fn parse_manifest(bytes: &[u8]) -> Result<YamlManifest> {
     serde_json::from_slice::<YamlManifest>(bytes).map_err(UpdateError::JsonError)
 }
 
-fn validate_release_tag_prefix(release_tag: &str, tag_prefix: &str) -> Result<()> {
+pub(crate) fn validate_release_tag_prefix(release_tag: &str, tag_prefix: &str) -> Result<()> {
     if !release_tag.starts_with(tag_prefix) {
         return Err(UpdateError::ManifestInvalid {
             reason: format!(
@@ -683,7 +678,7 @@ async fn fetch_from_releases_api(client: &GithubClient, tag_prefix: &str) -> Res
 /// This is the single choke point that stops a compromised manifest or a
 /// stray binding caller from turning a cache-dir join into a filesystem
 /// escape. It is called at manifest validation (so bad data is refused at
-/// the boundary) AND again inside `install_one` / `rollback_yaml_update`
+/// the boundary) AND again inside `install_one` / `rollback_yaml_update_with_env`
 /// so direct binding callers of those APIs cannot skip the check.
 fn is_valid_cache_file_name(name: &str) -> bool {
     if name.is_empty() || name == "." || name == ".." {
@@ -776,7 +771,7 @@ fn is_reserved_windows_device_basename(name: &str) -> bool {
 /// # Errors
 ///
 /// Returns [`UpdateError::ManifestInvalid`] naming the rejected file name.
-pub fn validate_cache_file_name(name: &str) -> Result<()> {
+pub(crate) fn validate_cache_file_name(name: &str) -> Result<()> {
     if !is_valid_cache_file_name(name) {
         return Err(UpdateError::ManifestInvalid {
             reason: format!("file name {name:?} is not a valid plain cache-dir basename"),
@@ -829,7 +824,16 @@ fn ensure_path_in_cache(cache_dir: &Path, target: &Path) -> Result<()> {
 /// manifest's own `release_tag`; see [`is_canonical_asset_url`] for the
 /// exact shape. A URL outside that template is rejected as
 /// [`UpdateError::ManifestInvalid`].
-pub fn validate_manifest(manifest: &YamlManifest, owner: &str, repo: &str) -> Result<()> {
+pub(crate) fn validate_manifest(manifest: &YamlManifest, owner: &str, repo: &str) -> Result<()> {
+    validate_manifest_with_base(manifest, DEFAULT_ASSET_DOWNLOAD_BASE_URL, owner, repo)
+}
+
+pub(crate) fn validate_manifest_with_base(
+    manifest: &YamlManifest,
+    asset_download_base_url: &str,
+    owner: &str,
+    repo: &str,
+) -> Result<()> {
     if manifest.manifest_version == 0 {
         return Err(UpdateError::ManifestInvalid {
             reason: "manifest_version must be >= 1".into(),
@@ -851,12 +855,6 @@ pub fn validate_manifest(manifest: &YamlManifest, owner: &str, repo: &str) -> Re
             reason: "files must be non-empty".into(),
         });
     }
-    // Reject duplicate `files[].name` entries by Windows path identity. A
-    // second install of the same target path would rotate `.prev` away from
-    // the pre-update copy, making rollback depend on manifest order instead
-    // of the on-disk state before the apply call. Refuse at the validation
-    // boundary so `apply_yaml_update` never iterates a list that can corrupt
-    // its own rollback invariant.
     let mut seen_names: std::collections::HashSet<String> = std::collections::HashSet::new();
     for entry in &manifest.files {
         validate_cache_file_name(&entry.name)?;
@@ -879,24 +877,23 @@ pub fn validate_manifest(manifest: &YamlManifest, owner: &str, repo: &str) -> Re
                 reason: format!("files[].download_url for `{}` is missing", entry.name),
             });
         }
-        if !is_canonical_asset_url(
+        if !is_canonical_asset_url_with_base(
             &entry.download_url,
+            asset_download_base_url,
             owner,
             repo,
             &manifest.release_tag,
             &entry.name,
         ) {
+            let trimmed_base = asset_download_base_url.trim_end_matches('/');
             return Err(UpdateError::ManifestInvalid {
                 reason: format!(
                     "files[].download_url for `{}` does not match the canonical \
-                     release-asset template https://github.com/{owner}/{repo}/releases/download/{}/<asset>",
+                     release-asset template {trimmed_base}/{owner}/{repo}/releases/download/{}/<asset>",
                     entry.name, manifest.release_tag,
                 ),
             });
         }
-        // schema_version parse is enforced separately by the caller, but we
-        // do a cheap shape check here so an obviously malformed value is
-        // rejected before we try to download anything.
         if entry.schema_version.parse::<SchemaVersion>().is_err() {
             return Err(UpdateError::ManifestInvalid {
                 reason: format!(
@@ -909,71 +906,59 @@ pub fn validate_manifest(manifest: &YamlManifest, owner: &str, repo: &str) -> Re
     Ok(())
 }
 
-/// Accept only URLs that match the canonical release-asset template
-/// `https://github.com/<owner>/<repo>/releases/download/<release_tag>/<url-encoded asset_name>`.
-///
-/// `asset_name` is compared against the last path segment AFTER
-/// percent-decoding the segment, so `CLASSIC%20Main.yaml` in the URL
-/// correctly matches `CLASSIC Main.yaml` in the manifest entry.
-///
-/// # Rationale (reversed from prior review)
-///
-/// An earlier "intentional scope" comment at this site argued for a
-/// host-only allowlist with three reasons: the manifest's per-file
-/// `sha256`, the Pages-first fetch origin, and concern about
-/// over-constraining legitimate release-asset URLs. A second adversarial
-/// review pushed back that the sha256 only binds bytes to what the
-/// manifest itself declared — a mispublished or compromised manifest that
-/// lists the hash of arbitrary GitHub-hosted content still validates.
-/// Pinning the full path template closes that hole without affecting
-/// legitimate flows: the server-side 302 redirect to object storage
-/// happens on the HTTP layer AFTER this check passes, so well-formed
-/// manifest URLs still resolve the same way. Phase E signature
-/// verification remains deferred, so the cheap template check is the
-/// right place to harden the trust boundary today.
-fn is_canonical_asset_url(
+fn is_canonical_asset_url_with_base(
     url: &str,
+    base_url: &str,
     owner: &str,
     repo: &str,
     release_tag: &str,
     asset_name: &str,
 ) -> bool {
-    let parsed = match url::Url::parse(url) {
-        Ok(u) => u,
-        Err(_) => return false,
+    let Ok(base) = url::Url::parse(base_url) else {
+        return false;
     };
-    if parsed.scheme() != "https" {
+    let Ok(parsed) = url::Url::parse(url) else {
         return false;
-    }
-    if parsed.host_str() != Some("github.com") {
-        return false;
-    }
-    // github.com release-asset URLs carry no query/fragment — reject them
-    // to avoid a `?foo=bar` hiding a redirect parameter a future GitHub
-    // change might honor.
-    if parsed.query().is_some() || parsed.fragment().is_some() {
-        return false;
-    }
-    let segments: Vec<&str> = match parsed.path_segments() {
-        Some(s) => s.collect(),
-        None => return false,
     };
-    // Expect exactly: <owner>/<repo>/releases/download/<release_tag>/<asset>.
-    if segments.len() != 6 {
+    if parsed.scheme() != base.scheme() {
         return false;
     }
-    if segments[0] != owner
-        || segments[1] != repo
-        || segments[2] != "releases"
-        || segments[3] != "download"
-        || segments[4] != release_tag
+    if parsed.host_str() != base.host_str() {
+        return false;
+    }
+    if parsed.port() != base.port() {
+        return false;
+    }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
     {
         return false;
     }
-    // URL-decode the final segment and compare to the manifest-declared
-    // asset name. A mismatch here means the URL points at a different
-    // asset than the manifest claims.
-    match percent_decode_ascii_or_utf8(segments[5]) {
+    let base_prefix: Vec<&str> = base
+        .path_segments()
+        .map(|segs| segs.filter(|s| !s.is_empty()).collect())
+        .unwrap_or_default();
+    let Some(segments) = parsed.path_segments().map(Iterator::collect::<Vec<_>>) else {
+        return false;
+    };
+    if segments.len() != base_prefix.len() + 6 {
+        return false;
+    }
+    if segments[..base_prefix.len()] != base_prefix[..] {
+        return false;
+    }
+    let tail = &segments[base_prefix.len()..];
+    if tail[0] != owner
+        || tail[1] != repo
+        || tail[2] != "releases"
+        || tail[3] != "download"
+        || tail[4] != release_tag
+    {
+        return false;
+    }
+    match percent_decode_ascii_or_utf8(tail[5]) {
         Some(decoded) => decoded == asset_name,
         None => false,
     }
@@ -1014,24 +999,32 @@ fn percent_decode_ascii_or_utf8(s: &str) -> Option<String> {
 /// `release_tag` / `asset_name` — see [`is_canonical_asset_url`] for the
 /// exact shape. The check runs here as well as in [`validate_manifest`]
 /// so a direct binding caller that hand-builds a [`YamlManifestFile`] and
-/// hits [`apply_yaml_update`] still cannot download something off-template.
+/// hits [`apply_yaml_update_with_decision_and_env`] still cannot download something off-template.
 ///
 /// The body is written with `tokio::io::AsyncWriteExt::write_all` as it
 /// arrives — no buffering beyond the chunk size. `dest_tmp` MUST be inside
 /// the directory of the eventual install target so the subsequent
 /// [`install_atomic`] rename stays same-directory-atomic.
-pub async fn download_release_asset(
+pub(crate) async fn download_release_asset(
     client: &GithubClient,
     url: &str,
     dest_tmp: &Path,
     release_tag: &str,
     asset_name: &str,
 ) -> Result<()> {
-    if !is_canonical_asset_url(url, client.owner(), client.repo(), release_tag, asset_name) {
+    let asset_base = client.asset_download_base_url();
+    if !is_canonical_asset_url_with_base(
+        url,
+        asset_base,
+        client.owner(),
+        client.repo(),
+        release_tag,
+        asset_name,
+    ) {
         return Err(UpdateError::ManifestInvalid {
             reason: format!(
                 "asset URL `{url}` does not match canonical release-asset template \
-                 https://github.com/{}/{}/releases/download/{release_tag}/<asset>",
+                 {asset_base}/{}/{}/releases/download/{release_tag}/<asset>",
                 client.owner(),
                 client.repo(),
             ),
@@ -1079,69 +1072,8 @@ pub async fn download_release_asset(
 // Orchestrator
 // ---------------------------------------------------------------------------
 
-/// User-visible configuration for the update subsystem.
-///
-/// Carries the `Update Check` toggle from `CLASSIC Settings.yaml` and an
-/// optional explicit CLASSIC **Installation Root**. First-party YAML Data
-/// checks use `installation_root` directly for config-owned Installed YAML
-/// Data inspection (falling back to
-/// [`classic_config_core::locate_installation_root`] when omitted). Lower-level
-/// generic checks honor caller-supplied [`ClientSchemaSet`] entries strictly
-/// without probing disk and ignore `installation_root`.
-///
-/// No longer `Copy`: `PathBuf` does not implement `Copy`, and the single
-/// current `check_yaml_update` call inside
-/// [`apply_yaml_update_with_decision`] moves the value once. Callers that
-/// need to reuse a config across multiple calls should `clone()`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UpdateCheckConfig {
-    /// When `false`, [`check_yaml_update`] short-circuits with
-    /// [`YamlUpdateStatus::Disabled`] without any HTTP call.
-    pub enabled: bool,
-    /// Explicit CLASSIC **Installation Root** used by first-party YAML Data
-    /// helpers for config-owned Installed YAML Data inspection.
-    ///
-    /// When omitted, first-party helpers resolve the **Installation Root**
-    /// through [`classic_config_core::locate_installation_root`]. Lower-level
-    /// generic helpers do not probe disk and ignore this field.
-    pub installation_root: Option<PathBuf>,
-}
-
-impl UpdateCheckConfig {
-    /// Shortcut for an enabled config with no explicit Installation Root.
-    pub const fn enabled() -> Self {
-        Self {
-            enabled: true,
-            installation_root: None,
-        }
-    }
-
-    /// Shortcut for a disabled config with no explicit Installation Root.
-    pub const fn disabled() -> Self {
-        Self {
-            enabled: false,
-            installation_root: None,
-        }
-    }
-
-    /// Builder-style setter for the explicit CLASSIC **Installation Root**. Pattern:
-    ///
-    /// ```rust,ignore
-    /// UpdateCheckConfig::enabled()
-    ///     .with_installation_root(installation_root)
-    /// ```
-    pub fn with_installation_root(mut self, installation_root: PathBuf) -> Self {
-        self.installation_root = Some(installation_root);
-        self
-    }
-}
-
 /// Build the canonical GitHub Pages URL for the first-party YAML Data manifest.
-///
-/// The owner and repository are read from `client`, which keeps forks and tests
-/// on the same channel shape without hard-coding the official repository in
-/// core update logic.
-fn build_yaml_data_pages_url(client: &GithubClient) -> String {
+pub(crate) fn build_yaml_data_pages_url(client: &GithubClient) -> String {
     format!(
         "https://{owner}.github.io/{repo}/{segment}",
         owner = client.owner(),
@@ -1151,9 +1083,6 @@ fn build_yaml_data_pages_url(client: &GithubClient) -> String {
 }
 
 /// Returns the current first-party YAML Data rollback target names.
-///
-/// This list is derived from `classic-config-core` shippable schema metadata,
-/// the same Rust-side source used to build update-check schema entries.
 fn yaml_data_rollback_targets() -> Vec<String> {
     client_schemas::shippable_schema_entries()
         .into_iter()
@@ -1162,9 +1091,6 @@ fn yaml_data_rollback_targets() -> Vec<String> {
 }
 
 /// Builds the schema set for the first-party YAML Data Update Channel.
-///
-/// Installed versions and exact-byte digests come exclusively from the
-/// config-owned inspection result before entering the shared classifier.
 fn yaml_data_client_schema_set(inspection: &InstalledYamlDataInspection) -> ClientSchemaSet {
     let mut set = ClientSchemaSet::new();
     set.insert_with_sha256(
@@ -1182,68 +1108,42 @@ fn yaml_data_client_schema_set(inspection: &InstalledYamlDataInspection) -> Clie
     set
 }
 
-/// Check the first-party YAML Data Update Channel.
-///
-/// This is the product-level helper native callers should use. It owns the
-/// Pages URL shape and `yaml-data-v*` tag namespace, obtains installed schema
-/// and content identity through config-owned inspection, then delegates the
-/// network/classification work to the generic lower-level update interface.
-pub async fn check_yaml_data_update(
-    client: &GithubClient,
-    config: UpdateCheckConfig,
-) -> Result<YamlUpdateStatus> {
-    let pages_url = build_yaml_data_pages_url(client);
-    check_yaml_data_update_with(client, &pages_url, config).await
+fn validate_installation_root(installation_root: &Path) -> Result<()> {
+    if installation_root.as_os_str().is_empty() {
+        return Err(UpdateError::Generic(
+            "installation_root must not be empty".to_string(),
+        ));
+    }
+    Ok(())
 }
 
-/// Testable first-party YAML Data check with an explicit Pages URL.
-///
-/// Production callers should prefer [`check_yaml_data_update`]. This variant
-/// exists for integration tests and fork tooling that need to exercise the
-/// first-party schema/tag policy against a mock or alternate Pages endpoint
-/// while still keeping the tag prefix and shippable schema set in Rust.
-pub async fn check_yaml_data_update_with(
+/// First-party YAML Data check with an explicit Installation Root and injected cache environment.
+pub(crate) async fn check_yaml_data_update_with_env<F>(
     client: &GithubClient,
     pages_url: &str,
-    config: UpdateCheckConfig,
-) -> Result<YamlUpdateStatus> {
-    check_yaml_data_update_with_env(client, pages_url, config, non_empty_env_var).await
-}
-
-/// Testable first-party check with one injected cache environment.
-///
-/// The same environment resolves both manifest caching and config-owned
-/// Installed YAML Data inspection, keeping tests and non-native hosts from
-/// observing different cache locations within one check.
-pub async fn check_yaml_data_update_with_env<F>(
-    client: &GithubClient,
-    pages_url: &str,
-    config: UpdateCheckConfig,
-    env: F,
+    installation_root: &Path,
+    enabled: bool,
+    env: &F,
 ) -> Result<YamlUpdateStatus>
 where
     F: Fn(&str) -> Option<String>,
 {
-    if !config.enabled {
+    if !enabled {
         return Ok(YamlUpdateStatus::Disabled);
     }
-    let installation_root = resolve_installation_root(&config).ok_or_else(|| {
-        UpdateError::Generic(
-            "could not resolve the CLASSIC installation root for YAML Data inspection".to_string(),
-        )
-    })?;
+    validate_installation_root(installation_root)?;
     let inspection = inspect_installed_yaml_data_with_env(
         InstalledYamlDataInspectionRequest {
-            installation_root,
+            installation_root: installation_root.to_path_buf(),
             game: GameId::Fallout4,
         },
-        &env,
+        env,
     )
     .map_err(|source| {
         UpdateError::Generic(format!("Installed YAML Data inspection failed: {source}"))
     })?;
     let current = yaml_data_client_schema_set(&inspection);
-    let cache_dir = prepare_yaml_cache_dir(ensure_yaml_cache_dir_with_env(&env));
+    let cache_dir = prepare_yaml_cache_dir(ensure_yaml_cache_dir_with_env(env));
     check_yaml_update_with_cache_dir(
         client,
         pages_url,
@@ -1254,103 +1154,65 @@ where
     .await
 }
 
-/// Apply an approved first-party YAML Data update decision.
-///
-/// The approved decision must come from a prior first-party check result the
-/// user reviewed. This helper owns the channel URL, tag prefix, and schema set,
-/// and keeps the existing stale-decision and digest-drift protections from
-/// [`apply_yaml_update_with_decision`].
-pub async fn apply_yaml_data_update_with_decision(
-    client: &GithubClient,
-    config: UpdateCheckConfig,
-    approved: &ApprovedUpdate,
-) -> Result<YamlUpdateReport> {
-    let pages_url = build_yaml_data_pages_url(client);
-    apply_yaml_data_update_with_decision_with(client, &pages_url, config, approved).await
-}
-
-/// Testable first-party YAML Data apply helper with an explicit Pages URL.
-///
-/// Like [`check_yaml_data_update_with`], this keeps first-party policy in Rust
-/// while allowing tests to point the Pages leg at a mock server.
-pub async fn apply_yaml_data_update_with_decision_with(
+/// First-party YAML Data apply with an explicit Installation Root, review-bound
+/// approval, and injected cache environment.
+pub(crate) async fn apply_yaml_data_update_with_env<F>(
     client: &GithubClient,
     pages_url: &str,
-    config: UpdateCheckConfig,
-    approved: &ApprovedUpdate,
-) -> Result<YamlUpdateReport> {
-    if !config.enabled {
+    installation_root: &Path,
+    enabled: bool,
+    approval: &YamlDataUpdateApproval,
+    env: &F,
+) -> Result<YamlUpdateReport>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    if !enabled {
         return Err(UpdateError::UpdateCheckDisabled);
     }
-    let installation_root = resolve_installation_root(&config).ok_or_else(|| {
-        UpdateError::Generic(
-            "could not resolve the CLASSIC installation root for YAML Data inspection".to_string(),
-        )
-    })?;
-    let inspection = inspect_installed_yaml_data(InstalledYamlDataInspectionRequest {
-        installation_root,
-        game: GameId::Fallout4,
-    })
+    validate_installation_root(installation_root)?;
+    let inspection = inspect_installed_yaml_data_with_env(
+        InstalledYamlDataInspectionRequest {
+            installation_root: installation_root.to_path_buf(),
+            game: GameId::Fallout4,
+        },
+        env,
+    )
     .map_err(|source| {
         UpdateError::Generic(format!("Installed YAML Data inspection failed: {source}"))
     })?;
     let current = yaml_data_client_schema_set(&inspection);
-    apply_yaml_update_with_decision(
+    apply_yaml_update_with_decision_and_env(
         client,
         pages_url,
         YAML_DATA_TAG_PREFIX,
         &current,
-        config,
-        approved,
+        enabled,
+        approval,
+        env,
     )
     .await
 }
 
-/// Roll back every current first-party shippable YAML Data file.
-///
-/// Native callers use this instead of naming individual files. Rust expands
-/// the current first-party shippable target list and runs the lower-level
-/// rollback for each file. The returned vector preserves target order and
-/// carries the requested file name beside each outcome so frontends can still
-/// identify failed targets without duplicating the first-party file list.
-pub async fn rollback_yaml_data_update() -> Vec<(String, Result<RollbackOutcome>)> {
+/// Synchronously roll back every current first-party shippable YAML Data file
+/// using the supplied cache environment lookup.
+pub(crate) fn rollback_yaml_data_update_with_env<F>(
+    env: &F,
+) -> Vec<(String, Result<RollbackOutcome>)>
+where
+    F: Fn(&str) -> Option<String>,
+{
     yaml_data_rollback_targets()
         .into_iter()
         .map(|file_name| {
-            let outcome = rollback_yaml_update(&file_name);
+            let outcome = rollback_yaml_update_with_env(&file_name, env);
             (file_name, outcome)
         })
         .collect()
 }
 
-/// Drive the manifest fetch + classify step. See [`YamlUpdateStatus`] for
-/// the outcomes.
-///
-/// `current` tells the orchestrator which files the client cares about and
-/// what it already has installed. Entries are honored strictly as supplied by
-/// the caller without probing cache or bundled directories on disk. Entries in
-/// the manifest that have no corresponding entry in `current` are reported
-/// under `incompatible_files` with reason `"unknown file"` so the caller can
-/// surface the diagnostic (spec scenario "no compatible files in manifest").
-pub async fn check_yaml_update(
-    client: &GithubClient,
-    pages_url: &str,
-    tag_prefix: &str,
-    current: &ClientSchemaSet,
-    config: UpdateCheckConfig,
-) -> Result<YamlUpdateStatus> {
-    if !config.enabled {
-        return Ok(YamlUpdateStatus::Disabled);
-    }
-    let cache_dir = prepare_yaml_cache_dir(ensure_yaml_cache_dir());
-    check_yaml_update_with_cache_dir(client, pages_url, tag_prefix, current, cache_dir.as_deref())
-        .await
-}
-
-/// Fetch and classify a generic manifest using an already-resolved best-effort cache directory.
-///
-/// Installed schema and digest facts come strictly from `current`.
-async fn check_yaml_update_with_cache_dir(
+/// Fetch and classify a manifest using an already-resolved best-effort cache directory.
+pub(crate) async fn check_yaml_update_with_cache_dir(
     client: &GithubClient,
     pages_url: &str,
     tag_prefix: &str,
@@ -1385,25 +1247,6 @@ fn prepare_yaml_cache_dir(result: std::result::Result<PathBuf, PathError>) -> Op
             None
         }
     }
-}
-
-/// Resolve one CLASSIC installation root for config-owned first-party inspection.
-///
-/// An explicit [`UpdateCheckConfig::installation_root`] is used directly.
-/// Native callers that omit it get the Installation Root from config's one
-/// shared locator ([`classic_config_core::locate_installation_root`]), fed
-/// with this process's executable folder and working directory, so update-core
-/// always agrees with the GUI and TUI on which installation it serves.
-fn resolve_installation_root(config: &UpdateCheckConfig) -> Option<PathBuf> {
-    if let Some(root) = config.installation_root.as_ref() {
-        return Some(root.clone());
-    }
-
-    let executable_dir = std::env::current_exe()
-        .ok()
-        .and_then(|executable| executable.parent().map(Path::to_path_buf));
-    let current_dir = std::env::current_dir().ok();
-    classic_config_core::locate_installation_root(executable_dir.as_deref(), current_dir.as_deref())
 }
 
 /// Enforce the manifest's published `min_client_schema` /
@@ -1543,7 +1386,7 @@ fn check_client_schema_bounds(
 /// rule — actionability is `!compatible_files.is_empty()`, nothing else —
 /// closes that hole: a feed that only grows with forward-compatible new
 /// entries still reports `UpToDate` on older clients.
-pub fn classify_manifest(
+pub(crate) fn classify_manifest(
     manifest: YamlManifest,
     current: &ClientSchemaSet,
 ) -> Result<YamlUpdateStatus> {
@@ -1658,93 +1501,32 @@ pub fn classify_manifest(
     })
 }
 
-/// Download + atomically install each compatible file listed in `status`.
-///
-/// `status` must be a [`YamlUpdateStatus::UpdateAvailable`]; any other
-/// variant returns an empty [`YamlUpdateReport`] without HTTP or disk I/O.
-/// Per-file errors are collected in the report's `failed` vec rather than
-/// surfaced as an [`UpdateError`]: a partial batch where one file fails is
-/// a successful orchestrator outcome from the caller's perspective.
-pub async fn apply_yaml_update(
-    client: &GithubClient,
-    status: YamlUpdateStatus,
-) -> Result<YamlUpdateReport> {
-    let (files, release_tag) = match status {
-        YamlUpdateStatus::UpdateAvailable {
-            manifest,
-            compatible_files,
-            ..
-        } => (compatible_files, manifest.release_tag),
-        _ => return Ok(YamlUpdateReport::default()),
-    };
-
-    let cache_dir = ensure_yaml_cache_dir()
-        .map_err(|e| UpdateError::Generic(format!("cache dir unavailable: {e}")))?;
-
-    let mut report = YamlUpdateReport::default();
-
-    for entry in files {
-        match install_one(client, &entry, &cache_dir, &release_tag).await {
-            Ok(outcome) => report.installed.push(outcome),
-            Err(failure) => report.failed.push(failure),
-        }
-    }
-
-    Ok(report)
-}
-
-/// Fetch the current manifest and install only the subset the user approved
-/// at review time. This is the single entry point binding callers should
-/// use for apply: it folds the fetch, classify, consent gate, and install
-/// loop into one step with explicit staleness detection.
-///
-/// # Gates (in order)
-///
-/// 1. `config.enabled == false` → [`UpdateError::UpdateCheckDisabled`].
-///    No HTTP. Honors the `Update Check: false` setting end-to-end so a
-///    user that toggled the setting off between check and apply cannot
-///    still trigger a network install.
-/// 2. Fresh manifest fetch + classify (same rules as [`check_yaml_update`]).
-/// 3. If the fresh manifest's `release_tag` differs from
-///    `approved.release_tag` → [`UpdateError::DecisionStale`]. The
-///    publisher rotated to a new release while the user was reviewing;
-///    refuse to install the new release silently and surface the drift
-///    so the GUI / CLI can prompt a re-check.
-/// 4. If a freshly-fetched manifest entry keeps the same file name but now
-///    advertises a different `sha256` than the user approved,
-///    [`UpdateError::DecisionDigestStale`] short-circuits the whole apply.
-///    Same tag plus same name is not sufficient consent when the bytes
-///    changed.
-/// 5. Install only manifest files whose `name` is in `approved.file_names`
-///    AND that the fresh classifier still marks as compatible. An approved
-///    file that no longer appears in the manifest (or that has become
-///    incompatible) is recorded in the report's `failed` list with a
-///    reason, not silently dropped.
-///
-/// # Why not just `apply_yaml_update(status)` directly
-///
-/// `apply_yaml_update` takes a `YamlUpdateStatus` produced moments ago
-/// and has no way to know whether the user actually saw the exact files
-/// it is about to install. Embedding the approved identity in a separate
-/// type makes the consent contract explicit and lets the FFI carry
-/// exactly the data the GUI already displays to the user.
-pub async fn apply_yaml_update_with_decision(
+pub(crate) async fn apply_yaml_update_with_decision_and_env<F>(
     client: &GithubClient,
     pages_url: &str,
     tag_prefix: &str,
     current: &ClientSchemaSet,
-    config: UpdateCheckConfig,
-    approved: &ApprovedUpdate,
-) -> Result<YamlUpdateReport> {
-    if !config.enabled {
+    enabled: bool,
+    approval: &YamlDataUpdateApproval,
+    env: &F,
+) -> Result<YamlUpdateReport>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    if !enabled {
         return Err(UpdateError::UpdateCheckDisabled);
     }
 
-    // Validate the approved decision early, before any network I/O, so
-    // binding-layer bugs fail fast without unnecessary HTTP traffic.
-    let approved_sha_by_name = approved_file_sha_map(approved)?;
-
-    let status = check_yaml_update(client, pages_url, tag_prefix, current, config).await?;
+    let approved_sha_by_name = approval.sha_by_name();
+    let manifest_cache_dir = prepare_yaml_cache_dir(ensure_yaml_cache_dir_with_env(env));
+    let status = check_yaml_update_with_cache_dir(
+        client,
+        pages_url,
+        tag_prefix,
+        current,
+        manifest_cache_dir.as_deref(),
+    )
+    .await?;
 
     let (manifest, compatible_files, incompatible_files) = match status {
         YamlUpdateStatus::UpdateAvailable {
@@ -1757,9 +1539,6 @@ pub async fn apply_yaml_update_with_decision(
             incompatible_files,
         } => (manifest, Vec::new(), incompatible_files),
         YamlUpdateStatus::Disabled => {
-            // Guarded above via `config.enabled`, but check_yaml_update
-            // may return Disabled for other reasons in the future. Keep
-            // the branch surface-level safe.
             return Err(UpdateError::UpdateCheckDisabled);
         }
         YamlUpdateStatus::Unknown { reason } => {
@@ -1769,9 +1548,9 @@ pub async fn apply_yaml_update_with_decision(
         }
     };
 
-    if manifest.release_tag != approved.release_tag {
+    if manifest.release_tag != approval.release_tag() {
         return Err(UpdateError::DecisionStale {
-            approved: approved.release_tag.clone(),
+            approved: approval.release_tag().to_string(),
             manifest: manifest.release_tag,
         });
     }
@@ -1789,8 +1568,6 @@ pub async fn apply_yaml_update_with_decision(
         }
     }
 
-    // Build a quick lookup set so we don't pay O(N*M) membership checks
-    // when the approved list has more than a handful of names.
     let approved_names: std::collections::HashSet<&str> =
         approved_sha_by_name.keys().copied().collect();
     let manifest_names: std::collections::HashSet<&str> = manifest
@@ -1803,11 +1580,6 @@ pub async fn apply_yaml_update_with_decision(
         .map(|rejected| (rejected.file.name.as_str(), rejected.reason.as_str()))
         .collect();
 
-    // Partition the freshly-classified compatible files into "approved"
-    // (install) and "not approved" (ignore — the user didn't confirm them,
-    // so we won't touch them even if the manifest newly marks them as
-    // compatible). This is the "install only what the user reviewed"
-    // contract.
     let mut report = YamlUpdateReport::default();
     let mut approved_found: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut cache_dir: Option<PathBuf> = None;
@@ -1816,7 +1588,7 @@ pub async fn apply_yaml_update_with_decision(
             approved_found.insert(entry.name.as_str());
             if cache_dir.is_none() {
                 cache_dir =
-                    Some(ensure_yaml_cache_dir().map_err(|e| {
+                    Some(ensure_yaml_cache_dir_with_env(env).map_err(|e| {
                         UpdateError::Generic(format!("cache dir unavailable: {e}"))
                     })?);
             }
@@ -1832,12 +1604,8 @@ pub async fn apply_yaml_update_with_decision(
         }
     }
 
-    // Any approved name that did not survive the fresh classification is
-    // reported only when the file disappeared from the manifest entirely or
-    // was freshly rejected as incompatible. If the file is still present and
-    // compatible but no longer newer than what is installed, that is a
-    // truthful no-op rather than a failure.
-    for approved_name in &approved.file_names {
+    for approved_file in approval.files() {
+        let approved_name = &approved_file.name;
         if !approved_found.contains(approved_name.as_str()) {
             if let Some(reason) = rejected_reasons.get(approved_name.as_str()) {
                 report.failed.push(FileInstallOutcome::Failed {
@@ -1874,7 +1642,7 @@ async fn install_one(
     }
     // Defense-in-depth: even though validate_manifest already ran, a
     // binding caller could build a YamlManifestFile by hand and feed it
-    // straight to apply_yaml_update. Re-validate the name and re-check
+    // straight to apply_yaml_update_with_decision_and_env. Re-validate the name and re-check
     // the resolved path stays inside `cache_dir` before any FS touch.
     if let Err(e) = validate_cache_file_name(&entry.name) {
         return Err(FileInstallOutcome::Failed {
@@ -1957,21 +1725,17 @@ fn unique_tmp_name(entry_name: &str) -> String {
 /// Returns [`RollbackOutcome::NoPreviousVersion`] when no `.prev` exists —
 /// not an error, because the steady-state after a successful install with
 /// no prior copy legitimately has no `.prev`.
-pub fn rollback_yaml_update(file_name: &str) -> Result<RollbackOutcome> {
-    // Binding callers reach rollback_yaml_update directly, so we can't
-    // rely on manifest validation to have already refused a traversal
-    // name. Validate here and confirm path containment before touching
-    // the filesystem. See the Codex adversarial review finding for the
-    // direct-call escape scenario this blocks.
+pub(crate) fn rollback_yaml_update_with_env<F>(file_name: &str, env: &F) -> Result<RollbackOutcome>
+where
+    F: Fn(&str) -> Option<String>,
+{
     validate_cache_file_name(file_name)?;
     if is_local_ignore_yaml_file_name(file_name) {
         return Err(UpdateError::Generic(
             "rollback refused: Local Ignore YAML Data is user-owned".to_string(),
         ));
     }
-    // Rollback uses the same per-target lockfile helper as install, so the
-    // cache directory must exist even when the file itself never has.
-    let cache_dir = ensure_yaml_cache_dir()
+    let cache_dir = ensure_yaml_cache_dir_with_env(env)
         .map_err(|e| UpdateError::Generic(format!("cache dir unavailable: {e}")))?;
     let target = cache_dir.join(file_name);
     ensure_path_in_cache(&cache_dir, &target)?;
@@ -1990,4 +1754,4 @@ pub fn rollback_yaml_update(file_name: &str) -> Result<RollbackOutcome> {
 
 #[cfg(test)]
 #[path = "yaml_update_tests.rs"]
-mod unit_tests;
+mod tests;

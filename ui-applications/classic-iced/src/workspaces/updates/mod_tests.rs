@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use classic_update_core::{
-    AppNotificationDisplay, ApprovedUpdate, Classification, DEFAULT_RELEASES_URL,
-    NotificationStatus, UpdateDisplaySeverity, YamlApplyDisplayContent, YamlCheckDisplayContent,
-    YamlCompatibleFileSummary, YamlRollbackDisplayContent, describe_app_notification,
+    AppNotificationDisplayContent, AppUpdateOutcome, ApprovedYamlFile, Classification,
+    UpdateDisplaySeverity, YamlApplyDisplayContent, YamlCheckDisplayContent,
+    YamlCompatibleFileSummary, YamlDataUpdateApproval, YamlRollbackDisplayContent,
 };
 use classic_user_settings_core::{UserSettings, UserSettingsUpdate, UserSettingsUpdatePreview};
 
@@ -12,12 +12,55 @@ use crate::shell::signal::ShellSignal;
 
 use super::*;
 
+const TEST_RELEASES_URL: &str = "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases";
+
 fn idle_ctx(root: &Path) -> UpdatesContext<'_> {
     UpdatesContext {
         classic_root: root,
         update_check_enabled: true,
         is_scan_or_recovery_active: false,
         shutting_down: false,
+    }
+}
+
+fn sample_update_available_display(cta_url: &str) -> AppNotificationDisplayContent {
+    AppNotificationDisplayContent {
+        severity: UpdateDisplaySeverity::Notice,
+        outcome: AppUpdateOutcome::UpdateAvailable,
+        classification: Some(Classification::UpdateAvailable),
+        label: AppUpdateOutcome::UpdateAvailable.display_label(),
+        headline: "Update available: v9.2.0 — New release".to_string(),
+        detail_lines: vec!["Includes fixes.".to_string()],
+        cta_url: Some(cta_url.to_string()),
+        is_actionable: true,
+    }
+}
+
+fn sample_up_to_date_display() -> AppNotificationDisplayContent {
+    AppNotificationDisplayContent {
+        severity: UpdateDisplaySeverity::Success,
+        outcome: AppUpdateOutcome::UpToDate,
+        classification: Some(Classification::UpToDate),
+        label: AppUpdateOutcome::UpToDate.display_label(),
+        headline: "You are up to date".to_string(),
+        detail_lines: Vec::new(),
+        cta_url: None,
+        is_actionable: false,
+    }
+}
+
+fn sample_deprecated_display(cta_url: &str) -> AppNotificationDisplayContent {
+    AppNotificationDisplayContent {
+        severity: UpdateDisplaySeverity::Warning,
+        outcome: AppUpdateOutcome::DeprecatedClient,
+        classification: Some(Classification::DeprecatedClient),
+        label: AppUpdateOutcome::DeprecatedClient.display_label(),
+        headline: "Client deprecated (min v9.5.0); upgrade to v10.0.0".to_string(),
+        detail_lines: vec![
+            "This CLASSIC build is below the minimum supported version (v9.5.0). Upgrade to v10.0.0 to continue receiving support.".to_string(),
+        ],
+        cta_url: Some(cta_url.to_string()),
+        is_actionable: true,
     }
 }
 
@@ -37,18 +80,7 @@ fn app_update_banner_dismisses_update_available_but_persists_deprecated() {
     };
     assert!(ws.is_app_check_in_flight());
 
-    let update_available = describe_app_notification(&NotificationStatus {
-        classification: Classification::UpdateAvailable,
-        latest_version: "9.2.0".to_string(),
-        published_at: "2026-12-12T00:00:00Z".to_string(),
-        min_supported_version: None,
-        display: Some(AppNotificationDisplay {
-            title: "New release".to_string(),
-            body: "Includes fixes.".to_string(),
-            cta_url: Some("http://insecure.example.com/release".to_string()),
-        }),
-        parse_error: None,
-    });
+    let update_available = sample_update_available_display(TEST_RELEASES_URL);
     let startup_done = ws.reduce(
         Message::AppUpdatesChecked {
             request_id: req1,
@@ -63,12 +95,18 @@ fn app_update_banner_dismisses_update_available_but_persists_deprecated() {
     );
     assert!(!ws.is_app_check_in_flight());
 
-    // Non-HTTPS CTA falls back to DEFAULT_RELEASES_URL.
+    // Actionable notification surfaces core-validated HTTPS CTA URL.
     let (banner, dismissible) = ws.app_update_banner_data().expect("UpdateAvailable banner");
     assert!(dismissible);
     assert_eq!(
-        AppUpdateState::validated_cta_url(banner).as_deref(),
-        Some(DEFAULT_RELEASES_URL)
+        AppUpdateState::actionable_cta_url(banner),
+        Some(TEST_RELEASES_URL)
+    );
+
+    // Non-actionable notification yields no CTA URL even if inspected directly.
+    assert_eq!(
+        AppUpdateState::actionable_cta_url(&sample_up_to_date_display()),
+        None
     );
 
     // Dismissing hides UpdateAvailable for the session.
@@ -103,14 +141,7 @@ fn app_update_banner_dismisses_update_available_but_persists_deprecated() {
         Message::AppUpdatesChecked {
             request_id: req1,
             is_manual: false,
-            display: describe_app_notification(&NotificationStatus {
-                classification: Classification::UpToDate,
-                latest_version: "9.1.0".to_string(),
-                published_at: String::new(),
-                min_supported_version: None,
-                display: None,
-                parse_error: None,
-            }),
+            display: sample_up_to_date_display(),
         },
         idle_ctx(root),
     );
@@ -118,14 +149,7 @@ fn app_update_banner_dismisses_update_available_but_persists_deprecated() {
     assert!(ws.is_app_check_in_flight());
 
     // DeprecatedClient overrides session dismissal and is NOT dismissible.
-    let deprecated = describe_app_notification(&NotificationStatus {
-        classification: Classification::DeprecatedClient,
-        latest_version: "10.0.0".to_string(),
-        published_at: "2026-12-12T00:00:00Z".to_string(),
-        min_supported_version: Some("9.5.0".to_string()),
-        display: None,
-        parse_error: None,
-    });
+    let deprecated = sample_deprecated_display(TEST_RELEASES_URL);
     let manual_done = ws.reduce(
         Message::AppUpdatesChecked {
             request_id: req2,
@@ -150,14 +174,12 @@ fn app_update_banner_dismisses_update_available_but_persists_deprecated() {
 
     // OpenReleaseUrl emits ShellSignal::OpenExternalUrl.
     let open = ws.reduce(
-        Message::OpenReleaseUrl(DEFAULT_RELEASES_URL.to_string()),
+        Message::OpenReleaseUrl(TEST_RELEASES_URL.to_string()),
         idle_ctx(root),
     );
     assert_eq!(
         open.signals,
-        vec![ShellSignal::OpenExternalUrl(
-            DEFAULT_RELEASES_URL.to_string()
-        )]
+        vec![ShellSignal::OpenExternalUrl(TEST_RELEASES_URL.to_string())]
     );
 }
 
@@ -203,14 +225,17 @@ fn yaml_data_update_check_apply_and_rollback_enforce_scan_exclusion_and_confirma
     ws.record_lock_notice("Navigation is locked while a YAML Data update is in progress.");
     assert!(ws.yaml_updates().lock_notice.is_some());
 
-    // 2. Finishing Check clears lock & lock_notice and arms approved_update.
-    let approved = ApprovedUpdate {
-        release_tag: "yaml-data-v2026.12.12".to_string(),
-        file_names: vec!["CLASSIC Main.yaml".to_string()],
-        file_sha256: vec!["d".repeat(64)],
-    };
+    // 2. Finishing Check clears lock & lock_notice and arms approval.
+    let approval = YamlDataUpdateApproval::try_from_parts(
+        "yaml-data-v2026.12.12".to_string(),
+        vec![ApprovedYamlFile {
+            name: "CLASSIC Main.yaml".to_string(),
+            sha256: "d".repeat(64),
+        }],
+    )
+    .expect("valid approval");
     let checked = ws.reduce(
-        Message::YamlDataChecked(YamlCheckOutcome {
+        Message::YamlDataChecked(YamlCheckResult {
             display: YamlCheckDisplayContent {
                 severity: UpdateDisplaySeverity::Notice,
                 headline: "1 compatible YAML Data file available in release yaml-data-v2026.12.12."
@@ -228,7 +253,7 @@ fn yaml_data_update_check_apply_and_rollback_enforce_scan_exclusion_and_confirma
                 upgrade_notice: None,
                 can_apply: true,
             },
-            approved: Some(approved.clone()),
+            approval: Some(approval.clone()),
         }),
         idle_ctx(root),
     );
@@ -264,7 +289,7 @@ fn yaml_data_update_check_apply_and_rollback_enforce_scan_exclusion_and_confirma
     assert!(modal_out.effects.is_empty());
     let Some(ShellSignal::OpenModal(ActiveModal::Decision {
         kind: DecisionKind::ApplyYamlDataUpdates {
-            approved: modal_approved,
+            approval: modal_approval,
         },
         body,
         ..
@@ -272,18 +297,18 @@ fn yaml_data_update_check_apply_and_rollback_enforce_scan_exclusion_and_confirma
     else {
         panic!("expected OpenModal(Decision::ApplyYamlDataUpdates)");
     };
-    assert_eq!(modal_approved, &approved);
+    assert_eq!(modal_approval, &approval);
     assert!(body.contains("yaml-data-v2026.12.12"));
 
     // 5. Confirming Apply locks navigation and emits ApplyYamlDataUpdates.
-    let apply_out = ws.confirm_yaml_apply(approved, idle_ctx(root));
+    let apply_out = ws.confirm_yaml_apply(approval, idle_ctx(root));
     assert!(ws.is_yaml_update_in_flight());
     assert!(matches!(
         apply_out.effects.as_slice(),
         [Effect::ApplyYamlDataUpdates { enabled: true, .. }]
     ));
 
-    // 6. Completing Apply clears lock AND clears approved_update (one Check per Apply).
+    // 6. Completing Apply clears lock AND clears approval (one Check per Apply).
     let applied = ws.reduce(
         Message::YamlDataApplied(YamlApplyDisplayContent {
             severity: UpdateDisplaySeverity::Success,
@@ -301,7 +326,7 @@ fn yaml_data_update_check_apply_and_rollback_enforce_scan_exclusion_and_confirma
         idle_ctx(root),
     );
     assert!(!ws.is_yaml_update_in_flight());
-    assert!(ws.yaml_updates().approved_update.is_none());
+    assert!(ws.yaml_updates().approval.is_none());
     assert!(matches!(
         applied.signals.as_slice(),
         [ShellSignal::SetBottomStatus(_)]

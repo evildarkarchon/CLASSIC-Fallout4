@@ -23,15 +23,15 @@ use classic_iced::workspaces::backups::{self, BackupOperationKind, BackupTargetS
 use classic_iced::workspaces::papyrus::{self, PapyrusPollEvent};
 use classic_iced::workspaces::results::{self, LARGE_REPORT_THRESHOLD_BYTES, ReportViewerState};
 use classic_iced::workspaces::settings;
-use classic_iced::workspaces::updates::{self, YamlCheckOutcome};
+use classic_iced::workspaces::updates::{self, YamlCheckResult};
 use classic_resource_core::{BackupType, OpenBackupsDir};
 use classic_scanlog_core::PapyrusStats;
 use classic_scanlog_core::report_discovery::{DiscoveredReport, parse_report_filename_timestamp};
 use classic_update_core::{
-    AppNotificationDisplay, ApprovedUpdate, Classification, NotificationStatus,
+    AppNotificationDisplayContent, AppUpdateOutcome, ApprovedYamlFile, Classification,
     UpdateDisplaySeverity, YamlApplyDisplayContent, YamlCheckDisplayContent,
-    YamlCompatibleFileSummary, YamlIncompatibleFileSummary, YamlRollbackDisplayContent,
-    describe_app_notification,
+    YamlCompatibleFileSummary, YamlDataUpdateApproval, YamlIncompatibleFileSummary,
+    YamlRollbackDisplayContent,
 };
 use classic_user_settings_core::{
     UserSettings, UserSettingsUpdate, UserSettingsUpdatePreview, prepare_interactive_startup,
@@ -643,21 +643,18 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
 
     // 1. UpdateAvailable banner renders Display Content + validated HTTPS CTA + Dismiss button.
     let req = app.updates.app_updates.begin_check(false);
-    let update_available = describe_app_notification(&NotificationStatus {
-        classification: Classification::UpdateAvailable,
-        latest_version: "9.5.0".to_string(),
-        published_at: "2026-12-12T00:00:00Z".to_string(),
-        min_supported_version: None,
-        display: Some(AppNotificationDisplay {
-            title: "Holiday Update".to_string(),
-            body: "Fresh crash patterns.".to_string(),
-            cta_url: Some(
-                "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/tag/v9.5.0"
-                    .to_string(),
-            ),
-        }),
-        parse_error: None,
-    });
+    let update_available = AppNotificationDisplayContent {
+        severity: UpdateDisplaySeverity::Notice,
+        outcome: AppUpdateOutcome::UpdateAvailable,
+        classification: Some(Classification::UpdateAvailable),
+        label: AppUpdateOutcome::UpdateAvailable.display_label(),
+        headline: "Update available: v9.5.0 — Holiday Update".to_string(),
+        detail_lines: vec!["Fresh crash patterns.".to_string()],
+        cta_url: Some(
+            "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/tag/v9.5.0".to_string(),
+        ),
+        is_actionable: true,
+    };
     app.reduce(Message::Updates(updates::Message::AppUpdatesChecked {
         request_id: req,
         is_manual: false,
@@ -693,14 +690,18 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
 
     // 2. DeprecatedClient banner stays persistent with NO Dismiss button.
     let req2 = app.updates.app_updates.begin_check(true);
-    let deprecated = describe_app_notification(&NotificationStatus {
-        classification: Classification::DeprecatedClient,
-        latest_version: "10.0.0".to_string(),
-        published_at: "2026-12-12T00:00:00Z".to_string(),
-        min_supported_version: Some("9.8.0".to_string()),
-        display: None,
-        parse_error: None,
-    });
+    let deprecated = AppNotificationDisplayContent {
+        severity: UpdateDisplaySeverity::Warning,
+        outcome: AppUpdateOutcome::DeprecatedClient,
+        classification: Some(Classification::DeprecatedClient),
+        label: AppUpdateOutcome::DeprecatedClient.display_label(),
+        headline: "Client deprecated (min v9.8.0); upgrade to v10.0.0".to_string(),
+        detail_lines: vec![
+            "This CLASSIC build is below the minimum supported version (v9.8.0). Upgrade to v10.0.0 to continue receiving support.".to_string(),
+        ],
+        cta_url: Some("https://github.com/evildarkarchon/CLASSIC-Fallout4/releases".to_string()),
+        is_actionable: true,
+    };
     app.reduce(Message::Updates(updates::Message::AppUpdatesChecked {
         request_id: req2,
         is_manual: true,
@@ -736,13 +737,16 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
     assert!(app.is_yaml_update_in_flight());
 
     // Complete Check with compatible + incompatible files -> renders inline review card.
-    let approved = ApprovedUpdate {
-        release_tag: "yaml-data-v2026.12.12".to_string(),
-        file_names: vec!["CLASSIC Main.yaml".to_string()],
-        file_sha256: vec!["e".repeat(64)],
-    };
+    let approval = YamlDataUpdateApproval::try_from_parts(
+        "yaml-data-v2026.12.12".to_string(),
+        vec![ApprovedYamlFile {
+            name: "CLASSIC Main.yaml".to_string(),
+            sha256: "e".repeat(64),
+        }],
+    )
+    .expect("valid approval");
     app.reduce(Message::Updates(updates::Message::YamlDataChecked(
-        YamlCheckOutcome {
+        YamlCheckResult {
             display: YamlCheckDisplayContent {
                 severity: UpdateDisplaySeverity::Notice,
                 headline: "1 compatible YAML Data file available in release yaml-data-v2026.12.12."
@@ -768,7 +772,7 @@ fn app_update_banner_and_yaml_data_update_channel_review_confirm_and_rollback_ui
                 ),
                 can_apply: true,
             },
-            approved: Some(approved),
+            approval: Some(approval),
         },
     )));
 

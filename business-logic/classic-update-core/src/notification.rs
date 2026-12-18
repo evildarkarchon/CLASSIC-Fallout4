@@ -21,12 +21,13 @@
 //! an `Authorization` header if `$GITHUB_TOKEN` is set (inherited from
 //! `yaml_update`'s conventions) but nothing in this module *requires* one.
 
+use crate::clock::{Clock, SystemClock};
 use crate::error::{Result, UpdateError};
 use crate::github::GithubClient;
 use crate::manifest_fetch::{
     CACHED_MANIFEST_FILENAME, ETAG_FILENAME, PagesError, try_pages, write_body_atomically,
 };
-use classic_shared_core::path_core::{PathError, non_empty_env_var};
+use classic_shared_core::path_core::PathError;
 use classic_vocabulary::Vocabulary;
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -35,7 +36,7 @@ use std::time::{Duration, SystemTime};
 
 /// Canonical GitHub latest-release page used as the safe CTA fallback when a
 /// notification manifest omits `display.cta_url` or carries a non-HTTPS URL.
-pub const DEFAULT_RELEASES_URL: &str =
+pub(crate) const DEFAULT_RELEASES_URL: &str =
     "https://github.com/evildarkarchon/CLASSIC-Fallout4/releases/latest";
 
 /// GitHub Pages path segment where the notification manifest is mirrored.
@@ -84,7 +85,7 @@ const FALLBACK_CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 /// present, frontends SHOULD surface `title` and `body`, and SHOULD treat
 /// `cta_url` as a call-to-action link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AppNotificationDisplay {
+pub(crate) struct AppNotificationDisplay {
     /// Short heading, e.g. `"Update available"`.
     pub title: String,
     /// Longer body text; may include changelog highlights.
@@ -102,7 +103,7 @@ pub struct AppNotificationDisplay {
 /// "unknown fields are tolerated" scenario in
 /// `specs/app-update-notification/spec.md`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AppNotificationManifest {
+pub(crate) struct AppNotificationManifest {
     /// `MAJOR.MINOR` manifest shape identifier (e.g. `"1.0"`). Matches
     /// `^\d+\.\d+$`; validated post-deserialization.
     pub manifest_version: String,
@@ -121,7 +122,7 @@ pub struct AppNotificationManifest {
     pub display: Option<AppNotificationDisplay>,
 }
 
-/// Classification outcome produced by [`classify`] or the fetch orchestrator.
+/// Classification outcome of an **App Update Notification** comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Classification {
@@ -132,9 +133,8 @@ pub enum Classification {
     /// Installed version is `<` `min_supported_version`; client is
     /// deprecated and SHOULD be upgraded.
     DeprecatedClient,
-    /// Installed version could not be parsed as semver; classification
-    /// cannot be determined. The caller SHOULD surface the companion
-    /// [`NotificationStatus::parse_error`] message to the user.
+    /// Installed version or manifest version could not be parsed as semver;
+    /// classification cannot be determined.
     Unknown,
     /// No notification manifest exists on either the Pages or Releases
     /// channel. Produced only when both channels report the manifest absent.
@@ -190,7 +190,7 @@ impl Classification {
 /// classification plus the manifest fields a consumer needs to render
 /// the result.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotificationStatus {
+pub(crate) struct NotificationStatus {
     /// Outcome of the installed-vs-manifest comparison.
     pub classification: Classification,
     /// `latest_version` from the manifest, echoed for consumer rendering.
@@ -236,7 +236,7 @@ impl NotificationStatus {
 /// inject a mockito URL. The `cache_dir` argument points at the directory
 /// where the cached manifest body and ETag are persisted; passing `None`
 /// disables caching entirely.
-pub async fn fetch_app_notification_manifest(
+pub(crate) async fn fetch_app_notification_manifest(
     client: &GithubClient,
     pages_url: &str,
     cache_dir: Option<&Path>,
@@ -261,20 +261,8 @@ pub async fn fetch_app_notification_manifest(
 /// Originally exposed publicly so the CXX/Node/Python binding layers could
 /// reuse the exact URL-building logic rather than duplicating it; since
 /// ADR-0010 no binding calls it.
-pub fn build_app_notification_pages_url(client: &GithubClient) -> String {
+pub(crate) fn build_app_notification_pages_url(client: &GithubClient) -> String {
     build_pages_url(client)
-}
-
-/// Fetch the notification manifest via the Releases-API fallback.
-///
-/// Lists non-draft releases filtered by the `app-notification-v*` tag
-/// prefix, selects the highest-sorted tag, and pulls its attached
-/// `manifest.json` asset. Prereleases are excluded so a maintainer's
-/// reachability probe window does not surface unannounced manifests.
-pub async fn fetch_via_releases_fallback(client: &GithubClient) -> Result<AppNotificationManifest> {
-    fetch_via_releases_fallback_bytes(client)
-        .await
-        .map(|(manifest, _bytes)| manifest)
 }
 
 /// Internal variant of [`fetch_via_releases_fallback`] that additionally
@@ -366,7 +354,10 @@ async fn fetch_via_releases_fallback_bytes(
 /// before semver parse. When `installed_version` fails semver parsing
 /// the returned status has `classification = Unknown` and a non-empty
 /// `parse_error` describing the failure.
-pub fn classify(installed_version: &str, manifest: &AppNotificationManifest) -> NotificationStatus {
+pub(crate) fn classify(
+    installed_version: &str,
+    manifest: &AppNotificationManifest,
+) -> NotificationStatus {
     let stripped = installed_version
         .strip_prefix('v')
         .or_else(|| installed_version.strip_prefix('V'))
@@ -426,89 +417,7 @@ pub fn classify(installed_version: &str, manifest: &AppNotificationManifest) -> 
     }
 }
 
-/// Orchestrator: Pages → Releases fallback → classify. Returns a populated
-/// [`NotificationStatus`] with classification and the manifest fields a
-/// consumer needs to render the check outcome.
-///
-/// `owner` / `repo` are the GitHub org/repo slug (e.g. `("evildarkarchon",
-/// "CLASSIC-Fallout4")`). `installed_version` is the caller-reported
-/// client semver (leading `v`/`V` tolerated).
-pub async fn check_app_notification(
-    owner: &str,
-    repo: &str,
-    installed_version: &str,
-) -> Result<NotificationStatus> {
-    check_app_notification_with_env(owner, repo, installed_version, non_empty_env_var).await
-}
-
-/// Testable form of [`check_app_notification`] that reads cache-root
-/// environment variables through a caller-supplied closure.
-///
-/// Production code calls [`check_app_notification`], which threads
-/// `std::env::var` through this function. Integration tests pass a
-/// closure backed by a `HashMap` so they can drive the cache resolver
-/// at a sandboxed location on disk without mutating the process
-/// environment (process-env mutation is `unsafe` in edition 2024 and
-/// forbidden by this crate's `unsafe_code = "deny"` lint). This is the
-/// seam that makes the `NotificationCacheIo` path end-to-end observable
-/// — the test plants a regular file where the namespaced cache
-/// directory should live, the injected env points
-/// `ensure_notification_cache_dir_with_env` at that location, and
-/// `create_dir_all` fails deterministically with an `io::Error`.
-///
-/// The closure SHOULD return `None` for unset *or* empty values so an
-/// empty `%LOCALAPPDATA%` degrades to the next fallback rather than
-/// producing an empty path. That matches
-/// [`classic_path_core::notification_cache_dir_with_env`]'s contract.
-///
-/// Caller-input validation runs before client/cache setup so an
-/// unparseable `installed_version` remains deterministic even on
-/// machines whose notification cache cannot be materialized.
-pub async fn check_app_notification_with_env<F>(
-    owner: &str,
-    repo: &str,
-    installed_version: &str,
-    env: F,
-) -> Result<NotificationStatus>
-where
-    F: Fn(&str) -> Option<String>,
-{
-    // Keep public callers on the same deterministic error path as
-    // `check_app_notification_with`: bad caller input wins before any
-    // client construction or cache directory materialization.
-    validate_installed_version(installed_version)?;
-
-    let client = GithubClient::new(owner, repo)?;
-    let cache_dir = map_ensure_cache_result(
-        classic_path_core::ensure_notification_cache_dir_with_env(owner, repo, env),
-    )?;
-
-    let pages_url = build_pages_url(&client);
-    check_app_notification_with(&client, &pages_url, cache_dir.as_deref(), installed_version).await
-}
-
-/// Project a [`classic_path_core::ensure_notification_cache_dir`] result
-/// onto this module's two-way contract:
-///
-/// - `Ok(dir)` ⇒ `Ok(Some(dir))` — cache available.
-/// - `Err(PathError::IoError { path, source })` ⇒
-///   `Err(UpdateError::NotificationCacheIo { .. })` — the cache root was
-///   resolvable but directory creation failed (permission denied, disk
-///   full, parent-is-a-file, etc.). Surfaced as the typed variant so the
-///   binding-layer `CACHE_IO` discriminator is actually reachable.
-/// - `Err(PathError::InvalidPath(..))` ⇒ `Ok(None)` — the cache root
-///   itself couldn't be resolved (e.g. `LOCALAPPDATA`/`APPDATA`/`HOME`
-///   all unset in a stripped-down env, or owner/repo failed the
-///   path-segment validator). Degrades to no-caching per design D-06
-///   "best-effort, rebuildable"; the `NotificationCacheIo` docstring
-///   explicitly calls out that this class of failure is NOT reported
-///   through that variant.
-///
-/// Split as a free function so unit tests can drive both branches with
-/// hand-constructed `PathError` values without mutating the process
-/// environment (edition-2024 `unsafe` + this crate's `unsafe_code`
-/// policy would make that awkward otherwise).
-fn map_ensure_cache_result(
+pub(crate) fn map_ensure_cache_result(
     result: std::result::Result<PathBuf, PathError>,
 ) -> Result<Option<PathBuf>> {
     match result {
@@ -517,21 +426,11 @@ fn map_ensure_cache_result(
             Err(UpdateError::NotificationCacheIo { path, source })
         }
         Err(PathError::InvalidPath(msg)) => {
-            // Env-resolution / segment-validation failure. Best-effort
-            // degrade to no-caching per design D-06; callers still see
-            // a successful check if the network legs work.
             log::warn!(
                 "notification cache directory unavailable; proceeding without caching: {msg}"
             );
             Ok(None)
         }
-        // `ensure_notification_cache_dir` does not produce any other
-        // variant today, but match exhaustively so a future path-core
-        // extension cannot silently collapse an I/O-flavored failure
-        // into the degrade-to-None branch. Wrap under
-        // `NotificationCacheIo` with the `io::ErrorKind::Other` fallback
-        // since the source variants we catch here don't all carry a
-        // `PathBuf` the caller could meaningfully retry against.
         Err(other) => {
             let message = other.to_string();
             Err(UpdateError::NotificationCacheIo {
@@ -542,71 +441,53 @@ fn map_ensure_cache_result(
     }
 }
 
-/// Testable form of [`check_app_notification`] that takes a caller-built
-/// [`GithubClient`], an explicit Pages URL, and an optional cache
-/// directory. Tests pass a client constructed via
-/// [`GithubClient::with_base_url`] pointing at a mockito server, a
-/// matching mockito-hosted Pages URL, and a tempdir for the cache.
-pub async fn check_app_notification_with(
+/// Internal Pages → Releases fallback → classify orchestrator using [`SystemClock`].
+pub(crate) async fn check_app_notification_with(
     client: &GithubClient,
     pages_url: &str,
     cache_dir: Option<&Path>,
     installed_version: &str,
 ) -> Result<NotificationStatus> {
-    // Caller-input validation runs before any network or cache I/O so
-    // an unparseable `installed_version` always surfaces as the typed
-    // `NotificationInstalledVersionParse` variant rather than being
-    // downgraded to a successful `Classification::Unknown` status.
-    // `classify` still defends against a manifest-side `latest_version`
-    // that slips past `validate_notification_manifest` (belt and
-    // suspenders via the cache path), so its `Unknown` branch stays
-    // reachable from that direction only.
+    check_app_notification_with_clock(
+        client,
+        pages_url,
+        cache_dir,
+        installed_version,
+        &SystemClock,
+    )
+    .await
+}
+
+/// Internal Pages → Releases fallback → classify orchestrator with an injected [`Clock`]
+/// for deterministic fallback-cache TTL testing.
+pub(crate) async fn check_app_notification_with_clock(
+    client: &GithubClient,
+    pages_url: &str,
+    cache_dir: Option<&Path>,
+    installed_version: &str,
+    clock: &dyn Clock,
+) -> Result<NotificationStatus> {
     validate_installed_version(installed_version)?;
 
     match fetch_app_notification_manifest(client, pages_url, cache_dir).await {
         Ok(manifest) => {
-            // Pages leg succeeded. Any fallback marker left on disk from a
-            // previous outage is now stale — clear it so a future Pages
-            // failure re-hits Releases for a fresh body instead of reusing
-            // a body that Pages has since superseded.
             clear_fallback_marker(cache_dir);
             Ok(classify(installed_version, &manifest))
         }
         Err(pages_err) => {
-            // A future MAJOR bump of `manifest_version` the client cannot
-            // parse will fail identically at the Releases fallback (same
-            // schema, same asset bytes). Short-circuit instead of wasting
-            // an API request and returning an ambiguous
-            // `NotificationFetchFailed`.
             if let UpdateError::ManifestUnsupportedVersion { .. } = pages_err {
                 return Err(pages_err);
             }
-            if !matches!(&pages_err, UpdateError::NotFound(_)) {
-                // During a prolonged Pages outage, reuse a fallback-seeded
-                // manifest that is still within TTL instead of hammering the
-                // Releases API on every startup. A Pages 404 is different:
-                // it can mean the notification was deliberately unpublished,
-                // so it must still reach Releases to confirm absence.
-                if let Some(cached) = try_fallback_cache(cache_dir) {
-                    return Ok(classify(installed_version, &cached));
-                }
+            if !matches!(&pages_err, UpdateError::NotFound(_))
+                && let Some(cached) = try_fallback_cache_at(cache_dir, clock.now())
+            {
+                return Ok(classify(installed_version, &cached));
             }
             match fetch_via_releases_fallback_bytes(client).await {
                 Ok((manifest, bytes)) => {
-                    // Seed the cache so the next check during the same
-                    // outage window can short-circuit above. Errors here
-                    // are logged and swallowed — a cache write failure
-                    // MUST NOT demote a successful classification to a
-                    // notification error.
                     persist_fallback_manifest_body(cache_dir, &bytes);
                     Ok(classify(installed_version, &manifest))
                 }
-                // Propagate schema/validation rejections from the Releases
-                // fallback leg directly instead of folding them into the
-                // ambiguous `NotificationFetchFailed`. The fallback asset is
-                // the same schema as the Pages leg, so these deterministic
-                // bindings-surface signals must not be reported as transient
-                // transport failures exactly when Pages is down or blocked.
                 Err(
                     fallback_err @ (UpdateError::ManifestUnsupportedVersion { .. }
                     | UpdateError::ManifestInvalid { .. }
@@ -616,10 +497,6 @@ pub async fn check_app_notification_with(
                     if matches!(&pages_err, UpdateError::NotFound(_))
                         && matches!(&fallback_err, UpdateError::NotFound(_)) =>
                 {
-                    // Both channels confirm absence. Purge any fallback-seeded cache
-                    // (marker + body + stale ETag) so a later non-404 Pages failure
-                    // within FALLBACK_CACHE_TTL cannot resurrect, via try_fallback_cache,
-                    // the notification we just confirmed unpublished.
                     clear_fallback_cache(cache_dir);
                     Ok(NotificationStatus::not_published())
                 }
@@ -740,24 +617,7 @@ fn persist_fallback_manifest_body(cache_dir: Option<&Path>, bytes: &[u8]) {
     }
 }
 
-/// Attempt to reuse a fallback-seeded cached manifest.
-///
-/// Returns `Some(manifest)` only when all of:
-/// - a cache dir is configured,
-/// - the [`FALLBACK_MARKER_FILENAME`] exists and its mtime is within
-///   [`FALLBACK_CACHE_TTL`],
-/// - the cached body parses and validates.
-///
-/// Any I/O failure, stale marker, or validation failure returns `None`,
-/// which routes the caller to the full Releases-API fallback. The marker
-/// mtime — not a persisted timestamp inside the marker itself — is the
-/// authoritative age source so we don't have to synchronize a wall-clock
-/// write with the body write.
-fn try_fallback_cache(cache_dir: Option<&Path>) -> Option<AppNotificationManifest> {
-    try_fallback_cache_at(cache_dir, SystemTime::now())
-}
-
-/// Testable form of [`try_fallback_cache`]. The `now` parameter is what
+/// Testable form of fallback-cache lookup. The `now` parameter is what
 /// the TTL check measures marker-mtime against, so unit tests can pass a
 /// future `now` to exercise the stale-marker branch without needing a
 /// filesystem mtime-backdating helper.
@@ -848,7 +708,7 @@ fn build_pages_url(client: &GithubClient) -> String {
     )
 }
 
-fn parse_notification_manifest(bytes: &[u8]) -> Result<AppNotificationManifest> {
+pub(crate) fn parse_notification_manifest(bytes: &[u8]) -> Result<AppNotificationManifest> {
     // Parse once into a generic `Value` so missing-field detection can
     // inspect the root object programmatically. Relying on serde_json's
     // human-readable "missing field `<name>`" error text would tie this
@@ -887,7 +747,7 @@ fn parse_notification_manifest(bytes: &[u8]) -> Result<AppNotificationManifest> 
     serde_json::from_value::<AppNotificationManifest>(value).map_err(UpdateError::from)
 }
 
-fn validate_notification_manifest(manifest: &AppNotificationManifest) -> Result<()> {
+pub(crate) fn validate_notification_manifest(manifest: &AppNotificationManifest) -> Result<()> {
     // `manifest_version` must be MAJOR.MINOR (two numeric components) AND
     // its MAJOR must not exceed this client's max. A future MAJOR bump
     // signals a breaking schema change — surface as the typed
@@ -1114,7 +974,7 @@ fn is_rfc3339(s: &str) -> bool {
 /// authenticated HTTPS destination. Returns the normalized `https://` URL when
 /// valid.
 #[must_use]
-pub fn resolve_cta_url(candidate: Option<&str>) -> String {
+pub(crate) fn resolve_cta_url(candidate: Option<&str>) -> String {
     candidate
         .and_then(parse_https_cta_url)
         .unwrap_or_else(|| DEFAULT_RELEASES_URL.to_string())
@@ -1151,7 +1011,7 @@ fn parse_notification_tag(tag: &str) -> Option<Version> {
 /// keeps `classify` as the single source of truth for prefix stripping
 /// and the parse; this helper only exists so bindings can observe the
 /// error variant the spec and `error-contract.md` promise.
-fn validate_installed_version(installed_version: &str) -> Result<()> {
+pub(crate) fn validate_installed_version(installed_version: &str) -> Result<()> {
     let stripped = installed_version
         .strip_prefix('v')
         .or_else(|| installed_version.strip_prefix('V'))

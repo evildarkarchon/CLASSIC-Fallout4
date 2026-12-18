@@ -159,11 +159,11 @@ fn core_owned_phrases() -> Vec<String> {
 /// Content behind `classic-scan-presentation::render_setup_result`.
 ///
 /// `Classification` (from `classic-update-core`) joined in #370 when app-update notification
-/// Display Content moved into `classic-update-core` and TUI adopted `Classification::display_label()`
-/// alongside `describe_app_notification`.
+/// Display Content moved into `classic-update-core`, and `AppUpdateOutcome` joined under ADR-0018
+/// when `classic-tui` migrated onto `check_app_updates` / `AppUpdateCheck`.
 ///
 /// The adopter that is *not* here is named in [`DEFERRED_ENUMS`] with its reason.
-const AUDITED_ENUMS: [&str; 17] = [
+const AUDITED_ENUMS: [&str; 18] = [
     "InstalledYamlDataProvenance",
     "LocalIgnoreRunState",
     "InstalledYamlDataRunDiagnosticKind",
@@ -181,6 +181,7 @@ const AUDITED_ENUMS: [&str; 17] = [
     "GameSetupPathUpdateKind",
     "IssueSeverity",
     "Classification",
+    "AppUpdateOutcome",
 ];
 
 /// The Vocabulary adopter this frontend cannot be audited for yet, and why.
@@ -207,7 +208,7 @@ const DEFERRED_ENUMS: [&str; 1] = ["LocalIgnoreRecoveryDecision"];
 /// Fixed at the eleven this frontend was asked to account for, so that "audited or
 /// deferred" stays a claim about a known set rather than a tautology over
 /// whatever the two lists happen to contain.
-const NEWLY_ADOPTED_ENUMS: [&str; 11] = [
+const NEWLY_ADOPTED_ENUMS: [&str; 12] = [
     "CrashLogScanRunStatus",
     "ScanProgressPhase",
     "LocalIgnoreRecoveryDecision",
@@ -219,6 +220,7 @@ const NEWLY_ADOPTED_ENUMS: [&str; 11] = [
     "GameSetupPathUpdateKind",
     "IssueSeverity",
     "Classification",
+    "AppUpdateOutcome",
 ];
 
 #[test]
@@ -840,7 +842,7 @@ fn setup_kind_label(kind: GameSetupCheckKind) -> &'static str {
         "a local naming table on a newly adopted setup enum must be caught"
     );
 
-    // Negative self-test covering `classic_update_core::Classification`.
+    // Negative self-test covering `classic_update_core::Classification` and `AppUpdateOutcome`.
     let update_classification_table = r#"
 fn classification_text(c: Classification) -> &'static str {
     match c {
@@ -852,6 +854,19 @@ fn classification_text(c: Classification) -> &'static str {
     assert!(
         count_naming_tables(update_classification_table, "Classification") > 0,
         "a local naming table on classic_update_core::Classification must be caught"
+    );
+
+    let update_outcome_table = r#"
+fn outcome_text(o: AppUpdateOutcome) -> &'static str {
+    match o {
+        AppUpdateOutcome::UpToDate => "Up to date",
+        AppUpdateOutcome::Failed => "Update check failed",
+    }
+}
+"#;
+    assert!(
+        count_naming_tables(update_outcome_table, "AppUpdateOutcome") > 0,
+        "a local naming table on classic_update_core::AppUpdateOutcome must be caught"
     );
 }
 

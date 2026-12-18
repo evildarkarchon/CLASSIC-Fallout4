@@ -180,19 +180,20 @@ A dropped timer cannot raise; an overflowing drop record is logged and skipped r
 
 ---
 
-## Notification errors (`app-update-manifest-notification`)
+## First-party update channel outcomes and errors (ADR-0018)
 
-The notification check propagates a single underlying Rust `UpdateError` family. Variants on `UpdateError` (`NotificationFetchFailed`, `NotificationDecode`, `NotificationInstalledVersionParse`, `NotificationCacheIo`) project onto the CXX bridge according to the idiom below. Shared manifest-validation variants (`ManifestInvalid`, `ManifestUnsupportedVersion`) can also surface from this channel when a notification manifest violates cross-field invariants or advertises a newer `manifest_version` major; the CXX bridge treats those as notification-channel failures using the same catch-all shape.
+Both **App Update Notification** and the **YAML Data Update Channel** return total outcome values from `classic-update-core` (`AppUpdateCheck`, `YamlDataCheck`, `YamlDataApply`, `YamlDataRollback`) backed by `UpdateError` (inspectable in Rust via `.error()` / `.errors()`). Operational failures (`NotificationFetchFailed`, `NotificationDecode`, `NotificationInstalledVersionParse`, `NotificationCacheIo`, `ManifestInvalid`, `ManifestUnsupportedVersion`, `ChecksumMismatch`, `UpdateCheckDisabled`, `DecisionStale`, `DecisionDigestStale`, HTTP/timeout errors) are projected onto frozen snake_case **Vocabulary Tokens** alongside Rust-owned **Display Content** rather than thrown as `rust::Error` exceptions or encoded as string-prefix conventions.
 
-Absence is not part of this failure path. When Pages returns `404 Not Found` and the Releases fallback finds no matching `app-notification-v*` manifest, core returns `Ok(NotificationStatus { classification: NotPublished, latest_version: "", published_at: "", min_supported_version: None, display: None, parse_error: None })` rather than `UpdateError::NotificationFetchFailed`.
+Absence on **App Update Notification** (Pages `404 Not Found` plus no matching `app-notification-v*` release) is a benign success (`AppUpdateOutcome::NotPublished` / `"not_published"`), never `"failed"`.
 
-| Surface | Shape on failure |
+| CXX export (`classic::update`) | Shape on operational failure / refusal |
 | --- | --- |
-| C++ (CXX) | `NotificationStatusDto { classification: "error", error_message: "<Display of UpdateError>", …empty-string sentinels on every other string field… }`. See [`cpp-bindings/classic-cpp-bridge/src/update.rs::notification_error_dto`](../../cpp-bindings/classic-cpp-bridge/src/update.rs). |
+| `check_app_updates(installed_version)` | `AppUpdateCheckDto { outcome: "failed", severity: "failure", label, headline, detail_lines, cta_url: "", is_actionable: false }` (benign absence uses `outcome: "not_published"`, `severity: "info"`, `is_actionable: false`) |
+| `check_yaml_data_updates(installation_root, enabled)` | `YamlDataCheckDto { outcome: "failed" \| "disabled", severity, headline, detail_lines, can_apply: false, ... }` |
+| `apply_yaml_data_updates(installation_root, enabled, approval)` | `YamlDataApplyDto { outcome: "failed" \| "partial_failure" \| "disabled" \| "stale_approval", severity, headline, detail_lines, installed_lines, failed_lines, requires_recheck }` (malformed `approval` reconstituted via `YamlDataUpdateApproval::try_from_parts` projects `outcome: "failed"` without throwing) |
+| `rollback_yaml_data_updates()` | `YamlDataRollbackDto { outcome: "failed" \| "partial_failure" \| "no_previous_version", severity, headline, detail_lines }` |
 
-For the absent-manifest success case, CXX emits `NotificationStatusDto { classification: "not_published", error_message: "", ... }`.
-
-Full cross-crate flow context: [`app-update-notification-delivery.md`](app-update-notification-delivery.md) §3.
+C++ frontends branch solely on the frozen `outcome` / `severity` **Vocabulary Tokens** and boolean flags (`is_actionable`, `can_apply`, `requires_recheck`), never on rendered text or legacy error-string prefixes. See [`cpp-bindings/classic-cpp-bridge/src/update.rs`](../../cpp-bindings/classic-cpp-bridge/src/update.rs), [`app-update-notification-delivery.md`](app-update-notification-delivery.md), and [`yaml-update-delivery.md`](yaml-update-delivery.md).
 
 ---
 

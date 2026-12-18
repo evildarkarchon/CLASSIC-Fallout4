@@ -53,7 +53,6 @@ corrosion_add_cxxbridge(classic_cxx_bridge
         path.rs
         scangame.rs
         xse.rs
-        web.rs
         update.rs
         message.rs
         markdown.rs
@@ -82,7 +81,7 @@ target_include_directories(classic-cli PRIVATE src/)
 # `CLASSIC Data/databases/CLASSIC Main.yaml` is the documented source of
 # truth for the application version (the Qt GUI also reads CLASSIC_Info.
 # version from this file at startup and feeds it to the same
-# `check_app_notification` bridge entry point — see classic-gui/src/main.
+# `check_app_updates` bridge entry point — see classic-gui/src/main.
 # cpp). Extracting the version here at configure time keeps the CLI from
 # broadcasting a stale CMake literal to the notification check.
 set(_CLASSIC_MAIN_YAML "${CMAKE_SOURCE_DIR}/../CLASSIC Data/databases/CLASSIC Main.yaml")

@@ -1,9 +1,11 @@
 use super::*;
-use crate::{
-    AppNotificationDisplay, ApprovedUpdate, Classification, DEFAULT_RELEASES_URL,
-    FileInstallOutcome, NotificationStatus, RejectedManifestFile, RollbackOutcome, UpdateError,
-    YamlManifest, YamlManifestFile, YamlUpdateReport, YamlUpdateStatus,
+use crate::channel::AppUpdateOutcome;
+use crate::notification::{AppNotificationDisplay, DEFAULT_RELEASES_URL, NotificationStatus};
+use crate::yaml_update::{
+    ApprovedYamlFile, FileInstallOutcome, RejectedManifestFile, RollbackOutcome,
+    YamlDataUpdateApproval, YamlManifest, YamlManifestFile, YamlUpdateReport, YamlUpdateStatus,
 };
+use crate::{Classification, UpdateError};
 
 fn sample_notification(classification: Classification) -> NotificationStatus {
     NotificationStatus {
@@ -22,6 +24,7 @@ fn app_notification_up_to_date_is_success_and_non_actionable() {
     let content = describe_app_notification(&status);
 
     assert_eq!(content.severity, UpdateDisplaySeverity::Success);
+    assert_eq!(content.outcome, AppUpdateOutcome::UpToDate);
     assert_eq!(content.classification, Some(Classification::UpToDate));
     assert_eq!(content.label, Classification::UpToDate.display_label());
     assert_eq!(content.headline, "You are up to date");
@@ -42,6 +45,7 @@ fn app_notification_update_available_includes_title_body_and_validated_cta() {
     let content = describe_app_notification(&status);
 
     assert_eq!(content.severity, UpdateDisplaySeverity::Notice);
+    assert_eq!(content.outcome, AppUpdateOutcome::UpdateAvailable);
     assert_eq!(
         content.classification,
         Some(Classification::UpdateAvailable)
@@ -93,6 +97,7 @@ fn app_notification_deprecated_client_is_warning_with_upgrade_guidance_and_cta()
     let content = describe_app_notification(&status);
 
     assert_eq!(content.severity, UpdateDisplaySeverity::Warning);
+    assert_eq!(content.outcome, AppUpdateOutcome::DeprecatedClient);
     assert_eq!(
         content.classification,
         Some(Classification::DeprecatedClient)
@@ -141,6 +146,7 @@ fn app_notification_unknown_surfaces_parse_error_when_present() {
     let content = describe_app_notification(&status);
 
     assert_eq!(content.severity, UpdateDisplaySeverity::Warning);
+    assert_eq!(content.outcome, AppUpdateOutcome::Unknown);
     assert_eq!(content.classification, Some(Classification::Unknown));
     assert_eq!(content.label, Classification::Unknown.display_label());
     assert_eq!(
@@ -171,6 +177,7 @@ fn app_notification_not_published_is_benign_info() {
     let content = describe_app_notification(&status);
 
     assert_eq!(content.severity, UpdateDisplaySeverity::Info);
+    assert_eq!(content.outcome, AppUpdateOutcome::NotPublished);
     assert_eq!(content.classification, Some(Classification::NotPublished));
     assert_eq!(content.label, Classification::NotPublished.display_label());
     assert_eq!(content.headline, "No update information available");
@@ -184,6 +191,7 @@ fn app_notification_error_formats_typed_error_and_blank_message() {
     let err = UpdateError::Timeout;
     let typed = describe_app_notification_error(&err);
     assert_eq!(typed.severity, UpdateDisplaySeverity::Failure);
+    assert_eq!(typed.outcome, AppUpdateOutcome::Failed);
     assert_eq!(typed.classification, None);
     assert_eq!(typed.label, "Update check failed");
     assert_eq!(typed.headline, "Update check failed: Network timeout");
@@ -368,15 +376,21 @@ fn yaml_check_unknown_and_error_produce_structured_diagnostics() {
 
 #[test]
 fn yaml_confirmation_copy_names_release_count_and_rollback_retention() {
-    let approved = ApprovedUpdate {
-        release_tag: "yaml-data-v2026.05.01".to_string(),
-        file_names: vec![
-            "CLASSIC Main.yaml".to_string(),
-            "CLASSIC Fallout4.yaml".to_string(),
+    let approved = YamlDataUpdateApproval::try_from_parts(
+        "yaml-data-v2026.05.01".to_string(),
+        vec![
+            ApprovedYamlFile {
+                name: "CLASSIC Main.yaml".to_string(),
+                sha256: "a".repeat(64),
+            },
+            ApprovedYamlFile {
+                name: "CLASSIC Fallout4.yaml".to_string(),
+                sha256: "b".repeat(64),
+            },
         ],
-        file_sha256: vec!["a".repeat(64), "b".repeat(64)],
-    };
-    let apply_confirm = describe_yaml_apply_confirmation(&approved);
+    )
+    .expect("approval should build");
+    let apply_confirm = approved.confirmation();
     assert_eq!(apply_confirm.title, "Apply YAML Data Updates");
     assert_eq!(
         apply_confirm.summary,

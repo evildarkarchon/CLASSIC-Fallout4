@@ -6,91 +6,124 @@
 #include <QStringList>
 #include <QVector>
 
-/// Flat, Qt-native result of a YAML-update check call. Produced on the
-/// worker thread and consumed on the UI thread via a queued `checkFinished`
-/// signal. We convert away from the CXX DTO here (which carries
-/// `rust::String` / `rust::Vec` internally) so the UI-layer code does not
-/// need to include the bridge headers.
-struct YamlCheckResult {
-    /// One of: `"disabled"`, `"updateAvailable"`, `"upToDate"`,
-    /// `"unknown"`, `"error"`. Matches the bridge tag semantics.
-    QString status;
+/// One approved YAML Data file `(name, sha256)` entry bound to a
+/// `YamlDataUpdateApproval`.
+struct YamlApprovedFile {
+    QString name;
+    QString sha256;
+};
+
+/// Review-bound approval captured from `check_yaml_data_updates` and passed
+/// back verbatim to `apply_yaml_data_updates`.
+struct YamlDataUpdateApproval {
     QString releaseTag;
-    QStringList compatibleFileNames;
-    /// SHA-256 digests for `compatibleFileNames`, aligned by index.
-    QStringList compatibleFileSha256;
-    /// Files the published manifest advertised that this client cannot
-    /// install — e.g., a newer MAJOR schema or a file outside the client's
-    /// accepted range. Populated on both `updateAvailable` and `upToDate`
-    /// so the UI can tell the user "newer data exists but your build is
-    /// too old" instead of misreporting `upToDate` when the manifest only
-    /// contains future-schema entries. Parallel-indexed with
-    /// `incompatibleReasons`.
-    QStringList incompatibleFileNames;
-    QStringList incompatibleReasons;
-    /// Short diagnostic text for `"unknown"` and `"error"` branches.
-    QString detail;
+    QVector<YamlApprovedFile> files;
+
+    bool isEmpty() const { return releaseTag.isEmpty() || files.isEmpty(); }
+    void clear()
+    {
+        releaseTag.clear();
+        files.clear();
+    }
 };
 
-/// Flat, Qt-native result of an apply call.
+/// Core-owned confirmation prompt Display Content for YAML Data Apply and
+/// Rollback prompts.
+struct YamlOperationConfirmation {
+    QString title;
+    QString summary;
+    QStringList detailLines;
+
+    bool isEmpty() const { return title.isEmpty() && summary.isEmpty() && detailLines.isEmpty(); }
+    void clear()
+    {
+        title.clear();
+        summary.clear();
+        detailLines.clear();
+    }
+};
+
+/// Flat, Qt-native Display Content projection of `classic::update::YamlDataCheckDto`.
+/// Produced on the worker thread and consumed on the UI thread via `checkFinished`.
+struct YamlCheckResult {
+    /// Frozen `YamlCheckOutcome` Vocabulary Token:
+    /// `"disabled"`, `"up_to_date"`, `"update_available"`, `"unknown"`, or `"failed"`.
+    QString outcome;
+    /// Frozen `UpdateDisplaySeverity` Vocabulary Token:
+    /// `"info"`, `"notice"`, `"warning"`, `"failure"`, or `"success"`.
+    QString severity;
+    QString headline;
+    QStringList detailLines;
+    QStringList compatibleFiles;
+    QStringList incompatibleFiles;
+    QString upgradeNotice;
+    bool canApply = false;
+    YamlDataUpdateApproval approval;
+    YamlOperationConfirmation applyConfirmation;
+};
+
+/// Flat, Qt-native Display Content projection of `classic::update::YamlDataApplyDto`.
 struct YamlApplyResult {
-    qsizetype installed = 0;
-    qsizetype failed = 0;
-    QString firstFailureReason;
-    /// Populated by the bridge for special-case errors
-    /// (`update check disabled`, `decision stale`, transport failures).
-    /// Empty for ordinary mixed-outcome batches.
-    QString errorMessage;
+    /// Frozen `YamlApplyOutcome` Vocabulary Token:
+    /// `"installed"`, `"partial_failure"`, `"failed"`, `"no_changes"`,
+    /// `"disabled"`, or `"stale_approval"`.
+    QString outcome;
+    /// Frozen `UpdateDisplaySeverity` Vocabulary Token:
+    /// `"info"`, `"notice"`, `"warning"`, `"failure"`, or `"success"`.
+    QString severity;
+    QString headline;
+    QStringList detailLines;
+    QStringList installedLines;
+    QStringList failedLines;
+    bool requiresRecheck = false;
 };
 
-/// Flat, Qt-native result of a rollback batch. The worker aggregates the
-/// per-file outcomes into three string lists so the UI can summarize them
-/// in a single status line without another round-trip.
+/// Flat, Qt-native Display Content projection of `classic::update::YamlDataRollbackDto`.
 struct YamlRollbackResult {
-    /// Names of files that were actually rolled back.
-    QStringList rolledBack;
-    /// Files that had no `.prev` sibling — not an error, just nothing to
-    /// do. Surfaced for diagnostic purposes only.
-    QStringList noPreviousVersion;
-    /// Files that failed outright, each rendered as `"<file>: <reason>"`.
-    QStringList errors;
+    /// Frozen `YamlRollbackOutcome` Vocabulary Token:
+    /// `"rolled_back"`, `"partial_failure"`, `"no_previous_version"`, or `"failed"`.
+    QString outcome;
+    /// Frozen `UpdateDisplaySeverity` Vocabulary Token:
+    /// `"info"`, `"notice"`, `"warning"`, `"failure"`, or `"success"`.
+    QString severity;
+    QString headline;
+    QStringList detailLines;
 };
 
+Q_DECLARE_METATYPE(YamlApprovedFile)
+Q_DECLARE_METATYPE(YamlDataUpdateApproval)
+Q_DECLARE_METATYPE(YamlOperationConfirmation)
 Q_DECLARE_METATYPE(YamlCheckResult)
 Q_DECLARE_METATYPE(YamlApplyResult)
 Q_DECLARE_METATYPE(YamlRollbackResult)
 
-/// Background worker that runs the first-party YAML Data bridge calls off the
-/// Qt UI thread.
+/// Background worker that runs the first-party YAML Data Update Channel bridge
+/// calls off the Qt UI thread.
 ///
-/// Why it exists: the bridge calls block on the shared Tokio runtime and
-/// can stall for tens of seconds on slow networks (Pages 5s + API 30s +
-/// asset download). Running them on the UI thread freezes the modal
-/// Settings dialog precisely on the failure paths where the user most
-/// needs feedback. This worker serializes those calls onto a dedicated
-/// `QThread`, keeping the dialog responsive and enabling a stable
-/// "in progress" label during long waits.
+/// The worker projects core-owned Display Content and frozen Vocabulary Tokens
+/// directly into Qt-native value types so UI code never includes CXX bridge
+/// headers, duplicates update prose, or parses status/error strings.
 class YamlUpdateWorker : public QObject {
     Q_OBJECT
 
 public:
     explicit YamlUpdateWorker(QObject* parent = nullptr);
 
+    /// Synchronously obtain core-owned confirmation prompt Display Content for
+    /// rolling back updated YAML Data (`classic::update::yaml_data_rollback_confirmation`).
+    static YamlOperationConfirmation rollbackConfirmation();
+
 public slots:
-    /// Run `classic::update::yaml_data_check_update`. Emits `checkFinished`.
-    ///
-    /// Rust owns the first-party channel recipe and schema metadata, so the UI
-    /// slot only needs to pass the on/off setting.
-    void doCheck(bool enabled);
+    /// Run `classic::update::check_yaml_data_updates(installationRoot, enabled)`.
+    /// Emits `checkFinished`.
+    void doCheck(const QString& installationRoot, bool enabled);
 
-    /// Run `classic::update::yaml_data_apply_update` against a reviewed
-    /// decision. Emits `applyFinished`.
-    void doApply(bool enabled, const QString& approvedReleaseTag, const QStringList& approvedFileNames,
-                 const QStringList& approvedFileSha256);
+    /// Run `classic::update::apply_yaml_data_updates(installationRoot, enabled, approval)`.
+    /// Emits `applyFinished`.
+    void doApply(const QString& installationRoot, bool enabled, const YamlDataUpdateApproval& approval);
 
-    /// Run `classic::update::yaml_data_rollback_update`, letting Rust expand
-    /// the current first-party shippable file list. Emits `rollbackFinished`
-    /// with the aggregate result.
+    /// Run `classic::update::rollback_yaml_data_updates()`.
+    /// Emits `rollbackFinished`.
     void doRollback();
 
 signals:

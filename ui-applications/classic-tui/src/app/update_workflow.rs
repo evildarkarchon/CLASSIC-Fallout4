@@ -2,10 +2,7 @@ use std::time::{Duration, Instant};
 
 use classic_scan_presentation::DisplaySeverity;
 use classic_shared_core::get_runtime;
-use classic_update_core::{
-    NotificationStatus, UpdateDisplaySeverity, check_app_notification, describe_app_notification,
-    describe_app_notification_error_message,
-};
+use classic_update_core::{AppUpdateCheck, UpdateDisplaySeverity, check_app_updates};
 
 use super::{App, AsyncMessage, STATUS_CLEAR_SECONDS};
 
@@ -34,47 +31,34 @@ impl App {
         // the codex adversarial-review fix for the binary-identity bug.
         let installed_version = env!("CLASSIC_APP_VERSION");
         get_runtime().spawn(async move {
-            let payload =
-                check_app_notification("evildarkarchon", "CLASSIC-Fallout4", installed_version)
-                    .await
-                    .map_err(|error| error.to_string());
-            let _ = tx.send(AsyncMessage::UpdateResult(payload));
+            let check = check_app_updates(installed_version).await;
+            let _ = tx.send(AsyncMessage::UpdateResult(Box::new(check)));
         });
     }
 
-    pub(super) fn apply_update_result(&mut self, result: Result<NotificationStatus, String>) {
+    pub(super) fn apply_update_result(&mut self, check: AppUpdateCheck) {
         self.update_checking = false;
-        match &result {
-            Ok(status) => {
-                let content = describe_app_notification(status);
-                self.set_scan_status(
-                    content.headline.clone(),
-                    map_update_severity(content.severity),
-                );
-                tracing::info!(
-                    target: "classic_tui::update",
-                    "[{}] {}",
-                    status.classification.display_label(),
-                    content.headline,
-                );
-                for line in &content.detail_lines {
-                    tracing::info!(target: "classic_tui::update", "{line}");
-                }
-                if let Some(cta) = content.cta_url.as_deref() {
-                    tracing::info!(target: "classic_tui::update", "See: {cta}");
-                }
-                self.last_update_display = Some(content);
+        let content = check.display.clone();
+        self.set_scan_status(
+            content.headline.clone(),
+            map_update_severity(content.severity),
+        );
+        if check.error().is_none() {
+            tracing::info!(
+                target: "classic_tui::update",
+                "[{}] {}",
+                content.label,
+                content.headline,
+            );
+            for line in &content.detail_lines {
+                tracing::info!(target: "classic_tui::update", "{line}");
             }
-            Err(message) => {
-                let content = describe_app_notification_error_message(message);
-                self.set_scan_status(
-                    content.headline.clone(),
-                    map_update_severity(content.severity),
-                );
-                self.last_update_display = Some(content);
+            if let Some(cta) = content.cta_url.as_deref() {
+                tracing::info!(target: "classic_tui::update", "See: {cta}");
             }
         }
-        self.last_update_notification = result.ok();
+        self.last_update_display = Some(content);
+        self.last_update_check = Some(check);
         self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
     }
 }

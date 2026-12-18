@@ -63,7 +63,6 @@ classic-version-registry-core = { path = "../../business-logic/classic-version-r
 classic-xse-core = { path = "../../business-logic/classic-xse-core" }
 classic-path-core = { path = "../../business-logic/classic-path-core" }
 classic-update-core = { path = "../../business-logic/classic-update-core" }
-classic-web-core = { path = "../../business-logic/classic-web-core" }
 
 [dev-dependencies]
 tempfile = { workspace = true }

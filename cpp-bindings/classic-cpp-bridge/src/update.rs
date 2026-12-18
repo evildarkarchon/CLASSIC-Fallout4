@@ -1,493 +1,395 @@
-//! GitHub update checking bridge for CXX FFI.
+//! First-party update channels bridge for CXX FFI (ADR-0018).
 //!
-//! Bridges two related `classic_update_core` surfaces:
+//! Exposes the five consumer-driven `classic::update` entry points consumed by
+//! `classic-cli` and `classic-gui`:
 //!
-//! - **App-update notifications** — [`ffi::check_app_notification`] reports
-//!   whether a newer CLASSIC binary release has been announced.
-//! - **YAML Data updates** — the first-party YAML Data Update Channel is
-//!   exposed through [`ffi::yaml_data_check_update`],
-//!   [`ffi::yaml_data_apply_update`], and [`ffi::yaml_data_rollback_update`].
-//!   Rust owns the channel coordinates and schema metadata; the generic
-//!   explicit-channel updater stays Rust-only.
+//! - **App Update Notification** — [`ffi::check_app_updates`]
+//! - **YAML Data Update Channel** — [`ffi::check_yaml_data_updates`],
+//!   [`ffi::apply_yaml_data_updates`], [`ffi::rollback_yaml_data_updates`], and
+//!   [`ffi::yaml_data_rollback_confirmation`]
 //!
-//! CXX FFI cannot carry tagged unions, so [`ffi::YamlUpdateStatusDto`] is a
-//! discriminated struct: its `tag` field names the case (0 = Disabled,
-//! 1 = UpdateAvailable, 2 = UpToDate, 3 = Unknown, 4 = Error), and the
-//! other fields are populated only when the corresponding case is active.
-//! C++ callers should inspect `tag` first and treat the rest as empty when
-//! a case doesn't apply.
+//! Every DTO projects frozen **Vocabulary Tokens** (`classic_vocabulary::Vocabulary::as_str`)
+//! and core-owned **Display Content** verbatim without bridge-authored prose or
+//! numeric tag discriminators. Async core operations execute on the single shared
+//! Tokio runtime via [`crate::runtime_support::block_on`]; synchronous rollback
+//! and confirmation calls execute directly without touching the runtime.
 
-use classic_shared_core::get_runtime;
-use classic_update_core::yaml_update::{
-    apply_yaml_data_update_with_decision, check_yaml_data_update, rollback_yaml_data_update,
-};
+use crate::runtime_support::block_on;
 use classic_update_core::{
-    ApprovedUpdate, FileInstallOutcome, GithubClient, NotificationStatus, RollbackOutcome,
-    UpdateCheckConfig, UpdateError, YamlManifestFile, YamlUpdateStatus,
-    check_app_notification as core_check_app_notification,
+    AppNotificationDisplayContent, AppUpdateCheck, AppUpdateOutcome, ApprovedYamlFile,
+    UpdateDisplaySeverity, UpdateError, YamlApplyDisplayContent, YamlApplyOutcome,
+    YamlCheckDisplayContent, YamlCheckOutcome, YamlDataApply, YamlDataCheck, YamlDataRollback,
+    YamlDataUpdateApproval, YamlOperationConfirmation, YamlRollbackDisplayContent,
+    YamlRollbackOutcome, apply_yaml_data_updates as core_apply_yaml_data_updates,
+    check_app_updates as core_check_app_updates,
+    check_yaml_data_updates as core_check_yaml_data_updates,
+    rollback_yaml_data_updates as core_rollback_yaml_data_updates,
+    yaml_rollback_confirmation as core_yaml_rollback_confirmation,
 };
 use classic_vocabulary::Vocabulary;
+use std::path::Path;
 
 // ---------------------------------------------------------------------------
-// YAML-update bridge (yaml-update-delivery)
+// Projection helpers
 // ---------------------------------------------------------------------------
 
-/// Discriminator for [`ffi::YamlUpdateStatusDto::tag`].
-const TAG_DISABLED: u32 = 0;
-const TAG_UPDATE_AVAILABLE: u32 = 1;
-const TAG_UP_TO_DATE: u32 = 2;
-const TAG_UNKNOWN: u32 = 3;
-const TAG_ERROR: u32 = 4;
-
-fn manifest_file_to_dto(f: &YamlManifestFile) -> ffi::YamlUpdateFileDto {
-    ffi::YamlUpdateFileDto {
-        name: f.name.clone(),
-        schema_version: f.schema_version.clone(),
-        sha256: f.sha256.clone(),
-        size_bytes: f.size_bytes,
-        download_url: f.download_url.clone(),
-    }
-}
-
-fn empty_status_dto() -> ffi::YamlUpdateStatusDto {
-    ffi::YamlUpdateStatusDto {
-        tag: TAG_DISABLED,
+fn empty_approval_dto() -> ffi::YamlDataUpdateApprovalDto {
+    ffi::YamlDataUpdateApprovalDto {
         release_tag: String::new(),
-        published_at: String::new(),
-        compatible_files: Vec::new(),
-        incompatible_files: Vec::new(),
-        incompatible_reasons: Vec::new(),
-        unknown_reason: String::new(),
-        error_message: String::new(),
+        files: Vec::new(),
     }
 }
 
-/// Build the first-party [`UpdateCheckConfig`] for native bridge callers.
-///
-/// Leaving `installation_root` unset delegates Installation Root discovery to
-/// [`classic_config_core::locate_installation_root`] inside `classic-update-core`.
-fn build_yaml_config(enabled: bool) -> UpdateCheckConfig {
-    if enabled {
-        UpdateCheckConfig::enabled()
+fn empty_confirmation_dto() -> ffi::YamlOperationConfirmationDto {
+    ffi::YamlOperationConfirmationDto {
+        title: String::new(),
+        summary: String::new(),
+        detail_lines: Vec::new(),
+    }
+}
+
+fn approval_to_dto(approval: &YamlDataUpdateApproval) -> ffi::YamlDataUpdateApprovalDto {
+    ffi::YamlDataUpdateApprovalDto {
+        release_tag: approval.release_tag().to_string(),
+        files: approval
+            .files()
+            .iter()
+            .map(|file| ffi::YamlApprovedFileDto {
+                name: file.name.clone(),
+                sha256: file.sha256.clone(),
+            })
+            .collect(),
+    }
+}
+
+fn approval_from_dto(
+    dto: &ffi::YamlDataUpdateApprovalDto,
+) -> classic_update_core::Result<YamlDataUpdateApproval> {
+    let files = dto
+        .files
+        .iter()
+        .map(|file| ApprovedYamlFile {
+            name: file.name.clone(),
+            sha256: file.sha256.clone(),
+        })
+        .collect();
+    YamlDataUpdateApproval::try_from_parts(dto.release_tag.clone(), files)
+}
+
+fn confirmation_to_dto(
+    confirmation: YamlOperationConfirmation,
+) -> ffi::YamlOperationConfirmationDto {
+    ffi::YamlOperationConfirmationDto {
+        title: confirmation.title.to_string(),
+        summary: confirmation.summary,
+        detail_lines: confirmation.detail_lines,
+    }
+}
+
+fn project_app_update_check(
+    outcome: AppUpdateOutcome,
+    display: AppNotificationDisplayContent,
+) -> ffi::AppUpdateCheckDto {
+    let cta_url = if display.is_actionable {
+        display.cta_url.unwrap_or_default()
     } else {
-        UpdateCheckConfig::disabled()
-    }
-}
-
-fn yaml_status_to_dto(result: Result<YamlUpdateStatus, UpdateError>) -> ffi::YamlUpdateStatusDto {
-    match result {
-        Ok(YamlUpdateStatus::Disabled) => {
-            let mut dto = empty_status_dto();
-            dto.tag = TAG_DISABLED;
-            dto
-        }
-        Ok(YamlUpdateStatus::UpToDate {
-            manifest,
-            incompatible_files,
-        }) => {
-            let mut dto = empty_status_dto();
-            dto.tag = TAG_UP_TO_DATE;
-            dto.release_tag = manifest.release_tag;
-            dto.published_at = manifest.published_at;
-            // Surface rejection diagnostics even on the "nothing to do"
-            // outcome so the GUI / CLI can display "feed contains N future
-            // files your client cannot install; upgrading will unlock them"
-            // alongside the release_tag / published_at UX.
-            for rej in &incompatible_files {
-                dto.incompatible_files.push(manifest_file_to_dto(&rej.file));
-                dto.incompatible_reasons.push(rej.reason.clone());
-            }
-            dto
-        }
-        Ok(YamlUpdateStatus::UpdateAvailable {
-            manifest,
-            compatible_files,
-            incompatible_files,
-        }) => {
-            let mut dto = empty_status_dto();
-            dto.tag = TAG_UPDATE_AVAILABLE;
-            dto.release_tag = manifest.release_tag;
-            dto.published_at = manifest.published_at;
-            dto.compatible_files = compatible_files.iter().map(manifest_file_to_dto).collect();
-            for rej in &incompatible_files {
-                dto.incompatible_files.push(manifest_file_to_dto(&rej.file));
-                dto.incompatible_reasons.push(rej.reason.clone());
-            }
-            dto
-        }
-        Ok(YamlUpdateStatus::Unknown { reason }) => {
-            let mut dto = empty_status_dto();
-            dto.tag = TAG_UNKNOWN;
-            dto.unknown_reason = reason;
-            dto
-        }
-        Err(e) => {
-            let mut dto = empty_status_dto();
-            dto.tag = TAG_ERROR;
-            dto.error_message = format!("{e}");
-            dto
-        }
-    }
-}
-
-fn yaml_github_client_error_dto(error: UpdateError) -> ffi::YamlUpdateStatusDto {
-    let mut dto = empty_status_dto();
-    dto.tag = TAG_ERROR;
-    dto.error_message = format!("github client init failed: {error}");
-    dto
-}
-
-fn yaml_data_check_update(enabled: bool) -> ffi::YamlUpdateStatusDto {
-    let client = match GithubClient::new("evildarkarchon", "CLASSIC-Fallout4") {
-        Ok(c) => c,
-        Err(e) => return yaml_github_client_error_dto(e),
+        String::new()
     };
 
-    let config = build_yaml_config(enabled);
-    let result = get_runtime().block_on(check_yaml_data_update(&client, config));
-    yaml_status_to_dto(result)
-}
-
-fn approved_update_from_dto(approved: &ffi::ApprovedUpdateDto) -> ApprovedUpdate {
-    ApprovedUpdate {
-        release_tag: approved.release_tag.clone(),
-        file_names: approved.file_names.clone(),
-        file_sha256: approved.file_sha256.clone(),
+    ffi::AppUpdateCheckDto {
+        outcome: outcome.as_str().to_string(),
+        severity: display.severity.as_str().to_string(),
+        label: display.label.to_string(),
+        headline: display.headline,
+        detail_lines: display.detail_lines,
+        cta_url,
+        is_actionable: display.is_actionable,
     }
 }
 
-fn yaml_report_error_dto(message: String) -> ffi::YamlUpdateReportDto {
-    ffi::YamlUpdateReportDto {
-        installed: Vec::new(),
-        failed: Vec::new(),
-        error_message: message,
-    }
+fn app_update_check_to_dto(check: AppUpdateCheck) -> ffi::AppUpdateCheckDto {
+    project_app_update_check(check.outcome, check.display)
 }
 
-fn yaml_github_client_report_error_dto(error: UpdateError) -> ffi::YamlUpdateReportDto {
-    yaml_report_error_dto(format!("github client init failed: {error}"))
-}
-
-fn yaml_report_to_dto(
-    result: Result<classic_update_core::YamlUpdateReport, UpdateError>,
-) -> ffi::YamlUpdateReportDto {
-    match result {
-        Ok(report) => ffi::YamlUpdateReportDto {
-            installed: report
-                .installed
-                .iter()
-                .map(install_outcome_to_dto)
-                .collect(),
-            failed: report.failed.iter().map(install_outcome_to_dto).collect(),
-            error_message: String::new(),
-        },
-        // Typed errors get stable, GUI-parseable prefixes so the Qt layer
-        // can route the "re-check required" message distinctly from a
-        // generic transport failure.
-        Err(UpdateError::UpdateCheckDisabled) => yaml_report_error_dto(
-            "update check disabled: enable \"Check for Updates on Startup\" and try again"
-                .to_string(),
-        ),
-        Err(UpdateError::DecisionStale { approved, manifest }) => yaml_report_error_dto(format!(
-            "decision stale: approved release `{approved}` but current manifest is `{manifest}`; re-check required"
-        )),
-        Err(UpdateError::DecisionDigestStale {
-            release_tag,
-            file,
-            approved_sha256,
-            manifest_sha256,
-        }) => yaml_report_error_dto(format!(
-            "decision stale: approved file `{file}` for release `{release_tag}` changed digest from `{approved_sha256}` to `{manifest_sha256}`; re-check required"
-        )),
-        Err(e) => yaml_report_error_dto(format!("apply_yaml_update failed: {e}")),
-    }
-}
-
-fn yaml_data_apply_update(
-    enabled: bool,
-    approved: &ffi::ApprovedUpdateDto,
-) -> ffi::YamlUpdateReportDto {
-    let client = match GithubClient::new("evildarkarchon", "CLASSIC-Fallout4") {
-        Ok(c) => c,
-        Err(e) => return yaml_github_client_report_error_dto(e),
+fn project_yaml_data_check(
+    outcome: YamlCheckOutcome,
+    display: YamlCheckDisplayContent,
+    approval: Option<YamlDataUpdateApproval>,
+) -> ffi::YamlDataCheckDto {
+    let (can_apply, approval_dto, apply_confirmation) = match (display.can_apply, approval) {
+        (true, Some(approval)) => {
+            let confirmation = approval.confirmation();
+            (
+                true,
+                approval_to_dto(&approval),
+                confirmation_to_dto(confirmation),
+            )
+        }
+        _ => (false, empty_approval_dto(), empty_confirmation_dto()),
     };
 
-    let config = build_yaml_config(enabled);
-    let approved = approved_update_from_dto(approved);
-    let result = get_runtime().block_on(apply_yaml_data_update_with_decision(
-        &client, config, &approved,
+    ffi::YamlDataCheckDto {
+        outcome: outcome.as_str().to_string(),
+        severity: display.severity.as_str().to_string(),
+        headline: display.headline,
+        detail_lines: display.detail_lines,
+        compatible_files: display
+            .compatible_files
+            .into_iter()
+            .map(|file| file.summary)
+            .collect(),
+        incompatible_files: display
+            .incompatible_files
+            .into_iter()
+            .map(|file| file.summary)
+            .collect(),
+        upgrade_notice: display.upgrade_notice.unwrap_or_default(),
+        can_apply,
+        approval: approval_dto,
+        apply_confirmation,
+    }
+}
+
+fn yaml_data_check_to_dto(check: YamlDataCheck) -> ffi::YamlDataCheckDto {
+    project_yaml_data_check(check.outcome, check.display, check.approval)
+}
+
+fn project_yaml_data_apply(
+    outcome: YamlApplyOutcome,
+    display: YamlApplyDisplayContent,
+) -> ffi::YamlDataApplyDto {
+    ffi::YamlDataApplyDto {
+        outcome: outcome.as_str().to_string(),
+        severity: display.severity.as_str().to_string(),
+        headline: display.headline,
+        detail_lines: display.detail_lines,
+        installed_lines: display.installed_lines,
+        failed_lines: display.failed_lines,
+        requires_recheck: display.requires_recheck,
+    }
+}
+
+fn yaml_data_apply_to_dto(apply: YamlDataApply) -> ffi::YamlDataApplyDto {
+    project_yaml_data_apply(apply.outcome, apply.display)
+}
+
+fn yaml_apply_malformed_approval_dto(error: &UpdateError) -> ffi::YamlDataApplyDto {
+    ffi::YamlDataApplyDto {
+        outcome: YamlApplyOutcome::Failed.as_str().to_string(),
+        severity: UpdateDisplaySeverity::Failure.as_str().to_string(),
+        headline: error.to_string(),
+        detail_lines: Vec::new(),
+        installed_lines: Vec::new(),
+        failed_lines: Vec::new(),
+        requires_recheck: false,
+    }
+}
+
+fn project_yaml_data_rollback(
+    outcome: YamlRollbackOutcome,
+    display: YamlRollbackDisplayContent,
+) -> ffi::YamlDataRollbackDto {
+    ffi::YamlDataRollbackDto {
+        outcome: outcome.as_str().to_string(),
+        severity: display.severity.as_str().to_string(),
+        headline: display.headline,
+        detail_lines: display.detail_lines,
+    }
+}
+
+fn yaml_data_rollback_to_dto(rollback: YamlDataRollback) -> ffi::YamlDataRollbackDto {
+    project_yaml_data_rollback(rollback.outcome, rollback.display)
+}
+
+// ---------------------------------------------------------------------------
+// CXX entry points
+// ---------------------------------------------------------------------------
+
+fn check_app_updates(installed_version: &str) -> ffi::AppUpdateCheckDto {
+    let check = block_on(core_check_app_updates(installed_version));
+    app_update_check_to_dto(check)
+}
+
+fn check_yaml_data_updates(installation_root: &str, enabled: bool) -> ffi::YamlDataCheckDto {
+    let check = block_on(core_check_yaml_data_updates(
+        Path::new(installation_root),
+        enabled,
     ));
-    yaml_report_to_dto(result)
+    yaml_data_check_to_dto(check)
 }
 
-fn install_outcome_to_dto(outcome: &FileInstallOutcome) -> ffi::YamlUpdateFileOutcomeDto {
-    match outcome {
-        FileInstallOutcome::Installed {
-            name,
-            schema_version,
-            created_prev,
-        } => ffi::YamlUpdateFileOutcomeDto {
-            name: name.clone(),
-            installed: true,
-            schema_version: schema_version.clone(),
-            created_prev: *created_prev,
-            failure_reason: String::new(),
-        },
-        FileInstallOutcome::Failed { name, reason } => ffi::YamlUpdateFileOutcomeDto {
-            name: name.clone(),
-            installed: false,
-            schema_version: String::new(),
-            created_prev: false,
-            failure_reason: reason.clone(),
-        },
-    }
+fn apply_yaml_data_updates(
+    installation_root: &str,
+    enabled: bool,
+    approval: &ffi::YamlDataUpdateApprovalDto,
+) -> ffi::YamlDataApplyDto {
+    let approval = match approval_from_dto(approval) {
+        Ok(approval) => approval,
+        Err(error) => return yaml_apply_malformed_approval_dto(&error),
+    };
+    let apply = block_on(core_apply_yaml_data_updates(
+        Path::new(installation_root),
+        enabled,
+        &approval,
+    ));
+    yaml_data_apply_to_dto(apply)
+}
+
+fn rollback_yaml_data_updates() -> ffi::YamlDataRollbackDto {
+    let rollback = core_rollback_yaml_data_updates();
+    yaml_data_rollback_to_dto(rollback)
+}
+
+fn yaml_data_rollback_confirmation() -> ffi::YamlOperationConfirmationDto {
+    confirmation_to_dto(core_yaml_rollback_confirmation())
 }
 
 // ---------------------------------------------------------------------------
-// App-notification bridge (app-update-manifest-notification change, §3)
+// CXX bridge block
 // ---------------------------------------------------------------------------
-//
-// Surface contract: empty-string sentinels + `classification` string for the
-// discriminator, matching `docs/api/error-contract.md`. Error case sets
-// `classification = "error"` with `error_message` populated; every other
-// field carries an empty-string sentinel. On success, the Rust
-// `NotificationStatus` is flattened (optional `display` sub-object becomes
-// `display_title` / `display_body` / `display_cta_url` with empty strings
-// where the source was `None`).
-
-/// Error discriminator in [`ffi::NotificationStatusDto::classification`];
-/// non-error classifications come directly from [`Vocabulary::as_str`].
-const CLASSIFICATION_ERROR: &str = "error";
-
-fn notification_status_to_dto(status: &NotificationStatus) -> ffi::NotificationStatusDto {
-    let (display_title, display_body, display_cta_url) = match status.display.as_ref() {
-        Some(d) => (
-            d.title.clone(),
-            d.body.clone(),
-            d.cta_url.clone().unwrap_or_default(),
-        ),
-        None => (String::new(), String::new(), String::new()),
-    };
-    ffi::NotificationStatusDto {
-        classification: status.classification.as_str().to_string(),
-        latest_version: status.latest_version.clone(),
-        published_at: status.published_at.clone(),
-        min_supported_version: status.min_supported_version.clone().unwrap_or_default(),
-        display_title,
-        display_body,
-        display_cta_url,
-        parse_error: status.parse_error.clone().unwrap_or_default(),
-        error_message: String::new(),
-    }
-}
-
-fn notification_error_dto(error: &UpdateError) -> ffi::NotificationStatusDto {
-    ffi::NotificationStatusDto {
-        classification: CLASSIFICATION_ERROR.to_string(),
-        latest_version: String::new(),
-        published_at: String::new(),
-        min_supported_version: String::new(),
-        display_title: String::new(),
-        display_body: String::new(),
-        display_cta_url: String::new(),
-        parse_error: String::new(),
-        error_message: error.to_string(),
-    }
-}
-
-fn check_app_notification(
-    owner: &str,
-    repo: &str,
-    installed_version: &str,
-) -> ffi::NotificationStatusDto {
-    match get_runtime().block_on(core_check_app_notification(owner, repo, installed_version)) {
-        Ok(status) => notification_status_to_dto(&status),
-        Err(err) => notification_error_dto(&err),
-    }
-}
-
-fn yaml_data_rollback_update() -> ffi::YamlRollbackReportDto {
-    let mut dto = ffi::YamlRollbackReportDto {
-        rolled_back: Vec::new(),
-        no_previous_version: Vec::new(),
-        failed_files: Vec::new(),
-        failure_reasons: Vec::new(),
-    };
-
-    for (requested_name, outcome) in get_runtime().block_on(rollback_yaml_data_update()) {
-        match outcome {
-            Ok(RollbackOutcome::RolledBack { file_name }) => dto.rolled_back.push(file_name),
-            Ok(RollbackOutcome::NoPreviousVersion { file_name }) => {
-                dto.no_previous_version.push(file_name);
-            }
-            Err(error) => {
-                dto.failed_files.push(requested_name);
-                dto.failure_reasons.push(error.to_string());
-            }
-        }
-    }
-
-    dto
-}
 
 #[cxx::bridge(namespace = "classic::update")]
 mod ffi {
-    /// One file entry inside [`YamlUpdateStatusDto`] or
-    /// [`YamlUpdateReportDto`]. Mirrors `YamlManifestFile` but flattens the
-    /// optional `min_client_schema`/`max_client_schema` away — the C++ GUI
-    /// doesn't read those today.
-    struct YamlUpdateFileDto {
+    /// One approved YAML Data file `(name, sha256)` entry bound to a
+    /// [`YamlDataUpdateApprovalDto`].
+    struct YamlApprovedFileDto {
+        /// Canonical YAML Data file name (e.g. `"CLASSIC Main.yaml"`).
         name: String,
-        schema_version: String,
+        /// Hex-encoded SHA-256 digest of the approved file bytes.
         sha256: String,
-        size_bytes: u64,
-        download_url: String,
     }
 
-    /// Reviewed decision captured from a prior `yaml_data_check_update` call.
-    struct ApprovedUpdateDto {
-        release_tag: String,
-        file_names: Vec<String>,
-        file_sha256: Vec<String>,
-    }
-
-    /// Discriminated status DTO. Read `tag` first:
-    /// - 0 `Disabled`: `Update Check: false`; nothing fetched.
-    /// - 1 `UpdateAvailable`: compatible_files + incompatible_files populated.
-    /// - 2 `UpToDate`: release_tag + published_at populated; nothing else.
-    /// - 3 `Unknown`: unknown_reason populated (e.g. unsupported manifest_version).
-    /// - 4 `Error`: error_message populated; manifest state unchanged on disk.
-    struct YamlUpdateStatusDto {
-        tag: u32,
-        release_tag: String,
-        published_at: String,
-        compatible_files: Vec<YamlUpdateFileDto>,
-        incompatible_files: Vec<YamlUpdateFileDto>,
-        /// Reason parallel to `incompatible_files`, same index.
-        incompatible_reasons: Vec<String>,
-        unknown_reason: String,
-        error_message: String,
-    }
-
-    /// Per-file install outcome inside [`YamlUpdateReportDto`]. When
-    /// `installed == true`, `schema_version` and `created_prev` are
-    /// populated. When `installed == false`, `failure_reason` is populated.
-    struct YamlUpdateFileOutcomeDto {
-        name: String,
-        installed: bool,
-        schema_version: String,
-        created_prev: bool,
-        failure_reason: String,
-    }
-
-    /// Result of [`yaml_data_apply_update`]. `error_message` is non-empty only
-    /// when the entire batch failed (e.g. cache dir unresolvable); a
-    /// mixed-outcome batch is still a success at the FFI level.
-    struct YamlUpdateReportDto {
-        installed: Vec<YamlUpdateFileOutcomeDto>,
-        failed: Vec<YamlUpdateFileOutcomeDto>,
-        error_message: String,
-    }
-
-    /// Aggregate result of first-party [`yaml_data_rollback_update`].
-    struct YamlRollbackReportDto {
-        /// Files whose previous generation was restored.
-        rolled_back: Vec<String>,
-        /// Files that had no previous generation to restore.
-        no_previous_version: Vec<String>,
-        /// Files whose rollback failed outright.
-        failed_files: Vec<String>,
-        /// Reason parallel to `failed_files`, same index.
-        failure_reasons: Vec<String>,
-    }
-
-    /// Result of [`check_app_notification`]. C++ callers inspect
-    /// `classification` first:
+    /// Review-bound approval captured from [`check_yaml_data_updates`] and
+    /// passed back verbatim to [`apply_yaml_data_updates`].
     ///
-    /// - `"up_to_date"` — installed `>=` manifest `latest_version`.
-    /// - `"update_available"` — installed `<` manifest `latest_version`; the
-    ///   display fields (`display_title`, `display_body`, `display_cta_url`)
-    ///   may be populated and SHOULD be surfaced to the user.
-    /// - `"deprecated_client"` — installed `<` manifest `min_supported_version`.
-    ///   `min_supported_version` carries the publisher's declared floor.
-    /// - `"unknown"` — the installed-version string could not be parsed as
-    ///   semver; `parse_error` carries the diagnostic. The caller MUST NOT
-    ///   treat this as `up_to_date`.
-    /// - `"not_published"` — no notification manifest exists on either channel.
-    ///   Manifest fields, `parse_error`, and `error_message` are empty-string
-    ///   sentinels; callers MUST NOT treat this as the `"error"` classification.
-    /// - `"error"` — both Pages and Releases fallbacks failed (or the
-    ///   manifest body was structurally invalid). `error_message` carries
-    ///   the `Display` rendering of the underlying `UpdateError`, and every
-    ///   other string field is an empty-string sentinel per
-    ///   `docs/api/error-contract.md`.
-    ///
-    /// Optional Rust fields are flattened with empty-string sentinels:
-    /// `min_supported_version == ""` means the manifest omitted the field;
-    /// `display_title == ""` means there was no display payload (in which
-    /// case `display_body` and `display_cta_url` will also be empty).
-    struct NotificationStatusDto {
-        classification: String,
-        latest_version: String,
-        published_at: String,
-        min_supported_version: String,
-        display_title: String,
-        display_body: String,
-        display_cta_url: String,
-        parse_error: String,
-        error_message: String,
+    /// Empty (`release_tag` empty, `files` empty) whenever `can_apply` is `false`.
+    struct YamlDataUpdateApprovalDto {
+        /// Reviewed manifest release tag (e.g. `"yaml-data-v2026.07.18"`).
+        release_tag: String,
+        /// Paired `(name, sha256)` entries approved for installation.
+        files: Vec<YamlApprovedFileDto>,
+    }
+
+    /// Core-owned confirmation prompt Display Content for YAML Data Apply and
+    /// Rollback prompts.
+    struct YamlOperationConfirmationDto {
+        /// Prompt heading.
+        title: String,
+        /// Primary confirmation question naming scope and counts.
+        summary: String,
+        /// Supporting detail lines (rollback retention, approved file names, etc.).
+        detail_lines: Vec<String>,
+    }
+
+    /// Projected result of [`check_app_updates`].
+    struct AppUpdateCheckDto {
+        /// Frozen `AppUpdateOutcome` Vocabulary Token:
+        /// `"up_to_date"`, `"update_available"`, `"deprecated_client"`,
+        /// `"unknown"`, `"not_published"`, or `"failed"`.
+        outcome: String,
+        /// Frozen `UpdateDisplaySeverity` Vocabulary Token:
+        /// `"info"`, `"notice"`, `"warning"`, `"failure"`, or `"success"`.
+        severity: String,
+        /// Core-owned Display Label for `outcome`.
+        label: String,
+        /// Single-line status summary ready for verbatim rendering.
+        headline: String,
+        /// Secondary detail/guidance lines ready for verbatim rendering.
+        detail_lines: Vec<String>,
+        /// Pre-validated `https://` call-to-action URL; empty when `!is_actionable`.
+        cta_url: String,
+        /// Whether this outcome invites the user to open `cta_url`.
+        is_actionable: bool,
+    }
+
+    /// Projected result of [`check_yaml_data_updates`].
+    struct YamlDataCheckDto {
+        /// Frozen `YamlCheckOutcome` Vocabulary Token:
+        /// `"disabled"`, `"up_to_date"`, `"update_available"`, `"unknown"`, or `"failed"`.
+        outcome: String,
+        /// Frozen `UpdateDisplaySeverity` Vocabulary Token:
+        /// `"info"`, `"notice"`, `"warning"`, `"failure"`, or `"success"`.
+        severity: String,
+        /// Concise primary status line ready for verbatim rendering.
+        headline: String,
+        /// Secondary detail or guidance lines.
+        detail_lines: Vec<String>,
+        /// Single-line summaries for compatible install-eligible files.
+        compatible_files: Vec<String>,
+        /// Single-line summaries for incompatible or unknown files skipped by this build.
+        incompatible_files: Vec<String>,
+        /// Upgrade notice surfaced when incompatible files exist; empty otherwise.
+        upgrade_notice: String,
+        /// Whether compatible updates are ready to apply (`approval` and
+        /// `apply_confirmation` are populated iff `true`).
+        can_apply: bool,
+        /// Review-bound approval ready for [`apply_yaml_data_updates`];
+        /// empty when `!can_apply`.
+        approval: YamlDataUpdateApprovalDto,
+        /// Confirmation prompt copy for Apply; empty when `!can_apply`.
+        apply_confirmation: YamlOperationConfirmationDto,
+    }
+
+    /// Projected result of [`apply_yaml_data_updates`].
+    struct YamlDataApplyDto {
+        /// Frozen `YamlApplyOutcome` Vocabulary Token:
+        /// `"installed"`, `"partial_failure"`, `"failed"`, `"no_changes"`,
+        /// `"disabled"`, or `"stale_approval"`.
+        outcome: String,
+        /// Frozen `UpdateDisplaySeverity` Vocabulary Token:
+        /// `"info"`, `"notice"`, `"warning"`, `"failure"`, or `"success"`.
+        severity: String,
+        /// Concise outcome headline ready for verbatim rendering.
+        headline: String,
+        /// Secondary guidance or error detail lines.
+        detail_lines: Vec<String>,
+        /// Per-file display lines for installed files.
+        installed_lines: Vec<String>,
+        /// Per-file display lines for failed files.
+        failed_lines: Vec<String>,
+        /// Whether the caller must re-run check before retrying apply
+        /// (for example, on `"stale_approval"`).
+        requires_recheck: bool,
+    }
+
+    /// Projected result of [`rollback_yaml_data_updates`].
+    struct YamlDataRollbackDto {
+        /// Frozen `YamlRollbackOutcome` Vocabulary Token:
+        /// `"rolled_back"`, `"partial_failure"`, `"no_previous_version"`, or `"failed"`.
+        outcome: String,
+        /// Frozen `UpdateDisplaySeverity` Vocabulary Token:
+        /// `"info"`, `"notice"`, `"warning"`, `"failure"`, or `"success"`.
+        severity: String,
+        /// Concise outcome headline ready for verbatim rendering.
+        headline: String,
+        /// Ordered per-file summary lines (rolled back, no previous version, failed).
+        detail_lines: Vec<String>,
     }
 
     extern "Rust" {
-        /// Check the first-party YAML Data Update Channel.
-        ///
-        /// Native CLI/GUI callers pass only the user's Update Check setting.
-        /// Rust owns installation-root discovery across the supported native
-        /// layouts, the Pages URL, `yaml-data-v*` tag namespace, current
-        /// shippable file set, accepted schema ranges, and installed-file
-        /// enrichment. `enabled == false` returns `tag == 0` without HTTP.
-        fn yaml_data_check_update(enabled: bool) -> YamlUpdateStatusDto;
+        /// Check the first-party payload-free **App Update Notification** channel
+        /// for `installed_version`.
+        fn check_app_updates(installed_version: &str) -> AppUpdateCheckDto;
 
-        /// Install exactly the files approved from a prior first-party check.
-        ///
-        /// `approved` MUST be built from `yaml_data_check_update` result data
-        /// the user reviewed: `release_tag` plus each compatible file's
-        /// `(name, sha256)`. The Rust core re-fetches the live manifest and
-        /// refuses stale release tags or digest drift before touching disk.
-        /// Installation-root discovery follows the same native layout search
-        /// as [`yaml_data_check_update`].
-        fn yaml_data_apply_update(
+        /// Check the first-party **YAML Data Update Channel** for an explicit
+        /// `installation_root` and `enabled` flag.
+        fn check_yaml_data_updates(installation_root: &str, enabled: bool) -> YamlDataCheckDto;
+
+        /// Apply a user-reviewed [`YamlDataUpdateApprovalDto`] for an explicit
+        /// `installation_root` and `enabled` flag.
+        fn apply_yaml_data_updates(
+            installation_root: &str,
             enabled: bool,
-            approved: &ApprovedUpdateDto,
-        ) -> YamlUpdateReportDto;
+            approval: &YamlDataUpdateApprovalDto,
+        ) -> YamlDataApplyDto;
 
-        /// Roll back every current first-party shippable YAML Data file.
-        ///
-        /// The Rust core owns the rollback target list. Per-file failures are
-        /// returned in `failed_files` / `failure_reasons`; a file with no
-        /// `.prev` generation is reported under `no_previous_version`.
-        fn yaml_data_rollback_update() -> YamlRollbackReportDto;
+        /// Synchronously roll back every first-party shippable YAML Data file to
+        /// its retained `.prev` copy.
+        fn rollback_yaml_data_updates() -> YamlDataRollbackDto;
 
-        /// Check for a published CLASSIC binary-release notification.
-        ///
-        /// Fetches the payload-free notification manifest Pages-first
-        /// (`https://<owner>.github.io/<repo>/app-notification/manifest-latest.json`)
-        /// with an ETag cache and falls back to listing releases filtered
-        /// by the `app-notification-v*` tag prefix. Returns a
-        /// [`NotificationStatusDto`] whose `classification` field names
-        /// the outcome; on failure, `classification = "error"` and
-        /// `error_message` is populated (empty-string sentinels on every
-        /// other string field per `docs/api/error-contract.md`).
-        ///
-        /// `owner` and `repo` identify the GitHub org / repo slug
-        /// (e.g. `"evildarkarchon"` / `"CLASSIC-Fallout4"`).
-        /// `installed_version` is the caller's current client semver; a
-        /// leading `v` or `V` is tolerated.
-        fn check_app_notification(
-            owner: &str,
-            repo: &str,
-            installed_version: &str,
-        ) -> NotificationStatusDto;
+        /// Produce core-owned confirmation prompt Display Content for rolling
+        /// back updated YAML Data.
+        fn yaml_data_rollback_confirmation() -> YamlOperationConfirmationDto;
     }
 }
 

@@ -1,45 +1,56 @@
 #pragma once
 
+#include <QMetaType>
 #include <QObject>
 #include <QString>
-#include <QVariantMap>
+#include <QStringList>
 
-/// Background worker for the CLASSIC app-update notification check via the
-/// CXX bridge entry point `classic::update::check_app_notification`.
+/// Flat, Qt-native Display Content projection of `classic::update::AppUpdateCheckDto`.
+/// Produced on a worker thread and delivered to the UI thread via a queued
+/// `updateCheckCompleted` signal.
+struct AppUpdateDisplayResult {
+    /// Frozen `AppUpdateOutcome` Vocabulary Token:
+    /// `"up_to_date"`, `"update_available"`, `"deprecated_client"`,
+    /// `"unknown"`, `"not_published"`, or `"failed"`.
+    QString outcome;
+    /// Frozen `UpdateDisplaySeverity` Vocabulary Token:
+    /// `"info"`, `"notice"`, `"warning"`, `"failure"`, or `"success"`.
+    QString severity;
+    /// Core-owned Display Label for `outcome`.
+    QString label;
+    /// Single-line status summary ready for verbatim rendering.
+    QString headline;
+    /// Secondary detail/guidance lines ready for verbatim rendering.
+    QStringList detailLines;
+    /// Pre-validated `https://` call-to-action URL; empty when `!isActionable`.
+    QString ctaUrl;
+    /// Whether this outcome invites the user to open `ctaUrl`.
+    bool isActionable = false;
+};
+
+Q_DECLARE_METATYPE(AppUpdateDisplayResult)
+
+/// Background worker for the CLASSIC payload-free App Update Notification check
+/// via the CXX bridge entry point `classic::update::check_app_updates`.
 ///
-/// Runs a single blocking call on a QThread and emits the result as a
-/// `QVariantMap` so the full `NotificationStatusDto` surface (classification,
-/// latest_version, published_at, min_supported_version, optional display
-/// payload, parse_error, error_message) can reach the UI in one signal.
-/// The thread can be cleaned up after the signal fires.
+/// Runs a single blocking call on a `QThread` and emits a typed
+/// `AppUpdateDisplayResult` carrying core-owned Display Content and frozen
+/// Vocabulary Tokens so the UI thread never blocks on network calls or
+/// duplicates update prose.
 class UpdateWorker : public QObject {
     Q_OBJECT
 
 public:
     explicit UpdateWorker(QObject* parent = nullptr);
 
-    /// Payload-map keys emitted in `updateCheckCompleted`.
-    /// Defined as constants so callers can consume the map without literal
-    /// duplication. Values mirror the fields on
-    /// `classic::update::NotificationStatusDto`.
-    static constexpr const char* kKeyClassification = "classification";
-    static constexpr const char* kKeyLatestVersion = "latestVersion";
-    static constexpr const char* kKeyPublishedAt = "publishedAt";
-    static constexpr const char* kKeyMinSupportedVersion = "minSupportedVersion";
-    static constexpr const char* kKeyDisplayTitle = "displayTitle";
-    static constexpr const char* kKeyDisplayBody = "displayBody";
-    static constexpr const char* kKeyDisplayCtaUrl = "displayCtaUrl";
-    static constexpr const char* kKeyParseError = "parseError";
-    static constexpr const char* kKeyErrorMessage = "errorMessage";
-
-    /// Classification string values; mirror `CLASSIFICATION_*` in
-    /// `cpp-bindings/classic-cpp-bridge/src/update.rs`.
-    static constexpr const char* kClassificationUpToDate = "up_to_date";
-    static constexpr const char* kClassificationUpdateAvailable = "update_available";
-    static constexpr const char* kClassificationDeprecated = "deprecated_client";
-    static constexpr const char* kClassificationUnknown = "unknown";
-    static constexpr const char* kClassificationNotPublished = "not_published";
-    static constexpr const char* kClassificationError = "error";
+    /// Frozen `AppUpdateOutcome` Vocabulary Tokens projected by
+    /// `classic::update::check_app_updates`.
+    static constexpr const char* kOutcomeUpToDate = "up_to_date";
+    static constexpr const char* kOutcomeUpdateAvailable = "update_available";
+    static constexpr const char* kOutcomeDeprecatedClient = "deprecated_client";
+    static constexpr const char* kOutcomeUnknown = "unknown";
+    static constexpr const char* kOutcomeNotPublished = "not_published";
+    static constexpr const char* kOutcomeFailed = "failed";
 
 public slots:
     /// Perform the notification check. Called after `moveToThread()`.
@@ -47,8 +58,5 @@ public slots:
 
 signals:
     /// Emitted when the notification check completes (success or failure).
-    /// The map is guaranteed to contain `kKeyClassification`; every other
-    /// key holds a `QString` (possibly empty) mirroring the corresponding
-    /// `NotificationStatusDto` field.
-    void updateCheckCompleted(const QVariantMap& result);
+    void updateCheckCompleted(const AppUpdateDisplayResult& result);
 };

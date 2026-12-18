@@ -20,7 +20,6 @@
 //! - `ini_parser`: INI file parsing and validation
 //! - `platform`: Platform-specific implementations (Windows/Linux)
 //! - `error`: Unified error types
-//! - `notification_cache`: Per-user app-notification cache directory under the OS cache root
 //!
 //! The per-user YAML Data cache location (`CLASSIC/yaml-cache`) is YAML file policy and is
 //! owned by `classic_config_core::yaml_cache`; this crate does not resolve or re-export it.
@@ -72,7 +71,6 @@ mod checker;
 mod docs_path;
 mod game_path;
 mod ini_parser;
-mod notification_cache;
 
 pub use checker::{DocumentsCheckResult, DocumentsCheckState, DocumentsChecker, IniCheckResult};
 pub use docs_path::DocsPathFinder;
@@ -81,10 +79,6 @@ pub use error::{
 };
 pub use game_path::{GamePathFinder, normalize_game_executable_path, parse_xse_log};
 pub use ini_parser::IniFile;
-pub use notification_cache::{
-    ensure_notification_cache_dir, ensure_notification_cache_dir_with_env, notification_cache_dir,
-    notification_cache_dir_with_env,
-};
 pub use validator::{
     validate_game_and_documents_paths, validate_required_files, validate_settings_path,
 };

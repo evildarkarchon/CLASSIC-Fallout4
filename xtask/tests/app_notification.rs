@@ -600,14 +600,16 @@ fn manifest_json_is_byte_exact() {
 fn the_generated_manifest_deserializes_in_the_client() {
     let (_, repo) = generate(FULL_SOURCE, Some("2026-06-02T12:34:56Z"));
     let bytes = std::fs::read(repo.path().join("staging/nested/manifest.json")).expect("written");
-    let manifest: classic_update_core::notification::AppNotificationManifest =
-        serde_json::from_slice(&bytes).expect("the client's manifest type deserializes it");
-    assert_eq!(manifest.release_tag, "v9.2.0-rc.1");
-    assert_eq!(manifest.published_at, "2026-06-02T12:34:56Z");
-    assert_eq!(manifest.min_supported_version.as_deref(), Some("9.0.0"));
+    classic_update_core::contract::validate_app_notification_manifest_json(&bytes)
+        .expect("the client accepts the generated notification manifest");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&bytes).expect("generated manifest is valid JSON");
+    assert_eq!(manifest["release_tag"], "v9.2.0-rc.1");
+    assert_eq!(manifest["published_at"], "2026-06-02T12:34:56Z");
+    assert_eq!(manifest["min_supported_version"], "9.0.0");
     assert_eq!(
-        manifest.display.expect("display").cta_url.as_deref(),
-        Some("https://example.invalid/changelog")
+        manifest["display"]["cta_url"],
+        "https://example.invalid/changelog"
     );
 }
 

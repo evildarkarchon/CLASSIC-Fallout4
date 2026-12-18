@@ -134,11 +134,16 @@ Six enums covering Game Setup Intake and FCX configuration issues, adopted so se
 
 ### From [`classic-update-core`](classic-update-core.md)
 
-One enum covering payload-free App Update Notification outcomes, adopted so frontends (`classic-tui`, and future `classic-iced`) render classification labels and structured update Display Content without maintaining local naming tables.
+Six enums covering **App Update Notification** and **YAML Data Update Channel** outcomes and severity hints ([ADR-0018](../adr/0018-deepened-first-party-update-channels.md)), adopted so every frontend (`classic-iced`, `classic-tui`, and `classic-cli` / `classic-gui` via `classic::update`) branches on frozen **Vocabulary Tokens** and renders Rust-owned **Display Content** without local naming tables or numeric tag switches.
 
 | Enum | Notes |
 | --- | --- |
-| `Classification` | Five variants (`up_to_date`, `update_available`, `deprecated_client`, `unknown`, `not_published`) matching the frozen serde wire format and CXX bridge discriminators. Display Labels: `Up to date`, `Update available`, `Client deprecated`, `Unknown status`, `Not published`. Exposes `Classification::display_label()` as a forwarding convenience wrapper around `Vocabulary::label()`. Audited by `ui-applications/classic-tui/tests/shared_runtime_audit.rs`. |
+| `Classification` | Five variants (`up_to_date`, `update_available`, `deprecated_client`, `unknown`, `not_published`). Display Labels: `Up to date`, `Update available`, `Client deprecated`, `Unknown status`, `Not published`. Exposes `display_label()`. Audited by `ui-applications/classic-tui/tests/shared_runtime_audit.rs`. |
+| `UpdateDisplaySeverity` | Five neutral severity hints (`info`, `notice`, `warning`, `failure`, `success`) projected onto `classic::update` DTOs and Display Content structs. |
+| `AppUpdateOutcome` | Six variants (`up_to_date`, `update_available`, `deprecated_client`, `unknown`, `not_published`, `failed`), lifting `Classification` plus operational/parse failure into total `AppUpdateCheck` results. |
+| `YamlCheckOutcome` | Five variants (`disabled`, `up_to_date`, `update_available`, `unknown`, `failed`) for total `YamlDataCheck` results. |
+| `YamlApplyOutcome` | Six variants (`installed`, `partial_failure`, `failed`, `no_changes`, `disabled`, `stale_approval`) for total `YamlDataApply` results. |
+| `YamlRollbackOutcome` | Four variants (`rolled_back`, `partial_failure`, `no_previous_version`, `failed`) for total synchronous `YamlDataRollback` results. |
 
 ## Testing
 

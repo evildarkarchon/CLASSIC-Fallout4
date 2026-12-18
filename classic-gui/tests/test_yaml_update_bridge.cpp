@@ -1,15 +1,9 @@
-// Qt Test coverage for the yaml-update-delivery FFI surface consumed by
-// classic-gui. The GUI links classic_cxx_bridge directly (see
-// `link_classic_gui_rust_bridge` in tests/CMakeLists.txt) and calls
-// `classic::update::yaml_data_check_update` / `yaml_data_apply_update` /
-// `yaml_data_rollback_update`; the lower-level generic `yaml_*` compatibility
-// functions left the bridge with no frontend caller (#309). These tests prove
-// the FFI round-trip works end to end through the Qt harness — same assurance
-// the classic-cli-bridge-tests target gives the CLI side.
+// Qt Test coverage for the deepened ADR-0018 `classic::update` CXX bridge
+// surface consumed by `classic-gui`, plus the `classic::config::load_help_popup_main`
+// round-trip check.
 //
 // Running requires the full MSVC + vcpkg + Qt 6 environment via
-// `classic-gui/build_gui.ps1 -Test`; Qt Test binaries register with CTest
-// via the `add_classic_gui_qt_test` helper.
+// `pwsh -ExecutionPolicy Bypass -File classic-gui/build_gui.ps1 -Test`.
 
 #include <QtTest/QtTest>
 
@@ -21,16 +15,10 @@
 #include <QFile>
 #include <QStringList>
 #include <QTemporaryDir>
-#include <cstdint>
 #include <optional>
 #include <string>
 
 namespace {
-
-// Tags parallel the `TAG_*` constants in
-// `cpp-bindings/classic-cpp-bridge/src/update.rs`. Keep in sync when the
-// bridge adds a new status case.
-constexpr std::uint32_t kTagDisabled = 0u;
 
 class ScopedEnvVar {
 public:
@@ -60,73 +48,146 @@ private:
     std::optional<QByteArray> m_previous;
 };
 
+QString toQString(const rust::String& value)
+{
+    return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
+}
+
 } // namespace
 
 class YamlUpdateBridgeTests : public QObject {
     Q_OBJECT
 
 private slots:
-    // Verifies the `Update Check: false` short-circuit: the bridge returns
-    // `tag == Disabled` without attempting any HTTP call.
-    void yaml_data_check_update_disabled_short_circuits();
+    // Verifies `classic::update::check_app_updates` rejects empty versions
+    // offline with frozen Vocabulary Tokens and core-owned Display Content.
+    void check_app_updates_empty_version_projects_failed_tokens();
 
-    // Verifies the production apply path refuses when Update Check is off, before
-    // any HTTP, so an attached decision cannot install anything.
-    void yaml_data_apply_update_disabled_installs_nothing();
+    // Verifies `classic::update::check_yaml_data_updates` short-circuits when
+    // disabled using explicit Installation Root, frozen tokens, and empty approval.
+    void check_yaml_data_updates_disabled_short_circuits_with_explicit_root();
 
-    // Verifies the first-party rollback reports every shippable file, whether or
-    // not the yaml-cache holds a previous generation for it.
-    void yaml_data_rollback_update_reports_first_party_files();
+    // Verifies `classic::update::check_yaml_data_updates` rejects an empty
+    // Installation Root offline with frozen failure tokens.
+    void check_yaml_data_updates_empty_root_fails_without_network();
+
+    // Verifies `classic::update::apply_yaml_data_updates` honors disabled gating
+    // and rejects malformed approvals via paired `YamlApprovedFileDto` entries.
+    void apply_yaml_data_updates_disabled_and_malformed_approval();
+
+    // Verifies synchronous `rollback_yaml_data_updates` and
+    // `yaml_data_rollback_confirmation` round-trip across the CXX bridge.
+    void rollback_yaml_data_updates_and_confirmation_round_trip();
 
     // Verifies `classic::config::load_help_popup_main` returns trimmed prose for a
     // valid Installation Root and throws `rust::Error` for an empty or missing root.
     void config_load_help_popup_main_round_trips_across_cxx_bridge();
 };
 
-void YamlUpdateBridgeTests::yaml_data_check_update_disabled_short_circuits()
+void YamlUpdateBridgeTests::check_app_updates_empty_version_projects_failed_tokens()
 {
-    const auto status = classic::update::yaml_data_check_update(/*enabled=*/false);
+    const auto dto = classic::update::check_app_updates(rust::Str(""));
 
-    QCOMPARE(status.tag, kTagDisabled);
-    QVERIFY(std::string(status.error_message).empty());
-    QVERIFY(status.compatible_files.empty());
-    QVERIFY(status.incompatible_files.empty());
+    QCOMPARE(toQString(dto.outcome), QStringLiteral("failed"));
+    QCOMPARE(toQString(dto.severity), QStringLiteral("failure"));
+    QVERIFY(!toQString(dto.label).isEmpty());
+    QVERIFY(!toQString(dto.headline).isEmpty());
+    QVERIFY(toQString(dto.cta_url).isEmpty());
+    QVERIFY(!dto.is_actionable);
 }
 
-void YamlUpdateBridgeTests::yaml_data_apply_update_disabled_installs_nothing()
+void YamlUpdateBridgeTests::check_yaml_data_updates_disabled_short_circuits_with_explicit_root()
 {
-    classic::update::ApprovedUpdateDto approved{};
-    approved.release_tag = "yaml-data-v-test";
-    approved.file_names.push_back("CLASSIC Main.yaml");
-    approved.file_sha256.push_back("deadbeef");
+    QTemporaryDir installRoot;
+    QVERIFY(installRoot.isValid());
+    const QByteArray rootUtf8 = installRoot.path().toUtf8();
 
-    const auto report = classic::update::yaml_data_apply_update(/*enabled=*/false, approved);
+    const auto dto = classic::update::check_yaml_data_updates(
+        rust::Str(rootUtf8.constData(), static_cast<std::size_t>(rootUtf8.size())), /*enabled=*/false);
 
-    QVERIFY(report.installed.empty());
-    QVERIFY(report.failed.empty());
-    QVERIFY2(std::string(report.error_message).rfind("update check disabled:", 0) == 0,
-             "A disabled apply must refuse with the stable `update check disabled:` prefix");
+    QCOMPARE(toQString(dto.outcome), QStringLiteral("disabled"));
+    QCOMPARE(toQString(dto.severity), QStringLiteral("notice"));
+    QVERIFY(!toQString(dto.headline).isEmpty());
+    QVERIFY(!dto.detail_lines.empty());
+    QVERIFY(dto.compatible_files.empty());
+    QVERIFY(dto.incompatible_files.empty());
+    QVERIFY(toQString(dto.upgrade_notice).isEmpty());
+    QVERIFY(!dto.can_apply);
+    QVERIFY(toQString(dto.approval.release_tag).isEmpty());
+    QVERIFY(dto.approval.files.empty());
+    QVERIFY(toQString(dto.apply_confirmation.title).isEmpty());
 }
 
-void YamlUpdateBridgeTests::yaml_data_rollback_update_reports_first_party_files()
+void YamlUpdateBridgeTests::check_yaml_data_updates_empty_root_fails_without_network()
 {
-    const auto report = classic::update::yaml_data_rollback_update();
-    QStringList names;
-    for (const auto& fileName : report.rolled_back) {
-        names.push_back(QString::fromStdString(std::string(fileName)));
-    }
-    for (const auto& fileName : report.no_previous_version) {
-        names.push_back(QString::fromStdString(std::string(fileName)));
-    }
-    for (const auto& fileName : report.failed_files) {
-        names.push_back(QString::fromStdString(std::string(fileName)));
-    }
+    const auto dto = classic::update::check_yaml_data_updates(rust::Str(""), /*enabled=*/true);
 
-    QVERIFY2(names.contains(QStringLiteral("CLASSIC Main.yaml")),
-             "First-party rollback must include CLASSIC Main.yaml");
-    QVERIFY2(names.contains(QStringLiteral("CLASSIC Fallout4.yaml")),
-             "First-party rollback must include CLASSIC Fallout4.yaml");
-    QCOMPARE(report.failed_files.size(), report.failure_reasons.size());
+    QCOMPARE(toQString(dto.outcome), QStringLiteral("failed"));
+    QCOMPARE(toQString(dto.severity), QStringLiteral("failure"));
+    QVERIFY(!toQString(dto.headline).isEmpty());
+    QVERIFY(!dto.can_apply);
+}
+
+void YamlUpdateBridgeTests::apply_yaml_data_updates_disabled_and_malformed_approval()
+{
+    QTemporaryDir installRoot;
+    QVERIFY(installRoot.isValid());
+    const QByteArray rootUtf8 = installRoot.path().toUtf8();
+    const rust::Str rootStr(rootUtf8.constData(), static_cast<std::size_t>(rootUtf8.size()));
+
+    classic::update::YamlDataUpdateApprovalDto validApproval{};
+    validApproval.release_tag = "yaml-data-v-test";
+    classic::update::YamlApprovedFileDto fileEntry{};
+    fileEntry.name = "CLASSIC Main.yaml";
+    fileEntry.sha256 = std::string(64, 'a');
+    validApproval.files.push_back(std::move(fileEntry));
+
+    const auto disabledDto = classic::update::apply_yaml_data_updates(rootStr, /*enabled=*/false, validApproval);
+
+    QCOMPARE(toQString(disabledDto.outcome), QStringLiteral("disabled"));
+    QCOMPARE(toQString(disabledDto.severity), QStringLiteral("notice"));
+    QVERIFY(!toQString(disabledDto.headline).isEmpty());
+    QVERIFY(disabledDto.installed_lines.empty());
+    QVERIFY(disabledDto.failed_lines.empty());
+    QVERIFY(!disabledDto.requires_recheck);
+
+    classic::update::YamlDataUpdateApprovalDto malformedApproval{};
+    const auto malformedDto = classic::update::apply_yaml_data_updates(rootStr, /*enabled=*/true, malformedApproval);
+
+    QCOMPARE(toQString(malformedDto.outcome), QStringLiteral("failed"));
+    QCOMPARE(toQString(malformedDto.severity), QStringLiteral("failure"));
+    QVERIFY(!toQString(malformedDto.headline).isEmpty());
+    QVERIFY(!malformedDto.requires_recheck);
+}
+
+void YamlUpdateBridgeTests::rollback_yaml_data_updates_and_confirmation_round_trip()
+{
+    const auto confirmation = classic::update::yaml_data_rollback_confirmation();
+    QVERIFY(!toQString(confirmation.title).isEmpty());
+    QVERIFY(!toQString(confirmation.summary).isEmpty());
+    QVERIFY(!confirmation.detail_lines.empty());
+
+    QTemporaryDir cacheDir;
+    QVERIFY(cacheDir.isValid());
+    const QByteArray cachePath = cacheDir.path().toUtf8();
+    const ScopedEnvVar localAppData("LOCALAPPDATA", cachePath);
+    const ScopedEnvVar xdgCacheHome("XDG_CACHE_HOME", cachePath);
+
+    const auto rollback = classic::update::rollback_yaml_data_updates();
+
+    QCOMPARE(toQString(rollback.outcome), QStringLiteral("no_previous_version"));
+    QCOMPARE(toQString(rollback.severity), QStringLiteral("info"));
+    QVERIFY(!toQString(rollback.headline).isEmpty());
+
+    QStringList details;
+    for (const auto& line : rollback.detail_lines) {
+        details.push_back(toQString(line));
+    }
+    const QString joined = details.join(QLatin1Char('\n'));
+    QVERIFY2(joined.contains(QStringLiteral("CLASSIC Main.yaml")),
+             "First-party rollback detail_lines must include CLASSIC Main.yaml");
+    QVERIFY2(joined.contains(QStringLiteral("CLASSIC Fallout4.yaml")),
+             "First-party rollback detail_lines must include CLASSIC Fallout4.yaml");
 }
 
 void YamlUpdateBridgeTests::config_load_help_popup_main_round_trips_across_cxx_bridge()
@@ -154,8 +215,7 @@ void YamlUpdateBridgeTests::config_load_help_popup_main_round_trips_across_cxx_b
     const QByteArray rootUtf8 = installRoot.path().toUtf8();
     const auto helpText = classic::config::load_help_popup_main(
         rust::Str(rootUtf8.constData(), static_cast<std::size_t>(rootUtf8.size())));
-    QCOMPARE(QString::fromUtf8(helpText.data(), static_cast<qsizetype>(helpText.size())),
-             QStringLiteral("GUI Help Line 1\n  GUI Help Line 2"));
+    QCOMPARE(toQString(helpText), QStringLiteral("GUI Help Line 1\n  GUI Help Line 2"));
 
     bool emptyThrew = false;
     try {

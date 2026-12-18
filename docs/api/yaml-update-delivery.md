@@ -7,7 +7,7 @@ This page describes the cross-crate YAML data update flow. For per-crate APIs, s
 - [`classic-shared-core`](classic-shared-core.md#schema-compatibility) (`yaml` module) — `SchemaVersion`, `SchemaCompat`, `extract_schema_version`, `schema_compat_check`
 - [`classic-config-core`](classic-config-core.md) — config-owned `inspect_installed_yaml_data`, compatibility metadata, exact-byte identity, semantic validation, installed candidate policy, the per-user YAML cache location (`yaml_cache_dir`, `ensure_yaml_cache_dir`), and verified install / rollback (`install_atomic`, `rollback`; moved from `classic-file-io-core` in #248, still returning `FileIOError`; read-path `self_heal` retired in ADR-0017)
 - [`classic-durable-publication`](classic-durable-publication.md) — `install_verified`, the shared durability sequence underneath `install_atomic`, plus the `.prev` rollback generation and the install lock that `rollback` serializes on
-- [`classic-update-core`](classic-update-core.md) — `yaml_update` module, first-party `check_yaml_data_update`, `apply_yaml_data_update_with_decision`, `rollback_yaml_data_update`, plus lower-level generic `check_yaml_update`, `apply_yaml_update_with_decision`, `rollback_yaml_update`, `ApprovedUpdate`, and Rust-owned Display Content helpers in `display` (`describe_yaml_update_status`, `describe_yaml_apply_confirmation`, `describe_yaml_apply_report`, `describe_yaml_apply_error`, `describe_yaml_rollback_confirmation`, `describe_yaml_rollback_outcomes`)
+- [`classic-update-core`](classic-update-core.md) — deepened first-party interface ([ADR-0018](../adr/0018-deepened-first-party-update-channels.md)): Tier-1 `check_yaml_data_updates`, `apply_yaml_data_updates`, synchronous `rollback_yaml_data_updates`, and `yaml_rollback_confirmation`; Tier-2 `UpdateChannel::custom(UpdateOverrides)` for process-env-free test/mirror overrides; immutable `YamlDataUpdateApproval`; total outcome structs (`YamlDataCheck`, `YamlDataApply`, `YamlDataRollback`) carrying frozen **Vocabulary Tokens** and Rust-owned **Display Content**; plus narrow `classic_update_core::contract` publish-rule validators for `xtask`
 
 ---
 
@@ -52,97 +52,102 @@ The embedded default mirror has an independent content-freshness gate because th
 ## 2. Runtime flow (client side)
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│ 1. check_yaml_data_update(client, config):                       │
-│      - honors `Update Check: false` (short-circuits to Disabled) │
-│      - derives the first-party Pages URL from client owner/repo   │
-│      - owns the `yaml-data-v*` tag namespace and schema entries   │
-│      - GET canonical Pages manifest URL (If-None-Match ETag)     │
-│      - fallback: GET /repos/<owner>/<repo>/releases,             │
-│        filter tag prefix `yaml-data-v`, pick highest-sorted tag, │
-│        download that release's manifest.json asset.              │
-│      - config core inspects Installed Main/game independently,   │
-│        applying exact-byte compatibility + semantic validation,  │
-│        updated/previous/bundled selection, and diagnostics.      │
-│      - projects selected schema + sha256 into the classifier so  │
-│        content identity (not schema_version) drives freshness.   │
-│      - returns UpdateAvailable | UpToDate | Disabled | Unknown.  │
-├──────────────────────────────────────────────────────────────────┤
-│ 2. apply_yaml_data_update_with_decision(client, config, approved):│
-│      - refuses if config.enabled == false                        │
-│        → UpdateError::UpdateCheckDisabled (no HTTP).             │
-│      - runs a fresh first-party check to reclassify.             │
-│      - compares manifest.release_tag vs approved.release_tag.    │
-│        Mismatch → UpdateError::DecisionStale (no install).       │
-│      - installs only files whose name appears in                 │
-│        approved.file_names AND that the fresh classifier still   │
-│        marks compatible. See §2b "Reviewed-decision contract".   │
-│      - 2a) legacy path apply_yaml_update(client, status) is      │
-│           retained for internal reuse but MUST NOT be exposed    │
-│           to review-then-apply UI flows — it has no staleness    │
-│           check.                                                 │
-├──────────────────────────────────────────────────────────────────┤
-│ 3. rollback_yaml_data_update():                                  │
-│      - expands the Rust-owned first-party shippable target list   │
-│      - swaps <cache>/<file> ↔ <cache>/<file>.prev per target     │
-│      - groups RolledBack, NoPreviousVersion, and failures.       │
-└──────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│ 1. check_yaml_data_updates(installation_root, enabled) -> YamlDataCheck:│
+│      - honors `enabled == false` (short-circuits to Disabled; no I/O)   │
+│      - rejects an empty Installation Root upfront before any I/O        │
+│      - owns first-party repo coordinates, canonical Pages manifest URL, │
+│        `yaml-data-v*` tag namespace, and shippable schema entries       │
+│      - GET canonical Pages manifest URL (If-None-Match ETag)            │
+│      - fallback: GET /repos/<owner>/<repo>/releases,                    │
+│        filter tag prefix `yaml-data-v`, pick highest-sorted tag,        │
+│        download that release's manifest.json asset.                     │
+│      - config core inspects Installed Main/game independently at        │
+│        `installation_root`, applying exact-byte compatibility +         │
+│        semantic validation, updated/previous/bundled selection, and     │
+│        diagnostics.                                                     │
+│      - projects selected schema + sha256 into the internal classifier   │
+│        so content identity (not schema_version) drives freshness.       │
+│      - returns total `YamlDataCheck` (`outcome`, `display`, optional    │
+│        `approval: YamlDataUpdateApproval`, and `.error()`).             │
+├─────────────────────────────────────────────────────────────────────────┤
+│ 2. apply_yaml_data_updates(installation_root, enabled, &approval)       │
+│      -> YamlDataApply:                                                  │
+│      - refuses if `enabled == false`                                    │
+│        → `YamlApplyOutcome::Disabled` (`UpdateError::UpdateCheckDisabled`,│
+│          no HTTP).                                                      │
+│      - rejects an empty Installation Root upfront before any I/O.       │
+│      - runs a fresh first-party check to reclassify.                    │
+│      - compares manifest.release_tag vs approval.release_tag().         │
+│        Mismatch → `YamlApplyOutcome::StaleApproval`                     │
+│        (`UpdateError::DecisionStale`, no install).                      │
+│      - verifies every approved file's SHA-256 still matches the live    │
+│        manifest (`UpdateError::DecisionDigestStale` → `StaleApproval`). │
+│      - installs only files approved in `approval` AND still marked      │
+│        compatible by the fresh classifier. See §2b below.               │
+├─────────────────────────────────────────────────────────────────────────┤
+│ 3. rollback_yaml_data_updates() -> YamlDataRollback (synchronous):      │
+│      - expands the Rust-owned first-party shippable target list         │
+│      - swaps <cache>/<file> ↔ <cache>/<file>.prev per target on disk    │
+│        (no Tokio runtime or network call)                               │
+│      - returns total `YamlDataRollback` (`outcome`, `display`,          │
+│        `.errors()`).                                                    │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
-The lower-level generic interface remains available for tests and unusual
-hosts. Generic callers pass `pages_url`,
-`tag_prefix`, and a caller-built `ClientSchemaSet` to
-`check_yaml_update` / `apply_yaml_update_with_decision`, or a single
-`file_name` to `rollback_yaml_update`. Generic checks honor the caller-supplied
-`ClientSchemaSet` strictly without probing cache or bundled directories on disk:
-entries that omit both `installed` and `installed_sha256` classify as
-not-yet-installed rather than reading on-disk YAML files.
-Native first-party callers should use the `yaml_data_*` helpers so installed
-selection and channel policy stay in Rust.
+The lower-level generic channel functions (`check_yaml_update`,
+`apply_yaml_update_with_decision`, `rollback_yaml_update`) and `GithubClient`
+are crate-private (`pub(crate)`) under
+[ADR-0018](../adr/0018-deepened-first-party-update-channels.md); the
+approval-free `apply_yaml_update` entry point is retired outright. Tests and
+alternate hosts use the uniform, process-env-free Tier-2 seam
+`UpdateChannel::custom(UpdateOverrides)` (including
+`UpdateOverrides::for_local_server(url).with_cache_root(dir)`), which supports
+check, full local-HTTP asset downloads during apply, and synchronous rollback
+against isolated temp caches without mutating process environment variables.
 
 ### 2a. Freshness model (content identity, not `schema_version`)
 
-`classify_manifest` answers two independent questions per file:
+Internal manifest classification answers two independent questions per file:
 
 1. **Is the file compatible?** — `schema_compat_check(manifest, client.accepted)` plus the manifest-published `min_client_schema` / `max_client_schema` bounds. Same rules as before.
-2. **Is the file fresh?** — if the installed sha256 is known, a file is fresher iff `manifest.sha256 != installed_sha256`. First-party checks always receive that digest from config inspection of the same exact bytes used for schema and semantic validation. Generic callers may omit a digest; in that compatibility case classification falls back to `manifest.schema_version > installed.schema_version`.
+2. **Is the file fresh?** — if the installed sha256 is known, a file is fresher iff `manifest.sha256 != installed_sha256`. First-party checks always receive that digest from config inspection of the same exact bytes used for schema and semantic validation.
 
 This is what prevents the "data-only release ships but `schema_version` is unchanged" failure mode. A release that adds new crash suspects, mod conflicts, or FormID fixes produces a different sha256, so it is always detected as fresh. Conversely, a release that bumps `schema_version` without actually changing bytes (publisher quirk) short-circuits to UpToDate, because the installed and manifest sha are identical.
 
 The compatibility and freshness checks are distinct — a file must pass both to be install-eligible.
 
-### 2b. Reviewed-decision contract
+### 2b. Reviewed-decision contract (**YAML Data Update Approval**)
 
 Review-and-apply is two logical steps separated by an unbounded amount of time (the user reads the confirmation dialog, switches tabs, goes to lunch). Between those steps the published manifest can rotate to a new `release_tag`. A naive apply that re-fetches and installs whatever the live manifest currently advertises would silently install a release the user never saw.
 
-`ApprovedUpdate { release_tag, file_names, file_sha256 }` closes that hole. Produced from a prior `check_yaml_update` result:
+`YamlDataUpdateApproval` (**YAML Data Update Approval**) closes that hole. Produced as `check.approval` from a prior `check_yaml_data_updates` result (or reconstituted at the CXX seam via `YamlDataUpdateApproval::try_from_parts(release_tag, files)`):
 
-- `release_tag` — the tag the user reviewed on the confirmation dialog.
-- `file_names` — the canonical names of every file the user saw in the `compatible_files` list.
-- `file_sha256` — the manifest-advertised digest for each approved file, aligned by index with `file_names`.
+- `release_tag()` — the non-empty release tag the user reviewed on the confirmation dialog.
+- `files()` — slice of `ApprovedYamlFile { name, sha256 }` enforcing unique Windows-normalized basenames, exclusion of **Local Ignore YAML Data** (`CLASSIC Ignore.yaml`), and 64-hex SHA-256 digests.
+- `confirmation()` — produces the Rust-owned `YamlOperationConfirmation` (`title`, `summary`, `detail_lines`) presented before apply.
 
-`apply_yaml_update_with_decision` enforces four gates in order:
+`apply_yaml_data_updates` enforces five gates in order:
 
-1. `config.enabled == false` → `UpdateError::UpdateCheckDisabled` (no HTTP). Honors the `Update Check: false` setting end-to-end so a user that toggled the setting off between check and apply cannot still trigger a network install.
-2. Fetch + classify the current manifest.
-3. If the fresh manifest's `release_tag` differs from `approved.release_tag` → `UpdateError::DecisionStale`. Refuses to install a different release than the one the user confirmed.
-4. If a fresh manifest entry keeps the same file name but advertises a different `sha256` than `approved.file_sha256[i]` → `UpdateError::DecisionDigestStale`. Same tag plus same file name is not sufficient consent when the bytes changed.
-5. Install only the intersection of `approved.file_names` ∩ `fresh.compatible_files`. An approved file that is no longer in the current manifest's compatible set is reported as a failure with a `re-check required` reason rather than silently dropped.
+1. `enabled == false` → `YamlApplyOutcome::Disabled` (`UpdateError::UpdateCheckDisabled`, no HTTP). Honors the `Update Check: false` setting end-to-end so a user that toggled the setting off between check and apply cannot still trigger a network install.
+2. Empty `installation_root` → `YamlApplyOutcome::Failed` (no HTTP).
+3. Fetch + classify the current manifest.
+4. If the fresh manifest's `release_tag` differs from `approval.release_tag()` → `YamlApplyOutcome::StaleApproval` (`UpdateError::DecisionStale`, `display.requires_recheck == true`). Refuses to install a different release than the one the user confirmed.
+5. If a fresh manifest entry keeps the same file name but advertises a different `sha256` than the approved `ApprovedYamlFile.sha256` → `YamlApplyOutcome::StaleApproval` (`UpdateError::DecisionDigestStale`, `display.requires_recheck == true`). Same tag plus same file name is not sufficient consent when the bytes changed.
+6. Install only the intersection of `approval.files()` ∩ `fresh.compatible_files`. An approved file that is no longer in the current manifest's compatible set is reported as a failure requiring re-check rather than silently dropped.
 
-CXX bridge contract:
+CXX bridge contract (`classic::update`, [ADR-0018](../adr/0018-deepened-first-party-update-channels.md)):
 
-- Native C++ bridge callers use `yaml_data_check_update(enabled)`, `yaml_data_apply_update(enabled, approved)`, and `yaml_data_rollback_update()`. For check/apply, the Rust first-party helper discovers the Installation Root through config's shared [`locate_installation_root`](classic-config-core.md#installation-root-location) (executable directory, CWD, executable parent/grandparent, and the supported `install` children), which requires the selected root to contain `CLASSIC Data`. The bridge returns the same status/apply DTO shapes as the generic functions; rollback returns an aggregate `YamlRollbackReportDto`. Typed apply errors map to stable `error_message` prefixes: `"update check disabled: ..."` and `"decision stale: ..."`. GUI / CLI consumers parse the prefix.
-- The native CLI exposes those first-party operations as `--check-yaml-updates`, `--apply-yaml-updates`, and `--rollback-yaml-updates`. Check/apply first locate the Installation Root through the same shared locator; with no match they print "CLASSIC Data not found" and exit `2` before the runtime, network, or any install work (there is no working-directory fallback). They then open the typed `UpdatePreferencesDto` from that root, surface User Settings validation or migration diagnostics, and pass its safety-adjusted policy bit to the update bridge; they do not interpret a raw User Settings key path. Rollback is local-only and does not perform a network check.
-- The native GUI opens Update Check and the canonical `GitHub` / `Both` Update Source token as part of one revision-cohesive `GuiSettingsSnapshotDto`. The Settings dialog writes either preference only through the all-or-nothing revision-anchored User Settings Update commit seam (`user_settings_commit_update`); cancel, validation rejection, and revision conflicts cannot partially change update policy. The YAML Data network gate continues to use the accepted `Update Check` value.
-- The lower-level generic C++ bridge helpers (`yaml_check_update`, `yaml_apply_update`, `yaml_rollback_update`) left the bridge with no frontend caller (#309); the generic updater they wrapped remains Rust API.
+- Native C++ bridge callers use `check_yaml_data_updates(installation_root, enabled)`, `apply_yaml_data_updates(installation_root, enabled, approval)`, `rollback_yaml_data_updates()`, and `yaml_data_rollback_confirmation()`. Both check and apply require an explicit **Installation Root** from the caller (obtained via `classic::config::locate_installation_root` at startup); `classic::update` performs no hidden process-wide root discovery.
+- Every DTO carries frozen snake_case **Vocabulary Token** strings (`outcome`, `severity`), core-owned **Display Content** (`headline`, `detail_lines`, `compatible_files`, `incompatible_files`, `upgrade_notice`, `installed_lines`, `failed_lines`, `apply_confirmation`), `can_apply` / `requires_recheck` booleans, and paired `YamlApprovedFileDto { name, sha256 }` inside `YamlDataUpdateApprovalDto`. There are no numeric `TAG_*` discriminators and no `"decision stale:"` string-prefix parsing in C++.
+- The native CLI exposes those operations as `--check-yaml-updates`, `--apply-yaml-updates`, and `--rollback-yaml-updates`. Check/apply first locate the **Installation Root** through `classic::config::locate_installation_root`; with no match they print "CLASSIC Data not found" and exit `2` before runtime, network, or install work. They then open typed `UpdatePreferencesDto` from that root, surface User Settings validation or migration diagnostics, and pass the explicit root and policy bit to `classic::update`, rendering Rust **Display Content** verbatim. Rollback is local-only and synchronous.
+- The native GUI opens Update Check and the canonical `GitHub` / `Both` Update Source token as part of one revision-cohesive `GuiSettingsSnapshotDto`, writes edits through `user_settings_commit_update`, passes explicit **Installation Root** on check and apply, uses `check.apply_confirmation` and `yaml_data_rollback_confirmation()` for confirmation dialogs, and renders Rust **Display Content** verbatim.
 
-All generic compatibility seams still reserve `CLASSIC Ignore.yaml` case-insensitively. Registering it in a caller-supplied schema set cannot make it classifiable or installable, and direct rollback refuses it before cache resolution.
+**Local Ignore YAML Data** (`CLASSIC Ignore.yaml`) remains reserved user-owned state across every check, approval, install, and rollback path (rejected case-insensitively).
 
 ### Installation-root resolution
 
-First-party checks identify one CLASSIC **Installation Root**. `UpdateCheckConfig::installation_root` (configured via `UpdateCheckConfig::with_installation_root`) accepts that **Installation Root** directly. When native frontends omit `installation_root`, the first-party helper asks config's [`locate_installation_root`](classic-config-core.md#installation-root-location) (the one locator the GUI and TUI also use) for the first root containing `CLASSIC Data` among: executable directory, CWD, executable parent, executable grandparent, `<executable-parent>/install`, then `<CWD>/install`. No match is the `could not resolve the CLASSIC installation root` error; there is no fallback. Config inspection resolves bundled candidates only beneath `<installation_root>/CLASSIC Data/databases` and resolves the per-user update cache through `classic-config-core`.
-
-First-party helpers pass `UpdateCheckConfig::installation_root` straight to config-owned inspection without peeling legacy subdirectory hints. Lower-level generic `check_yaml_update` and `apply_yaml_update_with_decision` do not probe cache or bundled directories on disk and ignore `UpdateCheckConfig::installation_root`; callers must populate `ClientSchemaSet` directly with whatever installed schema version or SHA-256 digest should govern classification.
+First-party checks and applies require an explicit **Installation Root** `&Path` argument (`check_yaml_data_updates(installation_root, enabled)` and `apply_yaml_data_updates(installation_root, enabled, &approval)`). Frontends resolve that root once through config's shared [`locate_installation_root`](classic-config-core.md#installation-root-location) (executable directory, CWD, executable parent, executable grandparent, `<executable-parent>/install`, then `<CWD>/install`) and pass it explicitly. An empty root is rejected upfront before any cache or network I/O. Config inspection resolves bundled candidates only beneath `<installation_root>/CLASSIC Data/databases` and resolves the per-user update cache through `classic-config-core` (or through `UpdateCacheOverride::user_cache_root` on `UpdateChannel::custom`).
 
 ### Inspection precedence
 
@@ -177,8 +182,8 @@ That sequence is implemented in [`classic-durable-publication`](classic-durable-
 ### Runtime and credentials
 
 - All async work runs on the shared Tokio runtime from `classic_shared_core::get_runtime()`. No new runtimes are created anywhere in the subsystem.
-- **No GitHub token is bundled with the client.** The Pages lookup is anonymous; release-asset downloads are anonymous; the API-fallback `GET /releases` is anonymous. An already-set `GITHUB_TOKEN` environment variable is honored opportunistically by `classic-update-core` for rate-limit headroom, but is never required and is never transmitted for the Pages or release-asset legs.
-- `Update Check: false` in `CLASSIC_Settings.yaml` short-circuits `check_yaml_update` with `Disabled` before any HTTP call.
+- **No GitHub token is bundled with the client.** The Pages lookup is anonymous; release-asset downloads are anonymous; the API-fallback `GET /releases` is anonymous. An already-set `GITHUB_TOKEN` environment variable is honored opportunistically on the production Tier-1 default path for rate-limit headroom (without `dotenvy`), is never required, is never read by `UpdateChannel::custom` unless explicitly supplied in `UpdateOverrides.token`, and is never transmitted for the Pages or release-asset legs.
+- `Update Check: false` in `CLASSIC Settings.yaml` short-circuits `check_yaml_data_updates` with `YamlCheckOutcome::Disabled` before any HTTP call.
 
 ---
 
@@ -220,7 +225,7 @@ The authoritative runtime manifest URL is `https://<owner>.github.io/<repo>/yaml
 
 A YAML-data release is triggered by pushing a tag matching `yaml-data-v<YYYY>.<MM>.<DD>` (or `yaml-data-v<YYYY>.<MM>.<DD>.<N>` for same-day re-publishes). The workflow at [`.github/workflows/publish-yaml-data.yml`](../../.github/workflows/publish-yaml-data.yml) runs and:
 
-1. **Validates** every `*.yaml` under `CLASSIC Data/databases/` (`cargo xtask yaml-data validate …`). A missing or malformed `schema_version` field, a `placement`/`bucket` disagreement, or any `client-schema-ranges.yaml` entry whose `files[].name` is not a client-installable cache basename (for example `NUL.yaml`, `CON.txt`, ADS/path-like names, or trailing-dot/space forms), fails the job before any release is created. The ranges entries must also satisfy the client's own rules: quoted `MAJOR.MINOR` bounds that `SchemaVersion` parses, `min_client_schema <= max_client_schema`, and no two names that collide on Windows. xtask mirrors those rules without linking the client crates, and agreement tests pin the mirror to `classic_update_core::yaml_update::validate_cache_file_name`, `classic_shared_core::yaml::SchemaVersion`, and `classic_config_core::client_schema_ranges::parse_client_schema_ranges`. The same validation runs on every pull request in the blocking `xtask-linux` job of `ci-rust.yml`.
+1. **Validates** every `*.yaml` under `CLASSIC Data/databases/` (`cargo xtask yaml-data validate …`). A missing or malformed `schema_version` field, a `placement`/`bucket` disagreement, or any `client-schema-ranges.yaml` entry whose `files[].name` is not a client-installable cache basename (for example `NUL.yaml`, `CON.txt`, ADS/path-like names, or trailing-dot/space forms), fails the job before any release is created. The ranges entries must also satisfy the client's own rules: quoted `MAJOR.MINOR` bounds that `SchemaVersion` parses, `min_client_schema <= max_client_schema`, and no two names that collide on Windows. xtask mirrors those rules without linking the client crates, and dev-dependency agreement tests pin the mirror to `classic_update_core::contract::validate_yaml_cache_file_name`, `classic_update_core::contract::validate_yaml_data_manifest_json`, `classic_shared_core::yaml::SchemaVersion`, and `classic_config_core::client_schema_ranges::parse_client_schema_ranges`. The same validation runs on every pull request in the blocking `xtask-linux` job of `ci-rust.yml`.
 2. **Stages checksums + manifest** (`cargo xtask yaml-data manifest …`). Copies each shippable YAML to the staging dir, writes a `<lowercase hex>\n` `.sha256` sidecar per file, generates `manifest.json` with `signatures: []`. The manifest bytes are fixed: keys in order, two-space indent, LF line endings, a trailing newline, and non-ASCII escaped as `\uXXXX`.
 3. **Creates a DRAFT GitHub release** via `gh release create "$TAG" --draft --latest=false …` so the binary-release "latest" pointer is untouched and the assets are uploaded while the release is invisible to every client surface.
 4. **Promotes the release to live as a PRERELEASE.** `gh release edit --draft=false --prerelease=true` flips the release into a state where anonymous asset downloads work (required for the next step) but the API-fallback client path cannot discover it — `fetch_from_releases_api` in `classic-update-core` calls `get_all_releases(include_drafts=false, include_prereleases=false)` and filters prereleases out.
@@ -246,8 +251,7 @@ No repository-level secret (`COSIGN_KEY`, `MINISIGN_KEY`, or similar) is referen
 
 ## 5. Rollback and recovery
 
-- **User-initiated first-party rollback** — `rollback_yaml_data_update()` expands the current first-party shippable YAML Data target list in Rust, swaps `<cache>/<file>` ↔ `<cache>/<file>.prev` per target, and groups `rolled_back`, `no_previous_version`, and `failed` outcomes. There is exactly one `.prev` generation per file; successive rollbacks return `NoPreviousVersion` after the first.
-- **Lower-level rollback** — `rollback_yaml_update(file_name)` remains available for compatibility callers that intentionally name one cache file.
+- **User-initiated first-party rollback** — synchronous `rollback_yaml_data_updates()` (or `UpdateChannel::rollback_yaml_data_updates()` under test cache overrides) expands the current first-party shippable **YAML Data** target list in Rust, swaps `<cache>/<file>` ↔ `<cache>/<file>.prev` per target, and returns a total `YamlDataRollback` (`outcome`, `display`, and `.errors()`). There is exactly one `.prev` generation per file; successive rollbacks return `YamlRollbackOutcome::NoPreviousVersion` after the first. Confirmation copy comes from `yaml_rollback_confirmation()`.
 - **Interrupted install** — if power is lost between the two renames in `install_atomic`, config inspection can select the valid `.prev` bytes when canonical is absent. Update checks leave the sibling untouched; rollback/promotion remains an explicit updater action.
 - **Checksum failure** — on sha256 mismatch during `install_atomic`, the temp file is deleted; the target and any existing `.prev` are untouched.
 - **Rollback to bundled** — removing `<cache>/<file>` AND `<cache>/<file>.prev` forces the loader to fall back to the bundled copy on next load. Contributors generally should not recommend this to users since manual cache mutation is outside the atomic-install contract.
@@ -265,9 +269,9 @@ No repository-level secret (`COSIGN_KEY`, `MINISIGN_KEY`, or similar) is referen
 | `yaml_cache_dir`, `ensure_yaml_cache_dir` | [`business-logic/classic-config-core/src/yaml_cache.rs`](../../business-logic/classic-config-core/src/yaml_cache.rs) |
 | `install_atomic`, `rollback` | [`business-logic/classic-config-core/src/atomic_install.rs`](../../business-logic/classic-config-core/src/atomic_install.rs) |
 | `install_verified` — the digest verification, staged-file sync, `.prev` rotation, and install lock underneath `install_atomic` | [`business-logic/classic-durable-publication/src/publication.rs`](../../business-logic/classic-durable-publication/src/publication.rs) |
-| First-party YAML Data Update Channel (`check_yaml_data_update`, `apply_yaml_data_update_with_decision`, `rollback_yaml_data_update`) plus generic `YamlManifest`, `fetch_yaml_manifest`, `check_yaml_update`, `apply_yaml_update`, `rollback_yaml_update` | [`business-logic/classic-update-core/src/yaml_update.rs`](../../business-logic/classic-update-core/src/yaml_update.rs) |
-| Structured Display Content for App Update Notifications and YAML Data `Check` / `Apply` / `Rollback` (`describe_yaml_*`, `describe_app_notification*`) | [`business-logic/classic-update-core/src/display.rs`](../../business-logic/classic-update-core/src/display.rs) |
-| CXX bridge first-party helpers (`yaml_data_check_update`, `yaml_data_apply_update`, `yaml_data_rollback_update`) | [`cpp-bindings/classic-cpp-bridge/src/update.rs`](../../cpp-bindings/classic-cpp-bridge/src/update.rs) |
+| Deepened first-party update channels (`check_yaml_data_updates`, `apply_yaml_data_updates`, `rollback_yaml_data_updates`, `yaml_rollback_confirmation`, `UpdateChannel`, `UpdateOverrides`), `YamlDataUpdateApproval`, `contract` validators, and internal `yaml_update` mechanics | [`business-logic/classic-update-core/src/channel.rs`](../../business-logic/classic-update-core/src/channel.rs), [`business-logic/classic-update-core/src/yaml_update.rs`](../../business-logic/classic-update-core/src/yaml_update.rs), [`business-logic/classic-update-core/src/contract.rs`](../../business-logic/classic-update-core/src/contract.rs) |
+| Structured **Display Content** for **App Update Notification** and **YAML Data Update Channel** (`AppNotificationDisplayContent`, `YamlCheckDisplayContent`, `YamlOperationConfirmation`, `YamlApplyDisplayContent`, `YamlRollbackDisplayContent`) | [`business-logic/classic-update-core/src/display.rs`](../../business-logic/classic-update-core/src/display.rs) |
+| CXX bridge consumer-driven exports (`check_app_updates`, `check_yaml_data_updates`, `apply_yaml_data_updates`, `rollback_yaml_data_updates`, `yaml_data_rollback_confirmation`) | [`cpp-bindings/classic-cpp-bridge/src/update.rs`](../../cpp-bindings/classic-cpp-bridge/src/update.rs) |
 | Typed CXX/Qt User Settings policy snapshot and atomic GUI edit seam | [`cpp-bindings/classic-cpp-bridge/src/settings.rs`](../../cpp-bindings/classic-cpp-bridge/src/settings.rs), [`classic-gui/src/core/guiusersettings.cpp`](../../classic-gui/src/core/guiusersettings.cpp) |
 | Publish workflow | [`.github/workflows/publish-yaml-data.yml`](../../.github/workflows/publish-yaml-data.yml) |
 | Publish tooling (`cargo xtask yaml-data`) | [`xtask/src/yaml_data.rs`](../../xtask/src/yaml_data.rs), [`xtask/src/publish/probe.rs`](../../xtask/src/publish/probe.rs), [`xtask/src/publish/pages.rs`](../../xtask/src/publish/pages.rs) (the Pages smoke test shared with `app-notification`) |

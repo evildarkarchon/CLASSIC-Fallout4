@@ -7,7 +7,7 @@ Crate metadata:
 - Crate: `classic-path-core`
 - Description: `Core path management for CLASSIC (game paths, documents, validation)`
 
-This crate is the shared Rust path/setup helper layer for CLASSIC. It covers game-install detection, documents-folder detection, Game/Documents settings-path validation, lightweight INI parsing, read-only documents checks, and the per-user YAML and app-notification cache directories.
+This crate is the shared Rust path/setup helper layer for CLASSIC. It covers game-install detection, documents-folder detection, Game/Documents settings-path validation, lightweight INI parsing, and read-only documents checks.
 
 The generic path primitives it builds on - existence, file/directory, permission, drive, and read-only checks, the OS cache root, and the `PathError` they report - are owned by [`classic-shared-core::path_core`](classic-shared-core.md#generic-path-primitives-path_core) (#245). This crate does not re-export them; see [Moved primitives](#moved-primitives) for the old-to-new import map.
 
@@ -64,13 +64,12 @@ All contributor-facing APIs are re-exported from `src/lib.rs`; the internal modu
 - `validate_game_and_documents_paths()` - Game Path (with executable) then Documents Path settings validation
 - `validate_required_files()` - directory plus required-entry presence check
 
-### Cache directory APIs
+### Cache directory ownership (moved)
 
-- `notification_cache_dir()`, `ensure_notification_cache_dir()` (plus `_with_env` forms) - per-user `CLASSIC/app-notification/<owner>/<repo>` directory
+Neither cache directory lives in `classic-path-core`:
 
-It resolves its root through `classic_shared_core::path_core::user_cache_root_with_env()` and words its own failure, so its `PathError::InvalidPath` message (`... cannot resolve notification cache directory`) is unchanged.
-
-The per-user YAML Data cache (`CLASSIC/yaml-cache`) is YAML file policy and moved to [`classic-config-core`](classic-config-core.md#yaml-cache-location) in issue #246 (`classic_config_core::yaml_cache_dir` and friends). This crate no longer resolves or re-exports it; the old `classic_path_core::yaml_cache_dir` paths ended without a forwarding re-export, because path must not point up into config.
+- The per-user **App Update Notification** cache (`CLASSIC/app-notification/<owner>/<repo>`) relocated privately into [`classic-update-core`](classic-update-core.md) under [ADR-0018](../adr/0018-deepened-first-party-update-channels.md), resolving its OS root directly through `classic_shared_core::path_core::user_cache_root_with_env()` and dropping `classic-update-core`'s dependency on `classic-path-core`. The former `notification_cache_dir` and `ensure_notification_cache_dir` exports are removed and locked out in `tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`).
+- The per-user **YAML Data** cache (`CLASSIC/yaml-cache`) is YAML file policy and moved to [`classic-config-core`](classic-config-core.md#yaml-cache-location) in issue #246 (`classic_config_core::yaml_cache_dir` and friends). This crate no longer resolves or re-exports it; the old `classic_path_core::yaml_cache_dir` paths ended without a forwarding re-export, because path must not point up into config.
 
 ### Documents and INI APIs
 
@@ -321,7 +320,7 @@ This crate uses several domain-specific error enums rather than one shared top-l
 
 ## `PathError`
 
-Owned by `classic_shared_core::path_core` (see [its guide](classic-shared-core.md#generic-path-primitives-path_core)). This crate reports it from the cache-directory resolvers and wraps it in every domain error below.
+Owned by `classic_shared_core::path_core` (see [its guide](classic-shared-core.md#generic-path-primitives-path_core)). This crate wraps it in every domain error below.
 
 ## `ValidationError`
 
@@ -401,7 +400,6 @@ Related CLASSIC crates and consumers:
 - [`classic-xse-core`](../../business-logic/classic-xse-core) - uses `DocsPathFinder` for XSE folder derivation
 - [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - owns the custom-scan folder policy and composes `validate_game_and_documents_paths()` into its combined `validate_settings_paths()`
 - [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - no direct `classic-path-core` exports today (consumer-driven bridge); path discovery runs inside Rust `GameSetupIntake` and `classic-scan-launch`
-- [`classic-update-core`](../../business-logic/classic-update-core) - consumes the app-notification cache directory (the YAML Data cache directory is config-owned since issue #246)
 - [`classic-tui`](../../ui-applications/classic-tui) - uses `DocsPathFinder` for local path discovery
 
 In practice, `classic-path-core` sits between config-driven path settings and higher-level scan/setup orchestration.
