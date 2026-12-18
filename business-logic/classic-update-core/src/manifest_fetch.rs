@@ -24,9 +24,9 @@
 
 use crate::error::{Result, UpdateError};
 use crate::github::GithubClient;
+use classic_durable_publication::{Durability, LockPolicy};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 /// File name used to persist the last-seen Pages manifest ETag inside the
 /// caller-supplied cache directory.
@@ -201,36 +201,22 @@ where
     // body-write failure clears any stale ETag on disk. Otherwise a
     // next request could send `If-None-Match: <new>` against a stale
     // (or missing) cached body, take a `304`, and silently return
-    // bytes that do not correspond to that ETag. The body write goes
-    // through a sibling temp-file + rename so a partial write (disk
-    // full, AV/file lock) cannot pair a fresh ETag with half-written
-    // body bytes.
+    // bytes that do not correspond to that ETag. Both files are written
+    // through Durable Publication (`LockPolicy::none()`) so crashes or
+    // concurrent update checks cannot leave half-written body or ETag
+    // bytes on disk.
     let body_persisted = if let Some(cached_path) = cached_manifest_path.as_deref() {
         if let Some(parent) = cached_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        match write_body_atomically(cached_path, &bytes) {
-            Ok(()) => true,
-            Err(e) => {
-                log::warn!(
-                    "failed to persist cached manifest body to {}: {e}",
-                    cached_path.display(),
-                );
-                false
-            }
-        }
+        publish_cache_file(cached_path, &bytes, "cached manifest body")
     } else {
         false
     };
     if let Some(etag_p) = etag_path.as_deref() {
         if body_persisted {
             if let Some(etag) = etag_header {
-                if let Err(e) = std::fs::write(etag_p, etag.as_bytes()) {
-                    log::warn!(
-                        "failed to persist manifest ETag to {}: {e}",
-                        etag_p.display(),
-                    );
-                }
+                let _ = publish_cache_file(etag_p, etag.as_bytes(), "manifest ETag");
             } else {
                 // Server returned a body but no ETag — clear any stale
                 // cached one so a future If-None-Match doesn't reference
@@ -248,66 +234,42 @@ where
     Ok(manifest)
 }
 
-/// Atomically persist `bytes` at `target` by writing to a sibling temp
-/// file and renaming it over the destination. `std::fs::rename` is
-/// atomic for files on both POSIX (`rename(2)`) and Windows
-/// (`MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`) when source and
-/// destination share a filesystem/volume — so a partial write leaves
-/// the previous body untouched rather than pairing a fresh ETag with
-/// half-written bytes.
+/// Durably publish a manifest cache file (`manifest-latest.json`,
+/// `manifest.etag`, or `fallback.marker`) through **Durable Publication**
+/// with [`LockPolicy::none`].
 ///
-/// The temp filename is unique per call (PID + process-local counter +
-/// a fresh nanosecond sample) rather than a fixed `<target>.tmp`
-/// sibling. Two concurrent writers — a GUI app and a CLI run against
-/// the same per-user cache directory, two worker threads sharing the
-/// runtime, etc. — would otherwise race on the shared temp path:
-/// writer A's `std::fs::write` could truncate writer B's temp bytes,
-/// then B's `rename` would land A's bytes while B's ETag was about to
-/// be persisted separately, silently pairing a fresh ETag with the
-/// wrong body. Per-call uniqueness keeps the two writers' payloads on
-/// disjoint temp paths; they still race on the `rename`, but `rename`
-/// over the destination is atomic at the filesystem level, so the
-/// loser's body is replaced wholesale instead of merged.
-pub(crate) fn write_body_atomically(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = unique_tmp_sibling(target);
-    // Best-effort cleanup of a stranded tmp from a prior crash at the
-    // exact same PID+counter+nanos coordinate — astronomically
-    // unlikely, but cheap insurance against a pre-existing temp that
-    // would otherwise make the write path ambiguous with a prior
-    // install.
-    let _ = std::fs::remove_file(&tmp);
-    std::fs::write(&tmp, bytes)?;
-    if let Err(e) = std::fs::rename(&tmp, target) {
-        // Rename failed (target is a directory, cross-device, AV lock).
-        // Clean up the orphan tmp so a retry starts from a clean slate.
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
+/// Cache persistence is strictly best-effort so an unwritable cache directory
+/// or an unconfirmed parent-directory sync never downgrades a valid update
+/// check into a fetch failure:
+///
+/// - On `Ok(publication)`, [`classic_durable_publication::Publication::into_durability`]
+///   is explicitly consumed; [`Durability::Unknown`] logs a warning while
+///   still reporting `true` because complete bytes are already visible at
+///   `target`.
+/// - On `Err(err)`, a warning is logged and `false` is returned so callers
+///   can preserve stale-ETag and fallback-marker cleanup semantics.
+pub(crate) fn publish_cache_file(target: &Path, bytes: &[u8], label: &str) -> bool {
+    match classic_durable_publication::publish(target, bytes, &LockPolicy::none()) {
+        Ok(publication) => {
+            log_durability_warning(target, label, publication.into_durability());
+            true
+        }
+        Err(err) => {
+            log::warn!("failed to persist {label} to {}: {err}", target.display());
+            false
+        }
     }
-    Ok(())
 }
 
-/// Process-local counter that guarantees temp-filename uniqueness across
-/// writers from the same process even when two calls sample the same
-/// nanosecond clock tick.
-static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// Build a unique sibling temp path for `target`. Combines the process
-/// id, a monotonic process-local counter, and a nanosecond clock sample
-/// so two concurrent writers — across processes (two CLASSIC binaries)
-/// or within one process (pooled async workers) — never pick the same
-/// temp name. The format is `<target>.tmp.<pid>.<counter>.<nanos>`,
-/// which keeps the filename recognisable in a `dir` listing while
-/// remaining collision-free under contention.
-fn unique_tmp_sibling(target: &Path) -> std::path::PathBuf {
-    let pid = std::process::id();
-    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let mut tmp_name = target.as_os_str().to_os_string();
-    tmp_name.push(format!(".tmp.{pid}.{seq}.{nanos}"));
-    std::path::PathBuf::from(tmp_name)
+/// Log a warning when a published cache file's parent-directory durability
+/// barrier could not be confirmed.
+fn log_durability_warning(target: &Path, label: &str, durability: Durability) {
+    if let Durability::Unknown(source) = durability {
+        log::warn!(
+            "persisted {label} to {}, but parent-directory durability is unconfirmed: {source}",
+            target.display(),
+        );
+    }
 }
 
 /// Read the cached ETag from disk, returning `None` on missing file,

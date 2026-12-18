@@ -103,6 +103,8 @@ Cache storage is owned privately by `classic-update-core` (`notification_cache`,
 
 The cache is disjoint from the YAML-update cache (`<platform-cache>/CLASSIC/yaml-cache/`) so wiping one never affects the other. Cache corruption self-heals: on decode failure the client discards the cache and refetches.
 
+All three cache files (`manifest-latest.json`, `manifest.etag`, and `fallback.marker`) are written through [`classic-durable-publication`](classic-durable-publication.md) (`publish(..., &LockPolicy::none())`, [ADR-0019](../adr/0019-consolidate-durable-publication.md)) with no lock files on disk. Cache writes are best-effort: publication errors and `Durability::Unknown` outcomes (explicitly consumed via `into_durability()`) log warnings without failing a valid check, and body-write failures still clear any stale `manifest.etag` or `fallback.marker`.
+
 When `fallback.marker` is present and its mtime is within TTL, a subsequent Pages outage re-uses the cached body instead of hitting the Releases API. Past TTL, the next outage re-fetches via Releases and re-seeds both the body and the marker. A successful Pages fetch removes the marker so the body is treated as Pages-authoritative again.
 
 ---

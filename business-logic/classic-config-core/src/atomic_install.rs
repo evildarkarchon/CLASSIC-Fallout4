@@ -36,16 +36,19 @@
 //!    [`FileIOError`] codes, which are unchanged by that move.
 //!
 //! The rollback generation is the shared module's, not this module's: `.prev`
-//! is reachable only through `install_verified`, which is what keeps ADR-0006's
-//! prohibition on creating that state for Local Ignore YAML Data structural.
-//! [`prev_path_for`] therefore delegates rather than spelling the suffix again.
+//! is reachable only through `install_verified`, `rollback_installed`, and
+//! `rollback_generation_path`, which is what keeps ADR-0006's prohibition on
+//! creating that state for Local Ignore YAML Data structural.
 //!
-//! [`rollback`] swaps `<target>` ↔ `<target>.prev` when a previous copy exists,
-//! or returns [`RollbackOutcome::NoPreviousVersion`] when none does. If `target`
-//! is missing but `<target>.prev` exists (interrupted install state), the
-//! previous file is promoted back to the canonical name. Read-path selection
-//! in [`crate::installed_yaml_data`] never mutates `.prev`; only explicit
-//! [`install_atomic`] and [`rollback`] calls mutate cache generations.
+//! [`rollback`] delegates to `durable_publication::rollback_installed` under
+//! the same install lock policy, which swaps `<target>` ↔ `<target>.prev` via
+//! a sibling `.rollback.tmp` scratch file (clearing any stale scratch file
+//! first) when both exist, promotes `<target>.prev` when `target` is missing
+//! (interrupted-install recovery), or returns
+//! [`RollbackOutcome::NoPreviousVersion`] without modifying disk when none
+//! exists. Read-path selection in [`crate::installed_yaml_data`] never mutates
+//! `.prev`; only explicit [`install_atomic`] and [`rollback`] calls mutate
+//! cache generations.
 //!
 //! # Error surface
 //!
@@ -66,11 +69,11 @@
 //! after release; deleting it would race with concurrent acquirers.
 //!
 //! Both take that lock through the one shared implementation in
-//! `classic-durable-publication`, on the same lock filename as before. Install
-//! gets it from the [`LockPolicy`] it passes in; rollback publishes nothing
-//! but moves the same files, so it acquires the same policy directly.
+//! `classic-durable-publication`, on the same lock filename as before, by
+//! passing `install_lock_policy` into `install_verified` and
+//! `rollback_installed`.
 
-use classic_durable_publication::{self as durable_publication, LockPolicy, PublicationLock};
+use classic_durable_publication::{self as durable_publication, LockPolicy};
 use classic_file_io_core::FileIOError;
 use std::path::{Path, PathBuf};
 
@@ -113,36 +116,6 @@ const LOCK_SUFFIX: &str = ".install.lock";
 /// files.
 fn install_lock_policy() -> LockPolicy {
     LockPolicy::sibling(LOCK_SUFFIX)
-}
-
-/// Acquire an exclusive cross-process advisory lock on the sibling
-/// `<target>.install.lock` file. The returned handle MUST stay in scope
-/// for the duration of the multi-step rename sequence; dropping it
-/// releases the lock (including on panic / process termination).
-///
-/// This is for [`rollback`], which moves the rollback generation without
-/// publishing anything. [`install_atomic`] does not call it: it passes
-/// [`install_lock_policy`] into the shared module, which takes the same lock
-/// on the same path for the whole install sequence.
-///
-/// The lock file is intentionally left on disk after release; removing it
-/// would race with subsequent acquirers that could obtain a handle on the
-/// about-to-be-deleted path.
-///
-/// A policy that yields no lock is refused rather than tolerated. Running
-/// rollback unlocked would silently reintroduce the interleaving the lock
-/// exists to prevent — and a discarded `None` would look exactly like a held
-/// lock at the call site.
-fn acquire_install_lock(target: &Path) -> Result<PublicationLock, FileIOError> {
-    install_lock_policy()
-        .acquire(target)
-        .map_err(map_publication_error)?
-        .ok_or_else(|| FileIOError::WriteError {
-            path: target.to_path_buf(),
-            source: std::io::Error::other(
-                "install lock policy yielded no lock; refusing to move the rollback generation unlocked",
-            ),
-        })
 }
 
 /// Map a neutral durable-publication failure onto the published [`FileIOError`] codes.
@@ -301,79 +274,37 @@ pub fn install_atomic(
 ///   recovery): the previous copy is promoted to the canonical path without
 ///   swapping.
 pub fn rollback(target: &Path) -> Result<RollbackOutcome, FileIOError> {
-    let parent = target.parent().ok_or_else(|| {
-        FileIOError::InvalidPath(format!(
+    if target.parent().is_none() {
+        return Err(FileIOError::InvalidPath(format!(
             "target has no parent directory: {}",
             target.display()
-        ))
-    })?;
-
-    // Take the lock BEFORE checking `.prev` existence so a concurrent
-    // install cannot rotate `.prev` out from under us between the check
-    // and the rename sequence.
-    let _lock = acquire_install_lock(target)?;
-
-    let prev_path = prev_path_for(target);
-
-    if !prev_path.exists() {
-        return Ok(RollbackOutcome::NoPreviousVersion {
-            target: target.to_path_buf(),
-        });
+        )));
     }
 
-    if target.exists() {
-        // Three-step swap: we can't atomically swap two files on Windows
-        // without advanced Win32 APIs, so stage through a sibling temp path.
-        // If interrupted mid-swap, `installed_yaml_data` falls back read-only
-        // to `.prev` or bundled data until a subsequent install or rollback.
-        let scratch = scratch_path_for(target);
-        if scratch.exists() {
-            std::fs::remove_file(&scratch).map_err(|source| FileIOError::WriteError {
-                path: scratch.clone(),
-                source,
-            })?;
+    match durable_publication::rollback_installed(target, &install_lock_policy())
+        .map_err(map_publication_error)?
+    {
+        durable_publication::Rollback::NoPreviousVersion => {
+            Ok(RollbackOutcome::NoPreviousVersion {
+                target: target.to_path_buf(),
+            })
         }
-        std::fs::rename(target, &scratch).map_err(|source| FileIOError::WriteError {
-            path: scratch.clone(),
-            source,
-        })?;
-        std::fs::rename(&prev_path, target).map_err(|source| FileIOError::WriteError {
-            path: target.to_path_buf(),
-            source,
-        })?;
-        std::fs::rename(&scratch, &prev_path).map_err(|source| FileIOError::WriteError {
-            path: prev_path.clone(),
-            source,
-        })?;
-    } else {
-        // Interrupted-install recovery: promote .prev to the canonical name.
-        std::fs::rename(&prev_path, target).map_err(|source| FileIOError::WriteError {
-            path: target.to_path_buf(),
-            source,
-        })?;
+        durable_publication::Rollback::RolledBack(publication) => {
+            // Post-rollback durability uncertainty is logged and explicitly
+            // consumed rather than changing `RollbackOutcome` or `FileIOError`
+            // (tracked separately under #153).
+            if let durable_publication::Durability::Unknown(source) = publication.into_durability()
+            {
+                log::warn!(
+                    "YAML Data rollback completed for {}, but parent-directory durability is unconfirmed: {source}",
+                    target.display()
+                );
+            }
+            Ok(RollbackOutcome::RolledBack {
+                target: target.to_path_buf(),
+            })
+        }
     }
-
-    fsync_directory(parent);
-
-    Ok(RollbackOutcome::RolledBack {
-        target: target.to_path_buf(),
-    })
-}
-
-/// Return the `<target>.prev` rollback generation path.
-///
-/// Delegates rather than reconstructing the suffix so that the operations
-/// which *consume* a rollback generation cannot drift from the one operation
-/// that creates it. `.prev` is owned by `install_verified` and appears nowhere
-/// else in this crate.
-fn prev_path_for(target: &Path) -> PathBuf {
-    durable_publication::rollback_generation_path(target)
-}
-
-fn scratch_path_for(target: &Path) -> PathBuf {
-    let mut os = target.as_os_str().to_os_string();
-    os.push(".rollback.tmp");
-    PathBuf::from(os)
 }
 
 /// Canonicalize parent directories before comparing them so that
@@ -386,22 +317,6 @@ fn paths_refer_to_same_directory(a: &Path, b: &Path) -> bool {
         (Ok(ca), Ok(cb)) => ca == cb,
         _ => a == b,
     }
-}
-
-#[cfg(unix)]
-fn fsync_directory(dir: &Path) {
-    use std::fs::File;
-    // Best-effort; we do not fail the install if the fsync errors, since the
-    // rename itself already committed to the filesystem journal.
-    if let Ok(f) = File::open(dir) {
-        let _ = f.sync_all();
-    }
-}
-
-#[cfg(not(unix))]
-fn fsync_directory(_dir: &Path) {
-    // NTFS journals rename metadata atomically; there is no portable std::fs
-    // equivalent to fsync-on-directory on Windows. Intentionally a no-op.
 }
 
 #[cfg(test)]

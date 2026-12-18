@@ -258,11 +258,10 @@ enum LockedPublishOutcome {
 }
 
 /// Acquires the commit lock, verifies `accepted`'s base revision, patches the latest document,
-/// and durably publishes the serialized bytes through `publisher`.
+/// and durably publishes the serialized bytes through `classic-durable-publication`.
 fn publish_accepted_locked(
     accepted: &AcceptedUserSettingsUpdate,
     classic_root: &Path,
-    publisher: &impl Publisher,
 ) -> Result<LockedPublishOutcome, UserSettingsCommitError> {
     let target = classic_root.join(CANONICAL_FILENAME);
     let lock = acquire_commit_lock(&target)?;
@@ -288,7 +287,15 @@ fn publish_accepted_locked(
     })?;
     let bytes = serialized.as_bytes();
 
-    publisher.publish(&target, bytes)?;
+    // `acquire_commit_lock` already spans this entire commit sequence, so the publication takes
+    // no lock of its own.
+    let publication =
+        durable_publication::publish(&target, bytes, &durable_publication::LockPolicy::none())
+            .map_err(|error| map_publication_error(&error))?;
+    // Durability uncertainty on target replacement is deliberately discarded rather than reported.
+    // Surfacing it would require new stable codes across the C++ bridge and its frontends
+    // (tracked separately under GitHub issue #153).
+    let _commit_durability = publication.into_durability();
 
     Ok(LockedPublishOutcome::Published {
         revision: Revision::ContentSha256(Sha256::digest(bytes).into()),
@@ -302,7 +309,7 @@ fn commit_accepted_locked_and_reopen(
     accepted: &AcceptedUserSettingsUpdate,
     classic_root: &Path,
 ) -> Result<UserSettingsUpdateCommitOutcome, UserSettingsCommitError> {
-    match publish_accepted_locked(accepted, classic_root, &SystemPublisher::system())? {
+    match publish_accepted_locked(accepted, classic_root)? {
         LockedPublishOutcome::Published { lock, .. } => {
             let reopened = UserSettings::open(classic_root);
             drop(lock);
@@ -400,15 +407,7 @@ impl AcceptedUserSettingsUpdate {
         &self,
         classic_root: impl AsRef<Path>,
     ) -> Result<UserSettingsCommitOutcome, UserSettingsCommitError> {
-        self.commit_with_publisher(classic_root.as_ref(), &SystemPublisher::system())
-    }
-
-    /// Runs the commit algorithm through an injectable publication boundary.
-    fn commit_with_publisher(
-        &self,
-        classic_root: &Path,
-        publisher: &impl Publisher,
-    ) -> Result<UserSettingsCommitOutcome, UserSettingsCommitError> {
+        let classic_root = classic_root.as_ref();
         let observed = UserSettings::open(classic_root);
         // Known-stale requests must leave even lock-file creation untouched across bindings.
         // Unreadable sources retain the existing locked operational-error handling below.
@@ -420,7 +419,7 @@ impl AcceptedUserSettingsUpdate {
                 actual_revision: observed.revision().clone(),
             });
         }
-        match publish_accepted_locked(self, classic_root, publisher)? {
+        match publish_accepted_locked(self, classic_root)? {
             LockedPublishOutcome::Published { revision, lock } => {
                 drop(lock);
                 // The preview computed these effects against `base_revision`, and publication only
@@ -469,7 +468,9 @@ pub(crate) fn acquire_commit_lock(
 }
 
 /// Preserves this crate's two published lock codes, and their messages, across the adoption.
-fn map_lock_error(error: durable_publication::PublicationError) -> UserSettingsCommitError {
+pub(crate) fn map_lock_error(
+    error: durable_publication::PublicationError,
+) -> UserSettingsCommitError {
     match error {
         durable_publication::PublicationError::LockOpen { path, source } => {
             UserSettingsCommitError::new(
@@ -606,38 +607,25 @@ fn field_yaml_value(field: &UserSettingsUpdateField) -> Yaml {
     }
 }
 
-/// Injectable boundary for durable, atomic document publication.
-pub(crate) trait Publisher {
-    /// Publishes `bytes` at `target` or returns a stage-specific failure before replacement.
-    fn publish(&self, target: &Path, bytes: &[u8]) -> Result<(), UserSettingsCommitError>;
-}
-
-/// Production publisher backed by the workspace's shared Durable Publication module.
-pub(crate) struct SystemPublisher;
-
 /// The workspace's single publication stage vocabulary, under this crate's local name.
 ///
 /// This crate keeps no stage definition of its own. What it keeps is the projection below: the
 /// shared module owns the five-state sequence, and this crate owns what each state is *called* on
 /// the way out.
-pub(crate) use durable_publication::PublicationStage;
+use durable_publication::PublicationStage;
 
-/// Projects a publication stage onto the error code this crate publishes for it.
+/// Projects a publication stage onto the error code this crate publishes for commit operations.
 ///
 /// This is an extension rather than a rename because the two vocabularies genuinely disagree at
-/// the end. The shared module's terminal stage is `Publish`; this crate has always published
-/// `commit_replace_failed`, and every operation-specific code in `migration_persistence` and
-/// `legacy_tui_state_import` is derived from that string. Collapsing onto the shared type must
+/// the end. The shared module's terminal stage is `Publish`, while this crate has always
+/// published `commit_replace_failed` for User Settings commits (and `legacy_tui_state_import`
+/// derives its commit-stage error codes from that code). Collapsing onto the shared type must
 /// not collapse that name with it.
-pub(crate) trait CommitPublicationStage {
+trait CommitPublicationStage {
     /// Returns the public error code corresponding to this publication stage.
     fn error_code(self) -> &'static str;
 
     /// Builds the failure this crate reports when a publication fails at this stage.
-    ///
-    /// This is the only way to construct a stage failure outside this module, which is what lets
-    /// [`UserSettingsCommitError::new`] stay private: the test fakes that stand in for the
-    /// publisher need a stage failure specifically, not a general-purpose error constructor.
     fn failure(self, detail: impl fmt::Display) -> UserSettingsCommitError;
 }
 
@@ -649,8 +637,8 @@ impl CommitPublicationStage for PublicationStage {
             Self::Flush => "commit_temp_flush_failed",
             Self::Sync => "commit_temp_sync_failed",
             // The shared vocabulary calls this stage `Publish`. Mapping it to anything but
-            // `commit_replace_failed` would silently retire that published code and every
-            // operation code derived from it, across every binding at once.
+            // `commit_replace_failed` would silently retire that published code across every
+            // binding at once.
             Self::Publish => "commit_replace_failed",
         }
     }
@@ -660,33 +648,51 @@ impl CommitPublicationStage for PublicationStage {
     }
 }
 
-impl SystemPublisher {
-    /// Builds the production durable publisher.
-    pub(crate) const fn system() -> Self {
-        Self
+/// Stable error-code table for projecting a neutral [`durable_publication::PublicationError`]
+/// into an operation-specific error namespace without repeating the variant match.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PublicationErrorCodes {
+    pub(crate) create: &'static str,
+    pub(crate) write: &'static str,
+    pub(crate) flush: &'static str,
+    pub(crate) sync: &'static str,
+    pub(crate) publish: &'static str,
+    pub(crate) backup_verify: &'static str,
+    pub(crate) lock_open: &'static str,
+    pub(crate) lock_acquire: &'static str,
+    pub(crate) other: &'static str,
+}
+
+impl PublicationErrorCodes {
+    /// Selects the stable error code for `error` exhaustively so any new shared error variant
+    /// fails compilation here rather than silently inheriting a fallback code.
+    pub(crate) const fn code_for(
+        &self,
+        error: &durable_publication::PublicationError,
+    ) -> &'static str {
+        match error {
+            durable_publication::PublicationError::Stage { stage, .. } => match stage {
+                durable_publication::PublicationStage::Create => self.create,
+                durable_publication::PublicationStage::Write => self.write,
+                durable_publication::PublicationStage::Flush => self.flush,
+                durable_publication::PublicationStage::Sync => self.sync,
+                durable_publication::PublicationStage::Publish => self.publish,
+            },
+            durable_publication::PublicationError::BackupUnreadable { .. }
+            | durable_publication::PublicationError::BackupMismatch { .. } => self.backup_verify,
+            durable_publication::PublicationError::LockOpen { .. } => self.lock_open,
+            durable_publication::PublicationError::LockAcquire { .. } => self.lock_acquire,
+            durable_publication::PublicationError::StagedUnreadable { .. }
+            | durable_publication::PublicationError::DigestMismatch { .. } => self.other,
+        }
     }
 }
 
-impl Publisher for SystemPublisher {
-    fn publish(&self, target: &Path, bytes: &[u8]) -> Result<(), UserSettingsCommitError> {
-        // Every call site holds `acquire_commit_lock` across its complete sequence, so the
-        // publication takes no lock of its own. Cross-process serialization is unchanged: it is
-        // the same lock file, held over a strictly wider window than one publication.
-        let publication =
-            durable_publication::publish(target, bytes, &durable_publication::LockPolicy::none())
-                .map_err(|error| map_publication_error(&error))?;
-
-        // Durability uncertainty is deliberately discarded rather than reported. Surfacing it
-        // would require new stable codes across the C++ bridge and its frontends.
-        // Follow-up: GitHub issue #153 ("Deepen Durable
-        // Publication"), under "Out of Scope" — "Surfacing durability uncertainty on User
-        // Settings commit ... tracked separately".
-        //
-        // The previous implementation discarded the same signal by not checking the
-        // parent-directory fsync at all, which was invisible. Naming it here does not change
-        // behavior; it makes the decision reviewable.
-        let _commit_durability = publication.into_durability();
-        Ok(())
+/// Formats a neutral durable publication failure while retaining its underlying I/O source.
+pub(crate) fn format_publication_error(error: &durable_publication::PublicationError) -> String {
+    match error.io_source() {
+        Some(source) => format!("{error}: {source}"),
+        None => error.to_string(),
     }
 }
 
@@ -694,15 +700,13 @@ impl Publisher for SystemPublisher {
 ///
 /// The message keeps the underlying filesystem failure, which the shared module carries as a
 /// `#[source]` and therefore leaves out of its own `Display`.
-fn map_publication_error(error: &durable_publication::PublicationError) -> UserSettingsCommitError {
-    let message = match error.io_source() {
-        Some(source) => format!("{error}: {source}"),
-        None => error.to_string(),
-    };
+pub(crate) fn map_publication_error(
+    error: &durable_publication::PublicationError,
+) -> UserSettingsCommitError {
+    let message = format_publication_error(error);
     match error {
-        // Built through `CommitPublicationStage::failure` rather than by naming a code here, so
-        // that a real stage failure and the one a test fake stands in for are constructed
-        // identically.
+        // Built through `CommitPublicationStage::failure` so every commit stage projection goes
+        // through the single stage-to-code mapping above.
         durable_publication::PublicationError::Stage { stage, .. } => stage.failure(message),
         // Unreachable while this seam passes `LockPolicy::none`, but mapped rather than panicked
         // on so that a future policy change cannot turn into an abort.

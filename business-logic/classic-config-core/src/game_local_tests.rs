@@ -6,6 +6,7 @@ use super::{
 };
 use classic_shared_core::yaml::load_yaml_merged_async;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 use tempfile::tempdir;
 
 #[tokio::test]
@@ -227,4 +228,109 @@ async fn persisted_paths_read_back_as_game_local_facts() {
         Some(Path::new("C:/Users/Test/Documents/My Games/Fallout4"))
     );
     assert_eq!(facts.docs_folder_xse, None);
+}
+
+#[tokio::test]
+async fn persist_game_local_paths_invalidates_cached_facts_immediately_without_leaving_lock_files()
+{
+    let temp_dir = tempdir().unwrap();
+    let data = temp_dir.path().join("CLASSIC Data");
+    let local_yaml_path = game_local_yaml_path(&data, "Fallout4");
+
+    persist_game_local_paths(
+        &local_yaml_path,
+        Some(Path::new("C:/Games/Old")),
+        Some(Path::new("C:/Docs/Old")),
+    )
+    .await
+    .unwrap();
+
+    // Advance the file's mtime into the future before caching it so that the
+    // subsequent publication's mtime is strictly older than the cached timestamp.
+    // Without explicit cache invalidation, `read_game_local_facts` would return
+    // the stale cached entry.
+    let future_mtime = SystemTime::now() + Duration::from_secs(60);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&local_yaml_path)
+        .unwrap()
+        .set_modified(future_mtime)
+        .unwrap();
+
+    let initial = read_game_local_facts(&data, "Fallout4");
+    assert_eq!(
+        initial.root_folder_game.as_deref(),
+        Some(Path::new("C:/Games/Old"))
+    );
+    assert_eq!(
+        initial.root_folder_docs.as_deref(),
+        Some(Path::new("C:/Docs/Old"))
+    );
+
+    // Persist updated paths immediately.
+    persist_game_local_paths(
+        &local_yaml_path,
+        Some(Path::new("D:/Games/Fallout4")),
+        Some(Path::new("D:/Docs/Fallout4")),
+    )
+    .await
+    .unwrap();
+
+    // Immediate read-after-write must observe fresh paths despite the cached
+    // entry having a newer timestamp.
+    let updated = read_game_local_facts(&data, "Fallout4");
+    assert_eq!(
+        updated.root_folder_game.as_deref(),
+        Some(Path::new("D:/Games/Fallout4"))
+    );
+    assert_eq!(
+        updated.root_folder_docs.as_deref(),
+        Some(Path::new("D:/Docs/Fallout4"))
+    );
+
+    // CLASSIC Data must contain only the Game Local document (no lock or temp files).
+    let mut entries: Vec<_> = std::fs::read_dir(&data)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    assert_eq!(entries, vec!["CLASSIC Fallout4 Local.yaml"]);
+}
+
+#[tokio::test]
+async fn persist_game_local_paths_does_not_clobber_fixed_yaml_tmp_sibling_or_leave_locks() {
+    let temp_dir = tempdir().unwrap();
+    let data = temp_dir.path().join("CLASSIC Data");
+    std::fs::create_dir_all(&data).unwrap();
+    let local_yaml_path = game_local_yaml_path(&data, "Fallout4");
+    let fixed_tmp_sibling = local_yaml_path.with_extension("yaml.tmp");
+    std::fs::write(&fixed_tmp_sibling, b"unrelated sentinel").unwrap();
+
+    persist_game_local_paths(&local_yaml_path, Some(Path::new("D:/Games/Fallout4")), None)
+        .await
+        .unwrap();
+
+    let facts = read_game_local_facts(&data, "Fallout4");
+    assert_eq!(
+        facts.root_folder_game.as_deref(),
+        Some(Path::new("D:/Games/Fallout4"))
+    );
+    assert_eq!(
+        std::fs::read(&fixed_tmp_sibling).unwrap(),
+        b"unrelated sentinel",
+        "Durable Publication must stage via unique temp files instead of clobbering a fixed .yaml.tmp sibling"
+    );
+
+    let mut entries: Vec<_> = std::fs::read_dir(&data)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    assert_eq!(
+        entries,
+        vec![
+            "CLASSIC Fallout4 Local.yaml",
+            "CLASSIC Fallout4 Local.yaml.tmp",
+        ]
+    );
 }

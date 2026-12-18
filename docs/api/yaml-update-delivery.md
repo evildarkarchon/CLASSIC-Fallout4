@@ -6,7 +6,7 @@ This page describes the cross-crate YAML data update flow. For per-crate APIs, s
 
 - [`classic-shared-core`](classic-shared-core.md#schema-compatibility) (`yaml` module) — `SchemaVersion`, `SchemaCompat`, `extract_schema_version`, `schema_compat_check`
 - [`classic-config-core`](classic-config-core.md) — config-owned `inspect_installed_yaml_data`, compatibility metadata, exact-byte identity, semantic validation, installed candidate policy, the per-user YAML cache location (`yaml_cache_dir`, `ensure_yaml_cache_dir`), and verified install / rollback (`install_atomic`, `rollback`; moved from `classic-file-io-core` in #248, still returning `FileIOError`; read-path `self_heal` retired in ADR-0017)
-- [`classic-durable-publication`](classic-durable-publication.md) — `install_verified`, the shared durability sequence underneath `install_atomic`, plus the `.prev` rollback generation and the install lock that `rollback` serializes on
+- [`classic-durable-publication`](classic-durable-publication.md) — `install_verified` and `rollback_installed`, the shared durability sequences underneath `install_atomic` and `rollback`, plus the `.prev` rollback generation and the shared install lock
 - [`classic-update-core`](classic-update-core.md) — deepened first-party interface ([ADR-0018](../adr/0018-deepened-first-party-update-channels.md)): Tier-1 `check_yaml_data_updates`, `apply_yaml_data_updates`, synchronous `rollback_yaml_data_updates`, and `yaml_rollback_confirmation`; Tier-2 `UpdateChannel::custom(UpdateOverrides)` for process-env-free test/mirror overrides; immutable `YamlDataUpdateApproval`; total outcome structs (`YamlDataCheck`, `YamlDataApply`, `YamlDataRollback`) carrying frozen **Vocabulary Tokens** and Rust-owned **Display Content**; plus narrow `classic_update_core::contract` publish-rule validators for `xtask`
 
 ---
@@ -179,6 +179,8 @@ That sequence is implemented in [`classic-durable-publication`](classic-durable-
 
 `ensure_yaml_cache_dir()` creates the directory if missing. `yaml_cache_dir()` without creation is used by read paths.
 
+Cached Pages manifest files (`manifest-latest.json` and `manifest.etag`) inside this directory are persisted by `classic-update-core` through [`classic-durable-publication`](classic-durable-publication.md) (`publish(..., &LockPolicy::none())`, [ADR-0019](../adr/0019-consolidate-durable-publication.md)) on a best-effort basis: publication errors and `Durability::Unknown` outcomes (explicitly consumed via `into_durability()`) log warnings without failing a valid check, and body-write failures clear any stale `manifest.etag`.
+
 ### Runtime and credentials
 
 - All async work runs on the shared Tokio runtime from `classic_shared_core::get_runtime()`. No new runtimes are created anywhere in the subsystem.
@@ -268,7 +270,7 @@ No repository-level secret (`COSIGN_KEY`, `MINISIGN_KEY`, or similar) is referen
 | Installed YAML Data inspection, exact-byte identity, candidate diagnostics | [`business-logic/classic-config-core/src/installed_yaml_data.rs`](../../business-logic/classic-config-core/src/installed_yaml_data.rs) |
 | `yaml_cache_dir`, `ensure_yaml_cache_dir` | [`business-logic/classic-config-core/src/yaml_cache.rs`](../../business-logic/classic-config-core/src/yaml_cache.rs) |
 | `install_atomic`, `rollback` | [`business-logic/classic-config-core/src/atomic_install.rs`](../../business-logic/classic-config-core/src/atomic_install.rs) |
-| `install_verified` — the digest verification, staged-file sync, `.prev` rotation, and install lock underneath `install_atomic` | [`business-logic/classic-durable-publication/src/publication.rs`](../../business-logic/classic-durable-publication/src/publication.rs) |
+| `install_verified`, `rollback_installed` — the digest verification, staged-file sync, `.prev` rotation and rollback swap, and shared install lock underneath `install_atomic` and `rollback` | [`business-logic/classic-durable-publication/src/publication.rs`](../../business-logic/classic-durable-publication/src/publication.rs) |
 | Deepened first-party update channels (`check_yaml_data_updates`, `apply_yaml_data_updates`, `rollback_yaml_data_updates`, `yaml_rollback_confirmation`, `UpdateChannel`, `UpdateOverrides`), `YamlDataUpdateApproval`, `contract` validators, and internal `yaml_update` mechanics | [`business-logic/classic-update-core/src/channel.rs`](../../business-logic/classic-update-core/src/channel.rs), [`business-logic/classic-update-core/src/yaml_update.rs`](../../business-logic/classic-update-core/src/yaml_update.rs), [`business-logic/classic-update-core/src/contract.rs`](../../business-logic/classic-update-core/src/contract.rs) |
 | Structured **Display Content** for **App Update Notification** and **YAML Data Update Channel** (`AppNotificationDisplayContent`, `YamlCheckDisplayContent`, `YamlOperationConfirmation`, `YamlApplyDisplayContent`, `YamlRollbackDisplayContent`) | [`business-logic/classic-update-core/src/display.rs`](../../business-logic/classic-update-core/src/display.rs) |
 | CXX bridge consumer-driven exports (`check_app_updates`, `check_yaml_data_updates`, `apply_yaml_data_updates`, `rollback_yaml_data_updates`, `yaml_data_rollback_confirmation`) | [`cpp-bindings/classic-cpp-bridge/src/update.rs`](../../cpp-bindings/classic-cpp-bridge/src/update.rs) |

@@ -78,22 +78,75 @@ impl Publication {
     }
 }
 
+/// Outcome of a no-clobber create-if-absent durable publication.
+///
+/// Marked `#[must_use]` because [`Self::Published`] carries a [`Publication`]
+/// whose durability outcome must be explicitly inspected or consumed.
+#[must_use]
+#[derive(Debug)]
+pub enum PublishIfAbsent {
+    /// `target` was absent and the complete bytes are now visible there.
+    Published(Publication),
+    /// `target` already existed; its content was left untouched.
+    AlreadyExists,
+}
+
+/// How a verified backup behaves when its destination path already exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BackupCollisionPolicy {
+    /// Strict no-clobber: an existing path fails at `Publish` with `AlreadyExists`.
+    Unique,
+    /// Content-addressed reuse: never overwrite or blindly trust an existing path; synchronize its
+    /// parent directory on Unix, then reread and byte-compare against `original`.
+    ContentAddressed,
+}
+
 /// The byte-exact backup that must exist before a target is replaced.
 ///
-/// The caller owns backup *location*; this crate only owns the ordering that
-/// makes the backup trustworthy. `original` is the caller's retained copy of
-/// the bytes currently at the target, which the reread backup must match.
+/// The caller owns backup *location* and chooses the collision policy explicitly:
+///
+/// - [`VerifiedBackup::unique`] for nonce-named paths that must never already exist.
+/// - [`VerifiedBackup::content_addressed`] for deterministic `<sha256>` paths that may already
+///   exist and must be reread, byte-compared, and parent-directory-synchronized rather than
+///   overwritten or blindly trusted.
+///
+/// `original` is the caller's retained copy of the bytes currently at the target, which the
+/// reread backup must match.
 #[derive(Debug, Clone, Copy)]
 pub struct VerifiedBackup<'a> {
     path: &'a Path,
     original: &'a [u8],
+    collision: BackupCollisionPolicy,
 }
 
 impl<'a> VerifiedBackup<'a> {
-    /// Describe a backup of `original` to be published at `path`.
+    /// Describe a strict no-clobber backup of `original` at a unique `path`.
+    ///
+    /// If `path` already exists, [`publish_verified_backup`] refuses to clobber it and returns a
+    /// `Publish`-stage error with an [`std::io::ErrorKind::AlreadyExists`] source.
     #[must_use]
-    pub const fn new(path: &'a Path, original: &'a [u8]) -> Self {
-        Self { path, original }
+    pub const fn unique(path: &'a Path, original: &'a [u8]) -> Self {
+        Self {
+            path,
+            original,
+            collision: BackupCollisionPolicy::Unique,
+        }
+    }
+
+    /// Describe a content-addressed backup of `original` at a deterministic `path`.
+    ///
+    /// [`publish_verified_backup`] publishes through [`publish_if_absent`] without a lock. If
+    /// `path` already exists, it is never overwritten or blindly trusted: the parent directory is
+    /// synchronized on Unix so [`PublishedBackup::durability`] remains proven on reuse, and the
+    /// on-disk bytes are reread and byte-compared against `original`, returning
+    /// [`PublicationError::BackupMismatch`] if they differ.
+    #[must_use]
+    pub const fn content_addressed(path: &'a Path, original: &'a [u8]) -> Self {
+        Self {
+            path,
+            original,
+            collision: BackupCollisionPolicy::ContentAddressed,
+        }
     }
 
     /// Return the path the backup is published to.
@@ -109,7 +162,7 @@ impl<'a> VerifiedBackup<'a> {
     }
 }
 
-/// A backup that was published to a unique path and proven byte-exact.
+/// A backup that was published (or reused content-addressed) and proven byte-exact.
 ///
 /// Carries the backup's *own* durability outcome alongside its identity. The
 /// reread that produced `identity` proves the bytes are visible now; it says
@@ -147,48 +200,6 @@ impl PublishedBackup {
     /// Consume this result and return the reread identity, naming the discard.
     pub fn into_identity_ignoring_durability(self) -> ContentIdentity {
         self.identity
-    }
-}
-
-/// A replacement that was preceded by a verified backup.
-///
-/// `#[must_use]` for the same reason as [`Publication`]: it carries the
-/// replacement's durability outcome.
-#[must_use]
-#[derive(Debug)]
-pub struct VerifiedBackupPublication {
-    backup: PublishedBackup,
-    replacement: Publication,
-}
-
-impl VerifiedBackupPublication {
-    /// Return the identity of the backup that was reread and byte-compared.
-    #[must_use]
-    pub const fn backup_identity(&self) -> &ContentIdentity {
-        self.backup.identity()
-    }
-
-    /// Return the backup's own durability outcome.
-    ///
-    /// Distinct from `replacement().durability()`. A `Durability::Unknown` here
-    /// means the replacement succeeded but the backup entry protecting the
-    /// original bytes is not proven to survive a crash — the one combination a
-    /// caller cannot infer from the replacement outcome alone.
-    #[must_use]
-    pub const fn backup_durability(&self) -> &Durability {
-        self.backup.durability()
-    }
-
-    /// Return the replacement publication at the target path.
-    ///
-    /// `Publication` is itself `#[must_use]`, so no attribute is needed here.
-    pub const fn replacement(&self) -> &Publication {
-        &self.replacement
-    }
-
-    /// Consume this result and return the replacement publication.
-    pub fn into_replacement(self) -> Publication {
-        self.replacement
     }
 }
 
@@ -241,6 +252,49 @@ impl Install {
     }
 }
 
+/// A completed rollback of an installed target from its rollback generation.
+///
+/// `#[must_use]` for the same reason as [`Publication`] and [`Install`]: it
+/// carries the parent-directory durability outcome, which is the one thing a
+/// caller can accidentally drop.
+#[must_use]
+#[derive(Debug)]
+pub struct RollbackPublication {
+    durability: Durability,
+}
+
+impl RollbackPublication {
+    /// Return whether the namespace entry reached the durability barrier.
+    #[must_use]
+    pub const fn durability(&self) -> &Durability {
+        &self.durability
+    }
+
+    /// Consume the rollback publication and return only its durability outcome.
+    ///
+    /// Callers that deliberately discard durability uncertainty should do so
+    /// through this method, so the discard is a named expression rather than
+    /// an omitted error check.
+    #[must_use]
+    pub fn into_durability(self) -> Durability {
+        self.durability
+    }
+}
+
+/// Outcome of rolling back an installed target to its rollback generation.
+///
+/// `#[must_use]` because [`Rollback::RolledBack`] carries a
+/// [`RollbackPublication`] with a [`Durability`] outcome that must not be
+/// dropped by omission.
+#[must_use]
+#[derive(Debug)]
+pub enum Rollback {
+    /// Rollback completed: the previous generation is now visible at `target`.
+    RolledBack(RollbackPublication),
+    /// No `<target>.prev` rollback generation existed; nothing changed on disk.
+    NoPreviousVersion,
+}
+
 /// Whether a publication may replace an existing entry at its final path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PublicationMode {
@@ -262,12 +316,14 @@ const STAGING_SUFFIX: &str = ".tmp";
 /// Suffix naming the single rollback generation kept beside an install target.
 ///
 /// This literal is deliberately the *only* place `.prev` appears in this
-/// crate, and it is reachable from [`install_verified`] alone. Rollback
+/// crate, and it is reachable from [`install_verified`],
+/// [`rollback_installed`], and [`rollback_generation_path`] alone. Rollback
 /// generations are YAML Data Update Channel policy, not a general durability
-/// feature, and keeping them out of [`publish`] and
-/// [`publish_with_verified_backup`] is how ADR-0006's prohibition on creating
-/// that state for Local Ignore YAML Data holds structurally rather than by
-/// convention: the operation that path uses simply cannot produce one.
+/// feature, and keeping them out of [`publish`], [`publish_if_absent`],
+/// [`stage`], and [`publish_verified_backup`] is how ADR-0006's prohibition on
+/// creating that state for Local Ignore YAML Data holds structurally rather
+/// than by convention: the operations that path uses simply cannot produce or
+/// touch one.
 const ROLLBACK_GENERATION_SUFFIX: &str = ".prev";
 
 /// Durably publish complete bytes at `target`, replacing whatever is there.
@@ -300,6 +356,62 @@ pub fn publish(
 ) -> Result<Publication, PublicationError> {
     let _lock = lock.acquire(target)?;
     publish_locked(target, bytes, PublicationMode::Replace)
+}
+
+/// Durably publish complete bytes at `target` only when `target` is absent.
+///
+/// The bytes are staged in `target`'s own directory, written, flushed, and
+/// synchronized before the no-clobber publish step runs. If another writer
+/// created `target` first, the existing file is left untouched, the losing
+/// staging file is removed best-effort, and
+/// [`PublishIfAbsent::AlreadyExists`] is returned as expected data.
+///
+/// On Unix filesystems that support neither `RENAME_NOREPLACE` nor hard links,
+/// this reuses the crate's `create_new` no-clobber fallback and
+/// parent-directory durability reporting.
+///
+/// # Concurrency
+///
+/// `lock` decides whether this call takes an exclusive cross-process lock.
+/// With [`LockPolicy::none`] concurrent creators race at the no-clobber
+/// publish boundary: exactly one wins with [`PublishIfAbsent::Published`] and
+/// every other observes [`PublishIfAbsent::AlreadyExists`].
+///
+/// # Errors
+///
+/// Returns [`PublicationError::LockOpen`] or [`PublicationError::LockAcquire`]
+/// when a requested lock cannot be taken, and [`PublicationError::Stage`] when
+/// staging or a non-`AlreadyExists` publish failure occurs. In every error
+/// case `target` is left untouched and any staging file is cleaned up
+/// best-effort.
+///
+/// Note that a failed *durability* barrier after creation is not an error: it
+/// is reported as [`Durability::Unknown`] on the returned [`Publication`].
+pub fn publish_if_absent(
+    target: &Path,
+    bytes: &[u8],
+    lock: &LockPolicy,
+) -> Result<PublishIfAbsent, PublicationError> {
+    let _lock = lock.acquire(target)?;
+    publish_if_absent_locked(target, bytes)
+}
+
+/// Run no-clobber creation with any caller lock already held.
+fn publish_if_absent_locked(
+    target: &Path,
+    bytes: &[u8],
+) -> Result<PublishIfAbsent, PublicationError> {
+    match publish_locked(target, bytes, PublicationMode::Unique) {
+        Ok(publication) => Ok(PublishIfAbsent::Published(publication)),
+        Err(PublicationError::Stage {
+            stage: PublicationStage::Publish,
+            source,
+            ..
+        }) if source.kind() == std::io::ErrorKind::AlreadyExists => {
+            Ok(PublishIfAbsent::AlreadyExists)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Complete bytes staged and synchronized beside a target, not yet visible.
@@ -379,63 +491,18 @@ pub fn stage<'a>(
     })
 }
 
-/// Publish a verified backup, then replace `target` only if the backup holds.
-///
-/// The ordering is the point of this operation:
-///
-/// 1. Publish `backup.original()` to `backup.path()`, which must not exist.
-/// 2. Reread those bytes *from disk* and byte-compare them against the
-///    retained original.
-/// 3. Abort without touching `target` if they differ.
-/// 4. Only then publish `bytes` at `target`.
-///
-/// Step 2 is a reread rather than a trust of step 1 because a backup that
-/// silently failed to write is indistinguishable from a good one until it is
-/// read back. Aborting at step 3 is what prevents an accepted recovery from
-/// destroying the only copy of a user's data.
-///
-/// # Concurrency
-///
-/// `lock` is acquired on `target` — not on the backup path — and is held
-/// across all four steps, so the backup cannot be verified against one target
-/// state and then applied to another. Backup paths are expected to be unique
-/// per publication, which is why the backup publish refuses to clobber.
-///
-/// # Errors
-///
-/// Returns [`PublicationError::LockOpen`] or [`PublicationError::LockAcquire`]
-/// when a requested lock cannot be taken; [`PublicationError::Stage`] when the
-/// backup or the replacement fails to stage or publish (a backup path that
-/// already exists surfaces here with an
-/// [`std::io::ErrorKind::AlreadyExists`] source);
-/// [`PublicationError::BackupUnreadable`] when the reread fails; and
-/// [`PublicationError::BackupMismatch`] when the reread bytes differ. In every
-/// error case `target` retains its prior content.
-pub fn publish_with_verified_backup(
-    target: &Path,
-    bytes: &[u8],
-    backup: VerifiedBackup<'_>,
-    lock: &LockPolicy,
-) -> Result<VerifiedBackupPublication, PublicationError> {
-    let _lock = lock.acquire(target)?;
-
-    let backup = publish_verified_backup_locked(backup)?;
-    let replacement = publish_locked(target, bytes, PublicationMode::Replace)?;
-    Ok(VerifiedBackupPublication {
-        backup,
-        replacement,
-    })
-}
-
 /// Publish a backup and prove it byte-exact, without replacing anything.
 ///
-/// This is the first half of [`publish_with_verified_backup`], exposed on its
-/// own for the caller whose conflict policy has to run *between* the
-/// verification and the replacement. Splitting it here keeps the ordering that
-/// makes a backup trustworthy — unique publish, reread from disk, byte-compare,
-/// abort on mismatch — inside this module, while leaving the caller free to
-/// decide, after the backup exists, whether replacing is still the right thing
-/// to do.
+/// This keeps the ordering that makes a backup trustworthy — durable publish
+/// according to the caller's chosen collision policy, reread from disk,
+/// byte-compare, abort on mismatch — inside this module, while leaving the
+/// caller free to hold its own wider lock, run conflict rechecks, and project
+/// backup vs target failures into its own error namespaces.
+///
+/// Collision policy is chosen explicitly via [`VerifiedBackup::unique`] (strict
+/// no-clobber) or [`VerifiedBackup::content_addressed`] (create-if-absent via
+/// [`publish_if_absent`] without overwriting; on reuse, synchronizes the parent
+/// directory on Unix so durability is proven before rereading and comparing).
 ///
 /// The returned [`PublishedBackup`] carries a [`ContentIdentity`] calculated
 /// from the *reread* bytes rather than from `backup.original()`, so it attests
@@ -448,16 +515,15 @@ pub fn publish_with_verified_backup(
 ///
 /// This operation takes no lock of its own, because a lock scoped to it alone
 /// would be worthless: it would release before the caller's replacement, which
-/// is exactly the window the lock exists to close. A caller that splits the
-/// sequence this way must hold its own lock across this call, its policy check,
-/// and the subsequent [`publish`]. Callers with nothing to do in between should
-/// use [`publish_with_verified_backup`], which locks all four steps together.
+/// is exactly the window the lock exists to close. A caller that composes a
+/// backup and a replacement holds its own lock across this call, any policy
+/// check, and the subsequent [`publish`] or [`stage`].
 ///
 /// # Errors
 ///
 /// Returns [`PublicationError::Stage`] when the backup fails to stage or
-/// publish — a backup path that already exists surfaces here with an
-/// [`std::io::ErrorKind::AlreadyExists`] source;
+/// publish — under [`VerifiedBackup::unique`], a backup path that already
+/// exists surfaces here with an [`std::io::ErrorKind::AlreadyExists`] source;
 /// [`PublicationError::BackupUnreadable`] when the reread fails; and
 /// [`PublicationError::BackupMismatch`] when the reread bytes differ. No
 /// replacement is ever attempted by this operation.
@@ -551,6 +617,105 @@ pub fn install_verified(
     })
 }
 
+/// Suffix naming the sibling scratch file used during a three-step rollback swap.
+const ROLLBACK_SCRATCH_SUFFIX: &str = ".rollback.tmp";
+
+/// Return the sibling scratch path used while swapping `target` and `<target>.prev`.
+fn rollback_scratch_path(target: &Path) -> PathBuf {
+    let mut path = target.as_os_str().to_os_string();
+    path.push(ROLLBACK_SCRATCH_SUFFIX);
+    PathBuf::from(path)
+}
+
+/// Move one file during a rollback using the platform's durable rename primitive.
+#[cfg(unix)]
+fn move_rollback_file(from: &Path, to: &Path) -> Result<(), PublicationError> {
+    std::fs::rename(from, to)
+        .map_err(|source| PublicationError::stage_failure(PublicationStage::Publish, to, source))
+}
+
+/// Move one file during a rollback using a write-through move on non-Unix platforms.
+#[cfg(not(unix))]
+fn move_rollback_file(from: &Path, to: &Path) -> Result<(), PublicationError> {
+    atomicwrites::replace_atomic(from, to)
+        .map_err(|source| PublicationError::stage_failure(PublicationStage::Publish, to, source))
+}
+
+/// Open `path`'s parent directory on Unix, falling back to `.` for bare filenames.
+#[cfg(unix)]
+fn open_parent_directory(path: &Path) -> std::io::Result<File> {
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    File::open(parent)
+}
+
+/// Open `target`'s parent directory on Unix so namespace durability can be
+/// synchronized after the rollback moves complete.
+#[cfg(unix)]
+fn open_rollback_parent_directory(target: &Path) -> Result<Option<File>, PublicationError> {
+    open_parent_directory(target).map(Some).map_err(|source| {
+        PublicationError::stage_failure(PublicationStage::Publish, target, source)
+    })
+}
+
+/// Non-Unix platforms do not synchronize directory handles separately.
+#[cfg(not(unix))]
+fn open_rollback_parent_directory(_target: &Path) -> Result<Option<File>, PublicationError> {
+    Ok(None)
+}
+
+/// Roll back `target` to its `<target>.prev` rollback generation.
+///
+/// Under the acquired `lock`:
+///
+/// - If `<target>.prev` does not exist, returns [`Rollback::NoPreviousVersion`]
+///   without modifying disk.
+/// - If both `target` and `<target>.prev` exist, swaps them through a sibling
+///   `.rollback.tmp` scratch file (removing any stale `.rollback.tmp` first)
+///   and reports parent-directory [`Durability`].
+/// - If `<target>.prev` exists and `target` is absent (interrupted-install
+///   recovery), promotes `<target>.prev` to `target` and reports
+///   parent-directory [`Durability`].
+///
+/// # Concurrency
+///
+/// `lock` is acquired before checking `<target>.prev` and held across the
+/// entire rollback sequence, so a concurrent [`install_verified`] using the
+/// same [`LockPolicy`] cannot interleave its rotation with the rollback moves.
+///
+/// # Errors
+///
+/// Returns [`PublicationError::LockOpen`] or [`PublicationError::LockAcquire`]
+/// when a requested lock cannot be taken, and [`PublicationError::Stage`] with
+/// [`PublicationStage::Publish`] when stale-scratch cleanup or any move fails.
+pub fn rollback_installed(target: &Path, lock: &LockPolicy) -> Result<Rollback, PublicationError> {
+    let _lock = lock.acquire(target)?;
+    let previous = rollback_generation_path(target);
+    if !previous.exists() {
+        return Ok(Rollback::NoPreviousVersion);
+    }
+
+    let parent_directory = open_rollback_parent_directory(target)?;
+    let scratch = rollback_scratch_path(target);
+    if scratch.exists() {
+        std::fs::remove_file(&scratch).map_err(|source| {
+            PublicationError::stage_failure(PublicationStage::Publish, &scratch, source)
+        })?;
+    }
+    if target.exists() {
+        move_rollback_file(target, &scratch)?;
+        move_rollback_file(&previous, target)?;
+        move_rollback_file(&scratch, &previous)?;
+    } else {
+        move_rollback_file(&previous, target)?;
+    }
+
+    let durability = published_durability(parent_directory.as_ref());
+    Ok(Rollback::RolledBack(RollbackPublication { durability }))
+}
+
 /// Calculate a staged file's identity and reject it if the digest differs.
 fn verify_staged_digest(
     staged: &Path,
@@ -613,6 +778,23 @@ fn rotate_rollback_generation(target: &Path) -> Result<bool, PublicationError> {
     Ok(true)
 }
 
+/// Synchronize a reused backup's parent directory on Unix so its namespace
+/// entry is proven durable even when no new rename ran in this process.
+fn reuse_parent_durability(path: &Path) -> Durability {
+    #[cfg(unix)]
+    {
+        match open_parent_directory(path) {
+            Ok(directory) => published_durability(Some(&directory)),
+            Err(source) => Durability::Unknown(source),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        published_durability(None)
+    }
+}
+
 /// Publish and verify a backup with any caller lock already held.
 fn publish_verified_backup_locked(
     backup: VerifiedBackup<'_>,
@@ -625,8 +807,18 @@ fn publish_verified_backup_locked(
     // about to replace the only other copy of the data. Backup durability
     // policy still belongs to the caller that chose the backup location — this
     // crate reports the fact and decides nothing.
-    let durability = publish_locked(backup.path(), backup.original(), PublicationMode::Unique)?
-        .into_durability();
+    let durability = match backup.collision {
+        BackupCollisionPolicy::Unique => {
+            publish_locked(backup.path(), backup.original(), PublicationMode::Unique)?
+                .into_durability()
+        }
+        BackupCollisionPolicy::ContentAddressed => {
+            match publish_if_absent_locked(backup.path(), backup.original())? {
+                PublishIfAbsent::Published(publication) => publication.into_durability(),
+                PublishIfAbsent::AlreadyExists => reuse_parent_durability(backup.path()),
+            }
+        }
+    };
 
     #[cfg(test)]
     fault::tamper_published_backup(backup.path());
@@ -733,10 +925,9 @@ fn publish_staged_path(
     target: &Path,
     mode: PublicationMode,
 ) -> Result<Durability, PublicationError> {
-    let parent = target.parent().unwrap_or_else(|| Path::new("."));
     // Open the parent before the move so the post-publish synchronization uses
     // a handle that was valid at publish time.
-    let directory = File::open(parent).map_err(|source| {
+    let directory = open_parent_directory(target).map_err(|source| {
         PublicationError::stage_failure(PublicationStage::Publish, target, source)
     })?;
     match mode {
@@ -766,7 +957,19 @@ fn publish_staged_path(
 /// and byte-compare what they published, so a torn copy is detected rather than trusted.
 #[cfg(unix)]
 fn publish_unique_unix(staged_path: &Path, target: &Path) -> std::io::Result<()> {
-    match atomicwrites::move_atomic(staged_path, target) {
+    #[cfg(test)]
+    let move_result = if fault::unix_atomic_move_should_fail() {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "injected Unix atomic no-clobber move unsupported failure",
+        ))
+    } else {
+        atomicwrites::move_atomic(staged_path, target)
+    };
+    #[cfg(not(test))]
+    let move_result = atomicwrites::move_atomic(staged_path, target);
+
+    match move_result {
         Ok(()) => return Ok(()),
         // The contract's own no-clobber answer. Retrying would race a real conflict into success.
         Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => return Err(source),
@@ -833,7 +1036,7 @@ fn published_durability(directory: Option<&File>) -> Durability {
 
 // Test-only fault injection lives in a sibling file so this production module
 // keeps no test bodies, fixtures, or helpers inline. See `publication_fault.rs`
-// for why these two outcomes need injection at all.
+// for why these outcomes need injection at all.
 #[rustfmt::skip]
 #[cfg(test)] #[path = "publication_fault.rs"] mod fault;
 

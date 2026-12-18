@@ -1,7 +1,8 @@
 //! Explicit, conflict-safe publication and restoration of approved User Settings migrations.
 
-use crate::commit::{Publisher, SystemPublisher, acquire_commit_lock};
+use crate::commit::{PublicationErrorCodes, acquire_commit_lock, format_publication_error};
 use crate::{MigrationEndpoint, Revision, SourceLocation, UserSettings, UserSettingsMigrationPlan};
+use classic_durable_publication as durable_publication;
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -98,15 +99,7 @@ impl UserSettingsMigrationReceipt {
         &self,
         classic_root: impl AsRef<Path>,
     ) -> Result<UserSettingsMigrationRestoreOutcome, UserSettingsMigrationError> {
-        self.restore_with_publisher(classic_root.as_ref(), &SystemPublisher::system())
-    }
-
-    /// Runs restoration through an injectable durable publication boundary.
-    fn restore_with_publisher(
-        &self,
-        classic_root: &Path,
-        publisher: &impl Publisher,
-    ) -> Result<UserSettingsMigrationRestoreOutcome, UserSettingsMigrationError> {
+        let classic_root = classic_root.as_ref();
         let expected_source = path_for_location(classic_root, self.source.location())?;
         let expected_destination = classic_root.join(CANONICAL_RELATIVE_PATH);
         if self.source_path != expected_source || self.destination_path != expected_destination {
@@ -159,9 +152,13 @@ impl UserSettingsMigrationReceipt {
             }
         }
 
-        publisher
-            .publish(&self.source_path, &backup_bytes)
-            .map_err(|error| map_publication_error("migration_restore", &error))?;
+        let restored = durable_publication::publish(
+            &self.source_path,
+            &backup_bytes,
+            &durable_publication::LockPolicy::none(),
+        )
+        .map_err(|error| map_restore_publication_error(&error))?;
+        let _restore_durability = restored.into_durability();
         if self.source.location() == SourceLocation::Legacy {
             std::fs::remove_file(&self.destination_path).map_err(|error| {
                 UserSettingsMigrationError::new(
@@ -173,6 +170,10 @@ impl UserSettingsMigrationReceipt {
                 )
             })?;
         }
+
+        #[cfg(test)]
+        fault::after_restore_publish();
+
         let reopened = UserSettings::open(classic_root);
         if reopened.revision() != &restored_revision
             || reopened.source().location() != self.source.location()
@@ -186,7 +187,6 @@ impl UserSettingsMigrationReceipt {
                 ),
             );
             return Err(rollback_after_failed_verification(
-                publisher,
                 classic_root,
                 &self.destination_path,
                 migrated_bytes,
@@ -247,15 +247,7 @@ impl UserSettingsMigrationPlan {
         &self,
         classic_root: impl AsRef<Path>,
     ) -> Result<UserSettingsMigrationApplyOutcome, UserSettingsMigrationError> {
-        self.apply_with_publisher(classic_root.as_ref(), &SystemPublisher::system())
-    }
-
-    /// Runs migration application through an injectable durable publication boundary.
-    fn apply_with_publisher(
-        &self,
-        classic_root: &Path,
-        publisher: &impl Publisher,
-    ) -> Result<UserSettingsMigrationApplyOutcome, UserSettingsMigrationError> {
+        let classic_root = classic_root.as_ref();
         if !self.persistence_attested {
             return Err(UserSettingsMigrationError::new(
                 "migration_plan_unattested",
@@ -294,25 +286,48 @@ impl UserSettingsMigrationPlan {
                 format!("could not create {}: {error}", backup_parent.display()),
             )
         })?;
-        publisher
-            .publish(&backup_path, self.original_bytes())
-            .map_err(|error| map_publication_error("migration_backup", &error))?;
-        let verified_backup = std::fs::read(&backup_path).map_err(|error| {
-            UserSettingsMigrationError::new(
-                "migration_backup_verify_failed",
-                format!("could not reread {}: {error}", backup_path.display()),
-            )
-        })?;
-        if verified_backup != self.original_bytes() {
+        let published_backup = durable_publication::publish_verified_backup(
+            durable_publication::VerifiedBackup::content_addressed(
+                &backup_path,
+                self.original_bytes(),
+            ),
+        )
+        .map_err(|error| map_backup_publication_error(&error))?;
+
+        let backup_durability = {
+            #[cfg(test)]
+            if fault::backup_durability_unknown() {
+                durable_publication::Durability::Unknown(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "injected migration backup directory synchronization failure",
+                ))
+            } else {
+                published_backup.into_durability()
+            }
+            #[cfg(not(test))]
+            published_backup.into_durability()
+        };
+        if let durable_publication::Durability::Unknown(source) = backup_durability {
             return Err(UserSettingsMigrationError::new(
-                "migration_backup_verify_failed",
-                format!("backup bytes did not match {}", source_path.display()),
+                "migration_backup_sync_failed",
+                format!(
+                    "durable backup synchronization unconfirmed for {}: {source}",
+                    backup_path.display()
+                ),
             ));
         }
 
-        publisher
-            .publish(&destination_path, self.proposed_bytes())
-            .map_err(|error| map_publication_error("migration_publish", &error))?;
+        let published = durable_publication::publish(
+            &destination_path,
+            self.proposed_bytes(),
+            &durable_publication::LockPolicy::none(),
+        )
+        .map_err(|error| map_publish_publication_error(&error))?;
+        let _publish_durability = published.into_durability();
+
+        #[cfg(test)]
+        fault::after_publish_destination();
+
         let published_revision = content_revision(self.proposed_bytes());
         let reopened = UserSettings::open(classic_root);
         if reopened.revision() != &published_revision
@@ -327,7 +342,6 @@ impl UserSettingsMigrationPlan {
                 ),
             );
             return Err(rollback_after_failed_apply_verification(
-                publisher,
                 classic_root,
                 &destination_path,
                 self.source().location(),
@@ -392,7 +406,6 @@ fn revision_at_path(path: &Path) -> Result<Revision, UserSettingsMigrationError>
 
 /// Restores the last accepted migrated bytes after post-publication verification fails.
 fn rollback_after_failed_verification(
-    publisher: &impl Publisher,
     classic_root: &Path,
     destination_path: &Path,
     migrated_bytes: &[u8],
@@ -400,11 +413,23 @@ fn rollback_after_failed_verification(
     migrated_location: SourceLocation,
     verification: UserSettingsMigrationError,
 ) -> UserSettingsMigrationError {
-    if let Err(rollback) = publisher.publish(destination_path, migrated_bytes) {
-        return UserSettingsMigrationError::new(
-            "migration_restore_rollback_failed",
-            format!("{verification}; rollback also failed: {rollback}"),
-        );
+    match durable_publication::publish(
+        destination_path,
+        migrated_bytes,
+        &durable_publication::LockPolicy::none(),
+    ) {
+        Ok(published) => {
+            let _rollback_durability = published.into_durability();
+        }
+        Err(rollback) => {
+            return UserSettingsMigrationError::new(
+                "migration_restore_rollback_failed",
+                format!(
+                    "{verification}; rollback also failed: {}",
+                    format_publication_error(&rollback)
+                ),
+            );
+        }
     }
     let reopened = UserSettings::open(classic_root);
     if reopened.revision() != migrated_revision
@@ -421,7 +446,6 @@ fn rollback_after_failed_verification(
 
 /// Restores the planned source after a migrated publication cannot be verified.
 fn rollback_after_failed_apply_verification(
-    publisher: &impl Publisher,
     classic_root: &Path,
     destination_path: &Path,
     source_location: SourceLocation,
@@ -430,9 +454,15 @@ fn rollback_after_failed_apply_verification(
     verification: UserSettingsMigrationError,
 ) -> UserSettingsMigrationError {
     let rollback = match source_location {
-        SourceLocation::Canonical => publisher
-            .publish(destination_path, original_bytes)
-            .map_err(|error| error.to_string()),
+        SourceLocation::Canonical => durable_publication::publish(
+            destination_path,
+            original_bytes,
+            &durable_publication::LockPolicy::none(),
+        )
+        .map(|published| {
+            let _rollback_durability = published.into_durability();
+        })
+        .map_err(|error| format_publication_error(&error)),
         SourceLocation::Legacy => {
             std::fs::remove_file(destination_path).map_err(|error| error.to_string())
         }
@@ -470,27 +500,69 @@ fn hex_digest(bytes: &[u8]) -> String {
     encoded
 }
 
-/// Maps the shared publisher's stable commit-stage code into one migration operation stage.
-///
-/// The `commit_temp_cleanup_failed` arm is retained but no longer reachable: staging cleanup
-/// moved into `classic-durable-publication`, which removes its own artifact best-effort and never
-/// reports a separate cleanup failure. The arm stays so the published projection table is still
-/// complete if that ever changes again.
-fn map_publication_error(
-    operation: &'static str,
-    error: &crate::UserSettingsCommitError,
+const BACKUP_PUBLICATION_ERROR_CODES: PublicationErrorCodes = PublicationErrorCodes {
+    create: "migration_backup_create_failed",
+    write: "migration_backup_write_failed",
+    flush: "migration_backup_flush_failed",
+    sync: "migration_backup_sync_failed",
+    publish: "migration_backup_replace_failed",
+    backup_verify: "migration_backup_verify_failed",
+    lock_open: "migration_lock_open_failed",
+    lock_acquire: "migration_lock_failed",
+    other: "migration_persistence_failed",
+};
+
+const PUBLISH_PUBLICATION_ERROR_CODES: PublicationErrorCodes = PublicationErrorCodes {
+    create: "migration_publish_create_failed",
+    write: "migration_publish_write_failed",
+    flush: "migration_publish_flush_failed",
+    sync: "migration_publish_sync_failed",
+    publish: "migration_publish_replace_failed",
+    backup_verify: "migration_persistence_failed",
+    lock_open: "migration_lock_open_failed",
+    lock_acquire: "migration_lock_failed",
+    other: "migration_persistence_failed",
+};
+
+const RESTORE_PUBLICATION_ERROR_CODES: PublicationErrorCodes = PublicationErrorCodes {
+    create: "migration_restore_create_failed",
+    write: "migration_restore_write_failed",
+    flush: "migration_restore_flush_failed",
+    sync: "migration_restore_sync_failed",
+    publish: "migration_restore_replace_failed",
+    backup_verify: "migration_persistence_failed",
+    lock_open: "migration_lock_open_failed",
+    lock_acquire: "migration_lock_failed",
+    other: "migration_persistence_failed",
+};
+
+/// Projects a neutral verified-backup failure onto this crate's stable migration backup codes.
+fn map_backup_publication_error(
+    error: &durable_publication::PublicationError,
 ) -> UserSettingsMigrationError {
     UserSettingsMigrationError::new(
-        match error.code() {
-            "commit_temp_create_failed" => concat_code(operation, "_create_failed"),
-            "commit_temp_write_failed" => concat_code(operation, "_write_failed"),
-            "commit_temp_flush_failed" => concat_code(operation, "_flush_failed"),
-            "commit_temp_sync_failed" => concat_code(operation, "_sync_failed"),
-            "commit_replace_failed" => concat_code(operation, "_replace_failed"),
-            "commit_temp_cleanup_failed" => concat_code(operation, "_cleanup_failed"),
-            _ => "migration_persistence_failed",
-        },
-        error.message().to_string(),
+        BACKUP_PUBLICATION_ERROR_CODES.code_for(error),
+        format_publication_error(error),
+    )
+}
+
+/// Projects a neutral durable publication failure onto this crate's stable migration publish codes.
+fn map_publish_publication_error(
+    error: &durable_publication::PublicationError,
+) -> UserSettingsMigrationError {
+    UserSettingsMigrationError::new(
+        PUBLISH_PUBLICATION_ERROR_CODES.code_for(error),
+        format_publication_error(error),
+    )
+}
+
+/// Projects a neutral durable publication failure onto this crate's stable migration restore codes.
+fn map_restore_publication_error(
+    error: &durable_publication::PublicationError,
+) -> UserSettingsMigrationError {
+    UserSettingsMigrationError::new(
+        RESTORE_PUBLICATION_ERROR_CODES.code_for(error),
+        format_publication_error(error),
     )
 }
 
@@ -506,31 +578,8 @@ fn map_lock_error(error: crate::UserSettingsCommitError) -> UserSettingsMigratio
     )
 }
 
-/// Returns a static operation/stage code for the two supported publication operations.
-fn concat_code(operation: &'static str, suffix: &'static str) -> &'static str {
-    match (operation, suffix) {
-        ("migration_backup", "_create_failed") => "migration_backup_create_failed",
-        ("migration_backup", "_write_failed") => "migration_backup_write_failed",
-        ("migration_backup", "_flush_failed") => "migration_backup_flush_failed",
-        ("migration_backup", "_sync_failed") => "migration_backup_sync_failed",
-        ("migration_backup", "_replace_failed") => "migration_backup_replace_failed",
-        ("migration_backup", "_cleanup_failed") => "migration_backup_cleanup_failed",
-        ("migration_publish", "_create_failed") => "migration_publish_create_failed",
-        ("migration_publish", "_write_failed") => "migration_publish_write_failed",
-        ("migration_publish", "_flush_failed") => "migration_publish_flush_failed",
-        ("migration_publish", "_sync_failed") => "migration_publish_sync_failed",
-        ("migration_publish", "_replace_failed") => "migration_publish_replace_failed",
-        ("migration_publish", "_cleanup_failed") => "migration_publish_cleanup_failed",
-        ("migration_restore", "_create_failed") => "migration_restore_create_failed",
-        ("migration_restore", "_write_failed") => "migration_restore_write_failed",
-        ("migration_restore", "_flush_failed") => "migration_restore_flush_failed",
-        ("migration_restore", "_sync_failed") => "migration_restore_sync_failed",
-        ("migration_restore", "_replace_failed") => "migration_restore_replace_failed",
-        ("migration_restore", "_cleanup_failed") => "migration_restore_cleanup_failed",
-        _ => "migration_persistence_failed",
-    }
-}
+#[rustfmt::skip]
+#[cfg(test)] #[path = "migration_persistence_fault.rs"] mod fault;
 
-#[cfg(test)]
-#[path = "migration_persistence_tests.rs"]
-mod tests;
+#[rustfmt::skip]
+#[cfg(test)] #[path = "migration_persistence_tests.rs"] mod tests;

@@ -642,7 +642,6 @@ name = "classic-config-core"
 version = "9.2.0"
 dependencies = [
  "anyhow",
- "atomicwrites",
  "classic-durable-publication",
  "classic-file-io-core",
  "classic-shared-core",
@@ -1011,6 +1010,7 @@ name = "classic-update-core"
 version = "9.2.0"
 dependencies = [
  "classic-config-core",
+ "classic-durable-publication",
  "classic-file-io-core",
  "classic-shared-core",
  "classic-vocabulary",

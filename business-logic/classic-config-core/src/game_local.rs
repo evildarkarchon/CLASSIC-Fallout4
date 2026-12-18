@@ -7,7 +7,10 @@
 //! plain paths in it) from a composing caller instead of reading the YAML.
 
 use anyhow::{Context, Result};
-use classic_shared_core::yaml::{YamlOperations, load_yaml_merged_async};
+use classic_durable_publication::{Durability, LockPolicy};
+use classic_shared_core::yaml::{
+    YamlOperations, invalidate_yaml_cache_entry, load_yaml_merged_async,
+};
 use std::path::{Path, PathBuf};
 use tokio::fs;
 use yaml_rust2::Yaml;
@@ -87,6 +90,11 @@ fn clean_path_value(value: &str) -> Option<PathBuf> {
 /// `None` leaves the corresponding key unchanged. When neither path is supplied,
 /// the operation is a no-op and does not create the document. Existing unrelated
 /// YAML content is preserved, and the User Settings document is never consulted.
+///
+/// The updated YAML is serialized with [`YamlOperations::dump_yaml`], published
+/// via Durable Publication with [`LockPolicy::none`] (leaving no lock files in
+/// `CLASSIC Data`), and evicted from the process-global YAML-file cache
+/// immediately after publication so same-tick reads observe fresh facts.
 pub async fn persist_game_local_paths(
     path: &Path,
     game_root: Option<&Path>,
@@ -134,14 +142,28 @@ pub async fn persist_game_local_paths(
             .context("Failed to set Game_Info.Root_Folder_Docs in Local.yaml")?;
     }
 
+    let serialized = yaml_ops
+        .dump_yaml(&yaml)
+        .with_context(|| format!("Failed to serialize Local.yaml: {}", path.display()))?;
+
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        // Build a fresh helper on the blocking worker so the synchronous save
-        // stays fully owned by that thread.
-        let yaml_ops = YamlOperations::new();
-        yaml_ops
-            .save_yaml_file(&path, &yaml)
-            .map_err(anyhow::Error::new)
+        let publication = classic_durable_publication::publish(
+            &path,
+            serialized.as_bytes(),
+            &LockPolicy::none(),
+        )
+        .with_context(|| format!("Failed to publish Local.yaml: {}", path.display()))?;
+
+        if let Durability::Unknown(source) = publication.into_durability() {
+            log::warn!(
+                "Game Local YAML '{}' was published but namespace durability could not be confirmed: {source}",
+                path.display()
+            );
+        }
+
+        invalidate_yaml_cache_entry(&path);
+        Ok::<(), anyhow::Error>(())
     })
     .await
     .context("Local.yaml save task panicked")??;

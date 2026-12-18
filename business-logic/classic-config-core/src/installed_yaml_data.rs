@@ -14,12 +14,11 @@ use classic_shared_core::yaml::{
     Compatibility, SchemaCompat, SchemaVersion, extract_schema_version, schema_compat_check,
 };
 use classic_vocabulary::Vocabulary;
-use std::fs::{File, OpenOptions};
-use std::io::Write;
+#[cfg(unix)]
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tempfile::NamedTempFile;
 use thiserror::Error;
 use yaml_rust2::Yaml;
 
@@ -401,74 +400,6 @@ struct OwnedLocalIgnoreYamlData {
 enum PreparedLocalIgnoreReset {
     Ready(Box<InstalledYamlDataSnapshot>),
     Unavailable { reason: String },
-}
-
-/// Private filesystem seam for deterministic Local Ignore publication and reread tests.
-///
-/// Production uses [`SystemLocalIgnoreFileSystem`]. Keeping this seam private prevents callers
-/// from replacing config-owned generation policy while allowing failure atomicity and races to
-/// be driven at the complete loader boundary.
-trait LocalIgnoreFileSystem {
-    /// Read the canonical Local Ignore path.
-    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>>;
-
-    /// Atomically move one fully synced staged file into an absent canonical path.
-    fn publish_staged_noclobber(&self, staged_path: &Path, path: &Path) -> std::io::Result<bool>;
-}
-
-/// Production Local Ignore filesystem implementation backed by `std::fs`.
-struct SystemLocalIgnoreFileSystem;
-
-impl LocalIgnoreFileSystem for SystemLocalIgnoreFileSystem {
-    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
-        std::fs::read(path)
-    }
-
-    fn publish_staged_noclobber(&self, staged_path: &Path, path: &Path) -> std::io::Result<bool> {
-        // Local Ignore may live on FAT or network volumes where hard links are unavailable;
-        // atomicwrites maps this to a no-replace, write-through move on Windows.
-        match atomicwrites::move_atomic(staged_path, path) {
-            Ok(()) => Ok(true),
-            Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-            // On Unix the Windows reasoning above does not hold: `move_atomic` reserves the target
-            // by hard-linking unless it can use `renameat2(RENAME_NOREPLACE)`, which is
-            // Linux/Android only and is disabled permanently once a filesystem answers `EINVAL`
-            // (ZFS does). On a volume without hard links that made generating a missing Local
-            // Ignore fail outright and abort the scan, over a capability the operation never
-            // needed. Fall back to reserving the name with `create_new`, which keeps the only
-            // guarantee this method owes — a concurrent creator still loses and gets `Ok(false)`.
-            //
-            // Mirrors `classic-durable-publication`'s `publish_unique_unix`; see that function for
-            // the full rationale and for what atomic visibility this trades away. The two are not
-            // shared because that one is internal to the publication sequence, which stages, syncs,
-            // and rereads around it, while this seam only owes a no-clobber move.
-            #[cfg(unix)]
-            Err(_) => {
-                use std::io::Write as _;
-
-                let bytes = std::fs::read(staged_path)?;
-                let mut published = match std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(path)
-                {
-                    Ok(file) => file,
-                    Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {
-                        return Ok(false);
-                    }
-                    Err(source) => return Err(source),
-                };
-                published.write_all(&bytes)?;
-                published.sync_all()?;
-                // Best-effort: publication already succeeded, and a surviving staging file is the
-                // caller's staging lifecycle to clean up rather than a publication failure.
-                let _ = std::fs::remove_file(staged_path);
-                Ok(true)
-            }
-            #[cfg(not(unix))]
-            Err(source) => Err(source),
-        }
-    }
 }
 
 /// Which durable publication in the reset transaction failed.
@@ -1016,7 +947,7 @@ impl LocalIgnoreRecoveryPlan {
         let expected_identity = proceed_without_ignore_snapshot.local_ignore.identity;
         let _reset_lock = match acquire_local_ignore_reset_lock(&local_ignore_path) {
             Ok(lock) => lock,
-            Err(LocalIgnoreResetError::Lock { source, .. })
+            Err(durable_publication::PublicationError::LockOpen { source, .. })
                 if source.kind() == std::io::ErrorKind::NotFound =>
             {
                 let current = read_reset_canonical(&local_ignore_path)?;
@@ -1030,7 +961,7 @@ impl LocalIgnoreRecoveryPlan {
                     },
                 ));
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(project_reset_lock_error(&local_ignore_path, error)),
         };
         let current = read_reset_canonical(&local_ignore_path)?;
         if current.as_deref() != Some(expected_bytes.as_ref()) {
@@ -1060,13 +991,13 @@ impl LocalIgnoreRecoveryPlan {
         // canonical path is touched. Backup *location* stays here, which is why the module is
         // handed a finished path rather than a directory.
         //
-        // No module-level lock is taken anywhere on this path. Reset already holds
-        // `.classic-local-ignore-reset.lock` two directories above the canonical file, spanning
-        // the conflict check, this backup, the recheck below, and the replacement — which is
-        // wider than any single publication call could lock. A second lock would only add a file
-        // beside the user's editable data for a window this one already covers.
+        // The reset transaction already holds `.classic-local-ignore-reset.lock` two directories
+        // above the canonical file through `LockPolicy::at`, spanning the conflict check, this
+        // backup, the recheck below, and the replacement — wider than any single publication call
+        // could lock. Taking no additional lock on the individual calls avoids adding a lock file
+        // beside the user's editable data.
         let published_backup = durable_publication::publish_verified_backup(
-            durable_publication::VerifiedBackup::new(&backup_path, &expected_bytes),
+            durable_publication::VerifiedBackup::unique(&backup_path, &expected_bytes),
         )
         .map_err(|error| {
             project_publication_error(LocalIgnoreResetPublicationKind::Backup, &backup_path, error)
@@ -1222,31 +1153,42 @@ fn unique_local_ignore_backup_path(
 }
 
 /// Acquire the config-owned installation lock held across conflict check, backup, and replacement.
-fn acquire_local_ignore_reset_lock(path: &Path) -> Result<File, LocalIgnoreResetError> {
+fn acquire_local_ignore_reset_lock(
+    path: &Path,
+) -> Result<Option<durable_publication::PublicationLock>, durable_publication::PublicationError> {
     let lock_parent = path
         .parent()
         .and_then(Path::parent)
         .or_else(|| path.parent())
         .unwrap_or_else(|| Path::new("."));
     let lock_path = lock_parent.join(".classic-local-ignore-reset.lock");
-    let lock = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(&lock_path)
-        .map_err(|source| LocalIgnoreResetError::Lock {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    // std's blocking exclusive lock (LockFileEx on Windows), the same primitive
-    // classic-durable-publication uses; it replaced fs4, whose 1.x renamed
-    // `lock_exclusive`. Released when the returned handle is dropped.
-    File::lock(&lock).map_err(|source| LocalIgnoreResetError::Lock {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    Ok(lock)
+    durable_publication::LockPolicy::at(lock_path).acquire(path)
+}
+
+/// Unwrap or wrap a neutral [`durable_publication::PublicationError`] as [`std::io::Error`].
+fn publication_error_to_io_error(error: durable_publication::PublicationError) -> std::io::Error {
+    match error {
+        durable_publication::PublicationError::LockOpen { source, .. }
+        | durable_publication::PublicationError::LockAcquire { source, .. }
+        | durable_publication::PublicationError::Stage { source, .. }
+        | durable_publication::PublicationError::BackupUnreadable { source, .. }
+        | durable_publication::PublicationError::StagedUnreadable { source, .. } => source,
+        other @ (durable_publication::PublicationError::DigestMismatch { .. }
+        | durable_publication::PublicationError::BackupMismatch { .. }) => {
+            std::io::Error::other(other)
+        }
+    }
+}
+
+/// Project a neutral publication lock failure onto [`LocalIgnoreResetError::Lock`].
+fn project_reset_lock_error(
+    local_ignore_path: &Path,
+    error: durable_publication::PublicationError,
+) -> LocalIgnoreResetError {
+    LocalIgnoreResetError::Lock {
+        path: local_ignore_path.to_path_buf(),
+        source: publication_error_to_io_error(error),
+    }
 }
 
 /// Create and durably record the config-owned backup directory hierarchy before publication.
@@ -1592,7 +1534,7 @@ where
 pub fn load_installed_yaml_data(
     request: InstalledYamlDataLoadRequest,
 ) -> Result<InstalledYamlDataLoadOutcome, InstalledYamlDataLoadError> {
-    load_installed_yaml_data_with_env_and_io(request, system_env, &SystemLocalIgnoreFileSystem)
+    load_installed_yaml_data_with_env(request, system_env)
 }
 
 /// Production cache-environment lookup: unset and empty variables are absent.
@@ -1614,23 +1556,6 @@ pub fn load_installed_yaml_data_with_env<F>(
 where
     F: Fn(&str) -> Option<String>,
 {
-    load_installed_yaml_data_with_env_and_io(request, env, &SystemLocalIgnoreFileSystem)
-}
-
-/// Shared installed loader implementation with private Local Ignore filesystem injection.
-///
-/// Main and game selection always uses the production filesystem policy. Only Local Ignore
-/// canonical reads and the final no-clobber publication operation are injected for deterministic
-/// concurrency and failure-atomicity tests.
-fn load_installed_yaml_data_with_env_and_io<F, I>(
-    request: InstalledYamlDataLoadRequest,
-    env: F,
-    local_ignore_io: &I,
-) -> Result<InstalledYamlDataLoadOutcome, InstalledYamlDataLoadError>
-where
-    F: Fn(&str) -> Option<String>,
-    I: LocalIgnoreFileSystem,
-{
     let mut selected = select_installed_yaml_data(&request.installation_root, request.game, env)
         .map_err(InstalledYamlDataLoadError::from)?;
     let ignore_path = request
@@ -1643,7 +1568,7 @@ where
     // custom exclusions silently stop affecting scans while the file they wrote sits intact one
     // directory up, and the only visible symptom is that results changed.
     let legacy_ignore_path = request.installation_root.join("CLASSIC Ignore.yaml");
-    let (ignore_bytes, local_ignore_state) = match local_ignore_io.read(&ignore_path) {
+    let (ignore_bytes, local_ignore_state) = match std::fs::read(&ignore_path) {
         Ok(bytes) => (bytes, LocalIgnoreYamlDataState::Existing),
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
             // Prefer the legacy file's bytes over freshly generated defaults, and copy rather than
@@ -1652,7 +1577,7 @@ where
             // as a side effect of a read. Everything downstream — reset, backup-directory
             // derivation, recovery — keeps operating on the canonical path, so no other code has to
             // learn that two layouts exist.
-            let adopted_legacy = match local_ignore_io.read(&legacy_ignore_path) {
+            let adopted_legacy = match std::fs::read(&legacy_ignore_path) {
                 Ok(bytes) => Some(bytes),
                 Err(source) if source.kind() == std::io::ErrorKind::NotFound => None,
                 Err(source) => {
@@ -1669,9 +1594,10 @@ where
                     (defaults.content.as_bytes().to_vec(), false)
                 }
             };
-            let generated =
-                publish_local_ignore_if_absent(local_ignore_io, &ignore_path, &seed_bytes)?;
-            let bytes = local_ignore_io.read(&ignore_path).map_err(|source| {
+            let generated = publish_local_ignore_if_absent(&ignore_path, &seed_bytes)?;
+            #[cfg(test)]
+            reset_fault::after_local_ignore_publish();
+            let bytes = std::fs::read(&ignore_path).map_err(|source| {
                 InstalledYamlDataLoadError::LocalIgnoreRead {
                     path: ignore_path.clone(),
                     source,
@@ -1970,70 +1896,58 @@ fn validate_local_ignore_defaults<'a>(
     })
 }
 
-/// Stage complete bytes beside `path`, then atomically publish them only if `path` is absent.
+/// Durably publish complete bytes into an absent Local Ignore path through Durable Publication.
 ///
-/// A no-clobber move makes the fully synced staged file visible at the canonical path; on Windows,
-/// this is a write-through rename that does not require hard-link support. `Ok(false)` means a
-/// concurrent creator won; callers must reread the canonical path and treat that winner as
-/// authoritative.
-fn publish_local_ignore_if_absent<I>(
-    local_ignore_io: &I,
+/// `Ok(true)` means this call won creation; `Ok(false)` means a concurrent creator won and its
+/// file was preserved untouched. In both cases callers reread `path` and treat the winner on disk
+/// as authoritative.
+fn publish_local_ignore_if_absent(
     path: &Path,
     content: &[u8],
-) -> Result<bool, InstalledYamlDataLoadError>
-where
-    I: LocalIgnoreFileSystem,
-{
-    let parent = path
-        .parent()
-        .ok_or_else(|| InstalledYamlDataLoadError::LocalIgnoreCreate {
-            path: path.to_path_buf(),
-            source: std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "Local Ignore path has no parent directory",
-            ),
-        })?;
-    let mut staged = NamedTempFile::new_in(parent).map_err(|source| {
-        InstalledYamlDataLoadError::LocalIgnoreCreate {
-            path: path.to_path_buf(),
-            source,
+) -> Result<bool, InstalledYamlDataLoadError> {
+    #[cfg(test)]
+    reset_fault::before_local_ignore_publish();
+
+    match durable_publication::publish_if_absent(
+        path,
+        content,
+        &durable_publication::LockPolicy::none(),
+    ) {
+        Ok(durable_publication::PublishIfAbsent::Published(publication)) => {
+            #[cfg(test)]
+            let durability = if reset_fault::local_ignore_create_durability_unknown() {
+                durable_publication::Durability::Unknown(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "injected Local Ignore creation directory sync failure",
+                ))
+            } else {
+                publication.into_durability()
+            };
+            #[cfg(not(test))]
+            let durability = publication.into_durability();
+
+            if let durable_publication::Durability::Unknown(source) = durability {
+                log::warn!(
+                    "published missing Local Ignore YAML Data at `{}`, but parent-directory durability is unconfirmed: {source}",
+                    path.display()
+                );
+            }
+            Ok(true)
         }
-    })?;
-    staged
-        .write_all(content)
-        .map_err(|source| InstalledYamlDataLoadError::LocalIgnoreCreate {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    staged.as_file().sync_all().map_err(|source| {
-        InstalledYamlDataLoadError::LocalIgnoreCreate {
-            path: path.to_path_buf(),
-            source,
-        }
-    })?;
-    let (staged_file, staged_path) =
-        staged
-            .keep()
-            .map_err(|failure| InstalledYamlDataLoadError::LocalIgnoreCreate {
-                path: path.to_path_buf(),
-                source: failure.error,
-            })?;
-    drop(staged_file);
-    let publication = local_ignore_io.publish_staged_noclobber(&staged_path, path);
-    if let Err(source) = std::fs::remove_file(&staged_path)
-        && source.kind() != std::io::ErrorKind::NotFound
-    {
-        // Match NamedTempFile's best-effort drop cleanup: a private staging artifact must not
-        // override either a complete canonical winner or the primary publication error.
-        log::warn!(
-            "failed to clean Local Ignore staging file `{}`: {source}",
-            staged_path.display()
-        );
+        Ok(durable_publication::PublishIfAbsent::AlreadyExists) => Ok(false),
+        Err(error) => Err(project_local_ignore_create_error(path, error)),
     }
-    publication.map_err(|source| InstalledYamlDataLoadError::LocalIgnoreCreate {
+}
+
+/// Project a neutral Durable Publication failure onto [`InstalledYamlDataLoadError::LocalIgnoreCreate`].
+fn project_local_ignore_create_error(
+    path: &Path,
+    error: durable_publication::PublicationError,
+) -> InstalledYamlDataLoadError {
+    InstalledYamlDataLoadError::LocalIgnoreCreate {
         path: path.to_path_buf(),
-        source,
-    })
+        source: publication_error_to_io_error(error),
+    }
 }
 
 impl From<InstalledYamlDataInspectionError> for InstalledYamlDataLoadError {
@@ -2177,7 +2091,7 @@ where
         ) {
             CandidateAttempt::Selected(selected) => return Ok(selected),
             CandidateAttempt::Missing => {
-                let previous = cache_dir.join(format!("{file_name}.prev"));
+                let previous = durable_publication::rollback_generation_path(&canonical);
                 match inspect_candidate_with(
                     role,
                     InstalledYamlDataProvenance::Previous,

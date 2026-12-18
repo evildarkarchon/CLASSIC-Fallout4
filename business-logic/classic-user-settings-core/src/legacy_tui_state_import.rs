@@ -1,10 +1,11 @@
 //! Explicit import of the retired TUI remembered-state document.
 
-use crate::commit::{Publisher, SystemPublisher, acquire_commit_lock};
+use crate::commit::{PublicationErrorCodes, acquire_commit_lock, format_publication_error};
 use crate::{
     CommitEligibility, DocumentClassification, Revision, UserSettings, UserSettingsCommitOutcome,
     UserSettingsUpdate, UserSettingsUpdatePreview,
 };
+use classic_durable_publication as durable_publication;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -131,15 +132,7 @@ impl LegacyTuiStateImportReceipt {
         &self,
         classic_root: impl AsRef<Path>,
     ) -> Result<LegacyTuiStateImportRestoreOutcome, LegacyTuiStateImportError> {
-        self.restore_with_publisher(classic_root.as_ref(), &SystemPublisher::system())
-    }
-
-    /// Runs restoration through the durable publication seam used by fault tests.
-    fn restore_with_publisher(
-        &self,
-        classic_root: &Path,
-        publisher: &impl Publisher,
-    ) -> Result<LegacyTuiStateImportRestoreOutcome, LegacyTuiStateImportError> {
+        let classic_root = classic_root.as_ref();
         let expected_settings_path = classic_root.join(CANONICAL_FILENAME);
         if self.settings_path != expected_settings_path {
             return Err(LegacyTuiStateImportError::new(
@@ -179,15 +172,22 @@ impl LegacyTuiStateImportReceipt {
                         ),
                     ));
                 }
-                publisher
-                    .publish(&self.settings_path, &restored_bytes)
-                    .map_err(map_restore_publication_error)?;
+                let published = durable_publication::publish(
+                    &self.settings_path,
+                    &restored_bytes,
+                    &durable_publication::LockPolicy::none(),
+                )
+                .map_err(|error| map_restore_publication_error(&error))?;
+                let _restore_durability = published.into_durability();
+
+                #[cfg(test)]
+                fault::after_restore_publish();
+
                 let reopened = UserSettings::open(classic_root);
                 if reopened.revision() != &self.base_settings_revision
                     || reopened.original_bytes() != Some(restored_bytes.as_slice())
                 {
                     return Err(rollback_failed_restore(
-                        publisher,
                         classic_root,
                         &self.settings_path,
                         imported_bytes,
@@ -209,9 +209,12 @@ impl LegacyTuiStateImportReceipt {
                         format!("could not remove {}: {error}", self.settings_path.display()),
                     )
                 })?;
+
+                #[cfg(test)]
+                fault::after_restore_publish();
+
                 if UserSettings::open(classic_root).revision() != &Revision::Missing {
                     return Err(rollback_failed_restore(
-                        publisher,
                         classic_root,
                         &self.settings_path,
                         imported_bytes,
@@ -273,19 +276,8 @@ pub fn import_legacy_tui_state(
     classic_root: impl AsRef<Path>,
     legacy_state_path: impl AsRef<Path>,
 ) -> Result<LegacyTuiStateImportOutcome, LegacyTuiStateImportError> {
-    import_with_publisher(
-        classic_root.as_ref(),
-        legacy_state_path.as_ref(),
-        &SystemPublisher::system(),
-    )
-}
-
-/// Runs the import algorithm through the durable publication seam used by fault tests.
-fn import_with_publisher(
-    classic_root: &Path,
-    legacy_state_path: &Path,
-    publisher: &impl Publisher,
-) -> Result<LegacyTuiStateImportOutcome, LegacyTuiStateImportError> {
+    let classic_root = classic_root.as_ref();
+    let legacy_state_path = legacy_state_path.as_ref();
     let source_bytes = match std::fs::read(legacy_state_path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -340,50 +332,19 @@ fn import_with_publisher(
             format!("could not create {}: {error}", backup_parent.display()),
         )
     })?;
-    publisher
-        .publish(&backup_path, &source_bytes)
-        .map_err(map_backup_publication_error)?;
-    let verified_backup = std::fs::read(&backup_path).map_err(|error| {
-        LegacyTuiStateImportError::new(
-            "legacy_tui_state_backup_verify_failed",
-            format!("could not reread {}: {error}", backup_path.display()),
-        )
-    })?;
-    if verified_backup != source_bytes {
-        return Err(LegacyTuiStateImportError::new(
-            "legacy_tui_state_backup_verify_failed",
-            format!(
-                "retained backup {} did not match the exact legacy source bytes",
-                backup_path.display()
-            ),
-        ));
-    }
-    let backup_revision = content_revision(&verified_backup);
+    publish_verified_import_backup(&backup_path, &source_bytes, ImportBackupKind::LegacyState)?;
+    let backup_revision = source_revision.clone();
 
     let settings_backup_path = if let Some(settings_bytes) = &pre_import_settings_bytes {
         let path = settings_backup_path(classic_root, settings_bytes);
-        publisher
-            .publish(&path, settings_bytes)
-            .map_err(map_settings_backup_publication_error)?;
-        let verified_settings_backup = std::fs::read(&path).map_err(|error| {
-            LegacyTuiStateImportError::new(
-                "legacy_tui_state_settings_backup_verify_failed",
-                format!("could not reread {}: {error}", path.display()),
-            )
-        })?;
-        if verified_settings_backup != *settings_bytes {
-            return Err(LegacyTuiStateImportError::new(
-                "legacy_tui_state_settings_backup_verify_failed",
-                format!(
-                    "retained settings backup {} did not match the exact pre-import bytes",
-                    path.display()
-                ),
-            ));
-        }
+        publish_verified_import_backup(&path, settings_bytes, ImportBackupKind::PreImportSettings)?;
         Some(path)
     } else {
         None
     };
+
+    #[cfg(test)]
+    fault::after_backups();
 
     // A second source check closes the potentially slow durable-backup window. The content-
     // addressed backup is retained even on conflict because it still exactly attests the bytes
@@ -556,41 +517,120 @@ fn content_revision(bytes: &[u8]) -> Revision {
     Revision::ContentSha256(Sha256::digest(bytes).into())
 }
 
-/// Retains the exact durable-publication stage in the import error vocabulary.
-///
-/// This and the three mappers below keep their `commit_temp_cleanup_failed` arm even though it is
-/// no longer reachable: staging cleanup moved into `classic-durable-publication`, which removes
-/// its own artifact best-effort and never reports a separate cleanup failure. The arms stay so
-/// the published projection table remains complete if that ever changes again.
-fn map_backup_publication_error(
-    error: crate::UserSettingsCommitError,
-) -> LegacyTuiStateImportError {
-    let code = match error.code() {
-        "commit_temp_create_failed" => "legacy_tui_state_backup_temp_create_failed",
-        "commit_temp_write_failed" => "legacy_tui_state_backup_temp_write_failed",
-        "commit_temp_flush_failed" => "legacy_tui_state_backup_temp_flush_failed",
-        "commit_temp_sync_failed" => "legacy_tui_state_backup_temp_sync_failed",
-        "commit_replace_failed" => "legacy_tui_state_backup_replace_failed",
-        "commit_temp_cleanup_failed" => "legacy_tui_state_backup_temp_cleanup_failed",
-        _ => "legacy_tui_state_backup_publish_failed",
-    };
-    LegacyTuiStateImportError::new(code, error.to_string())
+/// Identifies which of the two content-addressed import backups is being published.
+#[derive(Debug, Clone, Copy)]
+enum ImportBackupKind {
+    LegacyState,
+    PreImportSettings,
 }
 
-/// Retains the durable stage used to back up the pre-import User Settings bytes.
-fn map_settings_backup_publication_error(
-    error: crate::UserSettingsCommitError,
-) -> LegacyTuiStateImportError {
-    let code = match error.code() {
-        "commit_temp_create_failed" => "legacy_tui_state_settings_backup_temp_create_failed",
-        "commit_temp_write_failed" => "legacy_tui_state_settings_backup_temp_write_failed",
-        "commit_temp_flush_failed" => "legacy_tui_state_settings_backup_temp_flush_failed",
-        "commit_temp_sync_failed" => "legacy_tui_state_settings_backup_temp_sync_failed",
-        "commit_replace_failed" => "legacy_tui_state_settings_backup_replace_failed",
-        "commit_temp_cleanup_failed" => "legacy_tui_state_settings_backup_temp_cleanup_failed",
-        _ => "legacy_tui_state_settings_backup_publish_failed",
+/// Publishes one content-addressed import backup and fails closed when durability is unconfirmed.
+fn publish_verified_import_backup(
+    path: &Path,
+    bytes: &[u8],
+    kind: ImportBackupKind,
+) -> Result<(), LegacyTuiStateImportError> {
+    let published = durable_publication::publish_verified_backup(
+        durable_publication::VerifiedBackup::content_addressed(path, bytes),
+    )
+    .map_err(|error| match kind {
+        ImportBackupKind::LegacyState => map_backup_publication_error(&error),
+        ImportBackupKind::PreImportSettings => map_settings_backup_publication_error(&error),
+    })?;
+
+    #[cfg(test)]
+    let durability = match kind {
+        ImportBackupKind::LegacyState if fault::legacy_backup_durability_unknown() => {
+            durable_publication::Durability::Unknown(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "injected legacy TUI state backup directory synchronization failure",
+            ))
+        }
+        ImportBackupKind::PreImportSettings if fault::settings_backup_durability_unknown() => {
+            durable_publication::Durability::Unknown(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "injected pre-import settings backup directory synchronization failure",
+            ))
+        }
+        _ => published.into_durability(),
     };
-    LegacyTuiStateImportError::new(code, error.to_string())
+    #[cfg(not(test))]
+    let durability = published.into_durability();
+
+    if let durable_publication::Durability::Unknown(source) = durability {
+        let (code, label) = match kind {
+            ImportBackupKind::LegacyState => (
+                "legacy_tui_state_backup_temp_sync_failed",
+                "durable backup synchronization unconfirmed",
+            ),
+            ImportBackupKind::PreImportSettings => (
+                "legacy_tui_state_settings_backup_temp_sync_failed",
+                "durable settings backup synchronization unconfirmed",
+            ),
+        };
+        return Err(LegacyTuiStateImportError::new(
+            code,
+            format!("{label} for {}: {source}", path.display()),
+        ));
+    }
+
+    Ok(())
+}
+
+const BACKUP_PUBLICATION_ERROR_CODES: PublicationErrorCodes = PublicationErrorCodes {
+    create: "legacy_tui_state_backup_temp_create_failed",
+    write: "legacy_tui_state_backup_temp_write_failed",
+    flush: "legacy_tui_state_backup_temp_flush_failed",
+    sync: "legacy_tui_state_backup_temp_sync_failed",
+    publish: "legacy_tui_state_backup_replace_failed",
+    backup_verify: "legacy_tui_state_backup_verify_failed",
+    lock_open: "legacy_tui_state_backup_publish_failed",
+    lock_acquire: "legacy_tui_state_backup_publish_failed",
+    other: "legacy_tui_state_backup_publish_failed",
+};
+
+const SETTINGS_BACKUP_PUBLICATION_ERROR_CODES: PublicationErrorCodes = PublicationErrorCodes {
+    create: "legacy_tui_state_settings_backup_temp_create_failed",
+    write: "legacy_tui_state_settings_backup_temp_write_failed",
+    flush: "legacy_tui_state_settings_backup_temp_flush_failed",
+    sync: "legacy_tui_state_settings_backup_temp_sync_failed",
+    publish: "legacy_tui_state_settings_backup_replace_failed",
+    backup_verify: "legacy_tui_state_settings_backup_verify_failed",
+    lock_open: "legacy_tui_state_settings_backup_publish_failed",
+    lock_acquire: "legacy_tui_state_settings_backup_publish_failed",
+    other: "legacy_tui_state_settings_backup_publish_failed",
+};
+
+const RESTORE_PUBLICATION_ERROR_CODES: PublicationErrorCodes = PublicationErrorCodes {
+    create: "legacy_tui_state_restore_temp_create_failed",
+    write: "legacy_tui_state_restore_temp_write_failed",
+    flush: "legacy_tui_state_restore_temp_flush_failed",
+    sync: "legacy_tui_state_restore_temp_sync_failed",
+    publish: "legacy_tui_state_restore_replace_failed",
+    backup_verify: "legacy_tui_state_restore_publish_failed",
+    lock_open: "legacy_tui_state_restore_lock_open_failed",
+    lock_acquire: "legacy_tui_state_restore_lock_failed",
+    other: "legacy_tui_state_restore_publish_failed",
+};
+
+/// Projects a neutral verified-backup failure onto the legacy JSON backup error vocabulary.
+fn map_backup_publication_error(
+    error: &durable_publication::PublicationError,
+) -> LegacyTuiStateImportError {
+    LegacyTuiStateImportError::new(
+        BACKUP_PUBLICATION_ERROR_CODES.code_for(error),
+        format_publication_error(error),
+    )
+}
+
+/// Projects a neutral verified-backup failure onto the pre-import User Settings backup vocabulary.
+fn map_settings_backup_publication_error(
+    error: &durable_publication::PublicationError,
+) -> LegacyTuiStateImportError {
+    LegacyTuiStateImportError::new(
+        SETTINGS_BACKUP_PUBLICATION_ERROR_CODES.code_for(error),
+        format_publication_error(error),
+    )
 }
 
 /// Retains the exact lock, reconstruction, patch, or publication stage of settings commit errors.
@@ -627,23 +667,16 @@ fn map_restore_commit_error(error: crate::UserSettingsCommitError) -> LegacyTuiS
 
 /// Maps durable restore publication failures into stable restore-stage categories.
 fn map_restore_publication_error(
-    error: crate::UserSettingsCommitError,
+    error: &durable_publication::PublicationError,
 ) -> LegacyTuiStateImportError {
-    let code = match error.code() {
-        "commit_temp_create_failed" => "legacy_tui_state_restore_temp_create_failed",
-        "commit_temp_write_failed" => "legacy_tui_state_restore_temp_write_failed",
-        "commit_temp_flush_failed" => "legacy_tui_state_restore_temp_flush_failed",
-        "commit_temp_sync_failed" => "legacy_tui_state_restore_temp_sync_failed",
-        "commit_replace_failed" => "legacy_tui_state_restore_replace_failed",
-        "commit_temp_cleanup_failed" => "legacy_tui_state_restore_temp_cleanup_failed",
-        _ => "legacy_tui_state_restore_publish_failed",
-    };
-    LegacyTuiStateImportError::new(code, error.to_string())
+    LegacyTuiStateImportError::new(
+        RESTORE_PUBLICATION_ERROR_CODES.code_for(error),
+        format_publication_error(error),
+    )
 }
 
 /// Republishes the imported bytes when post-restore verification unexpectedly fails.
 fn rollback_failed_restore(
-    publisher: &impl Publisher,
     classic_root: &Path,
     settings_path: &Path,
     imported_bytes: &[u8],
@@ -652,11 +685,23 @@ fn rollback_failed_restore(
 ) -> LegacyTuiStateImportError {
     let verification =
         LegacyTuiStateImportError::new("legacy_tui_state_restore_reopen_verify_failed", message);
-    if let Err(rollback) = publisher.publish(settings_path, imported_bytes) {
-        return LegacyTuiStateImportError::new(
-            "legacy_tui_state_restore_rollback_failed",
-            format!("{verification}; rollback also failed: {rollback}"),
-        );
+    match durable_publication::publish(
+        settings_path,
+        imported_bytes,
+        &durable_publication::LockPolicy::none(),
+    ) {
+        Ok(published) => {
+            let _rollback_durability = published.into_durability();
+        }
+        Err(rollback) => {
+            return LegacyTuiStateImportError::new(
+                "legacy_tui_state_restore_rollback_failed",
+                format!(
+                    "{verification}; rollback also failed: {}",
+                    format_publication_error(&rollback)
+                ),
+            );
+        }
     }
     let reopened = UserSettings::open(classic_root);
     if reopened.revision() != imported_revision || reopened.original_bytes() != Some(imported_bytes)
@@ -680,6 +725,8 @@ fn hex_digest(bytes: &[u8]) -> String {
     encoded
 }
 
-#[cfg(test)]
-#[path = "legacy_tui_state_import_tests.rs"]
-mod tests;
+#[rustfmt::skip]
+#[cfg(test)] #[path = "legacy_tui_state_import_fault.rs"] mod fault;
+
+#[rustfmt::skip]
+#[cfg(test)] #[path = "legacy_tui_state_import_tests.rs"] mod tests;
