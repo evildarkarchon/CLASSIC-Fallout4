@@ -25,7 +25,7 @@ use crate::clock::{Clock, SystemClock};
 use crate::error::{Result, UpdateError};
 use crate::github::GithubClient;
 use crate::manifest_fetch::{
-    CACHED_MANIFEST_FILENAME, ETAG_FILENAME, PagesError, try_pages, write_body_atomically,
+    CACHED_MANIFEST_FILENAME, ETAG_FILENAME, PagesError, publish_cache_file, try_pages,
 };
 use classic_shared_core::path_core::PathError;
 use classic_vocabulary::Vocabulary;
@@ -515,10 +515,11 @@ pub(crate) async fn check_app_notification_with_clock(
 
 /// Seed the Pages manifest cache with a Releases-API fallback body.
 ///
-/// On a successful fallback we atomically replace the body at
+/// On a successful fallback we durably replace the body at
 /// [`CACHED_MANIFEST_FILENAME`] (same location the Pages leg uses)
-/// via temp-file + rename, remove any stale [`ETAG_FILENAME`], and
-/// write a fresh [`FALLBACK_MARKER_FILENAME`]. Clearing the ETag is
+/// through **Durable Publication** (`LockPolicy::none()`), remove any
+/// stale [`ETAG_FILENAME`], and durably publish a fresh
+/// [`FALLBACK_MARKER_FILENAME`]. Clearing the ETag is
 /// essential: the fallback asset carries no server-issued ETag that
 /// pairs with Pages' CDN, so leaving a previous Pages ETag in place
 /// would cause the next request to send `If-None-Match: <stale>`,
@@ -532,9 +533,9 @@ pub(crate) async fn check_app_notification_with_clock(
 /// A present, in-TTL marker implies the body it names was successfully
 /// replaced by *this* call — not by a previous one. We get there by:
 ///
-/// 1. Writing the new body to a unique temp sibling.
-/// 2. `rename`-ing the sibling onto [`CACHED_MANIFEST_FILENAME`].
-/// 3. *Only then* writing/refreshing the marker.
+/// 1. Durably publishing the new body onto [`CACHED_MANIFEST_FILENAME`].
+/// 2. Removing any stale [`ETAG_FILENAME`].
+/// 3. *Only if step 1 succeeded*, durably publishing [`FALLBACK_MARKER_FILENAME`].
 ///
 /// On any body-write failure (Windows `ERROR_SHARING_VIOLATION` from AV
 /// holding the body file open is the motivating case), the marker is
@@ -569,16 +570,7 @@ fn persist_fallback_manifest_body(cache_dir: Option<&Path>, bytes: &[u8]) {
     let marker_path = dir.join(FALLBACK_MARKER_FILENAME);
     let etag_path = dir.join(ETAG_FILENAME);
 
-    let body_ok = match write_body_atomically(&body_path, bytes) {
-        Ok(()) => true,
-        Err(e) => {
-            log::warn!(
-                "failed to atomically replace fallback manifest body at {}: {e}",
-                body_path.display(),
-            );
-            false
-        }
-    };
+    let body_ok = publish_cache_file(&body_path, bytes, "fallback manifest body");
 
     match std::fs::remove_file(&etag_path) {
         Ok(()) => {}
@@ -592,12 +584,7 @@ fn persist_fallback_manifest_body(cache_dir: Option<&Path>, bytes: &[u8]) {
     }
 
     if body_ok {
-        if let Err(e) = std::fs::write(&marker_path, b"") {
-            log::warn!(
-                "failed to persist fallback cache marker to {}: {e}",
-                marker_path.display(),
-            );
-        }
+        let _ = publish_cache_file(&marker_path, b"", "fallback cache marker");
     } else {
         // The previous body may still be on disk because the atomic
         // replacement was rejected before it could rename onto it.

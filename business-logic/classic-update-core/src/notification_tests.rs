@@ -705,6 +705,121 @@ mod fallback_cache {
             tmp.path().join(FALLBACK_MARKER_FILENAME).exists(),
             "fallback marker must be written so a future outage can reuse the body",
         );
+
+        let mut entries: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        entries.sort();
+        assert_eq!(
+            entries,
+            vec![
+                FALLBACK_MARKER_FILENAME.to_string(),
+                CACHED_MANIFEST_FILENAME.to_string(),
+            ],
+            "fallback seed must leave no staging or lock artifacts, found: {entries:?}",
+        );
+    }
+
+    #[test]
+    fn marker_write_failure_does_not_panic_and_leaves_body_without_orphans() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join(ETAG_FILENAME), b"\"W/stale\"").unwrap();
+        // Plant a directory at `fallback.marker` so marker publication fails
+        // cross-platform while body publication succeeds.
+        std::fs::create_dir(tmp.path().join(FALLBACK_MARKER_FILENAME)).unwrap();
+
+        persist_fallback_manifest_body(Some(tmp.path()), minimal_manifest_bytes());
+
+        assert_eq!(
+            std::fs::read(tmp.path().join(CACHED_MANIFEST_FILENAME)).unwrap(),
+            minimal_manifest_bytes(),
+        );
+        assert!(!tmp.path().join(ETAG_FILENAME).exists());
+
+        let mut entries: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        entries.sort();
+        assert_eq!(
+            entries,
+            vec![
+                FALLBACK_MARKER_FILENAME.to_string(),
+                CACHED_MANIFEST_FILENAME.to_string(),
+            ],
+            "marker publication failure must leave no orphan staging or lock files, found: {entries:?}",
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn concurrent_persist_fallback_manifest_body_leaves_complete_body_and_marker_without_orphans()
+     {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join(ETAG_FILENAME), b"\"W/stale\"").unwrap();
+
+        let payload_a = br#"{
+            "manifest_version": "1.0",
+            "release_tag": "v9.2.0",
+            "latest_version": "9.2.0",
+            "published_at": "2026-05-01T12:00:00Z"
+        }"#
+        .to_vec();
+        let payload_b = br#"{
+            "manifest_version": "1.0",
+            "release_tag": "v9.3.0",
+            "latest_version": "9.3.0",
+            "published_at": "2026-06-01T12:00:00Z"
+        }"#
+        .to_vec();
+
+        let dir_a = tmp.path().to_path_buf();
+        let bytes_a = payload_a.clone();
+        let dir_b = tmp.path().to_path_buf();
+        let bytes_b = payload_b.clone();
+        let (r_a, r_b) = tokio::join!(
+            tokio::task::spawn_blocking(move || {
+                persist_fallback_manifest_body(Some(dir_a.as_path()), &bytes_a);
+            }),
+            tokio::task::spawn_blocking(move || {
+                persist_fallback_manifest_body(Some(dir_b.as_path()), &bytes_b);
+            }),
+        );
+        r_a.unwrap();
+        r_b.unwrap();
+
+        let persisted = std::fs::read(tmp.path().join(CACHED_MANIFEST_FILENAME))
+            .expect("body must exist after concurrent fallback persists");
+        assert!(
+            persisted == payload_a || persisted == payload_b,
+            "persisted fallback body must match one complete input payload",
+        );
+        assert!(
+            !tmp.path().join(ETAG_FILENAME).exists(),
+            "stale ETag must be cleared",
+        );
+        assert_eq!(
+            std::fs::read(tmp.path().join(FALLBACK_MARKER_FILENAME)).unwrap(),
+            b"",
+            "fallback marker must exist and remain empty",
+        );
+
+        let mut entries: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        entries.sort();
+        assert_eq!(
+            entries,
+            vec![
+                FALLBACK_MARKER_FILENAME.to_string(),
+                CACHED_MANIFEST_FILENAME.to_string(),
+            ],
+            "concurrent fallback persists must leave no staging or lock artifacts, found: {entries:?}",
+        );
     }
 
     #[test]

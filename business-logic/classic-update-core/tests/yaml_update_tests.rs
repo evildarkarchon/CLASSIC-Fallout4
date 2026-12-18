@@ -863,3 +863,120 @@ async fn apply_reports_vanished_approved_file_as_failed_and_already_current_as_n
     assert_eq!(res_vanished.display.failed_count, 1);
     assert!(res_vanished.display.failed_lines[0].contains("no longer present"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_yaml_checks_publish_manifest_body_and_etag_without_orphans_or_locks() {
+    let installation = TempDir::new().unwrap();
+    let cache_root = TempDir::new().unwrap();
+    write_bundled_install(installation.path());
+    let mut server = mockito::Server::new_async().await;
+
+    let body = single_file_manifest(
+        &server.url(),
+        "yaml-data-v2026.07.25",
+        "CLASSIC Main.yaml",
+        "CLASSIC%20Main.yaml",
+        "2.1",
+        &sha256_bytes(FIRST_PARTY_MAIN_V2.as_bytes()),
+        FIRST_PARTY_MAIN_V2.len(),
+    );
+    let pages_mock = server
+        .mock("GET", "/yaml-data/manifest-latest.json")
+        .with_status(200)
+        .with_header("etag", "\"yaml-concurrent-v1\"")
+        .with_body(body.clone())
+        .expect_at_least(2)
+        .create_async()
+        .await;
+
+    let channel_a = channel_for(&server.url(), cache_root.path());
+    let channel_b = channel_for(&server.url(), cache_root.path());
+
+    let (res_a, res_b) = tokio::join!(
+        channel_a.check_yaml_data_updates(installation.path(), true),
+        channel_b.check_yaml_data_updates(installation.path(), true),
+    );
+
+    assert_eq!(res_a.outcome, YamlCheckOutcome::UpdateAvailable);
+    assert_eq!(res_b.outcome, YamlCheckOutcome::UpdateAvailable);
+    assert!(res_a.error().is_none());
+    assert!(res_b.error().is_none());
+
+    let cache_dir = yaml_cache_dir(cache_root.path());
+    let mut names: Vec<String> = fs::read_dir(&cache_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        vec![
+            "manifest-latest.json".to_string(),
+            "manifest.etag".to_string(),
+        ],
+        "YAML manifest cache must contain only body and ETag with no staging or lock files, found: {names:?}",
+    );
+    assert_eq!(
+        fs::read_to_string(cache_dir.join("manifest-latest.json")).unwrap(),
+        body,
+    );
+    assert_eq!(
+        fs::read_to_string(cache_dir.join("manifest.etag")).unwrap(),
+        "\"yaml-concurrent-v1\"",
+    );
+    pages_mock.assert_async().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn yaml_check_succeeds_best_effort_when_manifest_cache_body_is_blocked_and_clears_stale_etag()
+{
+    let installation = TempDir::new().unwrap();
+    let cache_root = TempDir::new().unwrap();
+    write_bundled_install(installation.path());
+
+    let cache_dir = yaml_cache_dir(cache_root.path());
+    fs::create_dir_all(cache_dir.join("manifest-latest.json")).unwrap();
+    write(&cache_dir.join("manifest.etag"), b"\"yaml-stale-etag\"");
+
+    let mut server = mockito::Server::new_async().await;
+    let body = single_file_manifest(
+        &server.url(),
+        "yaml-data-v2026.07.26",
+        "CLASSIC Main.yaml",
+        "CLASSIC%20Main.yaml",
+        "2.1",
+        &sha256_bytes(FIRST_PARTY_MAIN_V2.as_bytes()),
+        FIRST_PARTY_MAIN_V2.len(),
+    );
+    let pages_mock = server
+        .mock("GET", "/yaml-data/manifest-latest.json")
+        .with_status(200)
+        .with_header("etag", "\"yaml-new-etag\"")
+        .with_body(body)
+        .expect(1)
+        .create_async()
+        .await;
+
+    let channel = channel_for(&server.url(), cache_root.path());
+    let check = channel
+        .check_yaml_data_updates(installation.path(), true)
+        .await;
+
+    assert_eq!(check.outcome, YamlCheckOutcome::UpdateAvailable);
+    assert!(check.error().is_none());
+    assert!(
+        !cache_dir.join("manifest.etag").exists(),
+        "body-write failure must clear stale YAML manifest ETag",
+    );
+
+    let names: Vec<String> = fs::read_dir(&cache_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        names,
+        vec!["manifest-latest.json".to_string()],
+        "blocked YAML manifest body publish must leave no orphan staging or lock files, found: {names:?}",
+    );
+    pages_mock.assert_async().await;
+}

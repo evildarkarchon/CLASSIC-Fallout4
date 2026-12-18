@@ -385,85 +385,187 @@ async fn try_pages_body_write_failure_clears_stale_etag_and_does_not_persist_new
         !cache_dir.path().join(ETAG_FILENAME).exists(),
         "body-write failure must clear any stale ETag on disk",
     );
-    // Any `.tmp.<pid>.<counter>.<nanos>` orphan must also be cleaned
-    // up so a retry starts clean. The filename is uniquely generated
-    // per write attempt (see `unique_tmp_sibling`), so we scan the
-    // cache dir for anything starting with the cached-manifest prefix
-    // + `.tmp.` rather than asserting on a single fixed name.
-    let orphans: Vec<_> = std::fs::read_dir(cache_dir.path())
+    // No staging or lock artifacts may remain after a failed publication:
+    // the only entry left in the cache directory must be the planted
+    // blocking directory at `manifest-latest.json`.
+    let remaining: Vec<_> = std::fs::read_dir(cache_dir.path())
         .unwrap()
         .filter_map(|entry| entry.ok())
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with(&format!("{CACHED_MANIFEST_FILENAME}.tmp.")))
-        })
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
-    assert!(
-        orphans.is_empty(),
-        "orphan temp body must be removed after a failed rename, found: {orphans:?}",
+    assert_eq!(
+        remaining,
+        vec![CACHED_MANIFEST_FILENAME.to_string()],
+        "failed body publish must leave no orphan staging or lock files, found: {remaining:?}",
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn write_body_atomically_survives_concurrent_writers_to_same_target() {
-    // Regression for Codex adversarial-review HIGH finding: two
-    // concurrent writers against the same target MUST NOT end with a
-    // mixed/truncated body. Before the fix, both writers shared a
-    // single `<target>.tmp` sibling, so writer A's `std::fs::write`
-    // could clobber writer B's in-flight temp bytes and B's `rename`
-    // would publish A's bytes. With per-call unique temp names, each
-    // writer owns its own temp path; the `rename` race is resolved by
-    // the OS atomically, so the final file matches exactly one of the
-    // input payloads — never a partial mix — and no orphan temps are
-    // left behind.
-    let tmp = TempDir::new().unwrap();
-    let target = tmp.path().join(CACHED_MANIFEST_FILENAME);
+async fn try_pages_etag_publish_failure_does_not_fail_update_check_or_leave_orphans() {
+    let mut server = mockito::Server::new_async().await;
+    let pages_url = format!("{}/test-channel/manifest-latest.json", server.url());
 
-    let payload_a = vec![b'A'; 4096];
-    let payload_b = vec![b'B'; 4096];
+    let mock = server
+        .mock("GET", "/test-channel/manifest-latest.json")
+        .with_status(200)
+        .with_header("etag", "\"W/new\"")
+        .with_body(r#"{"id": "new"}"#)
+        .create_async()
+        .await;
 
-    // Hand off to blocking threads so the two calls actually race
-    // under the multi-thread runtime rather than serialising on a
-    // single-thread executor.
-    let target_a = target.clone();
-    let bytes_a = payload_a.clone();
-    let target_b = target.clone();
-    let bytes_b = payload_b.clone();
-    let (r_a, r_b) = tokio::join!(
-        tokio::task::spawn_blocking(move || write_body_atomically(&target_a, &bytes_a)),
-        tokio::task::spawn_blocking(move || write_body_atomically(&target_b, &bytes_b)),
-    );
-    r_a.unwrap().expect("writer A must succeed");
-    r_b.unwrap().expect("writer B must succeed");
+    let cache_dir = TempDir::new().unwrap();
+    // Plant a directory at `manifest.etag` so publishing the ETag fails
+    // cross-platform while body publication still succeeds.
+    std::fs::create_dir_all(cache_dir.path().join(ETAG_FILENAME)).unwrap();
 
-    // The final body MUST be exactly one of the two payloads — not a
-    // mix of bytes, not a truncated write.
-    let persisted = std::fs::read(&target).expect("target must exist after concurrent writes");
-    assert!(
-        persisted == payload_a || persisted == payload_b,
-        "final body must equal one of the input payloads, got {} bytes",
-        persisted.len(),
-    );
+    let client = tokenless_client(&server.url());
+    let manifest = try_pages(
+        &client,
+        &pages_url,
+        Some(cache_dir.path()),
+        parse_test,
+        validate_test_accept_all,
+    )
+    .await
+    .expect("ETag persistence failure must not fail a valid manifest fetch");
 
-    // No orphan temps should remain from either writer.
-    let orphans: Vec<_> = std::fs::read_dir(tmp.path())
+    assert_eq!(manifest.id, "new");
+    mock.assert_async().await;
+
+    let cached_body =
+        std::fs::read_to_string(cache_dir.path().join(CACHED_MANIFEST_FILENAME)).unwrap();
+    assert_eq!(cached_body, r#"{"id": "new"}"#);
+
+    let mut remaining: Vec<_> = std::fs::read_dir(cache_dir.path())
         .unwrap()
         .filter_map(|entry| entry.ok())
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with(&format!("{CACHED_MANIFEST_FILENAME}.tmp.")))
-        })
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
-    assert!(
-        orphans.is_empty(),
-        "concurrent writers must leave no orphan temp files, found: {orphans:?}",
+    remaining.sort();
+    assert_eq!(
+        remaining,
+        vec![
+            CACHED_MANIFEST_FILENAME.to_string(),
+            ETAG_FILENAME.to_string(),
+        ],
+        "failed ETag publish must leave no orphan staging or lock files, found: {remaining:?}",
     );
+}
+
+#[test]
+fn publish_cache_file_publishes_and_replaces_without_lock_or_staging_artifacts() {
+    let tmp = TempDir::new().unwrap();
+    for (filename, initial, replacement) in [
+        (
+            CACHED_MANIFEST_FILENAME,
+            b"{\"id\":\"older-longer-payload\"}".as_slice(),
+            b"{\"id\":\"new\"}".as_slice(),
+        ),
+        (
+            ETAG_FILENAME,
+            b"\"W/older-etag\"".as_slice(),
+            b"\"W/new\"".as_slice(),
+        ),
+        ("fallback.marker", b"stale".as_slice(), b"".as_slice()),
+    ] {
+        let target = tmp.path().join(filename);
+        assert!(publish_cache_file(&target, initial, filename));
+        assert_eq!(std::fs::read(&target).unwrap(), initial);
+
+        assert!(publish_cache_file(&target, replacement, filename));
+        assert_eq!(std::fs::read(&target).unwrap(), replacement);
+    }
+
+    let mut entries: Vec<_> = std::fs::read_dir(tmp.path())
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    assert_eq!(
+        entries,
+        vec![
+            "fallback.marker".to_string(),
+            CACHED_MANIFEST_FILENAME.to_string(),
+            ETAG_FILENAME.to_string(),
+        ],
+        "LockPolicy::none() must leave no lock files or staging files behind, found: {entries:?}",
+    );
+}
+
+#[test]
+fn durability_unknown_is_consumed_best_effort_without_panicking() {
+    let target = Path::new("manifest-latest.json");
+    log_durability_warning(
+        target,
+        "cached manifest body",
+        classic_durable_publication::Durability::Unknown(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "simulated directory sync failure",
+        )),
+    );
+    log_durability_warning(
+        target,
+        "cached manifest body",
+        classic_durable_publication::Durability::Durable,
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn publish_cache_file_survives_concurrent_writers_for_body_etag_and_marker() {
+    // Two concurrent writers targeting each manifest cache artifact via
+    // Durable Publication (`LockPolicy::none()`) must never produce torn or
+    // mixed bytes and must leave zero orphan staging or lock files behind.
+    let cases: [(&str, Vec<u8>, Vec<u8>); 3] = [
+        (CACHED_MANIFEST_FILENAME, vec![b'A'; 4096], vec![b'B'; 4096]),
+        (
+            ETAG_FILENAME,
+            format!("\"W/{}\"", "a".repeat(256)).into_bytes(),
+            format!("\"W/{}\"", "b".repeat(256)).into_bytes(),
+        ),
+        ("fallback.marker", Vec::new(), Vec::new()),
+    ];
+
+    for (filename, payload_a, payload_b) in cases {
+        let tmp = TempDir::new().unwrap();
+        let target = tmp.path().join(filename);
+
+        let target_a = target.clone();
+        let bytes_a = payload_a.clone();
+        let label_a = filename.to_string();
+        let target_b = target.clone();
+        let bytes_b = payload_b.clone();
+        let label_b = filename.to_string();
+        let (r_a, r_b) = tokio::join!(
+            tokio::task::spawn_blocking(move || publish_cache_file(&target_a, &bytes_a, &label_a)),
+            tokio::task::spawn_blocking(move || publish_cache_file(&target_b, &bytes_b, &label_b)),
+        );
+        let ok_a = r_a.unwrap();
+        let ok_b = r_b.unwrap();
+        assert!(
+            ok_a || ok_b,
+            "at least one concurrent writer must publish {filename}",
+        );
+
+        let persisted =
+            std::fs::read(&target).expect("target must exist after concurrent publications");
+        assert!(
+            persisted == payload_a || persisted == payload_b,
+            "final {filename} must equal one complete input payload, got {} bytes",
+            persisted.len(),
+        );
+
+        let entries: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            entries,
+            vec![filename.to_string()],
+            "concurrent writers for {filename} must leave no staging or lock files, found: {entries:?}",
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

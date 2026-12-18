@@ -11,7 +11,7 @@ This crate owns CLASSIC's deep first-party update interface ([ADR-0018](../adr/0
 
 Async operations do not own or create a Tokio runtime. In this repository, callers run them on CLASSIC's single shared runtime from [`classic-shared-core`](classic-shared-core.md). Rollback and rollback-confirmation calls are synchronous local-only operations.
 
-Reference: [`AGENTS.md`](../../AGENTS.md), [ADR-0018](../adr/0018-deepened-first-party-update-channels.md).
+Reference: [`AGENTS.md`](../../AGENTS.md), [ADR-0018](../adr/0018-deepened-first-party-update-channels.md), [ADR-0019](../adr/0019-consolidate-durable-publication.md).
 
 ---
 
@@ -139,6 +139,7 @@ See [`error-contract.md`](error-contract.md) for the CXX bridge projection.
 ## Cache Locality, Credentials, And Runtime
 
 - **Disjoint OS caches:** **App Update Notification** caching (`notification_cache`, relocated privately from `classic-path-core` under ADR-0018) stores `manifest-latest.json`, `manifest.etag`, and `fallback.marker` under `<user_cache_root>/CLASSIC/app-notification/evildarkarchon/CLASSIC-Fallout4`, structurally disjoint from **Installation Root** and the **YAML Data** cache (`<user_cache_root>/CLASSIC/yaml-cache`, owned by `classic-config-core`).
+- **Best-effort Durable Publication for manifest caches ([ADR-0019](../adr/0019-consolidate-durable-publication.md)):** `manifest-latest.json`, `manifest.etag`, and `fallback.marker` writes for both **App Update Notification** and the **YAML Data Update Channel** route through `classic_durable_publication::publish(..., &LockPolicy::none())` with no on-disk lock files. Persistence remains strictly best-effort: publication errors and `Durability::Unknown` outcomes (explicitly consumed via `Publication::into_durability()`) log warnings without failing valid update checks, and body-write failures preserve stale-ETag and fallback-marker cleanup.
 - **Explicit Installation Root:** `check_yaml_data_updates` and `apply_yaml_data_updates` require an explicit `&Path` **Installation Root** and reject an empty root upfront (after the `enabled == false` short-circuit) before any I/O.
 - **Credentials & env hygiene:** `dotenvy` is removed. Production Tier-1 reads `GITHUB_TOKEN` opportunistically for GitHub Releases fallback headroom (never transmitted to Pages or release-asset downloads). `UpdateChannel::custom` never reads `GITHUB_TOKEN` or OS cache env vars unless explicitly configured in `UpdateOverrides`.
 - **Single shared runtime:** Async operations run on callers' shared Tokio runtime (`classic_shared_core::get_runtime()`). `rollback_yaml_data_updates` and `yaml_rollback_confirmation` are synchronous and perform no network or runtime work.
@@ -150,6 +151,7 @@ See [`error-contract.md`](error-contract.md) for the CXX bridge projection.
 Direct workspace dependencies:
 
 - [`classic-config-core`](classic-config-core.md) — Installed YAML Data inspection, schema ranges, YAML cache directory, and atomic install / rollback
+- [`classic-durable-publication`](classic-durable-publication.md) — crash-safe best-effort `publish(..., &LockPolicy::none())` for `manifest-latest.json`, `manifest.etag`, and `fallback.marker` ([ADR-0019](../adr/0019-consolidate-durable-publication.md))
 - [`classic-shared-core`](classic-shared-core.md) — OS cache root (`path_core::user_cache_root_with_env`) and `SchemaVersion` / `SchemaCompat`
 - [`classic-vocabulary`](classic-vocabulary.md) — `Vocabulary` trait implemented by all six outcome/severity enums
 
