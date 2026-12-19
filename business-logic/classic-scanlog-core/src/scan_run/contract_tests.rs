@@ -4474,7 +4474,7 @@ fn run_single_targeted_log(
 }
 
 fn addictol_version_newer_than_ae_registry_floor() -> String {
-    let match_result = classic_version_registry_core::get_version_registry().match_version(
+    let match_result = classic_version_registry_core::VersionRegistry::embedded().match_version(
         &classic_version_registry_core::GameVersion::new(1, 11, 191, 0),
         "Fallout4",
         false,
@@ -4488,7 +4488,7 @@ fn addictol_version_newer_than_ae_registry_floor() -> String {
         .iter()
         .filter(|config| config.name.eq_ignore_ascii_case("Addictol"))
         .filter(|config| !config.exact_match)
-        .filter_map(|config| crate::version::CrashgenVersion::parse(&config.version))
+        .filter_map(|config| classic_version_registry_core::CrashgenVersion::parse(&config.version))
         .min()
         .expect("Addictol should have an AE registry floor");
 
@@ -6663,4 +6663,553 @@ fn local_ignore_generated_from_main_defaults_takes_effect_in_same_run() {
     assert!(!report.contains("Solution Mod Guidance"));
     assert!(report.contains("Frequent Crash Guidance"));
     assert!(report.contains("- AlphaConflict.esp | 01ABCDEF | 2"));
+}
+
+fn write_version_registry_e2e_installation(root: &std::path::Path, bundled_main_yaml: &str) {
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(root, &data);
+    std::fs::write(
+        data.join("databases").join("CLASSIC Main.yaml"),
+        bundled_main_yaml,
+    )
+    .expect("bundled CLASSIC Main.yaml should be written");
+    std::fs::write(
+        data.join("databases").join("CLASSIC Fallout4.yaml"),
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "Game_Info:\n",
+            "  XSE_Acronym: \"F4SE\"\n",
+            "  GameVersion: \"1.10.163\"\n",
+            "  CRASHGEN_LatestVer: \"1.28.6\"\n",
+            "  CRASHGEN_LogName: \"Buffout 4\"\n",
+            "  Main_Root_Name: \"Fallout4\"\n",
+            "Mods_Plugin_Limit: \"PLUGIN LIMIT NOTICE SENTINEL\"\n",
+            "Crashlog_Plugins_Exclude: []\n",
+            "Crashlog_Records_Exclude: []\n",
+            "Crashgen_Registry:\n",
+            "  default:\n",
+            "    display_section: \"\"\n",
+            "    ignore_keys: []\n",
+            "    checks: []\n",
+            "  Buffout 4:\n",
+            "    display_section: \"[Compatibility]\"\n",
+            "    ignore_keys: []\n",
+            "    checks: []\n",
+        ),
+    )
+    .expect("game YAML with plugin limit notice should be written");
+}
+
+const BUNDLED_MAIN_WITH_REGISTRY_YAML: &str = concat!(
+    "schema_version: \"2.0\"\n",
+    "CLASSIC_Info:\n",
+    "  version: \"v9.2.0\"\n",
+    "  version_date: \"2026-07-01\"\n",
+    "  default_ignorefile: |\n",
+    "    CLASSIC_Ignore_Fallout4:\n",
+    "      - BundledIgnored.esp\n",
+    "CLASSIC_Interface:\n",
+    "  autoscan_text_Fallout4: \"Autoscan Fallout 4\"\n",
+    "Mods_Warn:\n",
+    "  Mods_Plugin_Limit: \"PLUGIN LIMIT NOTICE SENTINEL\"\n",
+    "catch_log_records:\n",
+    "  - TESObjectREFR\n",
+    "exclude_log_records:\n",
+    "  - '(void*)'\n",
+    "Version_Registry:\n",
+    "  schema_version: \"1.0\"\n",
+    "  versions:\n",
+    "    - id: \"FO4_BUNDLED\"\n",
+    "      game: \"Fallout4\"\n",
+    "      is_vr: false\n",
+    "      version: \"1.10.163.0\"\n",
+    "      display_name: \"Fallout 4 Bundled\"\n",
+    "      short_name: \"OG\"\n",
+    "      docs_name: \"Fallout4\"\n",
+    "      steam_id: 377160\n",
+    "      compatible_range:\n",
+    "        min: \"1.10.163.0\"\n",
+    "        max: \"1.10.163.0\"\n",
+    "      priority: 100\n",
+    "      xse:\n",
+    "        acronym: \"F4SE_BUNDLED\"\n",
+    "        full_name: \"Fallout 4 Script Extender\"\n",
+    "        compatible_version: \"0.6.23\"\n",
+    "        loader: \"f4se_loader.exe\"\n",
+    "        file_count: 1\n",
+    "      crashgen_versions:\n",
+    "        - version: \"1.28.6\"\n",
+    "          name: \"Buffout 4\"\n",
+    "          acronym: \"BO4\"\n",
+    "  unknown_version_handling:\n",
+    "    strategy: \"nearest_match\"\n",
+    "    defaults:\n",
+    "      Fallout4: \"FO4_BUNDLED\"\n",
+);
+
+const UPDATED_MAIN_WITH_CUSTOM_REGISTRY_YAML: &str = concat!(
+    "schema_version: \"2.0\"\n",
+    "CLASSIC_Info:\n",
+    "  version: \"v9.2.1\"\n",
+    "  version_date: \"2026-07-02\"\n",
+    "  default_ignorefile: |\n",
+    "    CLASSIC_Ignore_Fallout4:\n",
+    "      - UpdatedIgnored.esp\n",
+    "CLASSIC_Interface:\n",
+    "  autoscan_text_Fallout4: \"Autoscan Fallout 4\"\n",
+    "Mods_Warn:\n",
+    "  Mods_Plugin_Limit: \"PLUGIN LIMIT NOTICE SENTINEL\"\n",
+    "catch_log_records:\n",
+    "  - TESObjectREFR\n",
+    "exclude_log_records:\n",
+    "  - '(void*)'\n",
+    "Version_Registry:\n",
+    "  schema_version: \"1.0\"\n",
+    "  versions:\n",
+    "    - id: \"FO4_FUTURE_AE\"\n",
+    "      game: \"Fallout4\"\n",
+    "      is_vr: false\n",
+    "      version: \"1.12.500.0\"\n",
+    "      display_name: \"Fallout 4 Future AE\"\n",
+    "      short_name: \"AE\"\n",
+    "      docs_name: \"Fallout4Updated\"\n",
+    "      steam_id: 377160\n",
+    "      compatible_range:\n",
+    "        min: \"1.12.500.0\"\n",
+    "        max: \"1.12.599.9\"\n",
+    "      priority: 300\n",
+    "      xse:\n",
+    "        acronym: \"F4SE_UPDATED\"\n",
+    "        full_name: \"Fallout 4 Script Extender Updated\"\n",
+    "        compatible_version: \"0.7.99\"\n",
+    "        loader: \"f4se_updated_loader.exe\"\n",
+    "        file_count: 1\n",
+    "      address_library:\n",
+    "        filename: \"version-1-12-500-0.bin\"\n",
+    "        format: \"bin\"\n",
+    "        nexus_url: \"https://example.invalid/address-library\"\n",
+    "      crashgen_versions:\n",
+    "        - version: \"1.45.0\"\n",
+    "          name: \"Buffout 4\"\n",
+    "          acronym: \"BO4\"\n",
+    "  unknown_version_handling:\n",
+    "    strategy: \"nearest_match\"\n",
+    "    defaults:\n",
+    "      Fallout4: \"FO4_FUTURE_AE\"\n",
+);
+
+#[test]
+fn updated_main_yaml_in_cache_governs_xse_discovery_fcx_setup_plugin_limit_and_crashgen_floor() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_version_registry_e2e_installation(root, BUNDLED_MAIN_WITH_REGISTRY_YAML);
+
+    // Install updated CLASSIC Main.yaml into the isolated update cache.
+    let cache_root = root.join("isolated-cache");
+    let cache_dir = cache_root.join("CLASSIC").join("yaml-cache");
+    std::fs::create_dir_all(&cache_dir).expect("cache dir should be created");
+    std::fs::write(
+        cache_dir.join("CLASSIC Main.yaml"),
+        UPDATED_MAIN_WITH_CUSTOM_REGISTRY_YAML,
+    )
+    .expect("updated CLASSIC Main.yaml should be written");
+
+    // Place two crash logs strictly in the updated XSE folder (`<docs_root>/F4SE_UPDATED`)
+    // so discovery proves `discover_scan_source` used the updated cache registry.
+    let docs_root = root.join("DocumentsRoot");
+    let updated_xse_dir = docs_root.join("F4SE_UPDATED");
+    std::fs::create_dir_all(&updated_xse_dir).expect("updated XSE dir should be created");
+
+    let outdated_log_path = updated_xse_dir.join("crash-outdated.log");
+    std::fs::write(
+        &outdated_log_path,
+        crash_log_text(
+            "Fallout 4 v1.12.500.3",
+            "Buffout 4 v1.38.1",
+            Some("[0] Fallout4.exe+0001000"),
+            &["[00] Fallout4.esm", "[FF] Limit.esp"],
+        )
+        .replace(
+            "MODULES:\n    Fallout4.exe v1.10.163.0",
+            "MODULES:\n    Fallout4.exe v1.12.500.3\n    Buffout4.dll v1.38.1",
+        ),
+    )
+    .expect("outdated crash log should be written");
+
+    let valid_log_path = updated_xse_dir.join("crash-valid.log");
+    std::fs::write(
+        &valid_log_path,
+        crash_log_text(
+            "Fallout 4 v1.12.500.3",
+            "Buffout 4 v1.45.0",
+            Some("[0] Fallout4.exe+0001000"),
+            &["[00] Fallout4.esm"],
+        )
+        .replace(
+            "MODULES:\n    Fallout4.exe v1.10.163.0",
+            "MODULES:\n    Fallout4.exe v1.12.500.3\n    Buffout4.dll v1.45.0",
+        ),
+    )
+    .expect("valid crash log should be written");
+
+    // Provision a game root containing the executable named by the updated registry's
+    // `docs_name: Fallout4Updated`, proving FCX Mode's GameSetupIntake used the updated registry.
+    let game_root = root.join("GameRoot");
+    std::fs::create_dir_all(game_root.join("Data").join("F4SE_UPDATED").join("Plugins"))
+        .expect("game root layout should be created");
+    let updated_exe = game_root.join("Fallout4Updated.exe");
+    std::fs::write(&updated_exe, b"stub executable").expect("stub exe should be written");
+    std::fs::write(
+        game_root.join("f4se_updated_loader.exe"),
+        b"stub xse loader",
+    )
+    .expect("stub xse loader should be written");
+    std::fs::write(
+        game_root
+            .join("Data")
+            .join("F4SE_UPDATED")
+            .join("Plugins")
+            .join("version-1-12-500-0.bin"),
+        b"stub address library",
+    )
+    .expect("stub address library should be written");
+
+    let scan_base = root.join("ScanBase");
+    std::fs::create_dir_all(&scan_base).expect("scan base should be created");
+
+    let request = contract::Request::standard_with_fcx(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "AE".to_string(),
+            options: contract::Options::new(false, false),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        StandardCrashLogScanSource {
+            base_directory: scan_base,
+            custom_scan_directory: None,
+            configured_documents_root: Some(docs_root.clone()),
+        },
+        StandardUnsolvedLogsIntent::LeaveInPlace,
+        CrashLogScanSetupContext {
+            game_root: Some(game_root.clone()),
+            docs_root: Some(docs_root),
+            game_exe_path: None,
+            xse_log_path: None,
+        },
+    );
+
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(&cache_root),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("standard FCX scan run with updated cache should execute");
+
+    assert_eq!(
+        result.status,
+        contract::RunStatus::Completed,
+        "unexpected status; setup={:?}, message={:?}",
+        result.setup,
+        result.message
+    );
+    assert_eq!(
+        (result.total, result.succeeded, result.failed),
+        (2, 2, 0),
+        "Standard discovery should find both logs under updated XSE folder F4SE_UPDATED"
+    );
+
+    // Verify FCX Mode evaluated setup against the updated Version_Registry (Fallout4Updated.exe &
+    // f4se_updated_loader.exe & version-1-12-500-0.bin).
+    let setup = result
+        .setup
+        .as_ref()
+        .expect("FCX setup result should be attached");
+    assert_eq!(setup.status, crate::GameSetupIntakeStatus::Ready);
+    assert!(
+        setup.rendered_report.contains("Fallout4Updated.exe")
+            || setup.checks.iter().any(|c| {
+                c.message.contains("Fallout4Updated.exe")
+                    || c.details.iter().any(|d| d.contains("Fallout4Updated.exe"))
+            }),
+        "FCX setup should resolve Fallout4Updated.exe from updated cache registry; checks: {:?}",
+        setup.checks
+    );
+    assert!(
+        setup.checks.iter().any(|c| {
+            c.kind == crate::GameSetupCheckKind::RegistryMetadata
+                && c.state == crate::GameSetupCheckState::Passed
+                && c.message.contains("Fallout 4 Future AE")
+        }),
+        "FCX setup should use updated RegistryMetadata; checks: {:?}",
+        setup.checks
+    );
+    assert!(
+        setup.checks.iter().any(|c| {
+            c.kind == crate::GameSetupCheckKind::AddressLibrary
+                && c.state == crate::GameSetupCheckState::Passed
+        }),
+        "Address Library check should pass for updated version-1-12-500-0.bin; checks: {:?}",
+        setup.checks
+    );
+
+    // Verify Autoscan Reports reflect updated [FF] classification and raised 1.45.0 floor.
+    let report_for = |target: &std::path::Path| {
+        let log = result
+            .logs
+            .iter()
+            .find(|entry| entry.crash_log.file_name() == target.file_name())
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing log result for {}; found {:?}",
+                    target.display(),
+                    result
+                        .logs
+                        .iter()
+                        .map(|entry| &entry.crash_log)
+                        .collect::<Vec<_>>()
+                )
+            });
+        std::fs::read_to_string(
+            log.autoscan_report
+                .as_ref()
+                .expect("succeeded log should have report"),
+        )
+        .expect("report should be readable")
+    };
+
+    let outdated_report = report_for(&outdated_log_path);
+    assert!(
+        outdated_report.contains("PLUGIN LIMIT NOTICE SENTINEL"),
+        "Updated 1.12.500.x AE range must trigger [FF] plugin limit notice:\n{outdated_report}"
+    );
+    assert!(
+        outdated_report.contains("IS OUTDATED"),
+        "Buffout 4 v1.38.1 must be reported outdated against raised 1.45.0 floor:\n{outdated_report}"
+    );
+
+    let valid_report = report_for(&valid_log_path);
+    assert!(
+        !valid_report.contains("IS OUTDATED"),
+        "Buffout 4 v1.45.0 must satisfy raised 1.45.0 floor:\n{valid_report}"
+    );
+    assert!(
+        valid_report.contains("You have a valid version of Buffout 4"),
+        "Buffout 4 v1.45.0 should be reported valid:\n{valid_report}"
+    );
+}
+
+#[test]
+fn malformed_version_registry_in_cache_emits_invalid_role_data_and_falls_back_to_bundled() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_version_registry_e2e_installation(root, BUNDLED_MAIN_WITH_REGISTRY_YAML);
+
+    // Write a malformed Version_Registry (empty versions list) into the update cache.
+    let cache_root = root.join("isolated-cache");
+    let cache_dir = cache_root.join("CLASSIC").join("yaml-cache");
+    std::fs::create_dir_all(&cache_dir).expect("cache dir should be created");
+    std::fs::write(
+        cache_dir.join("CLASSIC Main.yaml"),
+        concat!(
+            "schema_version: \"2.0\"\n",
+            "CLASSIC_Info:\n",
+            "  version: \"v9.9.9\"\n",
+            "  version_date: \"2026-07-03\"\n",
+            "CLASSIC_Interface:\n",
+            "  autoscan_text_Fallout4: \"Autoscan Fallout 4\"\n",
+            "Version_Registry:\n",
+            "  schema_version: \"1.0\"\n",
+            "  versions: []\n",
+        ),
+    )
+    .expect("malformed updated Main YAML should be written");
+
+    // Place a crash log in the BUNDLED XSE folder (`<docs_root>/F4SE_BUNDLED`) so standard
+    // discovery proves `load_installed_version_registry_for_run` rejected the malformed cache
+    // and fell back cleanly to the bundled Main YAML.
+    let docs_root = root.join("DocumentsRoot");
+    let bundled_xse_dir = docs_root.join("F4SE_BUNDLED");
+    std::fs::create_dir_all(&bundled_xse_dir).expect("bundled XSE dir should be created");
+    let log_path = bundled_xse_dir.join("crash-bundled.log");
+    std::fs::write(
+        &log_path,
+        crash_log_text(
+            "Fallout 4 v1.10.163",
+            "Buffout 4 v1.28.6",
+            Some("[0] Fallout4.exe+0001000"),
+            &["[00] Fallout4.esm", "[FF] Limit.esp"],
+        )
+        .replace(
+            "MODULES:\n    Fallout4.exe v1.10.163.0",
+            "MODULES:\n    Fallout4.exe v1.10.163.0\n    Buffout4.dll v1.28.6",
+        ),
+    )
+    .expect("bundled crash log should be written");
+
+    let scan_base = root.join("ScanBase");
+    std::fs::create_dir_all(&scan_base).expect("scan base should be created");
+    let request = contract::Request::standard(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "auto".to_string(),
+            options: contract::Options::new(false, false),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        StandardCrashLogScanSource {
+            base_directory: scan_base,
+            custom_scan_directory: None,
+            configured_documents_root: Some(docs_root),
+        },
+        StandardUnsolvedLogsIntent::LeaveInPlace,
+    );
+
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(&cache_root),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("scan run should fall back cleanly to bundled Main YAML");
+
+    assert_eq!(result.status, contract::RunStatus::Completed);
+    assert_eq!((result.total, result.succeeded, result.failed), (1, 1, 0));
+
+    let yaml_data = result
+        .installed_yaml_data
+        .as_ref()
+        .expect("installed YAML data summary should be present");
+    assert_eq!(
+        yaml_data.main.provenance(),
+        classic_config_core::InstalledYamlDataProvenance::Bundled
+    );
+    assert!(
+        yaml_data.diagnostics.iter().any(|diag| {
+            diag.role() == Some(classic_config_core::InstalledYamlDataRole::Main)
+                && diag.kind()
+                    == classic_config_core::InstalledYamlDataDiagnosticKind::InvalidRoleData
+        }),
+        "Malformed Version_Registry in update cache must emit InvalidRoleData diagnostic: {:?}",
+        yaml_data.diagnostics
+    );
+
+    let report = std::fs::read_to_string(
+        result.logs[0]
+            .autoscan_report
+            .as_ref()
+            .expect("bundled fallback should write report"),
+    )
+    .expect("report should be readable");
+    assert!(report.contains("PLUGIN LIMIT NOTICE SENTINEL"));
+    assert!(report.contains("You have a valid version of Buffout 4"));
+    assert!(!report.contains("IS OUTDATED"));
+}
+
+#[test]
+fn local_ignore_recovery_continuations_preserve_updated_version_registry_after_cache_change() {
+    for decision in [
+        contract::LocalIgnoreRecoveryDecision::ProceedWithoutIgnore,
+        contract::LocalIgnoreRecoveryDecision::ResetToDefault,
+    ] {
+        let temp = tempdir().expect("tempdir should succeed");
+        let root = temp.path();
+        write_version_registry_e2e_installation(root, BUNDLED_MAIN_WITH_REGISTRY_YAML);
+        std::fs::write(
+            root.join("CLASSIC Data").join("CLASSIC Ignore.yaml"),
+            ":\n  - [unterminated\n",
+        )
+        .expect("malformed Local Ignore should be written");
+
+        let cache_root = root.join("isolated-cache");
+        let cache_dir = cache_root.join("CLASSIC").join("yaml-cache");
+        std::fs::create_dir_all(&cache_dir).expect("cache dir should be created");
+        let cached_main = cache_dir.join("CLASSIC Main.yaml");
+        std::fs::write(&cached_main, UPDATED_MAIN_WITH_CUSTOM_REGISTRY_YAML)
+            .expect("updated CLASSIC Main.yaml should be written");
+
+        let log_path = root.join("crash-recovery.log");
+        std::fs::write(
+            &log_path,
+            crash_log_text(
+                "Fallout 4 v1.12.500.3",
+                "Buffout 4 v1.38.1",
+                Some("[0] Fallout4.exe+0001000"),
+                &["[00] Fallout4.esm", "[FF] Limit.esp"],
+            )
+            .replace(
+                "MODULES:\n    Fallout4.exe v1.10.163.0",
+                "MODULES:\n    Fallout4.exe v1.12.500.3\n    Buffout4.dll v1.38.1",
+            ),
+        )
+        .expect("crash log should be written");
+
+        let request = contract::Request::targeted(
+            contract::Configuration {
+                installation_root: root.to_path_buf(),
+                game: GameId::Fallout4,
+                game_version: "auto".to_string(),
+                options: contract::Options::new(false, false),
+                scan_facts: CrashLogScanFacts::default(),
+                max_concurrent: Some(1),
+            },
+            TargetedCrashLogScanSource {
+                inputs: vec![log_path],
+            },
+        );
+
+        let mut paused = get_runtime()
+            .block_on(contract::execute_with_test_hooks(
+                request,
+                &contract::Cancellation::new(),
+                None,
+                ScanRunTestHooks::default().with_yaml_cache_root(&cache_root),
+                contract::ObserverFailurePolicy::ContinueRun,
+            ))
+            .expect("malformed Local Ignore should pause for recovery");
+        assert_eq!(
+            paused.status,
+            contract::RunStatus::LocalIgnoreRecoveryRequired
+        );
+
+        // Remove the updated Main YAML from cache while paused to prove the continuation
+        // retains the exact snapshot-scoped Arc<VersionRegistry> without re-reading disk.
+        std::fs::remove_file(&cached_main).expect("cached Main YAML should be removable");
+
+        let pending = paused
+            .take_pending_recovery()
+            .expect("pending recovery should be offered");
+        let settled = get_runtime()
+            .block_on(pending.settle(
+                Some(decision),
+                None,
+                contract::ObserverFailurePolicy::ContinueRun,
+            ))
+            .expect("recovery continuation should complete");
+        assert_eq!(settled.status, contract::RunStatus::Completed);
+        assert_eq!((settled.total, settled.succeeded), (1, 1));
+
+        let report = std::fs::read_to_string(
+            settled.logs[0]
+                .autoscan_report
+                .as_ref()
+                .expect("resumed run should write report"),
+        )
+        .expect("resumed report should be readable");
+        assert!(
+            report.contains("PLUGIN LIMIT NOTICE SENTINEL"),
+            "Decision {decision:?} must keep updated [FF] classification:\n{report}"
+        );
+        assert!(
+            report.contains("IS OUTDATED"),
+            "Decision {decision:?} must keep updated 1.45.0 Crashgen floor:\n{report}"
+        );
+    }
 }

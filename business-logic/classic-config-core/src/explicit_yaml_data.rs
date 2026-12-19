@@ -6,8 +6,10 @@ use classic_shared_core::GameId;
 use classic_shared_core::yaml::{
     Compatibility, SchemaCompat, extract_schema_version, schema_compat_check,
 };
+use classic_version_registry_core::VersionRegistry;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use thiserror::Error;
 use yaml_rust2::Yaml;
 
@@ -124,6 +126,7 @@ impl OwnedExplicitYamlFile {
 #[derive(Debug)]
 pub struct ExplicitYamlDataSnapshot {
     yaml_data: YamlDataCore,
+    version_registry: Arc<VersionRegistry>,
     requested_game: GameId,
     game_data_role: GameDataRole,
     main: OwnedExplicitYamlFile,
@@ -136,6 +139,13 @@ impl ExplicitYamlDataSnapshot {
     #[must_use]
     pub const fn yaml_data(&self) -> &YamlDataCore {
         &self.yaml_data
+    }
+
+    /// Return the immutable Version Registry derived from the retained Main bytes
+    /// (or compile-time embedded defaults when the Main YAML omitted `Version_Registry`).
+    #[must_use]
+    pub const fn version_registry(&self) -> &Arc<VersionRegistry> {
+        &self.version_registry
     }
 
     /// Return the caller's typed game identity.
@@ -278,7 +288,9 @@ pub async fn load_explicit_yaml_data(
         ExplicitYamlDataRole::Game,
         &request.game_path,
     )?;
-    validate_main(&main_yaml, &request.main_path)?;
+    let version_registry = validate_main(&main_yaml, &request.main_path)?
+        .map(Arc::new)
+        .unwrap_or_else(VersionRegistry::embedded_arc);
     validate_game(&game_yaml, &request.game_path)?;
     validate_ignore(&ignore_yaml, game_data_role, &request.ignore_path)?;
 
@@ -288,6 +300,7 @@ pub async fn load_explicit_yaml_data(
         &ignore_yaml,
         game_data_key(game_data_role),
         &request.selected_game_version,
+        &version_registry,
     )
     .map_err(|source| ExplicitYamlDataLoadError::InvalidRoleData {
         role: ExplicitYamlDataRole::Game,
@@ -297,6 +310,7 @@ pub async fn load_explicit_yaml_data(
 
     Ok(ExplicitYamlDataSnapshot {
         yaml_data,
+        version_registry,
         requested_game: request.game,
         game_data_role,
         main,
@@ -417,7 +431,10 @@ fn required_non_empty_string(
     }
 }
 
-pub(crate) fn validate_main(yaml: &Yaml, path: &Path) -> Result<(), ExplicitYamlDataLoadError> {
+pub(crate) fn validate_main(
+    yaml: &Yaml,
+    path: &Path,
+) -> Result<Option<VersionRegistry>, ExplicitYamlDataLoadError> {
     let info = required_mapping(yaml, "CLASSIC_Info", ExplicitYamlDataRole::Main, path)?;
     required_non_empty_string(
         info,
@@ -466,7 +483,12 @@ pub(crate) fn validate_main(yaml: &Yaml, path: &Path) -> Result<(), ExplicitYaml
             ));
         }
     }
-    Ok(())
+    VersionRegistry::from_parsed_yaml(yaml).map_err(|source| {
+        main_validation_error(
+            path,
+            format!("invalid `Version_Registry` section: {source}"),
+        )
+    })
 }
 
 pub(crate) fn validate_game(yaml: &Yaml, path: &Path) -> Result<(), ExplicitYamlDataLoadError> {

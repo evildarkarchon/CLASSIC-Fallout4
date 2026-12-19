@@ -884,3 +884,219 @@ async fn explicit_main_validation_rejects_lossy_consumed_fields() {
         } if path == main_path
     ));
 }
+
+const CUSTOM_VERSION_REGISTRY_SECTION: &str = r#"Version_Registry:
+  schema_version: "1.0"
+  versions:
+    - id: FO4_CUSTOM
+      game: Fallout4
+      is_vr: false
+      version: "1.99.42.0"
+      display_name: "Fallout 4 Custom Test Edition"
+      short_name: "CUSTOM"
+      docs_name: "Fallout4"
+      crashgen_versions:
+        - version: "9.9.9"
+          name: "CustomCrashgen"
+          acronym: "CCG"
+      xse:
+        acronym: "CF4SE"
+        full_name: "Custom Fallout 4 Script Extender"
+        compatible_version: "0.9.9"
+        loader: "f4se_loader.exe"
+      compatible_range:
+        min: "1.99.0.0"
+        max: "1.99.999.0"
+      priority: 500
+  unknown_version_handling:
+    strategy: nearest_match
+    defaults:
+      Fallout4: FO4_CUSTOM
+    log_level: warning
+"#;
+
+#[tokio::test]
+async fn explicit_loader_falls_back_to_embedded_version_registry_when_omitted() {
+    let temp = tempdir().expect("temporary directory should be created");
+    let (main_path, game_path, ignore_path) = write_explicit_files(
+        temp.path(),
+        MAIN_YAML.as_bytes(),
+        GAME_YAML.as_bytes(),
+        EMPTY_IGNORE_YAML.as_bytes(),
+    );
+
+    let snapshot = load_explicit_yaml_data(ExplicitYamlDataRequest {
+        main_path,
+        game_path,
+        ignore_path,
+        game: GameId::Fallout4,
+        selected_game_version: "Original".to_string(),
+    })
+    .await
+    .expect("minimal Main YAML omitting Version_Registry should load");
+
+    assert!(std::sync::Arc::ptr_eq(
+        snapshot.version_registry(),
+        &classic_version_registry_core::VersionRegistry::embedded_arc(),
+    ));
+    assert_eq!(
+        snapshot
+            .version_registry()
+            .get_by_id("FO4_OG")
+            .expect("embedded fallback must include FO4_OG")
+            .version
+            .to_compact_string(),
+        "1.10.163"
+    );
+}
+
+#[tokio::test]
+async fn explicit_loader_owns_parsed_version_registry_and_threads_it_into_yaml_data() {
+    let temp = tempdir().expect("temporary directory should be created");
+    let main_with_registry = format!("{MAIN_YAML}{CUSTOM_VERSION_REGISTRY_SECTION}");
+    let minimal_game_yaml = r#"schema_version: "1.0"
+Game_Info:
+  Main_Root_Name: "Fallout 4"
+Crashlog_Error_Check: []
+Crashlog_Stack_Check: []
+Mods_FREQ: []
+Mods_SOLU: []
+"#;
+    let (main_path, game_path, ignore_path) = write_explicit_files(
+        temp.path(),
+        main_with_registry.as_bytes(),
+        minimal_game_yaml.as_bytes(),
+        EMPTY_IGNORE_YAML.as_bytes(),
+    );
+
+    let snapshot = load_explicit_yaml_data(ExplicitYamlDataRequest {
+        main_path,
+        game_path,
+        ignore_path,
+        game: GameId::Fallout4,
+        selected_game_version: "auto".to_string(),
+    })
+    .await
+    .expect("Main YAML with valid custom Version_Registry should load");
+
+    assert!(!std::sync::Arc::ptr_eq(
+        snapshot.version_registry(),
+        &classic_version_registry_core::VersionRegistry::embedded_arc(),
+    ));
+    let custom = snapshot
+        .version_registry()
+        .get_by_id("FO4_CUSTOM")
+        .expect("snapshot must expose custom Version_Registry entry");
+    assert_eq!(custom.version.to_compact_string(), "1.99.42");
+
+    // YamlDataCore metadata fallbacks must resolve through the snapshot's registry,
+    // not embedded defaults.
+    assert_eq!(snapshot.yaml_data().game_version, "1.99.42");
+    assert_eq!(snapshot.yaml_data().xse_acronym, "CF4SE");
+    assert_eq!(snapshot.yaml_data().crashgen_name, "CustomCrashgen");
+    assert_eq!(snapshot.yaml_data().crashgen_latest_og, "9.9.9");
+}
+
+#[tokio::test]
+async fn explicit_loader_rejects_malformed_version_registry_as_main_invalid_role_data() {
+    let malformed_cases = [
+        ("null Version_Registry", "Version_Registry: null\n"),
+        (
+            "non-mapping Version_Registry",
+            "Version_Registry: [not-a-map]\n",
+        ),
+        (
+            "empty versions list",
+            "Version_Registry:\n  versions: []\n",
+        ),
+        (
+            "duplicate version id",
+            r#"Version_Registry:
+  versions:
+    - id: FO4_DUP
+      game: Fallout4
+      version: "1.10.163.0"
+    - id: FO4_DUP
+      game: Fallout4
+      version: "1.10.984.0"
+"#,
+        ),
+        (
+            "invalid version string",
+            r#"Version_Registry:
+  versions:
+    - id: FO4_BAD_VER
+      game: Fallout4
+      version: "not-a-version"
+"#,
+        ),
+        (
+            "malformed compatible_range (min > max)",
+            r#"Version_Registry:
+  versions:
+    - id: FO4_BAD_RANGE
+      game: Fallout4
+      version: "1.10.163.0"
+      compatible_range:
+        min: "1.10.984.0"
+        max: "1.10.163.0"
+"#,
+        ),
+        (
+            "malformed crashgen_versions item",
+            r#"Version_Registry:
+  versions:
+    - id: FO4_BAD_CG
+      game: Fallout4
+      version: "1.10.163.0"
+      crashgen_versions:
+        - name: "MissingVersionField"
+"#,
+        ),
+        (
+            "non-mapping unknown_version_handling",
+            r#"Version_Registry:
+  versions:
+    - id: FO4_OK
+      game: Fallout4
+      version: "1.10.163.0"
+  unknown_version_handling: "nearest_match"
+"#,
+        ),
+    ];
+
+    for (label, section) in malformed_cases {
+        let temp = tempdir().expect("temporary directory should be created");
+        let malformed_main = format!("{MAIN_YAML}{section}");
+        let (main_path, game_path, ignore_path) = write_explicit_files(
+            temp.path(),
+            malformed_main.as_bytes(),
+            GAME_YAML.as_bytes(),
+            EMPTY_IGNORE_YAML.as_bytes(),
+        );
+
+        let error = load_explicit_yaml_data(ExplicitYamlDataRequest {
+            main_path: main_path.clone(),
+            game_path,
+            ignore_path,
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        })
+        .await
+        .expect_err(&format!(
+            "case `{label}` with malformed Version_Registry must fail"
+        ));
+
+        assert!(
+            matches!(
+                error,
+                ExplicitYamlDataLoadError::InvalidRoleData {
+                    role: ExplicitYamlDataRole::Main,
+                    ref path,
+                    ..
+                } if path == &main_path
+            ),
+            "case `{label}` must return InvalidRoleData for Main role, got: {error:?}"
+        );
+    }
+}

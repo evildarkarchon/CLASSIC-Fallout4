@@ -1,19 +1,65 @@
 use super::*;
 use std::path::PathBuf;
 
-/// Writes `CLASSIC {game} Local.yaml` under a fresh `CLASSIC Data` directory.
-fn write_local(data: &Path, game: &str, contents: &str) {
-    std::fs::create_dir_all(data).expect("create CLASSIC Data");
+/// Writes `CLASSIC {game} Local.yaml` under `<installation_root>/CLASSIC Data`.
+fn write_local(installation_root: &Path, game: &str, contents: &str) {
+    let data = installation_root.join("CLASSIC Data");
+    std::fs::create_dir_all(&data).expect("create CLASSIC Data");
     std::fs::write(data.join(format!("CLASSIC {game} Local.yaml")), contents)
         .expect("write Local.yaml");
+}
+
+/// Writes `CLASSIC Main.yaml` under `<installation_root>/CLASSIC Data/databases`.
+fn write_bundled_main(installation_root: &Path, contents: &str) {
+    let databases = installation_root.join("CLASSIC Data").join("databases");
+    std::fs::create_dir_all(&databases).expect("create databases dir");
+    std::fs::write(databases.join("CLASSIC Main.yaml"), contents).expect("write CLASSIC Main.yaml");
+}
+
+fn custom_main_yaml_with_xse_acronym(acronym: &str) -> String {
+    format!(
+        r#"schema_version: "2.0"
+CLASSIC_Info:
+  version: "9.2.0"
+  version_date: "2026-07-17"
+CLASSIC_Interface:
+  autoscan_text_Fallout4: "Custom autoscan"
+catch_log_records: []
+Version_Registry:
+  schema_version: "1.0"
+  versions:
+    - id: "FO4_OG"
+      game: "Fallout4"
+      is_vr: false
+      version: "1.10.163.0"
+      display_name: "Fallout 4 Custom"
+      short_name: "OG"
+      description: "Custom test entry"
+      docs_name: "Fallout4"
+      steam_id: 377160
+      exe_hash: null
+      xse:
+        acronym: "{acronym}"
+        full_name: "Custom Script Extender"
+        compatible_version: "0.9.9"
+        loader: "custom_loader.exe"
+        file_count: 1
+      priority: 100
+      deprecated: false
+  unknown_version_handling:
+    strategy: "nearest_match"
+    defaults:
+      Fallout4: "FO4_OG"
+    log_level: "warning"
+"#
+    )
 }
 
 #[test]
 fn resolve_xse_folder_prefers_explicit_local_yaml_xse_folder() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let data = temp.path().join("CLASSIC Data");
     write_local(
-        &data,
+        temp.path(),
         "Fallout4",
         r#"
 Game_Info:
@@ -22,7 +68,7 @@ Game_Info:
 "#,
     );
 
-    let folder = resolve_xse_folder_for_scan(&data, "Fallout4", "auto", None)
+    let folder = resolve_xse_folder_for_scan(temp.path(), "Fallout4", "auto", None)
         .expect("expected explicit XSE Folder");
 
     assert_eq!(
@@ -34,14 +80,13 @@ Game_Info:
 #[test]
 fn resolve_xse_folder_trims_the_explicit_xse_folder() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let data = temp.path().join("CLASSIC Data");
     write_local(
-        &data,
+        temp.path(),
         "Fallout4",
         "Game_Info:\n  Docs_Folder_XSE: \"  D:/Custom/XSE  \"\n  Root_Folder_Docs: C:/Docs/Fallout4\n",
     );
 
-    let folder = resolve_xse_folder_for_scan(&data, "Fallout4", "auto", None);
+    let folder = resolve_xse_folder_for_scan(temp.path(), "Fallout4", "auto", None);
 
     assert_eq!(folder, Some(PathBuf::from("D:/Custom/XSE")));
 }
@@ -49,9 +94,8 @@ fn resolve_xse_folder_trims_the_explicit_xse_folder() {
 #[test]
 fn resolve_xse_folder_derives_local_docs_root_from_registry_xse_acronym() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let data = temp.path().join("CLASSIC Data");
     write_local(
-        &data,
+        temp.path(),
         "Fallout4",
         r#"
 Game_Info:
@@ -59,7 +103,7 @@ Game_Info:
 "#,
     );
 
-    let folder = resolve_xse_folder_for_scan(&data, "Fallout4", "VR", None)
+    let folder = resolve_xse_folder_for_scan(temp.path(), "Fallout4", "VR", None)
         .expect("expected derived XSE Folder");
 
     // F4SEVR writes crash logs under F4SE.
@@ -72,9 +116,8 @@ Game_Info:
 #[test]
 fn resolve_xse_folder_treats_blank_local_values_as_missing() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let data = temp.path().join("CLASSIC Data");
     write_local(
-        &data,
+        temp.path(),
         "Fallout4",
         r#"
 Game_Info:
@@ -85,7 +128,7 @@ Game_Info:
 
     let configured_docs_root = PathBuf::from(r"C:\Users\Test\Documents\My Games\Fallout4");
     let folder = resolve_xse_folder_for_scan(
-        &data,
+        temp.path(),
         "Fallout4",
         "Original",
         Some(configured_docs_root.as_path()),
@@ -101,12 +144,10 @@ Game_Info:
 #[test]
 fn resolve_xse_folder_uses_configured_docs_root_when_local_yaml_missing() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let data = temp.path().join("CLASSIC Data");
-    std::fs::create_dir_all(&data).expect("create data dir");
     let configured_docs_root = PathBuf::from(r"C:\Users\Test\Documents\My Games\Fallout4VR");
 
     let folder = resolve_xse_folder_for_scan(
-        &data,
+        temp.path(),
         "Fallout4",
         "VR",
         Some(configured_docs_root.as_path()),
@@ -122,12 +163,11 @@ fn resolve_xse_folder_uses_configured_docs_root_when_local_yaml_missing() {
 #[test]
 fn resolve_xse_folder_ignores_malformed_local_yaml() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let data = temp.path().join("CLASSIC Data");
-    write_local(&data, "Fallout4", "[invalid: yaml");
+    write_local(temp.path(), "Fallout4", "[invalid: yaml");
     let configured_docs_root = PathBuf::from(r"C:\Users\Test\Documents\My Games\Fallout4");
 
     let folder = resolve_xse_folder_for_scan(
-        &data,
+        temp.path(),
         "Fallout4",
         "Original",
         Some(configured_docs_root.as_path()),
@@ -144,12 +184,10 @@ fn resolve_xse_folder_ignores_malformed_local_yaml() {
 #[test]
 fn resolve_xse_folder_treats_fallout4vr_auto_as_vr() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let data = temp.path().join("CLASSIC Data");
-    std::fs::create_dir_all(&data).expect("create data dir");
     let configured_docs_root = PathBuf::from(r"C:\Users\Test\Documents\My Games\Fallout4VR");
 
     let folder = resolve_xse_folder_for_scan(
-        &data,
+        temp.path(),
         "Fallout4VR",
         "auto",
         Some(configured_docs_root.as_path()),
@@ -167,16 +205,15 @@ fn resolve_xse_folder_reads_only_the_named_games_local_yaml() {
     // Fallout 4 VR keeps its own `CLASSIC Fallout4VR Local.yaml`; the flat
     // Fallout 4 document must not leak into a VR resolution.
     let temp = tempfile::tempdir().expect("tempdir");
-    let data = temp.path().join("CLASSIC Data");
     write_local(
-        &data,
+        temp.path(),
         "Fallout4",
         "Game_Info:\n  Docs_Folder_XSE: D:/Flat/XSE\n",
     );
     let configured_docs_root = PathBuf::from(r"C:\Users\Test\Documents\My Games\Fallout4VR");
 
     let folder = resolve_xse_folder_for_scan(
-        &data,
+        temp.path(),
         "Fallout4VR",
         "auto",
         Some(configured_docs_root.as_path()),
@@ -193,11 +230,9 @@ fn resolve_xse_folder_reads_only_the_named_games_local_yaml() {
 #[test]
 fn resolve_xse_folder_returns_none_for_unknown_games_without_local_facts() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let data = temp.path().join("CLASSIC Data");
-    std::fs::create_dir_all(&data).expect("create data dir");
 
     assert_eq!(
-        resolve_xse_folder_for_scan(&data, "Unknown", "auto", None),
+        resolve_xse_folder_for_scan(temp.path(), "Unknown", "auto", None),
         None
     );
 }
@@ -213,18 +248,17 @@ fn touch(root: &Path, relative: &str) -> PathBuf {
 #[test]
 fn resolve_xse_log_uses_the_recorded_game_local_xse_folder() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let data = temp.path().join("CLASSIC Data");
     let explicit = temp.path().join("explicit");
     let log = touch(&explicit, "f4se.log");
     touch(temp.path(), "configured/F4SE/f4se.log");
     write_local(
-        &data,
+        temp.path(),
         "Fallout4",
         &format!("Game_Info:\n  Docs_Folder_XSE: '{}'\n", explicit.display()),
     );
     let configured = temp.path().join("configured");
 
-    let located = resolve_xse_log_for_scan(&data, "Fallout4", "Original", Some(&configured))
+    let located = resolve_xse_log_for_scan(temp.path(), "Fallout4", "Original", Some(&configured))
         .expect("probe succeeds");
 
     assert_eq!(located, Some(log));
@@ -233,18 +267,17 @@ fn resolve_xse_log_uses_the_recorded_game_local_xse_folder() {
 #[test]
 fn resolve_xse_log_reads_fallout4_vr_from_its_own_local_yaml_and_log() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let data = temp.path().join("CLASSIC Data");
     let vr_docs = temp.path().join("vr-docs");
     touch(&vr_docs, "F4SE/f4se.log");
     let vr_log = touch(&vr_docs, "F4SE/f4sevr.log");
     write_local(
-        &data,
+        temp.path(),
         "Fallout4VR",
         &format!("Game_Info:\n  Root_Folder_Docs: '{}'\n", vr_docs.display()),
     );
 
     let located =
-        resolve_xse_log_for_scan(&data, "Fallout4VR", "auto", None).expect("probe succeeds");
+        resolve_xse_log_for_scan(temp.path(), "Fallout4VR", "auto", None).expect("probe succeeds");
 
     assert_eq!(located, Some(vr_log));
 }
@@ -252,12 +285,10 @@ fn resolve_xse_log_reads_fallout4_vr_from_its_own_local_yaml_and_log() {
 #[test]
 fn resolve_xse_log_returns_nothing_when_the_log_is_missing() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let data = temp.path().join("CLASSIC Data");
-    std::fs::create_dir_all(&data).expect("create data dir");
     let configured = temp.path().join("configured");
     std::fs::create_dir_all(configured.join("F4SE")).expect("create XSE folder");
 
-    let located = resolve_xse_log_for_scan(&data, "Fallout4", "Original", Some(&configured))
+    let located = resolve_xse_log_for_scan(temp.path(), "Fallout4", "Original", Some(&configured))
         .expect("absence is not a failure");
 
     assert_eq!(located, None);
@@ -266,16 +297,89 @@ fn resolve_xse_log_returns_nothing_when_the_log_is_missing() {
 #[test]
 fn resolve_xse_log_reports_an_uninspectable_recorded_folder_as_a_typed_error() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let data = temp.path().join("CLASSIC Data");
     // The YAML `\0` escape records a folder no platform can inspect.
     write_local(
-        &data,
+        temp.path(),
         "Fallout4",
         "Game_Info:\n  Docs_Folder_XSE: \"bad\\0xse\"\n",
     );
 
-    let error = resolve_xse_log_for_scan(&data, "Fallout4", "Original", None)
+    let error = resolve_xse_log_for_scan(temp.path(), "Fallout4", "Original", None)
         .expect_err("an uninspectable log is an operational failure");
 
     assert!(matches!(error, XseLogError::Inspect { .. }), "{error}");
+}
+
+#[test]
+fn resolve_xse_folder_and_log_load_installed_main_yaml_from_installation_root() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    write_bundled_main(
+        temp.path(),
+        &custom_main_yaml_with_xse_acronym("F4SE_CUSTOM"),
+    );
+    let docs = temp.path().join("docs");
+    let expected_log = touch(&docs, "F4SE_CUSTOM/f4se_custom.log");
+
+    let folder = resolve_xse_folder_for_scan(temp.path(), "Fallout4", "Original", Some(&docs));
+    assert_eq!(folder, Some(docs.join("F4SE_CUSTOM")));
+
+    let located = resolve_xse_log_for_scan(temp.path(), "Fallout4", "Original", Some(&docs))
+        .expect("probe succeeds");
+    assert_eq!(located, Some(expected_log));
+}
+
+#[test]
+fn resolve_xse_folder_and_log_fall_back_fail_soft_to_embedded_when_main_yaml_is_malformed() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    write_bundled_main(
+        temp.path(),
+        r#"schema_version: "2.0"
+CLASSIC_Info:
+  version: "9.2.0"
+Version_Registry:
+  versions: []
+"#,
+    );
+    let docs = temp.path().join("docs");
+    let embedded_log = touch(&docs, "F4SE/f4se.log");
+
+    let folder = resolve_xse_folder_for_scan(temp.path(), "Fallout4", "Original", Some(&docs));
+    assert_eq!(folder, Some(docs.join("F4SE")));
+
+    let located = resolve_xse_log_for_scan(temp.path(), "Fallout4", "Original", Some(&docs))
+        .expect("probe succeeds");
+    assert_eq!(located, Some(embedded_log));
+}
+
+#[test]
+fn resolve_xse_with_registry_uses_preloaded_registry_directly() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let docs = temp.path().join("docs");
+    let expected_log = touch(&docs, "F4SE_PRELOADED/f4se_preloaded.log");
+
+    let parsed = classic_shared_core::yaml::YamlOperations::new()
+        .parse_yaml(&custom_main_yaml_with_xse_acronym("F4SE_PRELOADED"))
+        .expect("valid custom yaml");
+    let preloaded = VersionRegistry::from_parsed_yaml(&parsed)
+        .expect("valid registry")
+        .expect("registry present");
+
+    let folder = resolve_xse_folder_for_scan_with_registry(
+        temp.path(),
+        "Fallout4",
+        "Original",
+        Some(&docs),
+        &preloaded,
+    );
+    assert_eq!(folder, Some(docs.join("F4SE_PRELOADED")));
+
+    let located = resolve_xse_log_for_scan_with_registry(
+        temp.path(),
+        "Fallout4",
+        "Original",
+        Some(&docs),
+        &preloaded,
+    )
+    .expect("probe succeeds");
+    assert_eq!(located, Some(expected_log));
 }

@@ -40,7 +40,10 @@ pub use texture_compliance::{
     read_ba2_dx10_entries, read_ba2_dx10_entries_from_reader, read_dds_dimensions,
     read_dds_dimensions_from_bytes, scan_game_textures,
 };
-pub use xse_folder::{resolve_xse_folder_for_scan, resolve_xse_log_for_scan};
+pub use xse_folder::{
+    resolve_xse_folder_for_scan, resolve_xse_folder_for_scan_with_registry,
+    resolve_xse_log_for_scan, resolve_xse_log_for_scan_with_registry,
+};
 // The XSE log resolvers' operational-failure error, re-exported so composing
 // callers need not depend on classic-xse-core just to name it.
 pub use classic_xse_core::XseLogError;

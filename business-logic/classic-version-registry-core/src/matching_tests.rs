@@ -2,14 +2,14 @@ use super::*;
 use crate::registry::VersionRegistry;
 
 // Helper to create a test registry
-fn create_test_registry() -> VersionRegistry {
-    VersionRegistry::load_embedded_defaults().expect("embedded CLASSIC Main.yaml should load")
+fn create_test_registry() -> &'static VersionRegistry {
+    VersionRegistry::embedded()
 }
 
 #[test]
 fn test_exact_match() {
     let registry = create_test_registry();
-    let matcher = VersionMatcher::new(&registry);
+    let matcher = VersionMatcher::new(registry);
 
     let detected = GameVersion::new(1, 10, 163, 0);
     let result = matcher.match_version(&detected, "Fallout4", false);
@@ -24,7 +24,7 @@ fn test_exact_match() {
 #[test]
 fn test_exact_match_ng() {
     let registry = create_test_registry();
-    let matcher = VersionMatcher::new(&registry);
+    let matcher = VersionMatcher::new(registry);
 
     let detected = GameVersion::new(1, 10, 984, 0);
     let result = matcher.match_version(&detected, "Fallout4", false);
@@ -36,7 +36,7 @@ fn test_exact_match_ng() {
 #[test]
 fn test_exact_match_vr() {
     let registry = create_test_registry();
-    let matcher = VersionMatcher::new(&registry);
+    let matcher = VersionMatcher::new(registry);
 
     let detected = GameVersion::new(1, 2, 72, 0);
     let result = matcher.match_version(&detected, "Fallout4", true);
@@ -46,9 +46,21 @@ fn test_exact_match_vr() {
 }
 
 #[test]
+fn match_version_normalizes_fallout4vr_to_vr_mode() {
+    let registry = create_test_registry();
+    let matcher = VersionMatcher::new(registry);
+
+    let detected = GameVersion::new(1, 2, 72, 0);
+    let result = matcher.match_version(&detected, "Fallout4VR", false);
+
+    assert_eq!(result.confidence, MatchConfidence::Exact);
+    assert_eq!(result.version_info.as_ref().unwrap().id, "FO4_VR");
+}
+
+#[test]
 fn test_nearest_match() {
     let registry = create_test_registry();
-    let matcher = VersionMatcher::new(&registry);
+    let matcher = VersionMatcher::new(registry);
 
     // Version between OG and NG
     let detected = GameVersion::new(1, 10, 500, 0);
@@ -64,7 +76,7 @@ fn test_nearest_match() {
 #[test]
 fn test_nearest_match_prefers_higher_priority() {
     let registry = create_test_registry();
-    let matcher = VersionMatcher::new(&registry);
+    let matcher = VersionMatcher::new(registry);
 
     // Version close to NG - should prefer NG due to higher priority
     let detected = GameVersion::new(1, 10, 800, 0);
@@ -78,7 +90,7 @@ fn test_nearest_match_prefers_higher_priority() {
 #[test]
 fn test_vr_mode_filtering() {
     let registry = create_test_registry();
-    let matcher = VersionMatcher::new(&registry);
+    let matcher = VersionMatcher::new(registry);
 
     // OG version number but VR mode - should not match
     let detected = GameVersion::new(1, 10, 163, 0);

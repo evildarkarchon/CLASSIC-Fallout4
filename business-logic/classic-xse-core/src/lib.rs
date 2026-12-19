@@ -26,7 +26,7 @@
 use classic_path_core::DocsPathFinder;
 use classic_shared_core::GameId;
 use classic_shared_core::version::pe_version::extract_pe_version;
-use classic_version_registry_core::{Fallout4Version, VersionInfo, get_version_registry};
+use classic_version_registry_core::{VersionInfo, VersionRegistry};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -573,27 +573,29 @@ pub struct XseGameLocalFacts {
     pub root_folder_docs: Option<PathBuf>,
 }
 
-/// Resolve the XSE Folder from caller-supplied Game Local facts.
+/// Resolve the XSE Folder from caller-supplied Game Local facts and a caller-supplied
+/// [`VersionRegistry`].
 ///
 /// Precedence is the explicit `docs_folder_xse`, then the folder derived from
 /// `root_folder_docs`, then the folder derived from `configured_docs_root`,
 /// then platform documents discovery. Fail-soft: absent or empty facts are
 /// skipped, and `None` is returned rather than an error when nothing resolves.
-/// Folders are derived from the Version Registry's XSE acronym, except that
-/// Fallout 4 VR's F4SEVR writes crash logs under `F4SE`.
+/// Folders are derived from the supplied Version Registry's XSE acronym, except
+/// that Fallout 4 VR's F4SEVR writes crash logs under `F4SE`.
 #[must_use]
 pub fn resolve_xse_folder_from_game_local_facts(
     game_local: &XseGameLocalFacts,
     game: &str,
     selected_game_version: &str,
     configured_docs_root: Option<&Path>,
+    version_registry: &VersionRegistry,
 ) -> Option<PathBuf> {
-    let version_info = resolve_version_info(game, selected_game_version);
+    let version_info = version_registry.resolve_version_info(game, selected_game_version);
     xse_folder_for_version(game_local, configured_docs_root, version_info)
 }
 
 /// Locate the XSE log for `game` and `selected_game_version` from
-/// caller-supplied Game Local facts.
+/// caller-supplied Game Local facts and a caller-supplied [`VersionRegistry`].
 ///
 /// The log is looked for only in the XSE Folder that
 /// [`resolve_xse_folder_from_game_local_facts`] selects (same precedence; a
@@ -615,8 +617,9 @@ pub fn resolve_xse_log_from_game_local_facts(
     game: &str,
     selected_game_version: &str,
     configured_docs_root: Option<&Path>,
+    version_registry: &VersionRegistry,
 ) -> Result<Option<PathBuf>, XseLogError> {
-    let version_info = resolve_version_info(game, selected_game_version);
+    let version_info = version_registry.resolve_version_info(game, selected_game_version);
     let Some(folder) = xse_folder_for_version(game_local, configured_docs_root, version_info)
     else {
         return Ok(None);
@@ -689,26 +692,6 @@ fn xse_folder_for_version(
     }
 
     discover_xse_folder(version_info)
-}
-
-fn resolve_version_info(game: &str, selected_game_version: &str) -> Option<&'static VersionInfo> {
-    if !matches!(game, "Fallout4" | "Fallout4VR") {
-        return None;
-    }
-
-    let normalized = selected_game_version.trim();
-    let version_key = if normalized.is_empty() {
-        "auto"
-    } else {
-        normalized
-    };
-    let selected = if game == "Fallout4VR" && version_key == "auto" {
-        Fallout4Version::Vr
-    } else {
-        version_key.parse::<Fallout4Version>().ok()?
-    };
-
-    get_version_registry().get_by_id(selected.registry_id())
 }
 
 fn non_empty_path(path: &Path) -> Option<&Path> {

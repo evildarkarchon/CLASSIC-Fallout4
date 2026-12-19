@@ -3,13 +3,15 @@ use super::{
     project_reset_lock_error, reset_fault,
 };
 use crate::{
-    InstalledHelpPopupMainError, InstalledYamlDataDiagnosticKind,
+    InstalledHelpPopupMainError, InstalledVersionRegistryError, InstalledYamlDataDiagnosticKind,
     InstalledYamlDataInspectionError, InstalledYamlDataInspectionRequest,
     InstalledYamlDataLoadError, InstalledYamlDataLoadOutcome, InstalledYamlDataLoadRequest,
     InstalledYamlDataProvenance, InstalledYamlDataRole, LocalIgnoreResetError,
     LocalIgnoreResetOutcome, LocalIgnoreResetPublicationStage, LocalIgnoreYamlDataState,
     YamlDataContentIdentity, inspect_installed_yaml_data_with_env, load_installed_help_popup_main,
-    load_installed_help_popup_main_with_env, load_installed_yaml_data_with_env,
+    load_installed_help_popup_main_with_env, load_installed_version_registry,
+    load_installed_version_registry_or_embedded, load_installed_version_registry_with_env,
+    load_installed_version_registry_with_env_or_embedded, load_installed_yaml_data_with_env,
 };
 use classic_shared_core::GameId;
 use classic_vocabulary::{Vocabulary, assert_vocabulary_conformance, from_token};
@@ -2970,5 +2972,661 @@ fn read_only_prev_fallback_uses_durable_publication_rollback_generation_path() {
     assert_eq!(
         std::fs::read_to_string(&previous).expect(".prev must remain on disk"),
         previous_main
+    );
+}
+
+fn main_yaml_with_version_registry(
+    classic_version: &str,
+    entry_id: &str,
+    game_version: &str,
+    xse_acronym: &str,
+) -> String {
+    format!(
+        r#"schema_version: "2.0"
+CLASSIC_Info:
+  version: "{classic_version}"
+  version_date: "2026-07-17"
+  default_ignorefile: |
+    CLASSIC_Ignore_Fallout4:
+      - SelectedMainDefault.dll
+CLASSIC_Interface:
+  autoscan_text_Fallout4: "Autoscan"
+catch_log_records: []
+Version_Registry:
+  schema_version: "1.0"
+  versions:
+    - id: {entry_id}
+      game: Fallout4
+      is_vr: false
+      version: "{game_version}"
+      display_name: "Fallout 4 ({entry_id})"
+      short_name: "CUSTOM"
+      docs_name: "Fallout4"
+      crashgen_versions:
+        - version: "9.8.7"
+          name: "CustomCrashgen"
+          acronym: "CCG"
+      xse:
+        acronym: "{xse_acronym}"
+        full_name: "Custom Script Extender"
+        compatible_version: "0.9.9"
+        loader: "f4se_loader.exe"
+      compatible_range:
+        min: "{game_version}"
+        max: "{game_version}"
+      priority: 500
+  unknown_version_handling:
+    strategy: nearest_match
+    defaults:
+      Fallout4: {entry_id}
+    log_level: warning
+"#
+    )
+}
+
+const MINIMAL_GAME_YAML_FOR_REGISTRY_FALLBACK: &str = r#"schema_version: "1.0"
+Game_Info:
+  Main_Root_Name: "Fallout 4"
+Crashlog_Error_Check: []
+Crashlog_Stack_Check: []
+Mods_FREQ: []
+Mods_SOLU: []
+"#;
+
+#[test]
+fn installed_snapshot_falls_back_to_embedded_version_registry_when_main_omits_it() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install(installation.path());
+    write_existing_local_ignore(installation.path());
+
+    let InstalledYamlDataLoadOutcome::Ready(snapshot) = load_installed_yaml_data_with_env(
+        InstalledYamlDataLoadRequest {
+            installation_root: installation.path().to_path_buf(),
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        },
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("minimal Main omitting Version_Registry should load") else {
+        panic!("expected Ready snapshot");
+    };
+
+    assert!(Arc::ptr_eq(
+        snapshot.version_registry(),
+        &classic_version_registry_core::VersionRegistry::embedded_arc(),
+    ));
+}
+
+#[test]
+fn installed_snapshot_owns_updated_and_previous_version_registry_and_threads_into_yaml_data() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    let databases = bundled_dir(installation.path());
+    std::fs::create_dir_all(&databases).expect("databases dir should be created");
+    std::fs::write(
+        databases.join("CLASSIC Main.yaml"),
+        main_yaml_with_version_registry("9.1.0", "FO4_BUNDLED", "1.80.1.0", "BF4SE"),
+    )
+    .expect("bundled Main should be written");
+    std::fs::write(
+        databases.join("CLASSIC Fallout4.yaml"),
+        MINIMAL_GAME_YAML_FOR_REGISTRY_FALLBACK,
+    )
+    .expect("minimal game YAML should be written");
+    write_existing_local_ignore(installation.path());
+
+    let cache = cache_dir(cache_root.path());
+    std::fs::create_dir_all(&cache).expect("cache dir should be created");
+    let canonical = cache.join("CLASSIC Main.yaml");
+    let previous = classic_durable_publication::rollback_generation_path(&canonical);
+    let previous_content =
+        main_yaml_with_version_registry("9.1.5", "FO4_PREV", "1.85.2.0", "PF4SE");
+    std::fs::write(
+        &canonical,
+        main_yaml_with_version_registry("9.2.0", "FO4_UPDATED", "1.99.42.0", "UF4SE"),
+    )
+    .expect("updated Main should be written");
+    std::fs::write(&previous, &previous_content).expect("previous Main should be written");
+
+    // Updated wins when present and valid.
+    let InstalledYamlDataLoadOutcome::Ready(updated_snapshot) = load_installed_yaml_data_with_env(
+        InstalledYamlDataLoadRequest {
+            installation_root: installation.path().to_path_buf(),
+            game: GameId::Fallout4,
+            selected_game_version: "auto".to_string(),
+        },
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("updated Main with Version_Registry should load") else {
+        panic!("expected Ready snapshot");
+    };
+    assert_eq!(
+        updated_snapshot.main().provenance(),
+        InstalledYamlDataProvenance::Updated
+    );
+    assert!(updated_snapshot.version_registry().get_by_id("FO4_UPDATED").is_some());
+    assert!(updated_snapshot.version_registry().get_by_id("FO4_BUNDLED").is_none());
+    assert_eq!(updated_snapshot.yaml_data().game_version, "1.99.42");
+    assert_eq!(updated_snapshot.yaml_data().xse_acronym, "UF4SE");
+
+    // Removing canonical falls back read-only to Previous without promoting `.prev`.
+    std::fs::remove_file(&canonical).expect("canonical should be removed");
+    let InstalledYamlDataLoadOutcome::Ready(previous_snapshot) =
+        load_installed_yaml_data_with_env(
+            InstalledYamlDataLoadRequest {
+                installation_root: installation.path().to_path_buf(),
+                game: GameId::Fallout4,
+                selected_game_version: "auto".to_string(),
+            },
+            isolated_cache_env(cache_root.path()),
+        )
+        .expect("previous Main with Version_Registry should load")
+    else {
+        panic!("expected Ready snapshot");
+    };
+    assert_eq!(
+        previous_snapshot.main().provenance(),
+        InstalledYamlDataProvenance::Previous
+    );
+    assert!(previous_snapshot.version_registry().get_by_id("FO4_PREV").is_some());
+    assert_eq!(previous_snapshot.yaml_data().game_version, "1.85.2");
+    assert_eq!(previous_snapshot.yaml_data().xse_acronym, "PF4SE");
+    assert!(!canonical.exists(), ".prev must never be promoted");
+    assert_eq!(
+        std::fs::read_to_string(&previous).expect(".prev must remain untouched"),
+        previous_content
+    );
+}
+
+#[test]
+fn installed_snapshot_rejects_malformed_updated_version_registry_and_falls_back_to_bundled() {
+    let malformed_cases = [
+        ("non-mapping Version_Registry", "Version_Registry: 123\n"),
+        (
+            "duplicate version id",
+            r#"Version_Registry:
+  versions:
+    - id: FO4_DUP
+      game: Fallout4
+      version: "1.10.163.0"
+    - id: FO4_DUP
+      game: Fallout4
+      version: "1.10.984.0"
+"#,
+        ),
+        (
+            "invalid version string",
+            r#"Version_Registry:
+  versions:
+    - id: FO4_BAD_VER
+      game: Fallout4
+      version: "bad"
+"#,
+        ),
+        (
+            "malformed compatible_range",
+            r#"Version_Registry:
+  versions:
+    - id: FO4_BAD_RANGE
+      game: Fallout4
+      version: "1.10.163.0"
+      compatible_range:
+        min: "1.10.984.0"
+        max: "1.10.163.0"
+"#,
+        ),
+        (
+            "malformed crashgen_versions",
+            r#"Version_Registry:
+  versions:
+    - id: FO4_BAD_CG
+      game: Fallout4
+      version: "1.10.163.0"
+      crashgen_versions: "not-a-sequence"
+"#,
+        ),
+        (
+            "non-mapping unknown_version_handling",
+            r#"Version_Registry:
+  versions:
+    - id: FO4_OK
+      game: Fallout4
+      version: "1.10.163.0"
+  unknown_version_handling: []
+"#,
+        ),
+    ];
+
+    for (label, malformed_section) in malformed_cases {
+        let installation = tempdir().expect("installation root should be created");
+        let cache_root = tempdir().expect("cache root should be created");
+        write_bundled_install_with_main(
+            installation.path(),
+            &main_yaml_with_version_registry("9.1.0", "FO4_BUNDLED", "1.80.1.0", "BF4SE"),
+        );
+        write_existing_local_ignore(installation.path());
+
+        let cache = cache_dir(cache_root.path());
+        std::fs::create_dir_all(&cache).expect("cache dir should be created");
+        let canonical = cache.join("CLASSIC Main.yaml");
+        let previous = classic_durable_publication::rollback_generation_path(&canonical);
+        let invalid_updated = format!("{MAIN_YAML}{malformed_section}");
+        let previous_content =
+            main_yaml_with_version_registry("9.1.5", "FO4_PREV", "1.85.2.0", "PF4SE");
+        std::fs::write(&canonical, &invalid_updated).expect("invalid updated should be written");
+        std::fs::write(&previous, &previous_content).expect("previous should be written");
+
+        let InstalledYamlDataLoadOutcome::Ready(snapshot) = load_installed_yaml_data_with_env(
+            InstalledYamlDataLoadRequest {
+                installation_root: installation.path().to_path_buf(),
+                game: GameId::Fallout4,
+                selected_game_version: "auto".to_string(),
+            },
+            isolated_cache_env(cache_root.path()),
+        )
+        .unwrap_or_else(|err| panic!("case `{label}` should fall back to bundled: {err}")) else {
+            panic!("case `{label}` expected Ready snapshot");
+        };
+
+        assert_eq!(
+            snapshot.main().provenance(),
+            InstalledYamlDataProvenance::Bundled,
+            "case `{label}` must fall back to Bundled (skipping .prev)"
+        );
+        assert!(
+            snapshot.version_registry().get_by_id("FO4_BUNDLED").is_some(),
+            "case `{label}` must expose bundled Version_Registry"
+        );
+        assert!(
+            snapshot.diagnostics().iter().any(|diagnostic| {
+                diagnostic.role() == Some(InstalledYamlDataRole::Main)
+                    && diagnostic.candidate() == Some(InstalledYamlDataProvenance::Updated)
+                    && diagnostic.path() == Some(canonical.as_path())
+                    && diagnostic.kind() == InstalledYamlDataDiagnosticKind::InvalidRoleData
+            }),
+            "case `{label}` expected InvalidRoleData diagnostic for Updated Main, got {:?}",
+            snapshot.diagnostics()
+        );
+        assert_eq!(
+            std::fs::read_to_string(&canonical).expect("rejected cache file must remain readable"),
+            invalid_updated,
+            "case `{label}` must not mutate rejected updated file"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&previous).expect(".prev must remain readable"),
+            previous_content,
+            "case `{label}` must not mutate .prev"
+        );
+    }
+}
+
+#[test]
+fn local_ignore_recovery_retains_same_selected_version_registry_across_decisions() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install_with_main(
+        installation.path(),
+        &main_yaml_with_version_registry("9.1.0", "FO4_RECOVERY", "1.77.3.0", "RF4SE"),
+    );
+    let ignore_path = installation
+        .path()
+        .join("CLASSIC Data")
+        .join("CLASSIC Ignore.yaml");
+    std::fs::write(&ignore_path, "not: [valid: yaml").expect("malformed ignore should be written");
+
+    let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(plan) =
+        load_installed_yaml_data_with_env(
+            InstalledYamlDataLoadRequest {
+                installation_root: installation.path().to_path_buf(),
+                game: GameId::Fallout4,
+                selected_game_version: "auto".to_string(),
+            },
+            isolated_cache_env(cache_root.path()),
+        )
+        .expect("malformed Local Ignore should yield recovery plan")
+    else {
+        panic!("expected LocalIgnoreRecoveryRequired");
+    };
+
+    let proceed_snapshot = plan.proceed_without_ignore();
+    assert!(
+        proceed_snapshot
+            .version_registry()
+            .get_by_id("FO4_RECOVERY")
+            .is_some()
+    );
+
+    let InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(plan) =
+        load_installed_yaml_data_with_env(
+            InstalledYamlDataLoadRequest {
+                installation_root: installation.path().to_path_buf(),
+                game: GameId::Fallout4,
+                selected_game_version: "auto".to_string(),
+            },
+            isolated_cache_env(cache_root.path()),
+        )
+        .expect("malformed Local Ignore should still yield recovery plan")
+    else {
+        panic!("expected LocalIgnoreRecoveryRequired");
+    };
+
+    let LocalIgnoreResetOutcome::Reset(reset_result) = plan
+        .reset_to_default()
+        .expect("reset_to_default should succeed")
+    else {
+        panic!("expected Reset outcome");
+    };
+    assert!(
+        reset_result
+            .snapshot()
+            .version_registry()
+            .get_by_id("FO4_RECOVERY")
+            .is_some()
+    );
+}
+
+#[test]
+fn load_installed_version_registry_selects_updated_candidate() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install_with_main(
+        installation.path(),
+        &main_yaml_with_version_registry("9.1.0", "FO4_BUNDLED", "1.80.1.0", "BF4SE"),
+    );
+    let cache = cache_dir(cache_root.path());
+    std::fs::create_dir_all(&cache).expect("cache dir should be created");
+    std::fs::write(
+        cache.join("CLASSIC Main.yaml"),
+        main_yaml_with_version_registry("9.2.0", "FO4_UPDATED", "1.99.42.0", "UF4SE"),
+    )
+    .expect("updated Main should be written");
+
+    let loaded = load_installed_version_registry_with_env(
+        installation.path(),
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("compatible updated Main with Version_Registry should be selected");
+
+    assert_eq!(loaded.provenance(), InstalledYamlDataProvenance::Updated);
+    assert!(loaded.diagnostics().is_empty());
+    assert!(loaded.registry().get_by_id("FO4_UPDATED").is_some());
+    assert!(loaded.registry().get_by_id("FO4_BUNDLED").is_none());
+    let registry_ptr = Arc::clone(loaded.registry());
+    let owned_registry = loaded.into_registry();
+    assert!(Arc::ptr_eq(&registry_ptr, &owned_registry));
+}
+
+#[test]
+fn load_installed_version_registry_reads_previous_without_promoting_when_canonical_absent() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install_with_main(
+        installation.path(),
+        &main_yaml_with_version_registry("9.1.0", "FO4_BUNDLED", "1.80.1.0", "BF4SE"),
+    );
+    let cache = cache_dir(cache_root.path());
+    std::fs::create_dir_all(&cache).expect("cache dir should be created");
+    let canonical = cache.join("CLASSIC Main.yaml");
+    let previous = classic_durable_publication::rollback_generation_path(&canonical);
+    let previous_content =
+        main_yaml_with_version_registry("9.1.5", "FO4_PREV", "1.85.2.0", "PF4SE");
+    std::fs::write(&previous, &previous_content).expect("previous Main should be written");
+
+    let loaded = load_installed_version_registry_with_env(
+        installation.path(),
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("valid .prev should be selected read-only when canonical is absent");
+
+    assert_eq!(loaded.provenance(), InstalledYamlDataProvenance::Previous);
+    assert!(loaded.registry().get_by_id("FO4_PREV").is_some());
+    assert!(!canonical.exists(), ".prev must never be promoted");
+    assert_eq!(
+        std::fs::read_to_string(&previous).expect(".prev must remain readable"),
+        previous_content
+    );
+}
+
+#[test]
+fn load_installed_version_registry_falls_back_to_bundled_when_canonical_absent_and_previous_lacks_registry()
+{
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install_with_main(
+        installation.path(),
+        &main_yaml_with_version_registry("9.1.0", "FO4_BUNDLED", "1.80.1.0", "BF4SE"),
+    );
+    let cache = cache_dir(cache_root.path());
+    std::fs::create_dir_all(&cache).expect("cache dir should be created");
+    let canonical = cache.join("CLASSIC Main.yaml");
+    let previous = classic_durable_publication::rollback_generation_path(&canonical);
+    std::fs::write(&previous, MAIN_YAML).expect("previous Main without registry should be written");
+
+    let loaded = load_installed_version_registry_with_env(
+        installation.path(),
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("invalid .prev omitting Version_Registry should fall back to Bundled");
+
+    assert_eq!(loaded.provenance(), InstalledYamlDataProvenance::Bundled);
+    assert!(loaded.registry().get_by_id("FO4_BUNDLED").is_some());
+    assert!(loaded.diagnostics().iter().any(|diagnostic| {
+        diagnostic.role() == Some(InstalledYamlDataRole::Main)
+            && diagnostic.candidate() == Some(InstalledYamlDataProvenance::Previous)
+            && diagnostic.path() == Some(previous.as_path())
+            && diagnostic.kind() == InstalledYamlDataDiagnosticKind::InvalidRoleData
+    }));
+    assert!(!canonical.exists(), "must not promote or create canonical");
+    assert_eq!(
+        std::fs::read_to_string(&previous).expect(".prev must remain untouched"),
+        MAIN_YAML
+    );
+}
+
+#[test]
+fn load_installed_version_registry_falls_back_to_bundled_skipping_prev_for_incomplete_or_malformed_updated()
+{
+    let cases = [
+        ("missing Version_Registry section", MAIN_YAML.to_string()),
+        (
+            "invalid release semver in CLASSIC_Info",
+            main_yaml_with_version_registry("CLASSIC v9.2.0", "FO4_BAD", "1.99.0.0", "UF4SE"),
+        ),
+        (
+            "duplicate version id",
+            format!(
+                "{MAIN_YAML}Version_Registry:\n  versions:\n    - id: FO4_DUP\n      game: Fallout4\n      version: \"1.10.163.0\"\n    - id: FO4_DUP\n      game: Fallout4\n      version: \"1.10.984.0\"\n"
+            ),
+        ),
+        (
+            "invalid version string",
+            format!(
+                "{MAIN_YAML}Version_Registry:\n  versions:\n    - id: FO4_BAD\n      game: Fallout4\n      version: \"nope\"\n"
+            ),
+        ),
+        (
+            "malformed compatible_range",
+            format!(
+                "{MAIN_YAML}Version_Registry:\n  versions:\n    - id: FO4_BAD\n      game: Fallout4\n      version: \"1.10.163.0\"\n      compatible_range:\n        min: \"2.0.0.0\"\n        max: \"1.0.0.0\"\n"
+            ),
+        ),
+        (
+            "malformed crashgen_versions item",
+            format!(
+                "{MAIN_YAML}Version_Registry:\n  versions:\n    - id: FO4_BAD\n      game: Fallout4\n      version: \"1.10.163.0\"\n      crashgen_versions:\n        - name: \"NoVersion\"\n"
+            ),
+        ),
+        (
+            "non-mapping unknown_version_handling",
+            format!(
+                "{MAIN_YAML}Version_Registry:\n  versions:\n    - id: FO4_OK\n      game: Fallout4\n      version: \"1.10.163.0\"\n  unknown_version_handling: 42\n"
+            ),
+        ),
+    ];
+
+    for (label, invalid_updated) in cases {
+        let installation = tempdir().expect("installation root should be created");
+        let cache_root = tempdir().expect("cache root should be created");
+        write_bundled_install_with_main(
+            installation.path(),
+            &main_yaml_with_version_registry("9.1.0", "FO4_BUNDLED", "1.80.1.0", "BF4SE"),
+        );
+        let cache = cache_dir(cache_root.path());
+        std::fs::create_dir_all(&cache).expect("cache dir should be created");
+        let canonical = cache.join("CLASSIC Main.yaml");
+        let previous = classic_durable_publication::rollback_generation_path(&canonical);
+        let previous_content =
+            main_yaml_with_version_registry("9.1.5", "FO4_PREV", "1.85.2.0", "PF4SE");
+        std::fs::write(&canonical, &invalid_updated).expect("updated Main should be written");
+        std::fs::write(&previous, &previous_content).expect("previous Main should be written");
+
+        let loaded = load_installed_version_registry_with_env(
+            installation.path(),
+            isolated_cache_env(cache_root.path()),
+        )
+        .unwrap_or_else(|err| panic!("case `{label}` should fall back to bundled: {err}"));
+
+        assert_eq!(
+            loaded.provenance(),
+            InstalledYamlDataProvenance::Bundled,
+            "case `{label}` must fall back to Bundled (skipping .prev)"
+        );
+        assert!(
+            loaded.registry().get_by_id("FO4_BUNDLED").is_some(),
+            "case `{label}` must return Bundled registry"
+        );
+        assert!(
+            loaded.diagnostics().iter().any(|diagnostic| {
+                diagnostic.role() == Some(InstalledYamlDataRole::Main)
+                    && diagnostic.candidate() == Some(InstalledYamlDataProvenance::Updated)
+                    && diagnostic.path() == Some(canonical.as_path())
+                    && diagnostic.kind() == InstalledYamlDataDiagnosticKind::InvalidRoleData
+            }),
+            "case `{label}` expected InvalidRoleData diagnostic for Updated Main, got {:?}",
+            loaded.diagnostics()
+        );
+        assert_eq!(
+            std::fs::read_to_string(&canonical).expect("rejected cache file must remain readable"),
+            invalid_updated,
+            "case `{label}` must not mutate rejected cache file"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&previous).expect(".prev must remain readable"),
+            previous_content,
+            "case `{label}` must not mutate .prev"
+        );
+    }
+}
+
+#[test]
+fn load_installed_version_registry_records_cache_unavailable_and_falls_back_to_bundled() {
+    let installation = tempdir().expect("installation root should be created");
+    write_bundled_install_with_main(
+        installation.path(),
+        &main_yaml_with_version_registry("9.1.0", "FO4_BUNDLED", "1.80.1.0", "BF4SE"),
+    );
+
+    let loaded = load_installed_version_registry_with_env(installation.path(), |_| None)
+        .expect("unavailable cache should fall back to bundled");
+
+    assert_eq!(loaded.provenance(), InstalledYamlDataProvenance::Bundled);
+    assert!(loaded.registry().get_by_id("FO4_BUNDLED").is_some());
+    assert!(loaded.diagnostics().iter().any(|diagnostic| {
+        diagnostic.role().is_none()
+            && diagnostic.candidate().is_none()
+            && diagnostic.path().is_none()
+            && diagnostic.kind() == InstalledYamlDataDiagnosticKind::CacheUnavailable
+    }));
+}
+
+#[test]
+fn load_installed_version_registry_rejects_empty_installation_root_without_cwd_fallback() {
+    let cache_root = tempdir().expect("cache root should be created");
+    let cache = cache_dir(cache_root.path());
+    std::fs::create_dir_all(&cache).expect("cache dir should be created");
+    std::fs::write(
+        cache.join("CLASSIC Main.yaml"),
+        main_yaml_with_version_registry("9.2.0", "FO4_UPDATED", "1.99.42.0", "UF4SE"),
+    )
+    .expect("cache Main should be written");
+
+    let error = load_installed_version_registry_with_env(
+        Path::new(""),
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect_err("empty installation root must never fall back to CWD or cache");
+
+    let InstalledVersionRegistryError::NoUsableSource { diagnostics } = error;
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.role() == Some(InstalledYamlDataRole::Main)
+            && diagnostic.kind() == InstalledYamlDataDiagnosticKind::Missing
+    }));
+
+    assert!(matches!(
+        load_installed_version_registry(Path::new("")),
+        Err(InstalledVersionRegistryError::NoUsableSource { .. })
+    ));
+}
+
+#[test]
+fn load_installed_version_registry_returns_no_usable_source_when_bundled_omits_version_registry() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install(installation.path());
+    let bundled_path = bundled_dir(installation.path()).join("CLASSIC Main.yaml");
+
+    let error = load_installed_version_registry_with_env(
+        installation.path(),
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect_err("bundled Main omitting Version_Registry must return NoUsableSource");
+
+    let rendered = error.to_string();
+    assert!(rendered.contains("invalid role data"));
+    let InstalledVersionRegistryError::NoUsableSource { diagnostics } = error;
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.role() == Some(InstalledYamlDataRole::Main)
+            && diagnostic.candidate() == Some(InstalledYamlDataProvenance::Bundled)
+            && diagnostic.path() == Some(bundled_path.as_path())
+            && diagnostic.kind() == InstalledYamlDataDiagnosticKind::InvalidRoleData
+    }));
+}
+
+#[test]
+fn load_installed_version_registry_or_embedded_returns_installed_or_falls_back_fail_soft() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    let bundled_databases = bundled_dir(installation.path());
+    std::fs::create_dir_all(&bundled_databases).expect("bundled dir should be created");
+    std::fs::write(
+        bundled_databases.join("CLASSIC Main.yaml"),
+        main_yaml_with_version_registry("9.2.0", "FO4_CUSTOM_BUNDLED", "1.88.1.0", "BF4SE"),
+    )
+    .expect("bundled Main should be written");
+
+    let installed = load_installed_version_registry_with_env_or_embedded(
+        installation.path(),
+        isolated_cache_env(cache_root.path()),
+    );
+    assert!(
+        installed.get_by_id("FO4_CUSTOM_BUNDLED").is_some(),
+        "usable installed Main YAML should supply its VersionRegistry"
+    );
+
+    let missing_root = tempdir().expect("empty installation root should be created");
+    let fallback = load_installed_version_registry_with_env_or_embedded(
+        missing_root.path(),
+        isolated_cache_env(cache_root.path()),
+    );
+    assert!(
+        fallback.get_by_id("FO4_OG").is_some(),
+        "missing installed Main YAML must fall back fail-soft to embedded defaults"
+    );
+
+    let empty_root_fallback = load_installed_version_registry_or_embedded(Path::new(""));
+    assert!(
+        empty_root_fallback.get_by_id("FO4_OG").is_some(),
+        "empty installation root must fall back fail-soft to embedded defaults"
     );
 }

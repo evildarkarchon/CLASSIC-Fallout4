@@ -14,17 +14,10 @@ crate-type = ["rlib"]
 # Foundation layer
 classic-shared-core = { path = "../../foundation/classic-shared-core" }
 
-# Serialization
-serde = { workspace = true }
-
 yaml-rust2 = { workspace = true }
 
 # Error handling
 thiserror = { workspace = true }
-
-[dev-dependencies]
-tempfile = "3.9"
-serde_json = { workspace = true }
 
 [lints.rust]
 deprecated = "deny"

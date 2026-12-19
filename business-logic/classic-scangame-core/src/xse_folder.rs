@@ -1,21 +1,29 @@
 //! XSE Folder and XSE log resolution from an installation's recorded Game
-//! Local facts.
+//! Local facts and Installed YAML Data Version Registry.
 //!
 //! `classic-xse-core` owns XSE Folder derivation but must not depend on
-//! `classic-config-core`, which owns the Game Local document. This module is
-//! the composing caller: it reads the facts through config and hands XSE the
-//! plain paths. Setup (the GUI's setup-detection hint), Crash Log collection
-//! (`classic-scanlog-core`), and the C++ bridge all resolve through here.
+//! `classic-config-core`, which owns the Game Local document and Installed YAML
+//! Data selection. This module is the composing caller: it reads the facts and
+//! Version Registry through config and hands XSE the plain paths and registry.
+//! Setup, Crash Log collection (`classic-scanlog-core`), and Crash Log Scan
+//! Launch all resolve through here.
 
-use classic_config_core::{GameLocalFacts, read_game_local_facts};
+use classic_config_core::{
+    GameLocalFacts, load_installed_version_registry_or_embedded, read_game_local_facts,
+};
+use classic_version_registry_core::VersionRegistry;
 use classic_xse_core::{
     XseGameLocalFacts, XseLogError, resolve_xse_folder_from_game_local_facts,
     resolve_xse_log_from_game_local_facts,
 };
 use std::path::{Path, PathBuf};
 
-/// Resolve the XSE Folder for `game` from the Game Local document in
-/// `yaml_dir_data` (the `CLASSIC Data` directory).
+/// Resolve the XSE Folder for `game` from the installation at `installation_root`.
+///
+/// Reads **Game Local Facts** from `<installation_root>/CLASSIC Data` and loads
+/// the installation's **Version Registry** from Installed YAML Data (falling
+/// back fail-soft to compile-time embedded defaults when no usable Main YAML
+/// Data exists on disk).
 ///
 /// Precedence is the explicit `Game_Info.Docs_Folder_XSE`, then the folder
 /// derived from `Game_Info.Root_Folder_Docs`, then the folder derived from
@@ -24,22 +32,54 @@ use std::path::{Path, PathBuf};
 /// `None` means "no XSE Folder" rather than an error.
 #[must_use]
 pub fn resolve_xse_folder_for_scan(
-    yaml_dir_data: impl AsRef<Path>,
+    installation_root: impl AsRef<Path>,
     game: &str,
     selected_game_version: &str,
     configured_docs_root: Option<&Path>,
 ) -> Option<PathBuf> {
-    let facts = read_game_local_facts(yaml_dir_data.as_ref(), game);
+    let installation_root = installation_root.as_ref();
+    let version_registry = load_installed_version_registry_or_embedded(installation_root);
+    resolve_xse_folder_for_scan_with_registry(
+        installation_root,
+        game,
+        selected_game_version,
+        configured_docs_root,
+        &version_registry,
+    )
+}
+
+/// Resolve the XSE Folder for `game` from the installation at `installation_root`
+/// using an already-loaded [`VersionRegistry`].
+///
+/// Derives `<installation_root>/CLASSIC Data` internally for **Game Local Facts**
+/// and avoids re-reading Installed YAML Data when the caller already holds a
+/// snapshot or preloaded registry.
+#[must_use]
+pub fn resolve_xse_folder_for_scan_with_registry(
+    installation_root: impl AsRef<Path>,
+    game: &str,
+    selected_game_version: &str,
+    configured_docs_root: Option<&Path>,
+    version_registry: &VersionRegistry,
+) -> Option<PathBuf> {
+    let yaml_dir_data = installation_root.as_ref().join("CLASSIC Data");
+    let facts = read_game_local_facts(&yaml_dir_data, game);
     resolve_xse_folder_from_game_local_facts(
         &xse_game_local_facts(facts),
         game,
         selected_game_version,
         configured_docs_root,
+        version_registry,
     )
 }
 
-/// Locate the XSE log for `game` and `selected_game_version` from the Game
-/// Local document in `yaml_dir_data` (the `CLASSIC Data` directory).
+/// Locate the XSE log for `game` and `selected_game_version` from the
+/// installation at `installation_root`.
+///
+/// Reads **Game Local Facts** from `<installation_root>/CLASSIC Data` and loads
+/// the installation's **Version Registry** from Installed YAML Data (falling
+/// back fail-soft to compile-time embedded defaults when no usable Main YAML
+/// Data exists on disk).
 ///
 /// The log is looked for only in the XSE Folder [`resolve_xse_folder_for_scan`]
 /// selects, under the selected version's Version Registry XSE log name, so
@@ -53,17 +93,48 @@ pub fn resolve_xse_folder_for_scan(
 /// Returns [`XseLogError::Inspect`] when the candidate log cannot be inspected
 /// for a reason other than absence.
 pub fn resolve_xse_log_for_scan(
-    yaml_dir_data: impl AsRef<Path>,
+    installation_root: impl AsRef<Path>,
     game: &str,
     selected_game_version: &str,
     configured_docs_root: Option<&Path>,
 ) -> Result<Option<PathBuf>, XseLogError> {
-    let facts = read_game_local_facts(yaml_dir_data.as_ref(), game);
+    let installation_root = installation_root.as_ref();
+    let version_registry = load_installed_version_registry_or_embedded(installation_root);
+    resolve_xse_log_for_scan_with_registry(
+        installation_root,
+        game,
+        selected_game_version,
+        configured_docs_root,
+        &version_registry,
+    )
+}
+
+/// Locate the XSE log for `game` and `selected_game_version` from the
+/// installation at `installation_root` using an already-loaded [`VersionRegistry`].
+///
+/// Derives `<installation_root>/CLASSIC Data` internally for **Game Local Facts**
+/// and avoids re-reading Installed YAML Data when the caller already holds a
+/// snapshot or preloaded registry.
+///
+/// # Errors
+///
+/// Returns [`XseLogError::Inspect`] when the candidate log cannot be inspected
+/// for a reason other than absence.
+pub fn resolve_xse_log_for_scan_with_registry(
+    installation_root: impl AsRef<Path>,
+    game: &str,
+    selected_game_version: &str,
+    configured_docs_root: Option<&Path>,
+    version_registry: &VersionRegistry,
+) -> Result<Option<PathBuf>, XseLogError> {
+    let yaml_dir_data = installation_root.as_ref().join("CLASSIC Data");
+    let facts = read_game_local_facts(&yaml_dir_data, game);
     resolve_xse_log_from_game_local_facts(
         &xse_game_local_facts(facts),
         game,
         selected_game_version,
         configured_docs_root,
+        version_registry,
     )
 }
 

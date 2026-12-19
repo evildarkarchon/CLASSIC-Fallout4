@@ -17,7 +17,7 @@ use classic_config_core::{
     CoreModEntry, CrashgenEntryRaw, InstalledYamlDataSnapshot, ModConflictEntry, ModSolutionEntry,
     SuspectErrorRule, SuspectStackRule, YamlDataCore,
 };
-use classic_version_registry_core::VersionInfo;
+use classic_version_registry_core::{VersionInfo, VersionRegistry};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -109,6 +109,9 @@ pub(super) struct AnalysisConfig {
     /// Registry-backed selected version metadata, if available.
     pub(super) selected_version: Option<VersionInfo>,
 
+    /// Immutable Version Registry snapshot owned by the enclosing scan's Installed YAML Data.
+    pub(super) version_registry: Arc<VersionRegistry>,
+
     /// Crashgen name (e.g., "Buffout 4")
     pub(super) crashgen_name: String,
 
@@ -173,12 +176,14 @@ pub(super) struct AnalysisConfig {
     pub(super) crashgen_registry: CrashgenRegistry,
 }
 
-/// Build an `AnalysisConfig` from a [`YamlDataCore`] instance and runtime settings.
+/// Build an `AnalysisConfig` from a [`YamlDataCore`] instance, snapshot-scoped
+/// [`VersionRegistry`], and runtime settings.
 ///
-/// Static metadata is sourced from Version Registry (single source of truth),
+/// Static metadata is sourced from the snapshot's Version Registry (single source of truth),
 /// with YAML used only as a compatibility fallback when registry data is absent.
 pub(super) fn build_analysis_config_from_yaml(
     yaml: &YamlDataCore,
+    version_registry: Arc<VersionRegistry>,
     game: &str,
     selected_game_version: &str,
     options: &CrashLogScanOptions,
@@ -188,12 +193,13 @@ pub(super) fn build_analysis_config_from_yaml(
         "" => game,
         root_name => root_name,
     };
-    let selected_version =
-        classic_config_core::resolve_registry_version_info(registry_game_id, selected_game_version);
-    let game_version_vr =
-        classic_config_core::resolve_registry_version_info(registry_game_id, "VR")
-            .map(|info| classic_config_core::format_registry_game_version(&info.version))
-            .unwrap_or_default();
+    let selected_version = version_registry
+        .resolve_version_info(registry_game_id, selected_game_version)
+        .cloned();
+    let game_version_vr = version_registry
+        .resolve_version_info(registry_game_id, "VR")
+        .map(|info| info.version.to_compact_string())
+        .unwrap_or_default();
     let registry_crashgen = selected_version
         .as_ref()
         .and_then(|info| info.crashgen_versions.first());
@@ -210,12 +216,13 @@ pub(super) fn build_analysis_config_from_yaml(
         .to_string();
     let game_version = selected_version
         .as_ref()
-        .map(|info| classic_config_core::format_registry_game_version(&info.version))
+        .map(|info| info.version.to_compact_string())
         .unwrap_or_else(|| yaml.game_version.clone());
 
     AnalysisConfig {
         game: game.to_string(),
         selected_version,
+        version_registry,
         crashgen_name,
         crashgen_latest,
         game_version,
@@ -319,6 +326,7 @@ impl ScanReadyAnalysis {
         &mut self,
         snapshot: Arc<InstalledYamlDataSnapshot>,
     ) {
+        self.analysis_config.version_registry = Arc::clone(snapshot.version_registry());
         self.analysis_config.ignore_list = snapshot.yaml_data().ignore_list.clone();
         self._installed_yaml_data_snapshot = Some(snapshot);
     }
@@ -430,6 +438,7 @@ impl<'a> CrashLogScanIntake<'a> {
 
         let analysis_config = build_analysis_config_from_yaml(
             snapshot.yaml_data(),
+            Arc::clone(snapshot.version_registry()),
             &self.game,
             &self.selected_game_version,
             &self.options,
