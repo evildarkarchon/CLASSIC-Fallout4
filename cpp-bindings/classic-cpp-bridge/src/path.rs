@@ -23,10 +23,8 @@ use std::path::Path;
 // ─────────────────────────────────────────────────────────────────────────────
 
 fn resolve_fallout4_exe_name(selected_game_version: &str) -> String {
-    classic_config_core::resolve_game_executable_name(
-        classic_shared_core::GameId::Fallout4,
-        selected_game_version,
-    )
+    classic_version_registry_core::VersionRegistry::embedded()
+        .resolve_executable_name(classic_shared_core::GameId::Fallout4, selected_game_version)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

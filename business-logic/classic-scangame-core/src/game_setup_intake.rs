@@ -6,8 +6,8 @@
 //! and broader game-file scans to callers.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use classic_config_core::resolve_game_executable_name;
 use classic_file_io_core::FileHasher;
 use classic_path_core::{DocsPathFinder, GamePathFinder, normalize_game_executable_path};
 use classic_shared_core::GameId;
@@ -15,7 +15,6 @@ use classic_shared_core::version::{extract_pe_version, parse_version};
 use classic_user_settings_core::GameSetupSettings;
 use classic_version_registry_core::{
     GameVersion as RegistryGameVersion, MatchConfidence, VersionInfo, VersionRegistry,
-    get_version_registry,
 };
 use classic_vocabulary::Vocabulary;
 use classic_xse_core::{
@@ -389,6 +388,8 @@ pub struct GameSetupIntake {
     pub papyrus_log_path: Option<PathBuf>,
     /// Optional XSE log path used as a game-root detection hint.
     pub xse_log_path: Option<PathBuf>,
+    /// Version Registry snapshot governing setup expectations (defaults to embedded).
+    version_registry: Arc<VersionRegistry>,
 }
 
 impl GameSetupIntake {
@@ -408,6 +409,7 @@ impl GameSetupIntake {
             custom_scan_input: None,
             papyrus_log_path: None,
             xse_log_path: None,
+            version_registry: VersionRegistry::embedded_arc(),
         }
     }
 
@@ -491,6 +493,16 @@ impl GameSetupIntake {
         self
     }
 
+    /// Supply the [`VersionRegistry`] snapshot governing version matching, XSE
+    /// checks, Address Library checks, and fallback executable-name resolution.
+    ///
+    /// Defaults to [`VersionRegistry::embedded_arc`] when not set.
+    #[must_use]
+    pub fn with_version_registry(mut self, registry: Arc<VersionRegistry>) -> Self {
+        self.version_registry = registry;
+        self
+    }
+
     /// Run Game Setup Intake and return typed diagnostics plus rendered text.
     ///
     /// Validation failures are represented as [`GameSetupCheck`] values. The
@@ -500,15 +512,21 @@ impl GameSetupIntake {
     /// Executable and XSE script hashes go through [`FileHasher::hash_file`].
     #[must_use]
     pub fn run(&self) -> GameSetupIntakeResult {
-        let registry = get_version_registry();
+        let registry = self.version_registry.as_ref();
         let mut checks = Vec::new();
         let mut actions = Vec::new();
         let mut path_updates = Vec::new();
 
         let selected = normalize_game_setup_version_selection(&self.selected_game_version);
-        let game_root = resolve_game_root(self, &selected, &mut checks, &mut actions);
+        let fallback_exe_name = registry.resolve_executable_name(self.game_id, &selected);
+        let game_root = resolve_game_root(
+            self,
+            &selected,
+            &fallback_exe_name,
+            &mut checks,
+            &mut actions,
+        );
         let auto_detection_exe_path = game_root.as_deref().and_then(|root| {
-            let fallback_exe_name = resolve_game_executable_name(self.game_id, &selected);
             normalize_game_executable_path(
                 self.game_exe_path.as_deref(),
                 Some(root),
@@ -522,8 +540,12 @@ impl GameSetupIntake {
         );
         let mut version_facts = version_context.facts;
         checks.extend(version_context.checks);
-        let game_exe_path =
-            resolve_game_exe_path(self, game_root.as_deref(), version_context.info.as_ref());
+        let game_exe_path = resolve_game_exe_path(
+            self,
+            game_root.as_deref(),
+            version_context.info.as_ref(),
+            &fallback_exe_name,
+        );
 
         let paths = resolve_version_dependent_paths(
             self,
@@ -746,8 +768,9 @@ fn resolve_version_context_with_registry(
             _ => None,
         }
     } else {
-        registry_id_for_selection(intake.game_id, &selected)
-            .and_then(|id| registry.get_by_id(id).cloned())
+        registry
+            .resolve_version_info(intake.game_id.as_str(), &selected)
+            .cloned()
     };
 
     let checks = match &info {
@@ -850,18 +873,22 @@ fn resolve_game_exe_path(
     intake: &GameSetupIntake,
     game_root: Option<&Path>,
     info: Option<&VersionInfo>,
+    fallback_exe_name: &str,
 ) -> Option<PathBuf> {
     let root = game_root?;
-    normalize_game_executable_path(
-        intake.game_exe_path.as_deref(),
-        Some(root),
-        version_info_exe_name(intake.game_id, info),
-    )
+    let fallback_exe = match info {
+        Some(info) => info
+            .executable_name()
+            .unwrap_or_else(|| version_info_exe_name(intake.game_id, Some(info)).to_string()),
+        None => fallback_exe_name.to_string(),
+    };
+    normalize_game_executable_path(intake.game_exe_path.as_deref(), Some(root), &fallback_exe)
 }
 
 fn resolve_game_root(
     intake: &GameSetupIntake,
     selected_version: &str,
+    fallback_exe_name: &str,
     checks: &mut Vec<GameSetupCheck>,
     actions: &mut Vec<GameSetupRequiredAction>,
 ) -> Option<PathBuf> {
@@ -882,7 +909,7 @@ fn resolve_game_root(
 
     let path_game_id = game_id_for_selected_version(intake.game_id, selected_version);
     let finder = GamePathFinder::new(
-        path_game_id.exe_name(),
+        fallback_exe_name,
         None::<&str>,
         registry_product_name(path_game_id),
         // GamePathFinder needs the base registry product plus a VR suffix for VR installs.
@@ -1703,19 +1730,15 @@ fn registry_info_matches_game_id(
     }
 
     match game_id {
-        GameId::Fallout4 => info.game == "Fallout4" && info.docs_name == "Fallout4",
-        GameId::Fallout4VR => info.game == "Fallout4VR" || info.docs_name == "Fallout4VR",
+        GameId::Fallout4 => {
+            info.game == "Fallout4" && !info.is_vr && info.docs_name != "Fallout4VR"
+        }
+        GameId::Fallout4VR => {
+            info.game == "Fallout4VR"
+                || (info.game == "Fallout4" && info.is_vr)
+                || info.docs_name == "Fallout4VR"
+        }
         GameId::Skyrim | GameId::Starfield => info.game == game_id.as_str(),
-    }
-}
-
-fn registry_id_for_selection(game_id: GameId, selected: &str) -> Option<&'static str> {
-    match (game_id, selected) {
-        (GameId::Fallout4 | GameId::Fallout4VR, "Original") => Some("FO4_OG"),
-        (GameId::Fallout4 | GameId::Fallout4VR, "NextGen") => Some("FO4_NG"),
-        (GameId::Fallout4 | GameId::Fallout4VR, "AnniversaryEdition") => Some("FO4_AE"),
-        (GameId::Fallout4 | GameId::Fallout4VR, "VR") => Some("FO4_VR"),
-        _ => None,
     }
 }
 

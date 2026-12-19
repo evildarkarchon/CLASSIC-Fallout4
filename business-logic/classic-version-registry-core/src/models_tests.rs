@@ -32,6 +32,13 @@ fn test_compatible_range() {
 }
 
 #[test]
+fn compatible_range_rejects_inverted_bounds() {
+    let err = CompatibleRange::from_strings("1.10.984.0", "1.10.163.0")
+        .expect_err("min > max must be rejected");
+    assert!(matches!(err, crate::VersionRegistryError::InvalidConfig(_)));
+}
+
+#[test]
 fn test_unknown_version_strategy() {
     assert_eq!(
         "nearest_match".parse::<UnknownVersionStrategy>().unwrap(),
@@ -386,4 +393,81 @@ fn xse_expected_version_falls_back_to_compatible_version() {
     let runtime = GameVersion::parse("1.10.163.0").unwrap();
     assert_eq!(og.expected_version_for(Some(&runtime)), Some("0.6.23"));
     assert_eq!(og.expected_version_for(None), Some("0.6.23"));
+}
+
+#[test]
+fn version_info_infers_filters_and_partitions_mixed_crashgens() {
+    let mut info = create_test_version_info_with_crashgens();
+    info.crashgen_versions.push(CrashgenConfig::new(
+        "1.7.0",
+        "Addictol",
+        "Addictol",
+        "addictol.dll",
+        "Addictol Crash Logger",
+        "https://www.nexusmods.com/fallout4/mods/84214",
+    ));
+
+    // Inference matches display name or acronym case-insensitively.
+    assert_eq!(
+        info.infer_crashgen_name("Buffout 4 v1.28.6"),
+        Some("Buffout 4")
+    );
+    assert_eq!(
+        info.infer_crashgen_name("BO4 NG v1.37.0"),
+        Some("Buffout 4")
+    );
+    assert_eq!(
+        info.infer_crashgen_name("Addictol v1.7.0 Feb 16 2026"),
+        Some("Addictol")
+    );
+    assert_eq!(info.infer_crashgen_name("UnknownLogger v1.0.0"), None);
+
+    // Filtering by name or acronym isolates that product; unknown/blank falls back to all.
+    let buffout_configs = info.crashgen_configs_for_name("Buffout 4");
+    assert_eq!(buffout_configs.len(), 2);
+    let addictol_configs = info.crashgen_configs_for_name("addictol");
+    assert_eq!(addictol_configs.len(), 1);
+    assert_eq!(info.crashgen_configs_for_name("").len(), 3);
+    assert_eq!(info.crashgen_configs_for_name("Other").len(), 3);
+
+    // Partitioning separates floor versions from exact_match exceptions.
+    let (floors, exceptions) = info.partition_crashgen_versions(Some("Buffout 4"));
+    assert_eq!(floors, vec![CrashgenVersion::new(1, 37, 0)]);
+    assert_eq!(exceptions, vec![CrashgenVersion::new(1, 28, 6)]);
+
+    // Fallback crashgen name applies when explicit name is absent and header has no product label.
+    let (_, status) = info.check_crashgen_version("v1.5.0", None, Some("Addictol"));
+    assert_eq!(status, CrashgenVersionStatus::Outdated);
+    let (_, status) = info.check_crashgen_version("v1.7.0", None, Some("Addictol"));
+    assert_eq!(status, CrashgenVersionStatus::Valid);
+}
+
+#[test]
+fn version_info_executable_name_derives_trimmed_docs_name_or_none() {
+    let mut info = VersionInfo {
+        id: "FO4_CUSTOM".to_string(),
+        game: "Fallout4".to_string(),
+        is_vr: false,
+        version: GameVersion::new(1, 10, 163, 0),
+        display_name: "Custom".to_string(),
+        short_name: "CUSTOM".to_string(),
+        description: String::new(),
+        docs_name: "  Fallout4Custom  ".to_string(),
+        steam_id: 377160,
+        address_library: None,
+        xse: None,
+        compatible_range: None,
+        priority: 100,
+        deprecated: false,
+        exe_hash: None,
+        crashgen_versions: Vec::new(),
+    };
+
+    assert_eq!(
+        info.executable_name().as_deref(),
+        Some("Fallout4Custom.exe")
+    );
+
+    info.docs_name = "   ".to_string();
+    assert_eq!(info.executable_name(), None);
 }

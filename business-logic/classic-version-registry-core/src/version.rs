@@ -135,6 +135,80 @@ impl GameVersion {
         })
     }
 
+    /// Format this version compactly, omitting a zero build component.
+    ///
+    /// Returns `"major.minor.patch"` when `build == 0` and `"major.minor.patch.build"`
+    /// when `build != 0`.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use classic_version_registry_core::GameVersion;
+    ///
+    /// assert_eq!(GameVersion::new(1, 10, 163, 0).to_compact_string(), "1.10.163");
+    /// assert_eq!(GameVersion::new(1, 10, 163, 1).to_compact_string(), "1.10.163.1");
+    /// ```
+    #[must_use]
+    pub fn to_compact_string(&self) -> String {
+        if self.build == 0 {
+            format!("{}.{}.{}", self.major, self.minor, self.patch)
+        } else {
+            self.to_string()
+        }
+    }
+
+    /// Extract the first 3- or 4-component game version token from free-form text
+    /// such as a Crash Log header line.
+    ///
+    /// Supports an optional `v` or `V` prefix, preserves a non-zero 4th build
+    /// component when present, defaults the build component to `0` for 3-part
+    /// tokens, and ignores all-zero (`0.0.0.0`) or 5+-component tokens.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use classic_version_registry_core::GameVersion;
+    ///
+    /// assert_eq!(
+    ///     GameVersion::parse_from_text("Fallout 4 v1.10.163"),
+    ///     Some(GameVersion::new(1, 10, 163, 0))
+    /// );
+    /// assert_eq!(
+    ///     GameVersion::parse_from_text("Fallout 4 v1.10.163.1"),
+    ///     Some(GameVersion::new(1, 10, 163, 1))
+    /// );
+    /// ```
+    #[must_use]
+    pub fn parse_from_text(text: &str) -> Option<Self> {
+        let bytes = text.as_bytes();
+        let len = bytes.len();
+        let mut i = 0;
+
+        while i < len {
+            let start = if (bytes[i] == b'v' || bytes[i] == b'V')
+                && i + 1 < len
+                && bytes[i + 1].is_ascii_digit()
+            {
+                i + 1
+            } else if bytes[i].is_ascii_digit() {
+                i
+            } else {
+                i += 1;
+                continue;
+            };
+
+            let (parsed, next_pos) = parse_dotted_game_version_at(text, start);
+            if let Some(version) = parsed
+                && version != Self::default()
+            {
+                return Some(version);
+            }
+            i = next_pos.max(i + 1);
+        }
+
+        None
+    }
+
     /// Calculate the semantic distance between two versions.
     ///
     /// Uses a weighted formula where major differences are most significant:
@@ -260,6 +334,53 @@ impl Hash for GameVersion {
 impl Default for GameVersion {
     fn default() -> Self {
         Self::new(0, 0, 0, 0)
+    }
+}
+
+pub(crate) fn consume_ascii_digits(bytes: &[u8], start: usize) -> usize {
+    let mut end = start;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    end
+}
+
+fn parse_dotted_game_version_at(text: &str, start: usize) -> (Option<GameVersion>, usize) {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+
+    let mut pos = start;
+    let mut components = [0u32; 4];
+    let mut count = 0usize;
+    let mut overflow = false;
+
+    loop {
+        let num_end = consume_ascii_digits(bytes, pos);
+        if num_end == pos {
+            break;
+        }
+
+        if count < 4 {
+            match text[pos..num_end].parse::<u32>() {
+                Ok(val) => components[count] = val,
+                Err(_) => overflow = true,
+            }
+        }
+        count += 1;
+        pos = num_end;
+
+        if pos + 1 < len && bytes[pos] == b'.' && bytes[pos + 1].is_ascii_digit() {
+            pos += 1;
+        } else {
+            break;
+        }
+    }
+
+    if !overflow && (count == 3 || count == 4) {
+        let version = GameVersion::new(components[0], components[1], components[2], components[3]);
+        (Some(version), pos)
+    } else {
+        (None, pos)
     }
 }
 

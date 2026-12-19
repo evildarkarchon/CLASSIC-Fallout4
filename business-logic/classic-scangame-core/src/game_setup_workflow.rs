@@ -18,13 +18,15 @@ use crate::game_setup_report::{
     write_game_setup_report_sync,
 };
 use crate::texture_compliance::scan_game_textures;
-use crate::xse_folder::resolve_xse_log_for_scan;
-use classic_config_core::resolve_game_executable_name;
+use crate::xse_folder::resolve_xse_log_for_scan_with_registry;
+use classic_config_core::load_installed_version_registry_or_embedded;
 use classic_path_core::{is_restricted_system_path, normalize_game_executable_path};
 use classic_shared_core::GameId;
 use classic_user_settings_core::{GameSetupSettings, UserSettings, UserSettingsUpdate};
+use classic_version_registry_core::VersionRegistry;
 use classic_xse_core::{XseLogError, XseType, is_xse_installed};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Combined outcome of running **Game Setup Intake**, texture dimension
 /// compliance scanning, and attempting to write the canonical **Game Setup Report**.
@@ -138,8 +140,9 @@ pub fn game_setup_xse_loader_name(game: GameId) -> &'static str {
 }
 
 /// Runs **Game Setup Intake** from an already-opened [`GameSetupSettings`]
-/// group, resolving the **XSE Folder** log hint internally from
-/// `<installation_root>/CLASSIC Data`.
+/// group, loading the installation's **Version Registry** from Installed YAML
+/// Data (falling back fail-soft to compile-time embedded defaults) and
+/// resolving the **XSE Folder** log hint internally from `installation_root`.
 ///
 /// Never mutates **User Settings** or writes files. If inspecting the XSE log
 /// hint fails with [`XseLogError::Inspect`], the remaining checks still run
@@ -150,15 +153,17 @@ pub fn run_game_setup_intake_from_settings(
     installation_root: &Path,
     settings: &GameSetupSettings,
 ) -> GameSetupIntakeResult {
-    let yaml_dir_data = installation_root.join("CLASSIC Data");
-    let mut intake = GameSetupIntake::from_user_settings(settings);
+    let version_registry = load_installed_version_registry_or_embedded(installation_root);
+    let mut intake = GameSetupIntake::from_user_settings(settings)
+        .with_version_registry(Arc::clone(&version_registry));
     let mut inspect_warning: Option<String> = None;
 
-    match resolve_xse_log_for_scan(
-        &yaml_dir_data,
+    match resolve_xse_log_for_scan_with_registry(
+        installation_root,
         settings.managed_game().as_str(),
         settings.game_version_selection().as_str(),
         settings.documents_root().map(Path::new),
+        &version_registry,
     ) {
         Ok(Some(xse_log)) => {
             intake = intake.with_xse_log_path(xse_log);
@@ -332,9 +337,10 @@ pub fn validate_game_setup_paths(
 /// Normalizes accepted Game Setup paths for `game`.
 ///
 /// - When `game_root` is non-empty, computes `game_executable` using
-///   `resolve_game_executable_name(game)` + `normalize_game_executable_path`
-///   (preserving `existing_game_executable` only if it is an existing file
-///   inside `game_root`, otherwise `<game_root>/<default_exe>`).
+///   `VersionRegistry::embedded().resolve_executable_name(game, selected_version)` +
+///   `normalize_game_executable_path` (preserving `existing_game_executable`
+///   only if it is an existing file inside `game_root`, otherwise
+///   `<game_root>/<default_exe>`).
 /// - When `docs_root` is non-empty, sets both `documents_root` and `ini_folder`
 ///   to the trimmed `docs_root` so `INI Folder Path` never drifts into a
 ///   canonical alias conflict.
@@ -351,7 +357,8 @@ pub fn normalize_accepted_game_setup_paths(
 
     let (game_root_str, game_executable_str) = match trimmed_game_root {
         Some(root) => {
-            let fallback_exe = resolve_game_executable_name(game, selected_version);
+            let fallback_exe =
+                VersionRegistry::embedded().resolve_executable_name(game, selected_version);
             let normalized_exe = normalize_game_executable_path(
                 existing_game_executable,
                 Some(&root),

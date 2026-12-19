@@ -323,3 +323,111 @@ fn saved_executable_passes_through_when_no_game_folder_is_saved() {
     assert_eq!(context.game_root, None);
     assert_eq!(context.game_exe_path, Some(executable));
 }
+
+#[test]
+fn fcx_setup_context_uses_installed_main_yaml_for_executable_name_and_xse_log() {
+    let installation = Installation::new();
+    let databases_dir = installation
+        .root
+        .path()
+        .join("CLASSIC Data")
+        .join("databases");
+    std::fs::create_dir_all(&databases_dir).unwrap();
+    std::fs::write(
+        databases_dir.join("CLASSIC Main.yaml"),
+        r#"schema_version: "2.0"
+CLASSIC_Info:
+  version: "9.2.0"
+  version_date: "2026-07-17"
+CLASSIC_Interface:
+  autoscan_text_Fallout4: "Custom launch test"
+catch_log_records: []
+Version_Registry:
+  schema_version: "1.0"
+  versions:
+    - id: "FO4_OG"
+      game: "Fallout4"
+      is_vr: false
+      version: "1.10.163.0"
+      display_name: "Fallout 4 Custom Launch"
+      short_name: "OG"
+      description: "Custom executable and XSE metadata"
+      docs_name: "Fallout4Custom"
+      steam_id: 377160
+      exe_hash: null
+      xse:
+        acronym: "F4SE_CUSTOM"
+        full_name: "Custom Script Extender"
+        compatible_version: "0.9.9"
+        loader: "custom_loader.exe"
+        file_count: 1
+      priority: 100
+      deprecated: false
+  unknown_version_handling:
+    strategy: "nearest_match"
+    defaults:
+      Fallout4: "FO4_OG"
+    log_level: "warning"
+"#,
+    )
+    .unwrap();
+
+    let custom_log = touch(
+        installation
+            .documents
+            .join("F4SE_CUSTOM")
+            .join("f4se_custom.log"),
+    );
+    installation.save("Fallout 4", "  Game Version: Original\n  FCX Mode: true\n");
+
+    let context = installation.standard_setup_context();
+
+    assert_eq!(
+        context.game_exe_path,
+        Some(installation.game.join("Fallout4Custom.exe"))
+    );
+    assert_eq!(context.xse_log_path, Some(custom_log));
+}
+
+#[test]
+fn fcx_setup_context_falls_back_fail_soft_to_embedded_when_installed_main_yaml_is_malformed() {
+    let installation = Installation::new();
+    let databases_dir = installation
+        .root
+        .path()
+        .join("CLASSIC Data")
+        .join("databases");
+    std::fs::create_dir_all(&databases_dir).unwrap();
+    std::fs::write(
+        databases_dir.join("CLASSIC Main.yaml"),
+        "schema_version: \"2.0\"\nCLASSIC_Info:\n  version: \"9.2.0\"\nVersion_Registry:\n  versions: []\n",
+    )
+    .unwrap();
+
+    let embedded_log = touch(installation.documents.join("F4SE").join("f4se.log"));
+    installation.save("Fallout 4", "  Game Version: Original\n  FCX Mode: true\n");
+
+    let context = installation.standard_setup_context();
+
+    assert_eq!(
+        context.game_exe_path,
+        Some(installation.game.join("Fallout4.exe"))
+    );
+    assert_eq!(context.xse_log_path, Some(embedded_log));
+}
+
+#[test]
+fn fcx_setup_context_normalizes_fallout4vr_auto_to_vr_executable_and_xse_log() {
+    let installation = Installation::new();
+    touch(installation.documents.join("F4SE").join("f4se.log"));
+    let vr_log = touch(installation.documents.join("F4SE").join("f4sevr.log"));
+    installation.save("Fallout 4 VR", "  Game Version: auto\n  FCX Mode: true\n");
+
+    let context = installation.standard_setup_context();
+
+    assert_eq!(
+        context.game_exe_path,
+        Some(installation.game.join("Fallout4VR.exe"))
+    );
+    assert_eq!(context.xse_log_path, Some(vr_log));
+}

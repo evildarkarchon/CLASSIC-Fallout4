@@ -3,10 +3,11 @@ use classic_shared_core::version::pe_version::test_support::versioned_pe_bytes;
 use classic_user_settings_core::{
     UserSettings, UserSettingsUpdate, UserSettingsUpdateField, UserSettingsUpdatePreview,
 };
-use classic_version_registry_core::get_version_registry;
+use classic_version_registry_core::VersionRegistry;
 use classic_vocabulary::{Vocabulary, assert_vocabulary_conformance};
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 fn setup_roots() -> (TempDir, PathBuf, PathBuf) {
@@ -229,7 +230,7 @@ fn discovered_path_update_requires_caller_conversion_before_settings_preview() {
 
 #[test]
 fn registry_auto_candidates_keep_fallout4_non_vr() {
-    let candidates = registry_auto_candidates(get_version_registry(), GameId::Fallout4);
+    let candidates = registry_auto_candidates(VersionRegistry::embedded(), GameId::Fallout4);
 
     assert!(
         candidates.iter().any(|info| info.id == "FO4_OG"),
@@ -243,7 +244,7 @@ fn registry_auto_candidates_keep_fallout4_non_vr() {
 
 #[test]
 fn registry_auto_candidates_prefer_fallout4vr_registry_identity() {
-    let candidates = registry_auto_candidates(get_version_registry(), GameId::Fallout4VR);
+    let candidates = registry_auto_candidates(VersionRegistry::embedded(), GameId::Fallout4VR);
 
     assert_eq!(registry_game_names(GameId::Fallout4VR)[0], "Fallout4VR");
     assert!(
@@ -890,4 +891,280 @@ fn game_setup_path_update_kind_satisfies_the_vocabulary_contract() {
         GameSetupPathUpdateKind::DocsRoot.label(),
         "documents folder"
     );
+}
+
+#[test]
+fn with_version_registry_uses_injected_runtime_versions_exe_hash_and_address_library() {
+    let temp = TempDir::new().expect("temp dir");
+    let game_root = temp.path().join("Fallout4");
+    let docs_root = temp.path().join("Docs");
+    let plugins_dir = game_root.join("Data").join("F4SE").join("Plugins");
+    fs::create_dir_all(&plugins_dir).expect("plugins dir");
+    fs::create_dir_all(&docs_root).expect("docs root");
+    write_valid_docs_inis(&docs_root);
+
+    let exe_path = game_root.join("Fallout4.exe");
+    fs::write(&exe_path, versioned_pe_bytes((1, 11, 777, 0))).expect("write exe");
+    let exe_hash = FileHasher::hash_file(&exe_path).expect("hash exe");
+
+    fs::write(
+        game_root.join("f4se_loader.exe"),
+        versioned_pe_bytes((0, 0, 7, 99)),
+    )
+    .expect("write loader");
+    fs::write(
+        game_root.join("f4se_1_11_777.dll"),
+        versioned_pe_bytes((0, 0, 7, 99)),
+    )
+    .expect("write runtime dll");
+    fs::write(plugins_dir.join("version-1-11-777-0.bin"), b"addrlib").expect("write addrlib");
+
+    let custom_yaml = format!(
+        r#"Version_Registry:
+  schema_version: "1.0"
+  versions:
+    - id: "FO4_AE"
+      game: "Fallout4"
+      is_vr: false
+      version: "1.11.777.0"
+      display_name: "Fallout 4 Custom AE"
+      short_name: "AE"
+      description: "Custom AE test entry"
+      docs_name: "Fallout4"
+      steam_id: 377160
+      exe_hash: "{exe_hash}"
+      address_library:
+        filename: "version-1-11-777-0.bin"
+        format: "ae_bin"
+        nexus_url: "https://example.invalid"
+      xse:
+        acronym: "F4SE"
+        full_name: "Fallout 4 Script Extender"
+        compatible_version: "0.7.99"
+        runtime_versions:
+          "1.11.777": "0.7.99"
+        loader: "f4se_loader.exe"
+        file_count: 1
+      compatible_range:
+        min: "1.11.700.0"
+        max: "1.11.999.0"
+      priority: 300
+      deprecated: false
+  unknown_version_handling:
+    strategy: "nearest_match"
+    defaults:
+      Fallout4: "FO4_AE"
+    log_level: "warning"
+"#
+    );
+    let parsed = classic_shared_core::yaml::YamlOperations::new()
+        .parse_yaml(&custom_yaml)
+        .expect("parse custom registry");
+    let custom_registry = Arc::new(
+        VersionRegistry::from_parsed_yaml(&parsed)
+            .expect("valid custom registry")
+            .expect("registry present"),
+    );
+
+    let result = GameSetupIntake::new(GameId::Fallout4, "auto")
+        .with_game_root(&game_root)
+        .with_docs_root(&docs_root)
+        .with_version_registry(custom_registry)
+        .run();
+
+    assert_eq!(result.status, GameSetupIntakeStatus::Ready);
+    assert_eq!(result.version.registry_id.as_deref(), Some("FO4_AE"));
+    assert_eq!(
+        result.version.registry_display_name.as_deref(),
+        Some("Fallout 4 Custom AE")
+    );
+    for kind in [
+        GameSetupCheckKind::RegistryMetadata,
+        GameSetupCheckKind::ExecutableVersion,
+        GameSetupCheckKind::ExecutableHash,
+        GameSetupCheckKind::XseLoader,
+        GameSetupCheckKind::XseVersion,
+        GameSetupCheckKind::XseLoaderVersion,
+        GameSetupCheckKind::AddressLibrary,
+    ] {
+        let check = result
+            .checks
+            .iter()
+            .find(|check| check.kind == kind)
+            .unwrap_or_else(|| panic!("missing check {kind:?}"));
+        assert_eq!(
+            check.state,
+            GameSetupCheckState::Passed,
+            "expected {kind:?} to pass with custom registry; got {check:?}"
+        );
+    }
+}
+
+#[test]
+fn with_version_registry_uses_injected_executable_name_for_fallback_resolution() {
+    let temp = TempDir::new().expect("temp dir");
+    let game_root = temp.path().join("Fallout4");
+    let docs_root = temp.path().join("Docs");
+    fs::create_dir_all(&game_root).expect("game root");
+    fs::create_dir_all(&docs_root).expect("docs root");
+    write_valid_docs_inis(&docs_root);
+
+    let custom_exe = game_root.join("Fallout4Custom.exe");
+    fs::write(&custom_exe, versioned_pe_bytes((1, 10, 163, 0))).expect("write custom exe");
+
+    let custom_yaml = r#"Version_Registry:
+  schema_version: "1.0"
+  versions:
+    - id: "FO4_OG"
+      game: "Fallout4"
+      is_vr: false
+      version: "1.10.163.0"
+      display_name: "Fallout 4 Custom Exe"
+      short_name: "OG"
+      description: "Custom executable name"
+      docs_name: "Fallout4Custom"
+      steam_id: 377160
+      exe_hash: null
+      priority: 100
+      deprecated: false
+  unknown_version_handling:
+    strategy: "nearest_match"
+    defaults:
+      Fallout4: "FO4_OG"
+    log_level: "warning"
+"#;
+    let parsed = classic_shared_core::yaml::YamlOperations::new()
+        .parse_yaml(custom_yaml)
+        .expect("parse custom registry");
+    let custom_registry = Arc::new(
+        VersionRegistry::from_parsed_yaml(&parsed)
+            .expect("valid custom registry")
+            .expect("registry present"),
+    );
+
+    let result = GameSetupIntake::new(GameId::Fallout4, "auto")
+        .with_game_root(&game_root)
+        .with_docs_root(&docs_root)
+        .with_version_registry(custom_registry)
+        .run();
+
+    assert_eq!(result.paths.game_exe_path, Some(custom_exe));
+    let exe_check = result
+        .checks
+        .iter()
+        .find(|check| check.kind == GameSetupCheckKind::ExecutableVersion)
+        .expect("executable version check");
+    assert_eq!(exe_check.state, GameSetupCheckState::Passed);
+}
+
+#[test]
+fn with_version_registry_auto_fallback_exe_path_matches_custom_default_when_version_unmatched() {
+    let custom_yaml = r#"Version_Registry:
+  schema_version: "1.0"
+  versions:
+    - id: "FO4_OG"
+      game: "Fallout4"
+      is_vr: false
+      version: "1.10.163.0"
+      display_name: "Fallout 4 Custom Exe"
+      short_name: "OG"
+      description: "Custom executable name"
+      docs_name: "Fallout4Custom"
+      steam_id: 377160
+      exe_hash: null
+      priority: 100
+      deprecated: false
+  unknown_version_handling:
+    strategy: "nearest_match"
+    defaults:
+      Fallout4: "FO4_OG"
+    log_level: "warning"
+"#;
+    let parsed = classic_shared_core::yaml::YamlOperations::new()
+        .parse_yaml(custom_yaml)
+        .expect("parse custom registry");
+    let custom_registry = Arc::new(
+        VersionRegistry::from_parsed_yaml(&parsed)
+            .expect("valid custom registry")
+            .expect("registry present"),
+    );
+
+    // Case 1: direct resolve_game_exe_path when VersionInfo is None and no exe exists on disk.
+    let missing_temp = TempDir::new().expect("temp dir");
+    let missing_game_root = missing_temp.path().join("Fallout4");
+    fs::create_dir_all(&missing_game_root).expect("game root");
+    let missing_intake = GameSetupIntake::new(GameId::Fallout4, "auto")
+        .with_game_root(&missing_game_root)
+        .with_version_registry(Arc::clone(&custom_registry));
+    let expected_missing_exe = missing_game_root.join("Fallout4Custom.exe");
+    assert_eq!(
+        resolve_game_exe_path(
+            &missing_intake,
+            Some(&missing_game_root),
+            None,
+            &custom_registry.resolve_executable_name(GameId::Fallout4, "auto"),
+        ),
+        Some(expected_missing_exe),
+        "resolve_game_exe_path must use fallback_exe_name when VersionInfo is None"
+    );
+
+    // Case 2: end-to-end auto run when executable at custom fallback path has an unrecognized version.
+    let unknown_temp = TempDir::new().expect("temp dir");
+    let unknown_game_root = unknown_temp.path().join("Fallout4");
+    let unknown_docs_root = unknown_temp.path().join("Docs");
+    fs::create_dir_all(&unknown_game_root).expect("game root");
+    fs::create_dir_all(&unknown_docs_root).expect("docs root");
+    write_valid_docs_inis(&unknown_docs_root);
+
+    let unknown_custom_exe = unknown_game_root.join("Fallout4Custom.exe");
+    fs::write(&unknown_custom_exe, versioned_pe_bytes((9, 9, 9, 0)))
+        .expect("write unrecognized custom exe");
+
+    let unknown_result = GameSetupIntake::new(GameId::Fallout4, "auto")
+        .with_game_root(&unknown_game_root)
+        .with_docs_root(&unknown_docs_root)
+        .with_version_registry(Arc::clone(&custom_registry))
+        .run();
+
+    assert_eq!(unknown_result.version.registry_id, None);
+    assert_eq!(
+        unknown_result.version.detected_exe_version.as_deref(),
+        Some("9.9.9.0")
+    );
+    assert_eq!(unknown_result.paths.game_exe_path, Some(unknown_custom_exe));
+    let unknown_exe_check = unknown_result
+        .checks
+        .iter()
+        .find(|check| check.kind == GameSetupCheckKind::ExecutableVersion)
+        .expect("executable version check");
+    assert_eq!(unknown_exe_check.state, GameSetupCheckState::Unsupported);
+
+    // Case 3: end-to-end auto run when executable at custom fallback path is non-PE / unreadable.
+    let unreadable_temp = TempDir::new().expect("temp dir");
+    let unreadable_game_root = unreadable_temp.path().join("Fallout4");
+    let unreadable_docs_root = unreadable_temp.path().join("Docs");
+    fs::create_dir_all(&unreadable_game_root).expect("game root");
+    fs::create_dir_all(&unreadable_docs_root).expect("docs root");
+    write_valid_docs_inis(&unreadable_docs_root);
+
+    let unreadable_custom_exe = unreadable_game_root.join("Fallout4Custom.exe");
+    fs::write(&unreadable_custom_exe, b"not-a-valid-pe").expect("write non-PE custom exe");
+
+    let unreadable_result = GameSetupIntake::new(GameId::Fallout4, "auto")
+        .with_game_root(&unreadable_game_root)
+        .with_docs_root(&unreadable_docs_root)
+        .with_version_registry(custom_registry)
+        .run();
+
+    assert_eq!(unreadable_result.version.registry_id, None);
+    assert_eq!(
+        unreadable_result.paths.game_exe_path,
+        Some(unreadable_custom_exe)
+    );
+    let unreadable_exe_check = unreadable_result
+        .checks
+        .iter()
+        .find(|check| check.kind == GameSetupCheckKind::ExecutableVersion)
+        .expect("executable version check");
+    assert_eq!(unreadable_exe_check.state, GameSetupCheckState::Warning);
 }

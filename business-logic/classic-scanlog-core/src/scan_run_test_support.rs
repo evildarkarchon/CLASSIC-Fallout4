@@ -234,6 +234,18 @@ struct InjectedMovementFailure {
     message: String,
 }
 
+/// Builds an isolated per-user YAML cache environment lookup for deterministic tests.
+pub(crate) fn yaml_cache_env(cache_root: &Path) -> impl Fn(&str) -> Option<String> + use<> {
+    let cache_root = cache_root.to_string_lossy().into_owned();
+    move |name| match name {
+        #[cfg(target_os = "windows")]
+        "LOCALAPPDATA" => Some(cache_root.clone()),
+        #[cfg(not(target_os = "windows"))]
+        "XDG_CACHE_HOME" => Some(cache_root.clone()),
+        _ => None,
+    }
+}
+
 /// Shared valid Crash Log used by the cross-interface parity corpus.
 pub(crate) const FIXTURE_LOG_SMALL: &str =
     include_str!("../../../tests/fixtures/crash_log_scan_run/valid-crash.log");

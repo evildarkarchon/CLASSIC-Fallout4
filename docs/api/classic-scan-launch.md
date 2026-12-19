@@ -35,11 +35,11 @@ only the Installation Root's normal locations. Every launch rule from ADR-0009 i
 ## Dependency boundary
 
 ```text
-classic-scan-launch ──► classic-scanlog-core          (owns the request)
-                    ├─► classic-user-settings-core     (owns the saved values and FormID rows)
-                    ├─► classic-scangame-core          (owns the one XSE log lookup, #283)
-                    ├─► classic-config-core            (resolves game executable name via Version Registry)
-                    └─► classic-path-core              (normalizes saved executable against game root)
+classic-scan-launch ──► classic-scanlog-core             (owns the request)
+                    ├─► classic-user-settings-core        (owns the saved values and FormID rows)
+                    ├─► classic-scangame-core             (owns the one XSE log lookup, #283)
+                    ├─► classic-config-core               (loads Installed Version Registry with embedded fallback)
+                    └─► classic-path-core                 (normalizes saved executable against game root)
 ```
 
 Scangame, config, and path already sit below scanlog core, so the FCX edges add no
@@ -60,8 +60,10 @@ pub fn prepare_launch(
 ) -> Result<CrashLogScanLaunchRequest, CrashLogScanLaunchError>;
 ```
 
-`prepare_launch` reads Version Registry metadata via `classic-config-core` and
-`classic-scangame-core` only when FCX Mode is on.
+`prepare_launch` loads the Installation Root's **Version Registry** via
+`classic_config_core::load_installed_version_registry_or_embedded` (falling back fail-soft to
+`VersionRegistry::embedded_arc()`) and resolves the XSE log via `classic-scangame-core` only when
+FCX Mode is on ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md)).
 
 | Type | Role |
 |---|---|
@@ -132,16 +134,19 @@ CXX bridge projection, which keeps the bridge in lockstep with the Rust contract
   - the saved game folder and documents folder, trimmed; blank means none. These are the values
     left after the game-differs rule, so a non-managed game has none;
   - the game executable, via `classic_path_core::normalize_game_executable_path` and
-    `classic_config_core::resolve_game_executable_name`: a saved executable is kept only when it
+    `VersionRegistry::resolve_executable_name` on the installation's loaded **Version Registry**
+    (falling back fail-soft to `VersionRegistry::embedded()` when no usable Main YAML Data exists
+    on disk): a saved executable is kept only when it
     is an existing file (`is_file()`) directly inside the game folder (matched by canonicalization
     with case-insensitive, separator-agnostic lexical fallback); otherwise the selected version's
     `<docs_name>.exe` from its Version Registry entry under the game folder applies (falling back
     to `GameId::exe_name()` when no entry resolves); with no game folder the saved executable
     passes through unchanged. Fallout 4 VR with game version `auto` resolves `Fallout4VR.exe`
     rather than falling back to the flat-screen `Fallout4.exe`;
-  - the XSE log, from `classic_scangame_core::resolve_xse_log_for_scan` under
-    `<Installation Root>/CLASSIC Data` with the scanned game, the selected version and the saved
-    documents folder, so Fallout 4 VR gets its own `f4sevr.log`.
+  - the XSE log, from `classic_scangame_core::resolve_xse_log_for_scan_with_registry` anchored at
+    `installation_root` (deriving `<Installation Root>/CLASSIC Data` internally and reusing the
+    already-loaded installation `VersionRegistry`) with the scanned game, the selected version, and
+    the saved documents folder, so Fallout 4 VR gets its own `f4sevr.log`.
 
   Missing folders are **not** a launch error: saved folders that do not exist are passed through
   and unsaved ones stay empty, so FCX setup validation reports them in the Crash Log Scan Setup

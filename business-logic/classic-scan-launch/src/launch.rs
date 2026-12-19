@@ -3,9 +3,9 @@
 use crate::diagnostic::{CrashLogScanLaunchDiagnostic, SavedGameSpecificValue};
 use crate::error::CrashLogScanLaunchError;
 use crate::overrides::{CrashLogScanLaunchOverrides, MaxConcurrency};
-use classic_config_core::resolve_game_executable_name;
+use classic_config_core::load_installed_version_registry_or_embedded;
 use classic_path_core::normalize_game_executable_path;
-use classic_scangame_core::resolve_xse_log_for_scan;
+use classic_scangame_core::resolve_xse_log_for_scan_with_registry;
 use classic_scanlog_core::scan_run::contract::{Configuration, Options, Request};
 use classic_scanlog_core::{
     CrashLogScanFacts, CrashLogScanSetupContext, StandardCrashLogScanSource,
@@ -328,18 +328,20 @@ fn setup_context(
     saved: &SavedForGame<'_>,
     configuration: &Configuration,
 ) -> Result<CrashLogScanSetupContext, CrashLogScanLaunchError> {
+    let version_registry = load_installed_version_registry_or_embedded(installation_root);
     let game_root = saved_path(saved.game_root);
     let docs_root = saved_path(saved.documents_root);
     let game_exe_path = normalize_game_executable_path(
         saved_path(saved.game_executable).as_deref(),
         game_root.as_deref(),
-        &resolve_game_executable_name(configuration.game, &configuration.game_version),
+        &version_registry.resolve_executable_name(configuration.game, &configuration.game_version),
     );
-    let xse_log_path = resolve_xse_log_for_scan(
-        installation_root.join("CLASSIC Data"),
+    let xse_log_path = resolve_xse_log_for_scan_with_registry(
+        installation_root,
         configuration.game.as_str(),
         &configuration.game_version,
         docs_root.as_deref(),
+        &version_registry,
     )
     .map_err(CrashLogScanLaunchError::from_xse_log_error)?;
     Ok(CrashLogScanSetupContext {

@@ -10,6 +10,7 @@ use std::convert::Infallible;
 use std::str::FromStr;
 
 use crate::GameVersion;
+use crate::crashgen::{CrashgenVersion, CrashgenVersionStatus};
 
 /// Address Library file format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -230,11 +231,18 @@ impl CompatibleRange {
     /// # Returns
     ///
     /// * `Ok(CompatibleRange)` - Successfully parsed range
-    /// * `Err(VersionRegistryError)` - Invalid version string
+    /// * `Err(VersionRegistryError)` - Invalid version string or `min > max`
     pub fn from_strings(min_str: &str, max_str: &str) -> crate::Result<Self> {
+        let min_version = GameVersion::parse(min_str)?;
+        let max_version = GameVersion::parse(max_str)?;
+        if min_version > max_version {
+            return Err(crate::VersionRegistryError::InvalidConfig(format!(
+                "Compatible range min ({min_version}) exceeds max ({max_version})"
+            )));
+        }
         Ok(Self {
-            min_version: GameVersion::parse(min_str)?,
-            max_version: GameVersion::parse(max_str)?,
+            min_version,
+            max_version,
         })
     }
 
@@ -415,15 +423,13 @@ impl CrashgenConfig {
 ///
 /// # Examples
 ///
-/// ```rust,no_run
-/// use classic_version_registry_core::{VersionInfo, CrashgenConfig};
+/// ```rust
+/// use classic_version_registry_core::VersionRegistry;
 ///
 /// // Access crash generator versions
-/// let registry = classic_version_registry_core::get_version_registry();
+/// let registry = VersionRegistry::embedded();
 /// if let Some(og) = registry.get_by_id("FO4_OG") {
-///     for crashgen in &og.crashgen_versions {
-///         println!("{}: {}", crashgen.name, crashgen.version);
-///     }
+///     assert!(!og.crashgen_versions.is_empty());
 /// }
 /// ```
 #[derive(Debug, Clone)]
@@ -477,6 +483,14 @@ impl VersionInfo {
         self.version.to_string()
     }
 
+    /// Derive the expected executable filename (`<docs_name>.exe`) from this
+    /// version entry's trimmed `docs_name`, or `None` when `docs_name` is blank.
+    #[must_use]
+    pub fn executable_name(&self) -> Option<String> {
+        let docs_name = self.docs_name.trim();
+        (!docs_name.is_empty()).then(|| format!("{docs_name}.exe"))
+    }
+
     /// Check if a detected version is compatible with this version.
     ///
     /// Uses the compatible_range if defined, otherwise requires exact match.
@@ -501,13 +515,13 @@ impl VersionInfo {
     ///
     /// # Example
     ///
-    /// ```rust,no_run
-    /// use classic_version_registry_core::get_version_registry;
+    /// ```rust
+    /// use classic_version_registry_core::VersionRegistry;
     ///
-    /// let registry = get_version_registry();
+    /// let registry = VersionRegistry::embedded();
     /// if let Some(og) = registry.get_by_id("FO4_OG") {
     ///     let versions = og.get_crashgen_version_strings();
-    ///     // Returns ["1.38.1", "1.3.0"]
+    ///     assert!(!versions.is_empty());
     /// }
     /// ```
     #[must_use]
@@ -531,14 +545,12 @@ impl VersionInfo {
     ///
     /// # Example
     ///
-    /// ```rust,no_run
-    /// use classic_version_registry_core::get_version_registry;
+    /// ```rust
+    /// use classic_version_registry_core::VersionRegistry;
     ///
-    /// let registry = get_version_registry();
+    /// let registry = VersionRegistry::embedded();
     /// if let Some(og) = registry.get_by_id("FO4_OG") {
-    ///     if let Some(config) = og.get_crashgen_for_version("1.28.6") {
-    ///         println!("Name: {}", config.name);
-    ///     }
+    ///     assert!(og.get_crashgen_for_version("1.28.6").is_some());
     /// }
     /// ```
     #[must_use]
@@ -565,15 +577,13 @@ impl VersionInfo {
     ///
     /// # Example
     ///
-    /// ```rust,no_run
-    /// use classic_version_registry_core::get_version_registry;
+    /// ```rust
+    /// use classic_version_registry_core::VersionRegistry;
     ///
-    /// let registry = get_version_registry();
+    /// let registry = VersionRegistry::embedded();
     /// if let Some(og) = registry.get_by_id("FO4_OG") {
     ///     let compatible = og.get_compatible_crashgens(None);
-    ///     for config in compatible {
-    ///         println!("{}: {}", config.name, config.version);
-    ///     }
+    ///     assert!(!compatible.is_empty());
     /// }
     /// ```
     #[must_use]
@@ -587,6 +597,113 @@ impl VersionInfo {
             .filter(|c| c.is_compatible_with(check_version))
             .collect()
     }
+
+    /// Infer the Crashgen product name from a Crash Log header version string.
+    ///
+    /// Checks each configured Crashgen's `name` and `acronym` case-insensitively
+    /// against `crashgen_version_str`, returning the matching config's `name`.
+    #[must_use]
+    pub fn infer_crashgen_name(&self, crashgen_version_str: &str) -> Option<&str> {
+        let normalized_header = crashgen_version_str.to_ascii_lowercase();
+        self.crashgen_versions
+            .iter()
+            .find(|config| {
+                crashgen_label_matches_header(&config.name, &normalized_header)
+                    || crashgen_label_matches_header(&config.acronym, &normalized_header)
+            })
+            .map(|config| config.name.as_str())
+    }
+
+    /// Return the Crashgen configs matching `crashgen_name` by display name or acronym.
+    ///
+    /// Falls back to all configured Crashgens on this `VersionInfo` when `crashgen_name`
+    /// is blank or matches no specific entry.
+    #[must_use]
+    pub fn crashgen_configs_for_name(&self, crashgen_name: &str) -> Vec<&CrashgenConfig> {
+        let crashgen_name = crashgen_name.trim();
+        if crashgen_name.is_empty() {
+            return self.crashgen_versions.iter().collect();
+        }
+
+        let matching: Vec<&CrashgenConfig> = self
+            .crashgen_versions
+            .iter()
+            .filter(|config| {
+                config.name.eq_ignore_ascii_case(crashgen_name)
+                    || (!config.acronym.is_empty()
+                        && config.acronym.eq_ignore_ascii_case(crashgen_name))
+            })
+            .collect();
+
+        if matching.is_empty() {
+            self.crashgen_versions.iter().collect()
+        } else {
+            matching
+        }
+    }
+
+    /// Partition matching Crashgen configs into `(floors, exact_match_exceptions)`.
+    ///
+    /// When `crashgen_name` is `Some` and non-blank, narrows configs via
+    /// [`Self::crashgen_configs_for_name`]; otherwise considers all configured Crashgens.
+    #[must_use]
+    pub fn partition_crashgen_versions(
+        &self,
+        crashgen_name: Option<&str>,
+    ) -> (Vec<CrashgenVersion>, Vec<CrashgenVersion>) {
+        let configs = match crashgen_name.and_then(trimmed_non_empty) {
+            Some(name) => self.crashgen_configs_for_name(name),
+            None => self.crashgen_versions.iter().collect(),
+        };
+
+        let mut floors = Vec::new();
+        let mut exceptions = Vec::new();
+
+        for config in configs {
+            if let Some(parsed) = CrashgenVersion::parse(&config.version) {
+                if config.exact_match {
+                    exceptions.push(parsed);
+                } else {
+                    floors.push(parsed);
+                }
+            }
+        }
+
+        (floors, exceptions)
+    }
+
+    /// Evaluate a Crashgen header version string against this `VersionInfo`'s floors and
+    /// `exact_match` exceptions.
+    ///
+    /// Product-name resolution prefers an explicit non-blank `crashgen_name`, then
+    /// [`Self::infer_crashgen_name`], then an explicit non-blank `fallback_crashgen_name`.
+    #[must_use]
+    pub fn check_crashgen_version(
+        &self,
+        crashgen_version_str: &str,
+        crashgen_name: Option<&str>,
+        fallback_crashgen_name: Option<&str>,
+    ) -> (CrashgenVersion, CrashgenVersionStatus) {
+        let current = CrashgenVersion::parse_or_default(crashgen_version_str);
+        let effective_name = crashgen_name
+            .and_then(trimmed_non_empty)
+            .or_else(|| self.infer_crashgen_name(crashgen_version_str))
+            .or_else(|| fallback_crashgen_name.and_then(trimmed_non_empty));
+
+        let (floors, exceptions) = self.partition_crashgen_versions(effective_name);
+        let status = current.check_version_status_with_exceptions(&floors, &exceptions);
+        (current, status)
+    }
+}
+
+fn trimmed_non_empty(value: &str) -> Option<&str> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+fn crashgen_label_matches_header(label: &str, normalized_header: &str) -> bool {
+    let label = label.trim();
+    !label.is_empty() && normalized_header.contains(&label.to_ascii_lowercase())
 }
 
 /// Strategy for handling unknown versions.

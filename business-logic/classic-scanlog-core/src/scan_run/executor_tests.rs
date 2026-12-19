@@ -4,11 +4,14 @@ use crate::scan_run::intake::build_crashgen_registry;
 use std::collections::HashMap;
 
 fn test_analysis_config(game: &str, selected_game_version: &str) -> AnalysisConfig {
-    let selected_version =
-        classic_config_core::resolve_registry_version_info(game, selected_game_version);
+    let version_registry = classic_version_registry_core::VersionRegistry::embedded_arc();
+    let selected_version = version_registry
+        .resolve_version_info(game, selected_game_version)
+        .cloned();
     AnalysisConfig {
         game: game.to_string(),
         selected_version,
+        version_registry,
         crashgen_name: String::new(),
         crashgen_latest: String::new(),
         game_version: String::new(),
@@ -55,7 +58,7 @@ fn check_crashgen_version_for_detected_game_rejects_addictol_below_ae_floor() {
         None,
     );
 
-    assert_eq!(status, crate::version::CrashgenVersionStatus::Outdated);
+    assert_eq!(status, CrashgenVersionStatus::Outdated);
 }
 
 #[test]
@@ -68,7 +71,7 @@ fn check_crashgen_version_for_detected_game_rejects_buffout_below_og_floor() {
         None,
     );
 
-    assert_eq!(status, crate::version::CrashgenVersionStatus::Outdated);
+    assert_eq!(status, CrashgenVersionStatus::Outdated);
 }
 
 #[test]
@@ -84,70 +87,14 @@ fn check_crashgen_version_normalizes_fallout4vr_to_fo4_vr_registry_entry() {
         vr_version,
         Some("Buffout 4"),
     );
-    assert_eq!(valid_status, crate::version::CrashgenVersionStatus::Valid);
+    assert_eq!(valid_status, CrashgenVersionStatus::Valid);
 
     let (_parsed, outdated_status) = executor.check_crashgen_version_for_detected_game_with_name(
         "Buffout 4 v1.28.6",
         vr_version,
         Some("Buffout 4"),
     );
-    assert_eq!(
-        outdated_status,
-        crate::version::CrashgenVersionStatus::Outdated
-    );
-}
-
-#[test]
-fn crashgen_configs_for_name_filters_mixed_generator_entries() {
-    let version_info = classic_version_registry_core::VersionInfo {
-        id: "FO4_TEST".to_string(),
-        game: "Fallout4".to_string(),
-        is_vr: false,
-        version: classic_version_registry_core::GameVersion::new(1, 10, 984, 0),
-        display_name: "Test".to_string(),
-        short_name: "TEST".to_string(),
-        description: String::new(),
-        docs_name: "Fallout4".to_string(),
-        steam_id: 377160,
-        address_library: None,
-        xse: None,
-        compatible_range: None,
-        priority: 100,
-        deprecated: false,
-        exe_hash: None,
-        crashgen_versions: vec![
-            classic_version_registry_core::CrashgenConfig::new(
-                "1.38.1",
-                "Buffout 4",
-                "BO4",
-                "buffout4.dll",
-                "Buffout floor",
-                "https://example.invalid/buffout",
-            ),
-            classic_version_registry_core::CrashgenConfig::new(
-                "1.3.0",
-                "Addictol",
-                "Addictol",
-                "addictol.dll",
-                "Addictol floor",
-                "https://example.invalid/addictol",
-            ),
-        ],
-    };
-
-    let buffout_versions: Vec<&str> =
-        ScanRunExecutor::crashgen_configs_for_name(&version_info, "Buffout 4")
-            .into_iter()
-            .map(|config| config.version.as_str())
-            .collect();
-    let addictol_versions: Vec<&str> =
-        ScanRunExecutor::crashgen_configs_for_name(&version_info, "Addictol")
-            .into_iter()
-            .map(|config| config.version.as_str())
-            .collect();
-
-    assert_eq!(buffout_versions, vec!["1.38.1"]);
-    assert_eq!(addictol_versions, vec!["1.3.0"]);
+    assert_eq!(outdated_status, CrashgenVersionStatus::Outdated);
 }
 
 #[test]
@@ -358,4 +305,85 @@ fn executor_drops_blank_local_ignore_entries_and_wires_active_ignores() {
     assert!(mod_guidance.important_mods.is_empty());
     assert_eq!(mod_guidance.solutions.len(), 1);
     assert_eq!(mod_guidance.solutions[0].id, "kept-solution");
+}
+
+#[test]
+fn check_crashgen_version_delegates_to_config_snapshot_version_registry() {
+    let custom_yaml = concat!(
+        "Version_Registry:\n",
+        "  schema_version: \"1.0\"\n",
+        "  versions:\n",
+        "    - id: \"FO4_OG\"\n",
+        "      game: \"Fallout4\"\n",
+        "      is_vr: false\n",
+        "      version: \"1.10.163.0\"\n",
+        "      display_name: \"Fallout 4 Original\"\n",
+        "      short_name: \"OG\"\n",
+        "      docs_name: \"Fallout4\"\n",
+        "      steam_id: 377160\n",
+        "      priority: 100\n",
+        "      crashgen_versions:\n",
+        "        - version: \"1.45.0\"\n",
+        "          name: \"Buffout 4\"\n",
+        "          acronym: \"BO4\"\n",
+        "        - version: \"1.28.6\"\n",
+        "          name: \"Buffout 4\"\n",
+        "          acronym: \"BO4\"\n",
+        "          exact_match: true\n",
+        "        - version: \"1.9.0\"\n",
+        "          name: \"Addictol\"\n",
+        "          acronym: \"Addictol\"\n",
+    );
+    let parsed_yaml = classic_shared_core::yaml::YamlOperations::new()
+        .parse_yaml(custom_yaml)
+        .expect("custom YAML should parse");
+    let custom_registry = Arc::new(
+        classic_version_registry_core::VersionRegistry::from_parsed_yaml(&parsed_yaml)
+            .expect("custom Version_Registry should validate")
+            .expect("custom Version_Registry should be present"),
+    );
+
+    let mut config = test_analysis_config("Fallout4", "OG");
+    config.version_registry = custom_registry;
+    let executor = test_executor(config);
+    let og_version = Some(RegistryGameVersion::new(1, 10, 163, 0));
+
+    // Raised Buffout 4 floor (1.45.0) rejects 1.38.1 (which embedded defaults accept)
+    let (_parsed, outdated_buffout) = executor.check_crashgen_version_for_detected_game_with_name(
+        "Buffout 4 v1.38.1",
+        og_version,
+        None,
+    );
+    assert_eq!(outdated_buffout, CrashgenVersionStatus::Outdated);
+
+    // Exact-match legacy exception stays valid
+    let (_parsed, exception_buffout) = executor.check_crashgen_version_for_detected_game_with_name(
+        "Buffout 4 v1.28.6",
+        og_version,
+        None,
+    );
+    assert_eq!(exception_buffout, CrashgenVersionStatus::Valid);
+
+    // New Buffout 4 floor is valid
+    let (_parsed, current_buffout) = executor.check_crashgen_version_for_detected_game_with_name(
+        "Buffout 4 v1.45.0",
+        og_version,
+        None,
+    );
+    assert_eq!(current_buffout, CrashgenVersionStatus::Valid);
+
+    // Raised Addictol floor (1.9.0) filters independently from Buffout 4
+    let (_parsed, outdated_addictol) = executor.check_crashgen_version_for_detected_game_with_name(
+        "Addictol v1.3.1 Feb 16 2026 08:02:06",
+        og_version,
+        None,
+    );
+    assert_eq!(outdated_addictol, CrashgenVersionStatus::Outdated);
+
+    let (_parsed, valid_addictol) = executor.check_crashgen_version_for_detected_game_with_name(
+        "Addictol v1.9.0 Feb 16 2026 08:02:06",
+        og_version,
+        None,
+    );
+    assert_eq!(valid_addictol, CrashgenVersionStatus::Valid);
 }
