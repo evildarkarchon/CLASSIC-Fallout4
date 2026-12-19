@@ -131,23 +131,26 @@ impl<'a> VersionMatcher<'a> {
     ///
     /// A `MatchResult` with the best matching version and confidence level.
     pub fn match_version(&self, detected: &GameVersion, game: &str, is_vr: bool) -> MatchResult {
+        let (canonical_game, game_is_vr) = VersionRegistry::normalize_game_key(game);
+        let effective_is_vr = is_vr || game_is_vr;
+
         // Try exact match first
-        if let Some(result) = self.find_exact(detected, game, is_vr) {
+        if let Some(result) = self.find_exact(detected, canonical_game, effective_is_vr) {
             return result;
         }
 
         // Try range match
-        if let Some(result) = self.find_range(detected, game, is_vr) {
+        if let Some(result) = self.find_range(detected, canonical_game, effective_is_vr) {
             return result;
         }
 
         // Try nearest match
-        if let Some(result) = self.find_nearest(detected, game, is_vr) {
+        if let Some(result) = self.find_nearest(detected, canonical_game, effective_is_vr) {
             return result;
         }
 
         // Try default fallback
-        if let Some(result) = self.find_default(detected, game, is_vr) {
+        if let Some(result) = self.find_default(detected, canonical_game, effective_is_vr) {
             return result;
         }
 
@@ -158,7 +161,7 @@ impl<'a> VersionMatcher<'a> {
             *detected,
             format!(
                 "No matching version found for {} (game: {}, VR: {})",
-                detected, game, is_vr
+                detected, canonical_game, effective_is_vr
             ),
         )
     }
