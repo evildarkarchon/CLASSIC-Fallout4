@@ -169,3 +169,95 @@ fn immutable_analyzer_handle_is_send_and_sync() {
 
     assert_send_sync::<NamedRecordFindingAnalyzer>();
 }
+
+#[test]
+fn analysis_slices_rsp_lines_at_offset_30_and_aggregates_identical_records() {
+    let analyzer = NamedRecordFindingAnalyzer::new(vec!["Weapon".to_string()], Vec::new()).unwrap();
+    let result = analyzer
+        .analyze(NamedRecordFindingAnalysisInput {
+            crash_lines: &[
+                "[RSP+50]  0x00000123456789AB  Weapon_Pistol  ".to_string(),
+                "[RSP+58]  0x0000099999999999  Weapon_Pistol".to_string(),
+            ],
+        })
+        .unwrap();
+
+    assert_eq!(
+        result.findings,
+        vec![NamedRecordFinding {
+            record: "Weapon_Pistol".to_string(),
+            occurrences: 2,
+        }]
+    );
+}
+
+#[test]
+fn analysis_drops_short_whitespace_only_and_mid_char_rsp_lines() {
+    let analyzer = NamedRecordFindingAnalyzer::new(vec!["Weapon".to_string()], Vec::new()).unwrap();
+    let short_line = "[RSP+50] Weapon_Short".to_string();
+    let exact_30_line = "[RSP+50] 0x123456 Weapon_Exact".to_string();
+    let whitespace_tail_line = "[RSP+50] Weapon_OnlyInPrefix    ".to_string();
+    let mid_utf8_line = "[RSP+50] 0x12345678 Weapon_abä_tail".to_string();
+    let valid_line = "[RSP+60]  0x00000123456789AB  Weapon_Shotgun".to_string();
+
+    assert!(short_line.len() < 30);
+    assert_eq!(exact_30_line.len(), 30);
+    assert!(whitespace_tail_line.len() > 30);
+    assert!(!mid_utf8_line.is_char_boundary(30));
+
+    let result = analyzer
+        .analyze(NamedRecordFindingAnalysisInput {
+            crash_lines: &[
+                short_line,
+                exact_30_line,
+                whitespace_tail_line,
+                mid_utf8_line,
+                valid_line,
+            ],
+        })
+        .unwrap();
+
+    assert_eq!(
+        result.findings,
+        vec![NamedRecordFinding {
+            record: "Weapon_Shotgun".to_string(),
+            occurrences: 1,
+        }]
+    );
+}
+
+#[test]
+fn analysis_trims_non_rsp_lines_and_handles_empty_inputs() {
+    let analyzer = NamedRecordFindingAnalyzer::new(vec!["Weapon".to_string()], Vec::new()).unwrap();
+    let trimmed = analyzer
+        .analyze(NamedRecordFindingAnalysisInput {
+            crash_lines: &[
+                "   Weapon_Rifle  \t".to_string(),
+                "Weapon_Rifle".to_string(),
+            ],
+        })
+        .unwrap();
+    assert_eq!(
+        trimmed.findings,
+        vec![NamedRecordFinding {
+            record: "Weapon_Rifle".to_string(),
+            occurrences: 2,
+        }]
+    );
+
+    let empty_lines = analyzer
+        .analyze(NamedRecordFindingAnalysisInput { crash_lines: &[] })
+        .unwrap();
+    assert_eq!(empty_lines, NamedRecordFindingAnalysisResult::default());
+
+    let empty_targets = NamedRecordFindingAnalyzer::new(Vec::new(), Vec::new()).unwrap();
+    let no_targets_result = empty_targets
+        .analyze(NamedRecordFindingAnalysisInput {
+            crash_lines: &["Weapon_Rifle".to_string()],
+        })
+        .unwrap();
+    assert_eq!(
+        no_targets_result,
+        NamedRecordFindingAnalysisResult::default()
+    );
+}
