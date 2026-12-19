@@ -7,7 +7,6 @@ use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
 use indexmap::IndexMap;
 
 use crate::analyzer::{AnalyzerError, AnalyzerErrorCode, AnalyzerKind, AnalyzerResult};
-use crate::record_scanner::RecordScanner;
 
 /// Borrowed Crash Log facts read by one Named Record Finding analysis call.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -78,15 +77,16 @@ impl NamedRecordFindingAnalyzer {
             {
                 continue;
             }
-            let Some(record) = RecordScanner::extract_record_line(line, "[RSP+", 30)
-                .filter(|record| !record.is_empty())
-            else {
+            let Some(record) = extract_record_line(line) else {
                 continue;
             };
-            let occurrences = findings.entry(record).or_default();
-            *occurrences = occurrences.checked_add(1).ok_or_else(|| {
-                analysis_failure("Named Record Finding occurrence count exceeded u32")
-            })?;
+            if let Some(occurrences) = findings.get_mut(record) {
+                *occurrences = occurrences.checked_add(1).ok_or_else(|| {
+                    analysis_failure("Named Record Finding occurrence count exceeded u32")
+                })?;
+            } else {
+                findings.insert(record.to_string(), 1);
+            }
         }
 
         Ok(NamedRecordFindingAnalysisResult {
@@ -99,6 +99,26 @@ impl NamedRecordFindingAnalyzer {
                 .collect(),
         })
     }
+}
+
+/// Extracts the record text from one Crash Log line.
+///
+/// Stack-dump lines containing `[RSP+` drop the 30-byte register/pointer prefix
+/// before trimming, while other lines are trimmed directly. Empty extracted text
+/// returns `None`.
+fn extract_record_line(line: &str) -> Option<&str> {
+    const RSP_MARKER: &str = "[RSP+";
+    const RSP_OFFSET: usize = 30;
+    let extracted = if line.contains(RSP_MARKER) {
+        if line.len() > RSP_OFFSET {
+            line.get(RSP_OFFSET..)?.trim()
+        } else {
+            return None;
+        }
+    } else {
+        line.trim()
+    };
+    (!extracted.is_empty()).then_some(extracted)
 }
 
 /// Normalizes and validates caller-authored matcher patterns.

@@ -1,11 +1,18 @@
 //! Semantic FormID Finding analysis.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::LazyLock;
 
 use classic_database_core::{FormIdValueLookup, FormIdValueLookupError, FormIdValueLookupOutcome};
+use regex::Regex;
 
 use crate::analyzer::{AnalyzerError, AnalyzerErrorCode, AnalyzerKind, AnalyzerResult};
-use crate::formid_analyzer::extract_formids;
+
+/// Precompiled pattern for extracting raw eight-digit FormIDs from Crash Log lines.
+static FORMID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)Form\s*ID:?\s*0x([0-9A-F]{8})\b")
+        .expect("the static FormID extraction pattern must compile")
+});
 
 /// One borrowed plugin identity and its load-order prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,8 +88,7 @@ impl FormIDFindingAnalyzer {
         input: FormIDFindingAnalysisInput<'_>,
     ) -> AnalyzerResult<FormIDFindingAnalysisResult> {
         let plugins = normalize_plugins(&input.plugins)?;
-        let extracted = extract_formids(input.crash_lines);
-        let identifiers = aggregate_identifiers(extracted)?;
+        let identifiers = extract_and_count_identifiers(input.crash_lines)?;
 
         let mut staged = Vec::with_capacity(identifiers.len());
         let mut lookup_pairs = Vec::new();
@@ -188,16 +194,26 @@ fn valid_plugin_prefix(prefix: &str) -> bool {
             && prefix.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
-/// Counts distinct normalized identifiers without leaking aggregation mechanics.
-fn aggregate_identifiers(extracted: Vec<String>) -> AnalyzerResult<BTreeMap<String, u32>> {
+/// Extracts raw FormIDs from Crash Log lines and counts distinct normalized identifiers.
+fn extract_and_count_identifiers(lines: &[String]) -> AnalyzerResult<BTreeMap<String, u32>> {
     let mut identifiers = BTreeMap::new();
-    for extracted_identifier in extracted {
-        let Some(identifier) = extracted_identifier.strip_prefix("Form ID: ") else {
-            return Err(invalid_configuration(
-                "FormID extraction returned an invalid semantic identifier",
-            ));
+    for line in lines {
+        let Some(hex) = FORMID_PATTERN
+            .captures(line)
+            .and_then(|captures| captures.get(1))
+            .map(|matched| matched.as_str())
+        else {
+            continue;
         };
-        let occurrences = identifiers.entry(identifier.to_string()).or_insert(0_u32);
+        // Exclude FF* dynamic FormIDs while retaining 00000000 null FormIDs as crash evidence.
+        if hex
+            .get(..2)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("FF"))
+        {
+            continue;
+        }
+        let identifier = hex.to_ascii_uppercase();
+        let occurrences = identifiers.entry(identifier).or_insert(0_u32);
         *occurrences = occurrences
             .checked_add(1)
             .ok_or_else(|| invalid_configuration("FormID Finding occurrence count exceeded u32"))?;
