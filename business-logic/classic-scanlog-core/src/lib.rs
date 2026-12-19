@@ -1,15 +1,13 @@
-//! CLASSIC Scanlog Core - Pure Rust business logic for log parsing and analysis
+//! CLASSIC Scanlog Core - Pure Rust business logic for crash log analysis
 //!
-//! This crate provides high-performance crash log analysis with:
-//! - Fast log parsing with pattern matching
-//! - FormID extraction and validation
-//! - Plugin and record detection
-//! - Mod detection algorithms
+//! This crate provides:
+//! - Focused Semantic Analyzers for crashgen settings, crash suspects, mod guidance,
+//!   plugin evidence, FormID findings, and named-record findings
 //! - Standard Crash Log collection and Targeted input resolution
 //! - Custom-scan folder policy (restricted-path rejection and validation)
-//! - Rust-owned Crash Log Scan Run execution
+//! - Rust-owned Crash Log Scan Run execution (`scan_run::contract`)
 //! - Simplified Logs copy placement and scan-input exclusion
-//! - Report generation
+//! - Autoscan Report discovery and Papyrus log analysis
 //!
 //! Pure Rust business logic only; the C++ bridge is a separate adapter crate.
 //!
@@ -28,36 +26,26 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 pub mod analyzer;
 pub(crate) mod autoscan_report_contribution_collector;
 pub(crate) mod crash_log_document;
-pub mod crash_pattern;
 pub mod crash_suspect_analyzer;
 pub mod crashgen_registry;
 pub mod crashgen_settings_analyzer;
 pub mod custom_scan;
-pub mod error;
-pub mod formid;
-pub mod formid_analyzer;
+pub(crate) mod error;
 pub mod formid_finding_analyzer;
-pub mod gpu_detector;
 pub mod log_collection;
 pub mod mod_guidance_analyzer;
 pub mod named_record_finding_analyzer;
 pub mod papyrus;
-pub mod parser;
-pub mod patterns;
-pub mod plugin_analyzer;
 pub mod plugin_evidence_analyzer;
-pub mod record_scanner;
 pub(crate) mod report;
 pub mod report_discovery;
 pub mod scan_run;
-pub mod segment_key;
 pub mod simplified_logs;
-pub mod version;
+pub(crate) mod version;
 
 // Re-export key types for convenience
 pub use analyzer::{AnalyzerError, AnalyzerErrorCode, AnalyzerKind, AnalyzerResult};
 pub use classic_scangame_core::{ConfigIssue, IssueSeverity};
-pub use crash_pattern::detect_crash_pattern;
 pub use crash_suspect_analyzer::{
     CrashSuspectAnalysisInput, CrashSuspectAnalysisResult, CrashSuspectAnalyzer,
     CrashSuspectFinding, CrashSuspectFindingKind,
@@ -73,14 +61,10 @@ pub use custom_scan::{
     CustomScanFolderError, is_restricted_path, validate_custom_scan_folder,
     validate_custom_scan_path, validate_settings_paths,
 };
-pub use error::ScanLogError;
-pub use formid::{FormIDAnalyzer, RustFormIDAnalyzer};
-pub use formid_analyzer::{extract_formids_batch, is_valid_formid, validate_formids_batch};
 pub use formid_finding_analyzer::{
     FormIDFinding, FormIDFindingAnalysisInput, FormIDFindingAnalysisResult, FormIDFindingAnalyzer,
     FormIDPlugin, FormIDValueLookupStatus,
 };
-pub use gpu_detector::{GpuDetector, GpuInfo, GpuVendor};
 // Standard collection and Targeted input resolution moved here from
 // classic-file-io-core (#254); file I/O keeps no reverse re-export.
 pub use log_collection::{
@@ -96,15 +80,9 @@ pub use named_record_finding_analyzer::{
     NamedRecordFindingAnalyzer,
 };
 pub use papyrus::{PapyrusAnalyzer, PapyrusError, PapyrusStats};
-pub use parser::{LogParser, StreamingIteratorParser, StreamingLogParser};
-pub use patterns::PatternMatcher;
-pub use plugin_analyzer::{PluginAnalyzer, contains_plugin, detect_plugins_batch};
 pub use plugin_evidence_analyzer::{
     PluginEvidence, PluginEvidenceAnalysisInput, PluginEvidenceAnalysisResult,
     PluginEvidenceAnalyzer,
-};
-pub use record_scanner::{
-    RecordScanner, contains_record, scan_records_batch, try_scan_records_batch,
 };
 pub use report_discovery::{
     AUTOSCAN_REPORT_SUFFIX, DiscoveredReport, ReportFilenameTimestamp, discover_reports,
@@ -120,28 +98,3 @@ pub use scan_run::{
     StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
 };
 pub use simplified_logs::{is_inside_simplified_logs, simplified_logs_directory};
-pub use version::{
-    CrashgenVersion, CrashgenVersionStatus, check_crashgen_version_status,
-    check_crashgen_version_status_with_exceptions, crashgen_version_gen,
-};
-
-/// Detect supported Bethesda VR executable or master-plugin markers in a crash log.
-///
-/// Recognizes Fallout4VR.exe, Fallout4VR.esm, SkyrimVR.exe and SkyrimVR.esm
-/// case-insensitively. Shared ownership preserves the legacy CXX Skyrim marker
-/// while giving every binding the same executable and casing behavior.
-pub fn detect_vr_log(content: &str) -> bool {
-    let lower = content.to_lowercase();
-    [
-        "fallout4vr.exe",
-        "fallout4vr.esm",
-        "skyrimvr.exe",
-        "skyrimvr.esm",
-    ]
-    .iter()
-    .any(|marker| lower.contains(marker))
-}
-
-#[cfg(test)]
-#[path = "lib_tests.rs"]
-mod tests;

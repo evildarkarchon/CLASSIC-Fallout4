@@ -1,18 +1,10 @@
-//! Error types for scan log operations
+//! Crate-internal error types for scan log operations
 
 use thiserror::Error;
 
 /// Errors that can occur during scan log operations
 #[derive(Error, Debug)]
 pub enum ScanLogError {
-    /// Error parsing crash log content or structure
-    #[error("Parse error: {0}")]
-    ParseError(String),
-
-    /// FormID string has invalid format or value
-    #[error("Invalid FormID: {0}")]
-    InvalidFormID(String),
-
     /// Error querying or accessing the database
     #[error("Database error: {0}")]
     DatabaseError(String),
@@ -24,10 +16,6 @@ pub enum ScanLogError {
     /// File I/O error from classic-file-io-core
     #[error("File I/O error: {0}")]
     FileIOError(#[from] classic_file_io_core::error::FileIOError),
-
-    /// Regular expression compilation or matching error
-    #[error("Regex error: {0}")]
-    RegexError(#[from] regex::Error),
 
     /// Configuration parameter is invalid or missing
     #[error("Configuration error: {0}")]
@@ -41,17 +29,9 @@ pub enum ScanLogError {
     #[error("Invalid input: {0}")]
     InvalidInput(String),
 
-    /// Error matching patterns in crash log
-    #[error("Pattern matching error: {0}")]
-    PatternError(#[from] aho_corasick::BuildError),
-
     /// Error generating analysis report
     #[error("Report generation error: {0}")]
     ReportError(String),
-
-    /// Error detecting or identifying GPU information
-    #[error("GPU detection error: {0}")]
-    GpuError(String),
 
     /// Settings failed validation checks
     #[error("Settings validation error: {0}")]
