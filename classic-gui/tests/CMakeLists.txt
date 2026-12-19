@@ -287,3 +287,41 @@ add_classic_gui_qt_test(classic-gui-test-gamefilesworker
     ${CMAKE_SOURCE_DIR}/src/workers/gamefilesworker.cpp
 )
 link_classic_gui_rust_bridge(classic-gui-test-gamefilesworker)
+
+# Runtime Papyrus Monitor lifecycle test exercising PapyrusWorker, PapyrusDialog,
+# and MainWindow end-to-end against real temporary Papyrus.0.log files across
+# the CXX bridge.
+add_classic_gui_qt_test(classic-gui-test-papyrusmonitor
+    test_papyrusmonitor.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/mainwindow.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/localignorerecoveryprompt.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/errordialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/settingsdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/aboutdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/papyrusdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/pathdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/typography.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/signalhub.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/featurecontext.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/threadmanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/guiusersettings.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/reportpathkey.cpp
+    ${CMAKE_SOURCE_DIR}/src/workers/scanworker.cpp
+    ${CMAKE_SOURCE_DIR}/src/workers/scanlaunch.cpp
+    ${CMAKE_SOURCE_DIR}/src/workers/scanrunpresentation.cpp
+    ${CMAKE_SOURCE_DIR}/src/workers/gamefilesworker.cpp
+    ${CMAKE_SOURCE_DIR}/src/workers/papyrusworker.cpp
+    ${CMAKE_SOURCE_DIR}/src/workers/updateworker.cpp
+    ${CMAKE_SOURCE_DIR}/src/workers/yamlupdateworker.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/reportlistwidget.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/markdownviewer.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/reportmetadatawidget.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/adaptiveprogressbar.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/toggleswitch.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/scancontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/gamefilescontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/backupcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/resultscontroller.cpp
+)
+target_link_libraries(classic-gui-test-papyrusmonitor PRIVATE Qt6::Network)
+link_classic_gui_rust_bridge(classic-gui-test-papyrusmonitor)

@@ -157,6 +157,8 @@ TEST_CASE("CXX user_settings_gui_published_defaults exposes every default value 
     REQUIRE_FALSE(snapshot.game_setup.has_mods_root);
     REQUIRE_FALSE(snapshot.game_setup.has_custom_scan_input);
     REQUIRE_FALSE(snapshot.game_setup.has_papyrus_log);
+    REQUIRE_FALSE(snapshot.game_setup.has_resolved_papyrus_log);
+    REQUIRE(std::string(snapshot.game_setup.resolved_papyrus_log).empty());
 
     REQUIRE(snapshot.frontend_state.auto_switch_after_scan == true);
     REQUIRE(std::string(snapshot.frontend_state.auto_switch_after_scan_origin) == "default");
@@ -418,8 +420,24 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
         REQUIRE(std::string(reopened.game_setup.game_root) == "D:/Games/Fallout4");
         REQUIRE(std::string(reopened.game_setup.mods_root) == "D:/Mods");
         REQUIRE(std::string(reopened.game_setup.papyrus_log) == "D:/Logs/Papyrus.0.log");
+        REQUIRE(reopened.game_setup.has_resolved_papyrus_log);
+        REQUIRE(std::string(reopened.game_setup.resolved_papyrus_log) == "D:/Logs/Papyrus.0.log");
         REQUIRE(formid_rows_for_game(reopened.crash_log_scan.formid_database_paths, "Fallout4") ==
                 std::vector<std::string>{"D:/Data/forms.db"});
+    }
+
+    SECTION("resolved_papyrus_log falls back to documents_root when explicit papyrus_log is absent") {
+        TemporaryDirectory temp("classic-bridge-settings-papyrus-fallback");
+        write_bytes(temp.path() / "CLASSIC Settings.yaml",
+                    "schema_version: \"1.0\"\n"
+                    "CLASSIC_Settings:\n"
+                    "  Documents Folder Path: 'D:/Documents/My Games/Fallout4'\n");
+
+        const auto snapshot = settings::user_settings_open_gui_settings(temp.path().string());
+        REQUIRE_FALSE(snapshot.game_setup.has_papyrus_log);
+        REQUIRE(snapshot.game_setup.has_resolved_papyrus_log);
+        REQUIRE(fs::path(std::string(snapshot.game_setup.resolved_papyrus_log)) ==
+                fs::path("D:/Documents/My Games/Fallout4") / "Logs" / "Script" / "Papyrus.0.log");
     }
 
     SECTION("commit_update preserves unknown entries and rejects invalid updates atomically") {

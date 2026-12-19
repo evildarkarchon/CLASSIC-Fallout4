@@ -1,47 +1,68 @@
-use classic_scanlog_core::papyrus::{PapyrusAnalyzer, PapyrusStats};
+use classic_scanlog_core::{PapyrusMonitor, PapyrusPollEvent, PapyrusStats};
 use std::path::PathBuf;
 
 use super::ffi;
 
-/// Opaque wrapper around `PapyrusAnalyzer` for CXX FFI.
-pub(crate) struct CxxPapyrusAnalyzer {
-    inner: PapyrusAnalyzer,
+/// Opaque wrapper around `PapyrusMonitor` for CXX FFI.
+pub(crate) struct CxxPapyrusMonitor {
+    inner: PapyrusMonitor,
 }
 
 /// Convert `PapyrusStats` to the CXX-shared DTO.
 fn papyrus_stats_to_dto(stats: &PapyrusStats) -> ffi::PapyrusStatsDto {
     ffi::PapyrusStatsDto {
-        dumps: stats.dumps as u32,
-        stacks: stats.stacks as u32,
-        warnings: stats.warnings as u32,
-        errors: stats.errors as u32,
-        lines_processed: stats.lines_processed as u32,
+        dumps: u32::try_from(stats.dumps).unwrap_or(u32::MAX),
+        stacks: u32::try_from(stats.stacks).unwrap_or(u32::MAX),
+        warnings: u32::try_from(stats.warnings).unwrap_or(u32::MAX),
+        errors: u32::try_from(stats.errors).unwrap_or(u32::MAX),
+        lines_processed: u32::try_from(stats.lines_processed).unwrap_or(u32::MAX),
         dumps_stacks_ratio: stats.dumps_to_stacks_ratio(),
     }
 }
 
-pub(crate) fn papyrus_analyzer_new(log_path: &str) -> Box<CxxPapyrusAnalyzer> {
-    Box::new(CxxPapyrusAnalyzer {
-        inner: PapyrusAnalyzer::new(PathBuf::from(log_path)),
+fn zero_stats_dto() -> ffi::PapyrusStatsDto {
+    papyrus_stats_to_dto(&PapyrusStats::new())
+}
+
+pub(crate) fn papyrus_monitor_new(log_path: &str) -> Box<CxxPapyrusMonitor> {
+    Box::new(CxxPapyrusMonitor {
+        inner: PapyrusMonitor::new(PathBuf::from(log_path)),
     })
 }
 
-pub(crate) fn papyrus_start_monitoring(analyzer: &mut CxxPapyrusAnalyzer) -> Result<(), String> {
-    analyzer
-        .inner
-        .start_monitoring()
-        .map_err(|e| format!("{e}"))
-}
-
-pub(crate) fn papyrus_check_updates(analyzer: &mut CxxPapyrusAnalyzer) -> ffi::PapyrusStatsDto {
-    // Poll for new data; if there are updates they're folded into internal stats.
-    // Errors are silently ignored -- C++ gets the last-known stats either way.
-    let _ = analyzer.inner.check_for_updates();
-    papyrus_stats_to_dto(analyzer.inner.stats())
-}
-
-pub(crate) fn papyrus_log_exists(analyzer: &CxxPapyrusAnalyzer) -> bool {
-    analyzer.inner.log_exists()
+pub(crate) fn papyrus_monitor_poll(monitor: &mut CxxPapyrusMonitor) -> ffi::PapyrusPollStepDto {
+    match monitor.inner.poll_once() {
+        None => ffi::PapyrusPollStepDto {
+            kind: ffi::PapyrusPollEventKind::NoChange,
+            stats: zero_stats_dto(),
+            error_message: String::new(),
+        },
+        Some(PapyrusPollEvent::Waiting) => ffi::PapyrusPollStepDto {
+            kind: ffi::PapyrusPollEventKind::Waiting,
+            stats: zero_stats_dto(),
+            error_message: String::new(),
+        },
+        Some(PapyrusPollEvent::Attached { stats }) => ffi::PapyrusPollStepDto {
+            kind: ffi::PapyrusPollEventKind::Attached,
+            stats: papyrus_stats_to_dto(&stats),
+            error_message: String::new(),
+        },
+        Some(PapyrusPollEvent::Updated { stats }) => ffi::PapyrusPollStepDto {
+            kind: ffi::PapyrusPollEventKind::Updated,
+            stats: papyrus_stats_to_dto(&stats),
+            error_message: String::new(),
+        },
+        Some(PapyrusPollEvent::Rotated { stats }) => ffi::PapyrusPollStepDto {
+            kind: ffi::PapyrusPollEventKind::Rotated,
+            stats: papyrus_stats_to_dto(&stats),
+            error_message: String::new(),
+        },
+        Some(PapyrusPollEvent::ReadError(error_message)) => ffi::PapyrusPollStepDto {
+            kind: ffi::PapyrusPollEventKind::ReadError,
+            stats: zero_stats_dto(),
+            error_message,
+        },
+    }
 }
 
 #[cfg(test)]

@@ -22,10 +22,7 @@ pub(crate) use launch::{
     ScanRunLaunch, scan_run_launch_error, scan_run_launch_request, scan_run_launch_standard,
     scan_run_launch_targeted, scan_run_launch_view,
 };
-pub(crate) use papyrus::{
-    CxxPapyrusAnalyzer, papyrus_analyzer_new, papyrus_check_updates, papyrus_log_exists,
-    papyrus_start_monitoring,
-};
+pub(crate) use papyrus::{CxxPapyrusMonitor, papyrus_monitor_new, papyrus_monitor_poll};
 
 #[cxx::bridge(namespace = "classic::scanner")]
 mod ffi {
@@ -690,6 +687,18 @@ mod ffi {
         rejection_display_lines: Vec<ScanRunDisplayLine>,
     }
 
+    /// Lifecycle event kind returned by `papyrus_monitor_poll`.
+    #[repr(u8)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum PapyrusPollEventKind {
+        NoChange = 0,
+        Waiting = 1,
+        Attached = 2,
+        Updated = 3,
+        Rotated = 4,
+        ReadError = 5,
+    }
+
     /// Papyrus log statistics transferred across the FFI boundary.
     struct PapyrusStatsDto {
         dumps: u32,
@@ -698,6 +707,13 @@ mod ffi {
         errors: u32,
         lines_processed: u32,
         dumps_stacks_ratio: f64,
+    }
+
+    /// Outcome of one synchronous Papyrus Monitor poll step.
+    struct PapyrusPollStepDto {
+        kind: PapyrusPollEventKind,
+        stats: PapyrusStatsDto,
+        error_message: String,
     }
 
     unsafe extern "C++" {
@@ -814,11 +830,9 @@ mod ffi {
         /// Throws a CXX exception when the launch failed; check `scan_run_launch_error` first.
         fn scan_run_launch_request(launch: &ScanRunLaunch) -> Result<Box<ScanRunRequest>>;
 
-        // Papyrus monitoring
-        type CxxPapyrusAnalyzer;
-        fn papyrus_analyzer_new(log_path: &str) -> Box<CxxPapyrusAnalyzer>;
-        fn papyrus_start_monitoring(analyzer: &mut CxxPapyrusAnalyzer) -> Result<()>;
-        fn papyrus_check_updates(analyzer: &mut CxxPapyrusAnalyzer) -> PapyrusStatsDto;
-        fn papyrus_log_exists(analyzer: &CxxPapyrusAnalyzer) -> bool;
+        // Papyrus Monitor
+        type CxxPapyrusMonitor;
+        fn papyrus_monitor_new(log_path: &str) -> Box<CxxPapyrusMonitor>;
+        fn papyrus_monitor_poll(monitor: &mut CxxPapyrusMonitor) -> PapyrusPollStepDto;
     }
 }
