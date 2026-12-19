@@ -77,12 +77,10 @@ void ScanSettingsWiringTests::mainwindow_delegates_xse_log_lookup_to_core()
              qPrintable(QStringLiteral("Unable to read %1").arg(mainWindowPath)));
     const QString mainWindowSource = QString::fromUtf8(mainWindowFile.readAll());
 
-    // Which log exists, and its Fallout 4 / Fallout 4 VR names, are pinned by the Rust
-    // resolve_xse_log_for_scan and CXX bridge tests; this test only checks that MainWindow
-    // delegates to that operation instead of naming logs itself. A Crash Log Scan no longer takes
-    // the log from MainWindow at all: Crash Log Scan Launch resolves it.
-    QVERIFY2(mainWindowSource.contains(QStringLiteral("classic::xse::resolve_xse_log_for_scan")),
-             "MainWindow should use the Rust XSE log resolver for setup intake and Scan Game Files");
+    // XSE Folder / XSE log lookup now runs entirely inside Rust Game Setup orchestration
+    // and Crash Log Scan Launch; MainWindow neither names log files nor calls classic::xse.
+    QVERIFY2(!mainWindowSource.contains(QStringLiteral("classic::xse::")),
+             "MainWindow must not resolve XSE logs through the retired classic::xse bridge");
     QVERIFY2(!mainWindowSource.contains(QStringLiteral("f4se.log"), Qt::CaseInsensitive) &&
                  !mainWindowSource.contains(QStringLiteral("f4sevr.log"), Qt::CaseInsensitive),
              "MainWindow must not hard-code XSE log file names");
@@ -98,9 +96,9 @@ void ScanSettingsWiringTests::mainwindow_forwards_game_version_to_game_files_con
     const QString sourceText = QString::fromUtf8(file.readAll());
 
     const QRegularExpression callRegex(
-        QStringLiteral(R"(m_gameFilesController->startScan\(\s*m_dataRoot,\s*xseLogPath\s*\))"));
+        QStringLiteral(R"(m_gameFilesController->startScan\(\s*m_dataRoot\s*\))"));
     QVERIFY2(callRegex.match(sourceText).hasMatch(),
-             "MainWindow should let Rust reopen the cohesive typed Game Setup group for game-file intake");
+             "MainWindow should delegate Game Setup scan-and-write to Rust using the Installation Root");
 }
 
 void ScanSettingsWiringTests::game_files_controller_forwards_game_version_to_worker()
@@ -113,10 +111,10 @@ void ScanSettingsWiringTests::game_files_controller_forwards_game_version_to_wor
     const QString sourceText = QString::fromUtf8(file.readAll());
 
     QVERIFY2(sourceText.contains(QStringLiteral("const QString& classicRoot")),
-             "GameFilesController::startScan() should receive the CLASSIC root for typed settings open");
-    const QRegularExpression workerCallRegex(QStringLiteral(R"(worker->doScan\(classicRoot,\s*xseLogPath\))"));
+             "GameFilesController::startScan() should receive the Installation Root for Rust orchestration");
+    const QRegularExpression workerCallRegex(QStringLiteral(R"(worker->doScan\(classicRoot\))"));
     QVERIFY2(workerCallRegex.match(sourceText).hasMatch(),
-             "GameFilesController should pass the typed-open root and detection hint to its worker");
+             "GameFilesController should pass the Installation Root directly to its worker");
 }
 
 void ScanSettingsWiringTests::game_files_worker_forwards_game_version_to_setup_intake()
@@ -128,12 +126,12 @@ void ScanSettingsWiringTests::game_files_worker_forwards_game_version_to_setup_i
 
     const QString sourceText = QString::fromUtf8(file.readAll());
 
-    QVERIFY2(sourceText.contains(QStringLiteral("run_game_setup_intake_from_user_settings")),
-             "GameFilesWorker should invoke the cohesive typed User Settings intake adapter");
+    QVERIFY2(sourceText.contains(QStringLiteral("run_game_setup_scan_and_write_report")),
+             "GameFilesWorker should invoke the unified Rust Game Setup scan-and-write operation");
     QVERIFY2(sourceText.contains(QStringLiteral("classic::toRustString(classicRoot)")),
-             "GameFilesWorker should let Rust open User Settings at the selected CLASSIC root");
-    QVERIFY2(!sourceText.contains(QStringLiteral("run_game_setup_intake(")),
-             "GameFilesWorker should not rebuild Game Setup facts from positional GUI strings");
+             "GameFilesWorker should pass the selected Installation Root to Rust");
+    QVERIFY2(!sourceText.contains(QStringLiteral("run_game_setup_intake_from_user_settings")),
+             "GameFilesWorker should not call the retired intake-only bridge export");
 }
 
 void ScanSettingsWiringTests::game_files_worker_marks_required_actions_as_attention()
@@ -145,14 +143,10 @@ void ScanSettingsWiringTests::game_files_worker_marks_required_actions_as_attent
 
     const QString sourceText = QString::fromUtf8(file.readAll());
 
-    QVERIFY2(sourceText.contains(QStringLiteral("result.has_errors")),
-             "GameFilesWorker should preserve failed-check status from setup intake");
-    QVERIFY2(sourceText.contains(QStringLiteral("result.status")),
-             "GameFilesWorker should inspect setup intake status before reporting success");
-    QVERIFY2(sourceText.contains(QStringLiteral("result.action_count > 0")),
-             "GameFilesWorker should treat required setup actions as needing user attention");
-    QVERIFY2(sourceText.contains(QStringLiteral("requiresAttention")),
-             "GameFilesWorker should forward the combined attention state to the GUI");
+    QVERIFY2(sourceText.contains(QStringLiteral("result.requires_attention")),
+             "GameFilesWorker should forward Rust-owned requires_attention without re-deriving it in C++");
+    QVERIFY2(sourceText.contains(QStringLiteral("result.report_written")),
+             "GameFilesWorker should forward Durable Publication report-write status to the GUI");
 }
 
 void ScanSettingsWiringTests::game_files_worker_catches_non_standard_exceptions()
@@ -429,10 +423,10 @@ void ScanSettingsWiringTests::mainwindow_blocks_game_files_scan_when_paths_unres
     const QString body = extractFunctionBody(QStringLiteral("onScanGameFiles()"));
     QVERIFY2(!body.isEmpty(), "MainWindow game file scan slot should exist");
 
-    const QRegularExpression guardRegex(QStringLiteral(
-        R"(loadValidatedGameAndDocsPaths\(&gameRoot,\s*&docsPath\)\)\s*\{(?:.|\n)*?QMessageBox::warning(?:.|\n)*?Game folder and INI folder paths are required(?:.|\n)*?return;)"));
-    QVERIFY2(guardRegex.match(body).hasMatch(),
-             "MainWindow game-file scan should guard on unresolved paths inside onScanGameFiles() and return early");
+    QVERIFY2(!body.contains(QStringLiteral("loadValidatedGameAndDocsPaths")),
+             "MainWindow game-file scan should let Rust Game Setup Intake report missing paths instead of pre-gating");
+    QVERIFY2(body.contains(QStringLiteral("m_gameFilesController->startScan(m_dataRoot)")),
+             "MainWindow game-file scan should delegate directly to the Rust workflow");
 }
 
 void ScanSettingsWiringTests::mainwindow_resets_stale_game_exe_path_outside_selected_root()
@@ -457,9 +451,8 @@ void ScanSettingsWiringTests::mainwindow_resets_stale_game_exe_path_outside_sele
 
     const QString body = extractFunctionBody(QStringLiteral("onScanGameFiles()"));
     QVERIFY2(!body.isEmpty(), "MainWindow game-file scan slot should exist");
-    QVERIFY2(body.contains(QStringLiteral("GuiUserSettings::open")) &&
-                 body.contains(QStringLiteral("startScan(m_dataRoot, xseLogPath)")),
-             "MainWindow should delegate executable and path interpretation to typed Rust intake");
+    QVERIFY2(body.contains(QStringLiteral("startScan(m_dataRoot)")),
+             "MainWindow should delegate executable and path interpretation to unified Rust Game Setup workflow");
     QVERIFY2(!body.contains(QStringLiteral("yaml_ops")) && !body.contains(QStringLiteral("CLASSIC_Settings.")),
              "MainWindow game-file scan should not reinterpret raw setup settings");
 }

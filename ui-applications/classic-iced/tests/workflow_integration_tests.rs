@@ -31,7 +31,7 @@ use classic_iced::workspaces::results::{
 };
 use classic_iced::workspaces::scan::{
     self, ActiveScanKind, CrashLogScanStreamEvent, OneShot,
-    game_files::{build_game_setup_intake, run_game_files_scan_and_write_report},
+    game_files::run_game_files_scan_and_write_report,
     workflow::{run_crash_log_scan_stream, settle_pending_recovery_stream},
 };
 use classic_resource_core::{BackupType, OpenBackupsDir, resolve_open_backups_dir};
@@ -538,20 +538,26 @@ fn game_files_scan_writes_autoscan_report_and_atomic_setup_path_commit_persists(
     std::fs::create_dir_all(&game_dir).unwrap();
     std::fs::create_dir_all(&docs_dir).unwrap();
 
-    // Atomic UserSettings commit for Game Setup Intake paths
-    let committed = commit_user_settings_update_blocking(
-        temp.path(),
-        &initial,
-        UserSettingsUpdate::new()
-            .with_game_root(Some(game_dir.display().to_string()))
-            .with_documents_root(Some(docs_dir.display().to_string())),
-    )
-    .into_simple_result()
-    .expect("atomic Game Setup Intake commit should succeed");
+    // Atomic UserSettings commit for Game Setup Intake paths via the shared workflow builder
+    let setup = initial.game_setup_settings();
+    let update = classic_scangame_core::build_accepted_game_setup_paths_update(
+        setup.managed_game(),
+        setup.game_version_selection().as_str(),
+        Some(&game_dir),
+        Some(&docs_dir),
+        setup.game_executable().map(std::path::Path::new),
+    );
+    let committed = commit_user_settings_update_blocking(temp.path(), &initial, update)
+        .into_simple_result()
+        .expect("atomic Game Setup Intake commit should succeed");
 
     assert_eq!(
         committed.game_setup_settings().game_root(),
         Some(game_dir.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        committed.game_setup_settings().game_executable(),
+        Some(game_dir.join("Fallout4.exe").to_string_lossy().as_ref())
     );
     assert_eq!(
         committed.game_setup_settings().documents_root(),
@@ -559,11 +565,10 @@ fn game_files_scan_writes_autoscan_report_and_atomic_setup_path_commit_persists(
     );
 
     // Run Game Files scan + report write on shared Tokio runtime
-    let intake = build_game_setup_intake(temp.path(), &committed);
     let outcome = get_runtime()
         .block_on(run_game_files_scan_and_write_report(
             temp.path().to_path_buf(),
-            intake,
+            committed.game_setup_settings().clone(),
         ))
         .expect("Game Files scan should write report");
 

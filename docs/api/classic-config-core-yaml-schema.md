@@ -1,6 +1,6 @@
 # `classic-config-core` YAML Schema Contract
 
-Runtime-facing schema reference for [`classic-config-core`](../../business-logic/classic-config-core). This page is the source of truth for the non-User-Settings YAML shapes consumed by explicit YAML Data loading, `YamlDataCore`, and Game Local persistence.
+Runtime-facing schema reference for [`classic-config-core`](../../business-logic/classic-config-core). This page is the source of truth for the non-User-Settings YAML shapes consumed by explicit YAML Data loading, `YamlDataCore`, and read-only Game Local Facts.
 
 Reference: [`classic-config-core.md`](classic-config-core.md).
 
@@ -120,16 +120,17 @@ An existing Local Ignore document that is invalid UTF-8, syntactically malformed
 
 ---
 
-## `GameLocal` Runtime Path Data
+## `GameLocal` Read-Only Override Data
 
-Game Local readers and `persist_game_local_paths` use only these keys in `CLASSIC Data/CLASSIC {game} Local.yaml`:
+`read_game_local_facts` reads only these keys in `CLASSIC Data/CLASSIC {game} Local.yaml`:
 
 | Key | Type / shape | Required | Behavior |
 |---|---|---|---|
-| `Game_Info.Root_Folder_Game` | string path | no | persisted runtime-discovered game root |
-| `Game_Info.Root_Folder_Docs` | string path | no | persisted runtime-discovered documents root |
+| `Game_Info.Root_Folder_Game` | string path | no | optional game root override |
+| `Game_Info.Root_Folder_Docs` | string path | no | optional documents root override |
+| `Game_Info.Docs_Folder_XSE` | string path | no | optional explicit XSE Folder override |
 
-`classic_config_core::persist_game_local_paths(path, game_root, docs_root)` creates the local YAML file when needed, preserves unrelated existing YAML keys, leaves a key unchanged when its update is `None`, and skips file creation entirely when both updates are `None`. Updates are published via Durable Publication with `LockPolicy::none()` (leaving no lock files in `CLASSIC Data`) and immediately invalidate `path` in the process-global YAML-file cache. The operation does not read or write `CLASSIC Settings.yaml`.
+CLASSIC treats **Game Local Facts** as read-only user overrides and never writes `Local.yaml` (`persist_game_local_paths` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md)); **User Settings** is the sole persisted path store.
 
 ---
 

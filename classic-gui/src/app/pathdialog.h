@@ -5,16 +5,17 @@
 
 /// First-run dialog shown when game or documents paths are not detected.
 ///
-/// Uses the typed game-setup intake result to determine which paths are missing,
-/// then presents QLineEdit + Browse fields for the
-/// user to fill in. OK returns selected paths to the caller for an explicit typed commit.
+/// Uses the typed Game Setup Intake result to determine which paths are missing
+/// and displays the active game's XSE loader filename supplied by Rust. OK
+/// validates both fields through `classic::scangame::validate_game_setup_paths`
+/// and returns selected paths to the caller for an explicit typed commit.
 class ManualPathDialog : public QDialog {
     Q_OBJECT
 
 public:
-    /// Construct the dialog. Pass empty strings for paths that are not
-    /// yet known; the dialog will show input fields for those.
-    explicit ManualPathDialog(bool needsGamePath, bool needsDocsPath, QWidget* parent = nullptr);
+    /// Construct the dialog for the active game.
+    explicit ManualPathDialog(bool needsGamePath, bool needsDocsPath, const QString& managedGame,
+                              const QString& xseLoaderName, QWidget* parent = nullptr);
 
     /// Returns the user-entered game folder path (empty if not needed).
     QString gamePath() const;
@@ -30,6 +31,7 @@ private slots:
 private:
     bool m_needsGamePath = false;
     bool m_needsDocsPath = false;
+    QString m_managedGame;
     QLineEdit* m_editGamePath = nullptr;
     QLineEdit* m_editDocsPath = nullptr;
 };

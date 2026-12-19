@@ -15,6 +15,37 @@ use crate::error::{ValidationError, ValidationResult};
 use classic_shared_core::path_core::validate_is_directory;
 use std::path::Path;
 
+/// Returns `true` when `path` points at a restricted Windows system folder
+/// (such as `Windows`, `Program Files`, `ProgramData`, `System32`, `SysWOW64`,
+/// or `AppData`) or a filesystem/drive root directory.
+///
+/// Shared by both Game Setup manual-path validation (`classic-scangame-core`)
+/// and custom-scan folder policy (`classic-scanlog-core`).
+#[must_use]
+pub fn is_restricted_system_path(path: &Path) -> bool {
+    let path_str = path.to_string_lossy().to_lowercase();
+
+    const RESTRICTED_PATTERNS: &[&str] = &[
+        "windows",
+        "program files",
+        "program files (x86)",
+        "programdata",
+        "system32",
+        "syswow64",
+        "appdata",
+    ];
+
+    if RESTRICTED_PATTERNS
+        .iter()
+        .any(|pattern| path_str.contains(pattern))
+    {
+        return true;
+    }
+
+    // Reject root directories (e.g., C:\, D:\, /)
+    path.parent().is_none() || path.components().count() <= 2
+}
+
 /// Validate that required files exist in a directory.
 ///
 /// # Arguments

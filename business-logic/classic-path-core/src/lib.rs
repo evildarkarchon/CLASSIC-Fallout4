@@ -80,7 +80,8 @@ pub use error::{
 pub use game_path::{GamePathFinder, normalize_game_executable_path, parse_xse_log};
 pub use ini_parser::IniFile;
 pub use validator::{
-    validate_game_and_documents_paths, validate_required_files, validate_settings_path,
+    is_restricted_system_path, validate_game_and_documents_paths, validate_required_files,
+    validate_settings_path,
 };
 
 // Re-export platform utilities

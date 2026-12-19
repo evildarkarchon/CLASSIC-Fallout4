@@ -29,8 +29,9 @@ use classic_config_core::{
 use classic_database_core::FormIdValueLookup;
 use classic_scangame_core::resolve_xse_folder_for_scan;
 use classic_scangame_core::{
-    ConfigFileCache, GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult, ModIniScanner,
+    GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult, check_fcx_config_issues,
 };
+use classic_shared_core::GameId;
 use std::collections::VecDeque;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -1190,7 +1191,7 @@ fn evaluate_setup_for_scan(
     let configuration_issues = detect_setup_configuration_issues(
         game_setup.paths.game_root.as_deref(),
         context.game_root.as_deref(),
-        configuration.game.as_str(),
+        configuration.game,
     )?;
     let setup = setup_from_game_setup(game_setup, configuration_issues);
     let setup_failed = setup
@@ -1215,29 +1216,22 @@ pub(super) fn configuration_issue_scan_root<'a>(
 pub(super) fn detect_setup_configuration_issues(
     resolved_game_root: Option<&Path>,
     configured_game_root: Option<&Path>,
-    game_name: &str,
+    game: GameId,
 ) -> Result<Vec<ConfigIssue>> {
     configuration_issue_scan_root(resolved_game_root, configured_game_root)
-        .map(|game_root| detect_config_issues_for_scan(game_root, game_name))
+        .map(|game_root| detect_config_issues_for_scan(game_root, game))
         .transpose()
         .map(Option::unwrap_or_default)
 }
 
 /// Detects FCX configuration issues without collapsing scanner failures into an empty result.
-fn detect_config_issues_for_scan(game_root: &Path, game_name: &str) -> Result<Vec<ConfigIssue>> {
-    let mut cache = ConfigFileCache::new(game_root, &[]).map_err(|error| {
-        ScanLogError::ConfigError(format!(
-            "Failed to prepare FCX configuration issues scan for {}: {error}",
-            game_root.display()
-        ))
-    })?;
-    let result = ModIniScanner::scan_with_cache(&mut cache, game_name).map_err(|error| {
+fn detect_config_issues_for_scan(game_root: &Path, game: GameId) -> Result<Vec<ConfigIssue>> {
+    check_fcx_config_issues(game_root, game).map_err(|error| {
         ScanLogError::ConfigError(format!(
             "Failed to detect FCX configuration issues under {}: {error}",
             game_root.display()
         ))
-    })?;
-    Ok(result.issues)
+    })
 }
 
 fn setup_from_game_setup(

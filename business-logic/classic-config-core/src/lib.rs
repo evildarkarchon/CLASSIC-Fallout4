@@ -38,9 +38,7 @@ pub use explicit_yaml_data::{
     ExplicitYamlDataSnapshot, GameDataRole, YamlDataContentIdentity, load_explicit_yaml_data,
 };
 
-pub use game_local::{
-    GameLocalFacts, game_local_yaml_path, persist_game_local_paths, read_game_local_facts,
-};
+pub use game_local::{GameLocalFacts, game_local_yaml_path, read_game_local_facts};
 // The one Installation Root search shared by every frontend (#275).
 pub use installation_root::locate_installation_root;
 pub use installed_yaml_data::{

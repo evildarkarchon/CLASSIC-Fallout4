@@ -7,240 +7,63 @@ Contributor-facing workflow notes for setup and install validation across:
 - [`classic-scangame-core`](../../business-logic/classic-scangame-core)
 - [`classic-user-settings-core`](../../business-logic/classic-user-settings-core)
 - [`classic-version-registry-core`](../../business-logic/classic-version-registry-core)
+- [`classic-durable-publication`](../../business-logic/classic-durable-publication)
 - [`classic-file-io-core`](../../business-logic/classic-file-io-core)
 - [`classic-shared-core`](../../foundation/classic-shared-core)
 
-This page documents the current source-backed Game Setup Intake contract.
-
-Reference: [`AGENTS.md`](../../AGENTS.md).
+Reference: [`AGENTS.md`](../../AGENTS.md), [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md).
 
 ---
 
 ## Purpose And Scope
 
-Game Setup Intake prepares a supported game install for setup validation. The workflow resolves saved or detected paths, selects or detects the game version, looks up Version Registry expectations, and returns typed setup diagnostics plus a Rust-rendered report.
+**Game Setup Intake** prepares a supported game installation for setup validation. It resolves saved or detected paths, selects or detects the game version, reads **Version Registry** expectations, and returns typed **Game Setup Checks**, required actions, consent-gated **Game Setup Path Updates**, and rendered text.
 
-It is intentionally setup-only. It does not run Crash Log analysis, ENB checks, crashgen TOML checks, Wrye parsing, loose-file scans, BA2 scans, or mod INI scans.
-
-Use this workflow when you need to understand:
-
-- game-root and documents-root detection
-- executable version and hash checks
-- setup-time Version Registry metadata
-- documents-folder readiness checks
-- XSE loader/version, Address Library, and script-hash setup diagnostics
-- path updates callers may choose to persist later
-
-For crate-by-crate API details, see:
-
-- [`classic-path-core.md`](classic-path-core.md)
-- [`classic-xse-core.md`](classic-xse-core.md)
-- [`classic-scangame-core.md`](classic-scangame-core.md)
-- [`classic-version-registry-core.md`](classic-version-registry-core.md)
-- [`classic-shared-core.md`](classic-shared-core.md#loose-versions-and-pe-helpers-version)
+It is strictly setup-only. It never mutates **User Settings**, never writes **Game Local Facts**, and does not run Crash Log analysis.
 
 ---
 
-## Owning API
+## Owning APIs (`classic-scangame-core`)
 
-`classic-scangame-core::GameSetupIntake` is the top-level Rust entry point.
+### 1. Read-Only Core (`game_setup_intake`)
 
-Important public items:
+- `GameSetupIntake::new(game_id, selected_game_version)` / `GameSetupIntake::from_user_settings(&GameSetupSettings)`
+- `.run() -> GameSetupIntakeResult`
+- Guarded structurally by `business-logic/classic-scangame-core/tests/game_setup_intake_read_only.rs` so `game_setup_intake.rs` never writes files or opens/commits **User Settings**.
 
-- `GameSetupIntake::new(game_id, selected_game_version)`
-- `GameSetupIntake::from_user_settings(game_setup_settings)`
-- `with_game_root(path)`
-- `with_game_exe_path(path)`
-- `with_docs_root(path)`
-- `with_mods_root(path)`
-- `with_custom_scan_input(path)`
-- `with_papyrus_log_path(path)`
-- `with_xse_log_path(path)`
-- `run() -> GameSetupIntakeResult`
-- `normalize_game_setup_version_selection(value)`
-- `game_setup_needs_path_detection(game_path, docs_path)`
+### 2. Unified Frontend Workflow (`game_setup_workflow`)
 
-`GameSetupIntakeResult` contains:
+Interactive frontends (`classic-gui`, `classic-iced`, `classic-tui`) call one shared workflow surface rather than re-assembling XSE log hints, report writing, path validation, or accepted-path settings updates:
 
-- `rendered_report`
-- `status: GameSetupIntakeStatus`
-- `paths: GameSetupResolvedPaths`
-- `path_updates: Vec<GameSetupPathUpdate>`
-- `version: GameSetupVersionFacts`
-- `checks: Vec<GameSetupCheck>`
-- `actions: Vec<GameSetupRequiredAction>`
-
-The top-level status is `ActionRequired` only when the caller needs user input before all relevant checks can run. Failed setup diagnostics are represented by typed `GameSetupCheck` values and `has_errors()`.
-
----
-
-## Current Cross-Crate Flow
-
-## 1. Cheap Missing-Path Gate
-
-If a caller only needs to know whether saved path settings are missing, call:
-
-```rust
-classic_scangame_core::game_setup_needs_path_detection(game_path, docs_path)
-```
-
-This helper treats missing or blank strings as missing. It does not validate or resolve paths.
-
-## 2. Build Intake
-
-Callers provide the facts they already have:
-
-```rust
-use classic_scangame_core::GameSetupIntake;
-use classic_shared_core::GameId;
-
-let intake = GameSetupIntake::new(GameId::Fallout4, "auto")
-    .with_game_root(r"C:\Games\Fallout 4")
-    .with_game_exe_path(r"C:\Games\Fallout 4\Fallout4.exe")
-    .with_docs_root(r"C:\Users\Name\Documents\My Games\Fallout4");
-```
-
-All fields are read-only inputs. Running intake may return proposed `GameSetupPathUpdate` values, but it never persists them.
-
-When a caller already opened User Settings, it can prepare intake without another load:
-
-```rust
-use classic_scangame_core::GameSetupIntake;
-use classic_user_settings_core::UserSettings;
-
-let settings = UserSettings::open(classic_root);
-let intake = GameSetupIntake::from_user_settings(settings.game_setup_settings());
-```
-
-This copies the typed managed game, selected version, game root, executable, effective documents path, mods/staging root, custom-scan input, and Papyrus log path. `GameSetupSettings` has already resolved canonical labels ahead of compatibility aliases, including explicit null/empty clears, so intake does not reapply fallback logic. The last three facts remain read-only context for frontends even when a particular check does not consume them yet.
-
-## 2a. Review Proposed Path Updates
-
-`run()` leaves discovered values as `GameSetupPathUpdate { kind, path }` where `kind` is a typed [`GameSetupPathUpdateKind`](classic-scangame-core.md#vocabulary-tokens-and-display-labels) (`GameRoot` with Vocabulary Token `game_root`, or `DocsRoot` with `docs_root`). It does not create a `UserSettingsUpdate` automatically. A caller must select a proposal, verify that its path is representable as UTF-8, map `GameSetupPathUpdateKind::GameRoot` to `with_game_root(...)` or `GameSetupPathUpdateKind::DocsRoot` to `with_documents_root(...)`, and then call `preview_update` on the snapshot. Preview still performs no write; conflict-safe persistence is a later explicit operation.
-
-### Read-only contract
-
-Intake never writes: it creates, modifies, or removes no files, and it does not open, preview, or commit User Settings. Its only User Settings input is the already-opened `GameSetupSettings` group. A proposal is emitted only when a resolved `game_root` or `docs_root` differs from the supplied fact, for example when only the executable path was saved and intake derives the root from its parent.
-
-Evidence for this contract:
-
-- `classic-scangame-core/tests/game_setup_intake_read_only.rs` is a structural guard. It fails if the intake source gains a filesystem write call or names a User Settings open, update, preview, or commit API.
-- `classic-scangame-core` and `classic-cpp-bridge` unit tests pin both explicit-facts and settings-backed intake runs, verifying proposed `game_root` derivation without mutating the setup tree. CXX exposes only the settings-backed entry point.
-
-## 3. Resolve Paths
-
-Game Setup Intake delegates path discovery to `classic-path-core`:
-
-- `GamePathFinder` resolves the game root and executable path.
-- `DocsPathFinder` resolves the documents root.
-
-The intake uses game-root detection without requiring the XSE loader. Missing loaders are reported as XSE diagnostics, not as path detection failures.
-
-If the caller provides a game executable path, intake preserves that path for executable checks and may use its parent as the resolved game root when the executable lives under the supplied root but does not use the default game executable basename.
-
-## 4. Resolve Version Context
-
-The intake normalizes the selected version with `normalize_game_setup_version_selection()`.
-
-Supported selections are:
-
-- `auto`
-- `Original`
-- `NextGen`
-- `AnniversaryEdition`
-- `VR`
-
-When the selection is `auto`, the intake reads executable PE version metadata through `classic_shared_core::version` and attempts a Version Registry match. If the executable exists but no supported registry entry matches, the result asks the caller to collect `ChooseGameVersion`.
-
-## 5. Read Version Registry Expectations
-
-For supported registry metadata, the intake uses `classic-version-registry-core` to obtain:
-
-- display/version metadata
-- executable hash expectations
-- documents folder metadata
-- Steam app metadata for documents discovery where available
-- XSE metadata, including loader, compatible version, Address Library, and script hashes
-
-When curated registry data is not available for a `GameId`, the result contains `Unsupported` diagnostics instead of pretending the check passed.
-
-## 6. Run Setup Diagnostics
-
-The intake returns typed checks for:
-
-- game path
-- documents path
-- registry metadata
-- executable version
-- executable hash
-- installation location
-- documents folder
-- XSE loader
-- XSE version
-- Address Library
-- XSE script hashes
-
-These checks use `Passed`, `Failed`, `Warning`, `Skipped`, `Unsupported`, or `ActionRequired` states. Frontends should prefer the typed states for UI logic and use `rendered_report` for plain-text display.
+- **Startup / read-only intake**: `run_game_setup_intake_from_settings(installation_root, &GameSetupSettings)` and `run_game_setup_intake_for_installation(installation_root)` resolve the **XSE Folder** log hint internally via `resolve_xse_log_for_scan`. If log inspection hits `XseLogError::Inspect`, intake still runs and records a non-fatal `Warning` on `GameSetupCheckKind::XseVersion`.
+- **Scan + Game Setup Report persistence**: `run_game_setup_scan_and_write_report(...)` / `run_game_setup_scan_and_write_report_for_installation_sync(...)` run settings-backed intake and publish `<Installation Root>/Crash Logs/GameFiles-YYYY-MM-DD-HH-MM-SS-AUTOSCAN.md` through **Durable Publication** (`publish(..., &LockPolicy::none())`). Both the intake result and the `Result<WrittenGameSetupReport, GameSetupReportError>` are returned so `classic-gui` can fall back to showing the rendered report if persistence fails.
+- **Manual path validation & XSE loader metadata**: `validate_game_setup_paths(game, game_root, docs_root)` and `game_setup_xse_loader_name(game)` enforce existence, directory kind, and restricted-location checks (`classic_path_core::is_restricted_system_path`) for **both** `game_root` and `docs_root` and report active-game XSE loader status.
+- **Accepted-path User Settings Update assembly**: `normalize_accepted_game_setup_paths(...)` and `build_accepted_game_setup_paths_update(...)` normalize `game_executable` for the active game/version when `game_root` is accepted and sync `ini_folder` with `documents_root` when `docs_root` is accepted. Callers still obtain user consent and commit explicitly through `classic-user-settings-core` (ADR-0004). **Game Local Facts** (`CLASSIC <game> Local.yaml`) are read-only user overrides and are never written by setup.
 
 ---
 
 ## Flow Sketch
 
 ```text
-saved settings / frontend inputs
+classic-gui (via classic::scangame) / classic-iced / classic-tui
         |
-        +--> classic-scangame-core::GameSetupIntake
-                  |
-                  +--> classic-path-core
-                  |         - game root
-                  |         - documents root
-                  |
-                  +--> classic-shared-core::version
-                  |         - executable PE version
-                  |
-                  +--> classic-file-io-core::FileHasher
-                  |         - executable and XSE script hashes
-                  |
-                  +--> classic-version-registry-core
-                  |         - version match
-                  |         - executable hash expectations
-                  |         - XSE metadata
-                  |
-                  +--> classic-xse-core
-                            - loader installed?
-                            - detected XSE version?
-        |
-        +--> GameSetupIntakeResult
-                  - typed checks
-                  - required actions
-                  - path updates
-                  - rendered report
+        +--> classic-scangame-core::game_setup_workflow
+                  |-- resolves XSE log hint via xse_folder (read-only Game Local Facts + classic-xse-core)
+                  |-- runs read-only GameSetupIntake (path, version registry, PE, FileHasher, XSE)
+                  |-- publishes Game Setup Report via classic-durable-publication
+                  |-- validates manual paths via classic-path-core::is_restricted_system_path
+                  `-- builds accepted-path UserSettingsUpdate (game_executable + ini_folder sync)
 ```
 
 ---
 
-## CXX Bridge Surface
+## CXX Bridge Surface (`classic::scangame`)
 
-The CXX bridge surface should stay thin:
+`cpp-bindings/classic-cpp-bridge/src/scangame.rs` exposes exactly the four functions `classic-gui/src` calls (ADR-0013, ADR-0020):
 
-- C++ bridge: `classic::scangame::run_game_setup_intake_from_user_settings(classic_root, xse_log_path)` is the typed GUI path. The bridge does not expose positional Game Setup compatibility entry points. The GUI gets `xse_log_path` from `classic::xse::resolve_xse_log_for_scan` (Rust owns the XSE log location, #283); an empty result means no hint.
+- `run_game_setup_intake(installation_root) -> GameSetupIntakeDto`
+- `run_game_setup_scan_and_write_report(installation_root) -> GameSetupScanReportDto`
+- `validate_game_setup_paths(game_id, check_game_root, game_root, check_docs_root, docs_root) -> GameSetupPathsValidationDto`
+- `normalize_accepted_game_setup_paths(game_id, selected_version, game_root, docs_root, existing_game_executable) -> AcceptedGameSetupPathsDto`
 
-Frontends should not rebuild executable-hash, XSE, Address Library, or documents logic locally. If a setup diagnostic needs to change, change `classic-scangame-core::game_setup_intake`.
-
----
-
-## Contributor Debugging Checklist
-
-When setup validation behaves unexpectedly, debug in this order:
-
-1. confirm the caller is using Game Setup Intake rather than a broader game-file scan
-2. inspect the intake inputs: `GameId`, selected version, game executable path, game root, docs root, and XSE log path
-3. check whether the issue is missing user input (`actions`) or a failed diagnostic (`checks`)
-4. inspect `version` facts to see whether registry matching selected the expected entry
-5. verify whether a check is `Unsupported` because curated registry metadata is not available for that game
-6. inspect CXX bridge or frontend code only after the Rust result looks correct
-
-Source files most often involved:
-
-- [`business-logic/classic-scangame-core/src/game_setup_intake.rs`](../../business-logic/classic-scangame-core/src/game_setup_intake.rs)
-- [`cpp-bindings/classic-cpp-bridge/src/scangame.rs`](../../cpp-bindings/classic-cpp-bridge/src/scangame.rs)
+`classic-cpp-bridge/src/xse.rs`, `classic::files::write_file_string`, and `classic::config::save_local_yaml_paths` were retired once `classic-gui` moved onto this surface.

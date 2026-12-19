@@ -2,30 +2,27 @@
 //
 // Standalone Catch2 bridge tests for CXX-enrolled bridge surfaces that are
 // exercised across the Rust/C++ boundary:
-//   - config-operations (`classic::config::save_local_yaml_paths`)
 //   - file-backups (`classic::files::backup_manager_*`)
-//   - file-operations (`classic::files::write_file_string`)
 //   - game-identity (`classic::shared::game_id_as_str`)
-//   - game-setup-intake (`classic::scangame::run_game_setup_intake_from_user_settings`)
+//   - game-setup (`classic::scangame::run_game_setup_intake`,
+//                 `classic::scangame::run_game_setup_scan_and_write_report`,
+//                 `classic::scangame::validate_game_setup_paths`,
+//                 `classic::scangame::normalize_accepted_game_setup_paths`)
 //   - report-discovery (`classic::files::discover_report_files`)
-//   - xse-folder (`classic::xse::resolve_xse_log_for_scan`)
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "bridge_test_helpers.hpp"
 #include "rust/cxx.h"
-#include "classic_cxx_bridge/config.h"
 #include "classic_cxx_bridge/files.h"
 #include "classic_cxx_bridge/scangame.h"
 #include "classic_cxx_bridge/shared.h"
-#include "classic_cxx_bridge/xse.h"
 
 #include <chrono>
 #include <filesystem>
 #include <map>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
 namespace {
@@ -36,128 +33,7 @@ using classic::bridge_test::read_bytes;
 using classic::bridge_test::snapshot_files;
 using classic::bridge_test::write_bytes;
 
-/// Switches the process working directory for one test scope and restores it on exit.
-class ScopedCurrentPath final {
-public:
-    explicit ScopedCurrentPath(const fs::path& path)
-        : previous_(fs::current_path()) {
-        fs::current_path(path);
-    }
-
-    ~ScopedCurrentPath() {
-        std::error_code error;
-        fs::current_path(previous_, error);
-    }
-
-    ScopedCurrentPath(const ScopedCurrentPath&) = delete;
-    ScopedCurrentPath& operator=(const ScopedCurrentPath&) = delete;
-
-private:
-    fs::path previous_;
-};
-
-/// Minimal controlled Version_Registry YAML used by XSE log resolution tests.
-constexpr std::string_view XSE_REGISTRY_YAML =
-    "Version_Registry:\n"
-    "  versions:\n"
-    "    - id: FO4_OG\n"
-    "      game: Fallout4\n"
-    "      version: \"1.10.163\"\n"
-    "      short_name: Fixture Standard\n"
-    "      display_name: Fixture Standard Edition\n"
-    "      docs_name: FixtureDocs\n"
-    "      steam_id: 12345\n"
-    "      is_vr: false\n"
-    "      priority: 20\n"
-    "      exe_hash: fixture-exe-hash\n"
-    "      address_library:\n"
-    "        filename: fixture-address.bin\n"
-    "        format: bin\n"
-    "        nexus_url: https://example.invalid/address\n"
-    "      xse:\n"
-    "        acronym: F4SE\n"
-    "        full_name: Fixture Extender\n"
-    "        compatible_version: \"0.6.23\"\n"
-    "        loader: fixture_loader.exe\n"
-    "        file_count: 1\n"
-    "        script_hashes:\n"
-    "          Fixture.pex: fixture-script-hash\n"
-    "      crashgen_versions:\n"
-    "        - version: \"1.2.3\"\n"
-    "          name: Fixture Crashgen\n"
-    "          acronym: FCG\n"
-    "          dll_file: fixture.dll\n"
-    "          description: Fixture diagnostics\n"
-    "          download_url: https://example.invalid/crashgen\n"
-    "    - id: FO4_VR\n"
-    "      game: Fallout4\n"
-    "      version: \"1.2.72.0\"\n"
-    "      short_name: Fixture VR\n"
-    "      display_name: Fixture VR Edition\n"
-    "      docs_name: FixtureVRDocs\n"
-    "      steam_id: 54321\n"
-    "      is_vr: true\n"
-    "      priority: 10\n"
-    "      xse:\n"
-    "        acronym: F4SEVR\n"
-    "        full_name: Fixture VR Extender\n"
-    "        compatible_version: \"0.6.23\"\n"
-    "        loader: f4sevr_loader.exe\n"
-    "        file_count: 0\n"
-    "        script_hashes: {}\n"
-    "  unknown_version_handling:\n"
-    "    strategy: nearest_match\n"
-    "    log_level: warning\n"
-    "    defaults:\n"
-    "      Fallout4: FO4_OG\n";
-
 } // namespace
-
-// ── config-operations ───────────────────────────────────────────────────────
-
-TEST_CASE("CXX save_local_yaml_paths creates, updates selectively, and no-ops when empty",
-          "[bridge][config-operations]") {
-    SECTION("creates local.yaml when both paths are supplied") {
-        TemporaryDirectory temp("classic-bridge-config-create");
-        const auto local_yaml = temp.path() / "local.yaml";
-
-        classic::config::save_local_yaml_paths(local_yaml.string(), "D:/Games/Fallout4", "D:/Docs");
-
-        REQUIRE(snapshot_files(temp.path()) ==
-                std::map<std::string, std::string>{
-                    {"local.yaml",
-                     "---\nGame_Info:\n  Root_Folder_Game: \"D:/Games/Fallout4\"\n  Root_Folder_Docs: \"D:/Docs\""}});
-    }
-
-    SECTION("preserves unrelated keys, omitted fields, and sibling malformed settings") {
-        TemporaryDirectory temp("classic-bridge-config-preserve");
-        const auto local_yaml = temp.path() / "local.yaml";
-        write_bytes(local_yaml,
-                    "Unrelated: keep\n"
-                    "Game_Info:\n"
-                    "  Root_Folder_Game: C:/Games/Old\n"
-                    "  Root_Folder_Docs: C:/Docs/Existing\n");
-        write_bytes(temp.path() / "CLASSIC Settings.yaml", "{malformed settings sentinel");
-
-        classic::config::save_local_yaml_paths(local_yaml.string(), "D:/Games/Fallout4", "");
-
-        REQUIRE(snapshot_files(temp.path()) ==
-                std::map<std::string, std::string>{
-                    {"CLASSIC Settings.yaml", "{malformed settings sentinel"},
-                    {"local.yaml",
-                     "---\nUnrelated: keep\nGame_Info:\n  Root_Folder_Docs: \"C:/Docs/Existing\"\n"
-                     "  Root_Folder_Game: \"D:/Games/Fallout4\""}});
-    }
-
-    SECTION("writes nothing when both paths are empty") {
-        TemporaryDirectory temp("classic-bridge-config-noop");
-        const auto local_yaml = temp.path() / "local.yaml";
-
-        classic::config::save_local_yaml_paths(local_yaml.string(), "", "");
-
-        REQUIRE(snapshot_files(temp.path()).empty());
-    }
-}
 
 // ── file-backups ────────────────────────────────────────────────────────────
 
@@ -207,51 +83,6 @@ TEST_CASE("CXX BackupManager creates, restores, and removes managed XSE backups"
     }
 }
 
-// ── file-operations ─────────────────────────────────────────────────────────
-
-TEST_CASE("CXX write_file_string creates, truncates, and reports I/O errors cleanly", "[bridge][file-operations]") {
-    SECTION("writes a new text file without disturbing siblings") {
-        TemporaryDirectory temp("classic-bridge-file-write-new");
-        write_bytes(temp.path() / "sentinel.txt", "keep");
-
-        classic::files::write_file_string((temp.path() / "output.txt").string(), "hello world\n");
-
-        REQUIRE(snapshot_files(temp.path()) ==
-                std::map<std::string, std::string>{
-                    {"output.txt", "hello world\n"},
-                    {"sentinel.txt", "keep"}});
-    }
-
-    SECTION("replaces an existing file with empty content") {
-        TemporaryDirectory temp("classic-bridge-file-write-replace");
-        write_bytes(temp.path() / "output.txt", "old");
-        write_bytes(temp.path() / "sentinel.txt", "keep");
-
-        classic::files::write_file_string((temp.path() / "output.txt").string(), "");
-
-        REQUIRE(snapshot_files(temp.path()) ==
-                std::map<std::string, std::string>{
-                    {"output.txt", ""},
-                    {"sentinel.txt", "keep"}});
-    }
-
-    SECTION("throws rust::Error with I/O error prefix when parent directory is missing") {
-        TemporaryDirectory temp("classic-bridge-file-write-missing");
-        write_bytes(temp.path() / "sentinel.txt", "keep");
-        const auto before = snapshot_files(temp.path());
-
-        bool caught_io_error = false;
-        try {
-            classic::files::write_file_string((temp.path() / "absent" / "output.txt").string(), "must not appear");
-        } catch (const rust::Error& error) {
-            caught_io_error = std::string_view(error.what()).starts_with("I/O error: ");
-        }
-
-        REQUIRE(caught_io_error);
-        REQUIRE(snapshot_files(temp.path()) == before);
-    }
-}
-
 // ── game-identity ───────────────────────────────────────────────────────────
 
 TEST_CASE("CXX game_id_as_str returns stable tokens for every GameId variant", "[bridge][game-identity]") {
@@ -261,9 +92,9 @@ TEST_CASE("CXX game_id_as_str returns stable tokens for every GameId variant", "
     REQUIRE(std::string(classic::shared::game_id_as_str(classic::shared::GameId::Starfield)) == "Starfield");
 }
 
-// ── game-setup-intake ───────────────────────────────────────────────────────
+// ── game-setup ──────────────────────────────────────────────────────────────
 
-TEST_CASE("CXX run_game_setup_intake_from_user_settings reports checks and read-only path proposals",
+TEST_CASE("CXX run_game_setup_intake reports checks, XSE loader name, and read-only path proposals",
           "[bridge][game-setup-intake]") {
     auto seed_starfield_tree = [](const fs::path& root, bool include_game_root) {
         const std::string root_str = root.generic_string();
@@ -291,11 +122,13 @@ TEST_CASE("CXX run_game_setup_intake_from_user_settings reports checks and read-
         seed_starfield_tree(temp.path(), true);
         const auto before = snapshot_files(temp.path());
 
-        const auto result = classic::scangame::run_game_setup_intake_from_user_settings(temp.path().string(), "");
+        const auto result = classic::scangame::run_game_setup_intake(temp.path().string());
         const std::string report(result.rendered_report);
 
         REQUIRE(std::string(result.status) == "ready");
         REQUIRE(result.has_errors);
+        REQUIRE(result.requires_attention);
+        REQUIRE(std::string(result.xse_loader_name) == "sfse_loader.exe");
         REQUIRE(result.total_checks == 12u);
         REQUIRE(result.failed_checks == 1u);
         REQUIRE(result.action_count == 0u);
@@ -317,7 +150,7 @@ TEST_CASE("CXX run_game_setup_intake_from_user_settings reports checks and read-
         seed_starfield_tree(temp.path(), false);
         const auto before = snapshot_files(temp.path());
 
-        const auto result = classic::scangame::run_game_setup_intake_from_user_settings(temp.path().string(), "");
+        const auto result = classic::scangame::run_game_setup_intake(temp.path().string());
 
         REQUIRE(std::string(result.status) == "ready");
         REQUIRE(result.has_errors);
@@ -330,6 +163,41 @@ TEST_CASE("CXX run_game_setup_intake_from_user_settings reports checks and read-
         REQUIRE(fs::path(std::string(result.path_updates[0].path)) == temp.path() / "Game");
         REQUIRE(fs::path(std::string(result.game_root)) == temp.path() / "Game");
         REQUIRE(snapshot_files(temp.path()) == before);
+    }
+
+    SECTION("scan-and-write publishes canonical hyphenated Game Setup Report") {
+        TemporaryDirectory temp("classic-bridge-intake-report");
+        seed_starfield_tree(temp.path(), true);
+
+        const auto result = classic::scangame::run_game_setup_scan_and_write_report(temp.path().string());
+        const std::string filename(result.report_filename);
+
+        REQUIRE(result.report_written);
+        REQUIRE(std::string(result.write_error).empty());
+        REQUIRE(filename.rfind("GameFiles-", 0) == 0);
+        REQUIRE(filename.find('_') == std::string::npos);
+        REQUIRE(fs::is_regular_file(fs::path(std::string(result.report_path))));
+        REQUIRE(result.total_checks == 12u);
+        REQUIRE(result.requires_attention);
+    }
+
+    SECTION("validate and normalize accepted paths enforce restricted docs and sync ini_folder") {
+        TemporaryDirectory temp("classic-bridge-intake-paths");
+        const auto restricted_docs = temp.path() / "AppData" / "Fallout4VR";
+        fs::create_directories(restricted_docs);
+
+        const auto validation = classic::scangame::validate_game_setup_paths(
+            "Fallout4VR", false, "", true, restricted_docs.string());
+        REQUIRE_FALSE(validation.is_valid);
+        REQUIRE(std::string(validation.xse_loader_name) == "f4sevr_loader.exe");
+        REQUIRE_FALSE(std::string(validation.docs_root_error).empty());
+
+        const auto normalized = classic::scangame::normalize_accepted_game_setup_paths(
+            "Fallout4VR", "VR", (temp.path() / "Game").string(), (temp.path() / "Docs").string(), "");
+        REQUIRE(fs::path(std::string(normalized.game_root)) == temp.path() / "Game");
+        REQUIRE(fs::path(std::string(normalized.game_executable)) == temp.path() / "Game" / "Fallout4VR.exe");
+        REQUIRE(fs::path(std::string(normalized.documents_root)) == temp.path() / "Docs");
+        REQUIRE(fs::path(std::string(normalized.ini_folder)) == temp.path() / "Docs");
     }
 }
 
@@ -372,98 +240,5 @@ TEST_CASE("CXX discover_report_files returns top-level AUTOSCAN reports newest-f
 
         REQUIRE(discovered.empty());
         REQUIRE_FALSE(fs::exists(missing));
-    }
-}
-
-// ── xse-folder ──────────────────────────────────────────────────────────────
-
-TEST_CASE("CXX resolve_xse_log_for_scan honors game, precedence, absence, and inspection errors",
-          "[bridge][xse-folder]") {
-    auto normalize = [](const rust::String& value) {
-        std::string text(value);
-        std::replace(text.begin(), text.end(), '\\', '/');
-        return text;
-    };
-
-    SECTION("Fallout 4 selects f4se.log over f4sevr.log in configured docs") {
-        TemporaryDirectory temp("classic-bridge-xse-fo4");
-        write_bytes(temp.path() / "CLASSIC Main.yaml", XSE_REGISTRY_YAML);
-        write_bytes(temp.path() / "configured-docs" / "F4SE" / "f4se.log", "");
-        write_bytes(temp.path() / "configured-docs" / "F4SE" / "f4sevr.log", "");
-
-        const ScopedCurrentPath cwd(temp.path());
-        const auto log = normalize(
-            classic::xse::resolve_xse_log_for_scan(temp.path().string(), "Fallout4", "OG", "configured-docs"));
-        REQUIRE(log == "configured-docs/F4SE/f4se.log");
-    }
-
-    SECTION("Fallout 4 VR selects f4sevr.log over f4se.log in configured docs") {
-        TemporaryDirectory temp("classic-bridge-xse-vr");
-        write_bytes(temp.path() / "CLASSIC Main.yaml", XSE_REGISTRY_YAML);
-        write_bytes(temp.path() / "configured-docs" / "F4SE" / "f4se.log", "");
-        write_bytes(temp.path() / "configured-docs" / "F4SE" / "f4sevr.log", "");
-
-        const ScopedCurrentPath cwd(temp.path());
-        const auto log = normalize(
-            classic::xse::resolve_xse_log_for_scan(temp.path().string(), "Fallout4VR", "VR", "configured-docs"));
-        REQUIRE(log == "configured-docs/F4SE/f4sevr.log");
-    }
-
-    SECTION("explicit Docs_Folder_XSE in Local.yaml overrides configured docs") {
-        TemporaryDirectory temp("classic-bridge-xse-explicit");
-        write_bytes(temp.path() / "CLASSIC Main.yaml", XSE_REGISTRY_YAML);
-        write_bytes(temp.path() / "CLASSIC Fallout4 Local.yaml",
-                    "Game_Info:\n"
-                    "  Docs_Folder_XSE: \" explicit-xse \"\n"
-                    "  Root_Folder_Docs: local-docs\n");
-        write_bytes(temp.path() / "explicit-xse" / "f4se.log", "");
-        write_bytes(temp.path() / "configured-docs" / "F4SE" / "f4se.log", "");
-
-        const ScopedCurrentPath cwd(temp.path());
-        const auto log = normalize(
-            classic::xse::resolve_xse_log_for_scan(temp.path().string(), "Fallout4", "OG", "configured-docs"));
-        REQUIRE(log == "explicit-xse/f4se.log");
-    }
-
-    SECTION("Local.yaml Root_Folder_Docs takes precedence even when its log is absent") {
-        TemporaryDirectory temp("classic-bridge-xse-precedence-missing");
-        write_bytes(temp.path() / "CLASSIC Main.yaml", XSE_REGISTRY_YAML);
-        write_bytes(temp.path() / "CLASSIC Fallout4 Local.yaml",
-                    "Game_Info:\n"
-                    "  Docs_Folder_XSE: \" \"\n"
-                    "  Root_Folder_Docs: local-docs\n");
-        write_bytes(temp.path() / "configured-docs" / "F4SE" / "f4se.log", "");
-
-        const ScopedCurrentPath cwd(temp.path());
-        const auto log = normalize(
-            classic::xse::resolve_xse_log_for_scan(temp.path().string(), "Fallout4", "OG", "configured-docs"));
-        REQUIRE(log.empty());
-    }
-
-    SECTION("missing log returns empty string") {
-        TemporaryDirectory temp("classic-bridge-xse-missing");
-        write_bytes(temp.path() / "CLASSIC Main.yaml", XSE_REGISTRY_YAML);
-
-        const ScopedCurrentPath cwd(temp.path());
-        const auto log = normalize(
-            classic::xse::resolve_xse_log_for_scan(temp.path().string(), "Fallout4", "OG", "configured-docs"));
-        REQUIRE(log.empty());
-    }
-
-    SECTION("uninspectable NUL path raises rust::Error with cannot inspect XSE log prefix") {
-        TemporaryDirectory temp("classic-bridge-xse-uninspectable");
-        write_bytes(temp.path() / "CLASSIC Main.yaml", XSE_REGISTRY_YAML);
-        write_bytes(temp.path() / "CLASSIC Fallout4 Local.yaml",
-                    "Game_Info:\n"
-                    "  Docs_Folder_XSE: \"bad\\0xse\"\n");
-
-        const ScopedCurrentPath cwd(temp.path());
-        bool caught_inspect_error = false;
-        try {
-            (void)classic::xse::resolve_xse_log_for_scan(temp.path().string(), "Fallout4", "OG", "configured-docs");
-        } catch (const rust::Error& error) {
-            caught_inspect_error = std::string_view(error.what()).starts_with("cannot inspect XSE log ");
-        }
-        REQUIRE(caught_inspect_error);
     }
 }

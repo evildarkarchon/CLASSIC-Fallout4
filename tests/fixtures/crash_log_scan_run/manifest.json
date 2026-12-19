@@ -517,7 +517,8 @@
       {
         "path": "cpp-bindings/classic-cpp-bridge/src/files.rs",
         "symbols": [
-          "write_autoscan_report"
+          "write_autoscan_report",
+          "write_file_string"
         ]
       },
       {
@@ -551,7 +552,8 @@
       {
         "path": "cpp-bindings/classic-cpp-bridge/src/lib.rs",
         "symbols": [
-          "pub mod web"
+          "pub mod web",
+          "pub mod xse"
         ]
       },
       {
@@ -571,6 +573,75 @@
           "NotificationStatusDto",
           "YamlUpdateStatusDto",
           "TAG_DISABLED"
+        ]
+      },
+      {
+        "path": "cpp-bindings/classic-cpp-bridge/src/xse.rs",
+        "symbols": [
+          "xse_get_loader_name",
+          "resolve_xse_log_for_scan"
+        ],
+        "optional": true
+      },
+      {
+        "path": "cpp-bindings/classic-cpp-bridge/src/config.rs",
+        "symbols": [
+          "save_local_yaml_paths"
+        ]
+      },
+      {
+        "path": "cpp-bindings/classic-cpp-bridge/src/scangame.rs",
+        "symbols": [
+          "run_game_setup_intake_from_user_settings"
+        ]
+      },
+      {
+        "path": "business-logic/classic-scangame-core/src/lib.rs",
+        "symbols": [
+          "GameScanOrchestrator",
+          "detect_config_issues",
+          "ConfigFileCache",
+          "ModIniScanner",
+          "BA2Scanner",
+          "UnpackedScanner",
+          "EnbChecker",
+          "WryeBashParser",
+          "CrashgenChecker",
+          "GameIntegrityChecker",
+          "IniValidator",
+          "ConfigDuplicateDetector",
+          "LogProcessor",
+          "XseChecker",
+          "ScanReportBuilder",
+          "ScanGameError"
+        ]
+      },
+      {
+        "path": "business-logic/classic-config-core/src/lib.rs",
+        "symbols": [
+          "persist_game_local_paths"
+        ]
+      },
+      {
+        "path": "business-logic/classic-config-core/src/game_local.rs",
+        "symbols": [
+          "persist_game_local_paths"
+        ]
+      },
+      {
+        "path": "business-logic/classic-resource-core/src/lib.rs",
+        "symbols": [
+          "pub mod dds",
+          "DDSAnalyzer",
+          "DDSIssue",
+          "GameTarget"
+        ]
+      },
+      {
+        "path": "business-logic/classic-file-io-core/src/lib.rs",
+        "symbols": [
+          "pub mod dds",
+          "DDSHeader"
         ]
       }
     ]

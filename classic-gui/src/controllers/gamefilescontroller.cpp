@@ -12,7 +12,7 @@ GameFilesController::GameFilesController(SignalHub* signalHub, ThreadManager* th
 {
 }
 
-void GameFilesController::startScan(const QString& classicRoot, const QString& xseLogPath)
+void GameFilesController::startScan(const QString& classicRoot)
 {
     if (m_scanning) {
         return;
@@ -39,8 +39,7 @@ void GameFilesController::startScan(const QString& classicRoot, const QString& x
     }
 
     // Start the worker thread; invoke doScan once the thread is running
-    connect(thread, &QThread::started, worker,
-            [worker, classicRoot, xseLogPath]() { worker->doScan(classicRoot, xseLogPath); });
+    connect(thread, &QThread::started, worker, [worker, classicRoot]() { worker->doScan(classicRoot); });
 
     m_threadManager->startWorker(QStringLiteral("game_files_scan"), thread, worker);
 }
@@ -50,10 +49,11 @@ bool GameFilesController::isScanning() const
     return m_scanning;
 }
 
-void GameFilesController::onWorkerFinished(const QString& output, bool hasErrors, uint32_t totalChecks)
+void GameFilesController::onWorkerFinished(const QString& output, bool requiresAttention, uint32_t totalChecks,
+                                           bool reportWritten, const QString& reportFilename, const QString& writeError)
 {
     m_scanning = false;
-    emit scanFinished(output, hasErrors, totalChecks);
+    emit scanFinished(output, requiresAttention, totalChecks, reportWritten, reportFilename, writeError);
     if (m_signalHub) {
         emit m_signalHub->scanCompleted();
     }

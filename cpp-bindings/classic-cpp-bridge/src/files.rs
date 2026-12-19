@@ -1,14 +1,11 @@
 //! File operations bridge for CXX FFI.
 //!
-//! Bridges `classic_file_io_core` for encoding-aware file I/O, and
-//! `classic_resource_core` for the game-target backup (moved from file I/O in
-//! #250), plus the GUI's AUTOSCAN report discovery. The bridge is
-//! consumer-driven: game-file operations, Crash Log collection, file
-//! similarity and hash-cache controls stay Rust-only until a frontend calls
-//! them.
+//! Bridges `classic_resource_core` for the game-target backup (moved from file
+//! I/O in #250) and `classic_scanlog_core` for GUI AUTOSCAN report discovery
+//! and reading. The bridge is consumer-driven: standalone file writing retired
+//! once Game Setup Report persistence moved to `classic::scangame` (ADR-0020).
 
 use crate::runtime_support::block_on_result;
-use classic_file_io_core::FileIOCore;
 use classic_resource_core::backup::{BackupManager, BackupType};
 use classic_scanlog_core::{discover_reports, read_report_file as core_read_report_file};
 use std::path::{Path, PathBuf};
@@ -60,13 +57,6 @@ fn backup_manager_remove(mgr: &CxxBackupManager, backup_type: &str) -> Result<()
     block_on_result(mgr.inner.remove_backup(bt))
 }
 
-// ── Standalone file utilities ───────────────────────────────────────
-
-fn write_file_string(path: &str, content: &str) -> Result<(), String> {
-    let io = FileIOCore::new("utf-8", "replace", 4, 8);
-    block_on_result(io.write_file(Path::new(path), content))
-}
-
 // ── Report file helpers ───────────────────────────────────────────
 
 /// Discover AUTOSCAN report files in a directory.
@@ -98,9 +88,6 @@ mod ffi {
         fn backup_manager_create(mgr: &CxxBackupManager, backup_type: &str) -> Result<String>;
         fn backup_manager_restore(mgr: &CxxBackupManager, backup_type: &str) -> Result<u32>;
         fn backup_manager_remove(mgr: &CxxBackupManager, backup_type: &str) -> Result<()>;
-
-        // Standalone utilities
-        fn write_file_string(path: &str, content: &str) -> Result<()>;
 
         // Report file helpers
         fn discover_report_files(directory: &str) -> Vec<String>;

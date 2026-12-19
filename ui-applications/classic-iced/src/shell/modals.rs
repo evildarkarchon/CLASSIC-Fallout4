@@ -9,12 +9,12 @@ use classic_resource_core::BackupType;
 use classic_scan_presentation::{DisplayLine, RecoveryPrompt};
 use classic_scangame_core::{
     GameSetupIntakeResult, GameSetupPathUpdateKind, GameSetupRequiredAction,
+    validate_game_setup_paths,
 };
-use classic_scanlog_core::is_restricted_path;
 use classic_shared_core::GameId;
 use classic_update_core::YamlDataUpdateApproval;
 use classic_user_settings_core::UserSettings;
-use classic_xse_core::{XseType, is_xse_installed};
+use classic_xse_core::XseType;
 use iced::window;
 
 use crate::shell::state::Workspace;
@@ -201,49 +201,22 @@ impl GameSetupIntakeModalState {
         Some(modal)
     }
 
-    /// Re-runs inline existence + restricted-path validation and XSE loader detection.
+    /// Re-runs inline existence + restricted-path validation and XSE loader detection
+    /// through `classic_scangame_core::validate_game_setup_paths`.
     pub fn revalidate(&mut self) {
-        let xse_type = XseType::from_game_id(self.game_id);
-
-        let game_trimmed = self.game_root_input.trim();
-        if game_trimmed.is_empty() {
-            self.game_root_error = Some("Select an existing game installation folder.".to_string());
-            self.xse_loader_found = false;
-        } else {
-            let game_path = Path::new(game_trimmed);
-            if !game_path.is_dir() {
-                self.game_root_error =
-                    Some("Game folder does not exist or is not a directory.".to_string());
-                self.xse_loader_found = false;
-            } else if is_restricted_path(game_path) {
-                self.game_root_error = Some(
-                    "Selected game folder is in a restricted system location. Choose your actual game install folder."
-                        .to_string(),
-                );
-                self.xse_loader_found = is_xse_installed(game_path, xse_type);
-            } else {
-                self.game_root_error = None;
-                self.xse_loader_found = is_xse_installed(game_path, xse_type);
-            }
-        }
-
-        let docs_trimmed = self.docs_root_input.trim();
-        if docs_trimmed.is_empty() {
-            self.docs_root_error =
-                Some("Select an existing Documents / INI folder for this game.".to_string());
-        } else {
-            let docs_path = Path::new(docs_trimmed);
-            if !docs_path.is_dir() {
-                self.docs_root_error =
-                    Some("Documents folder does not exist or is not a directory.".to_string());
-            } else if is_restricted_path(docs_path) {
-                self.docs_root_error = Some(
-                    "Selected Documents folder is in a restricted system location.".to_string(),
-                );
-            } else {
-                self.docs_root_error = None;
-            }
-        }
+        let validation = validate_game_setup_paths(
+            self.game_id,
+            Some(&self.game_root_input),
+            Some(&self.docs_root_input),
+        );
+        self.expected_xse_loader = validation.xse_loader_name;
+        self.xse_loader_found = validation.xse_loader_found;
+        self.game_root_error = validation
+            .game_root_error
+            .map(|err| err.game_root_message().to_string());
+        self.docs_root_error = validation
+            .docs_root_error
+            .map(|err| err.docs_root_message().to_string());
     }
 
     /// Returns `true` when both paths pass inline validation and no save is currently in flight.

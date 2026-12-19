@@ -10,9 +10,7 @@ use classic_scan_launch::{
 use classic_scan_presentation::{
     DisplaySeverity, PendingRecoveryWithPrompt, ScanProgressTracker, take_pending_recovery,
 };
-use classic_scangame_core::{
-    GameSetupIntake, WrittenGameSetupReport, resolve_xse_log_for_scan, write_game_setup_report,
-};
+use classic_scangame_core::{WrittenGameSetupReport, run_game_setup_scan_and_write_report};
 use classic_scanlog_core::scan_run::contract::{
     self as scan_run_contract, Cancellation, Event as ScanRunEvent, InfrastructureError,
     LocalIgnoreRecoveryDecision, ObserverDeliveryFailure, ObserverFailurePolicy, ResumeError,
@@ -1209,13 +1207,8 @@ impl App {
             return;
         }
 
-        let game_setup = self.settings.game_setup_settings();
-        let mut intake = GameSetupIntake::from_user_settings(game_setup);
+        let game_setup = self.settings.game_setup_settings().clone();
         let classic_root = self.classic_root.clone();
-        let yaml_dir_data = classic_root.join("CLASSIC Data");
-        let managed_game = game_setup.managed_game();
-        let selected_version = game_setup.game_version_selection().as_str().to_string();
-        let docs_root = game_setup.documents_root().map(PathBuf::from);
 
         self.scan_in_progress = true;
         self.reset_scan_progress(-1.0);
@@ -1224,26 +1217,10 @@ impl App {
 
         let tx = self.async_tx.clone();
         get_runtime().spawn(async move {
-            let outcome = async move {
-                let intake_result = tokio::task::spawn_blocking(move || {
-                    if let Ok(Some(xse_log)) = resolve_xse_log_for_scan(
-                        &yaml_dir_data,
-                        managed_game.as_str(),
-                        &selected_version,
-                        docs_root.as_deref(),
-                    ) {
-                        intake = intake.with_xse_log_path(xse_log);
-                    }
-                    intake.run()
-                })
+            let outcome = run_game_setup_scan_and_write_report(&classic_root, game_setup)
                 .await
-                .map_err(|error| format!("Game files scan task failed: {error}"))?;
-
-                write_game_setup_report(&classic_root, &intake_result)
-                    .await
-                    .map_err(|error| error.to_string())
-            }
-            .await;
+                .report
+                .map_err(|error| error.to_string());
 
             let _ = tx.send(AsyncMessage::GameFilesScanFinished(outcome));
         });

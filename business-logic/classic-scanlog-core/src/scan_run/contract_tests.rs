@@ -1914,7 +1914,7 @@ fn fcx_configuration_scan_failure_is_a_typed_intake_error() {
     let source = super::super::engine::detect_setup_configuration_issues(
         None,
         Some(missing_game_root.as_path()),
-        GameId::Fallout4.as_str(),
+        GameId::Fallout4,
     )
     .expect_err("the missing fallback root should fail configuration scanning");
     let error = contract::InfrastructureError::new(
@@ -1938,7 +1938,7 @@ fn fcx_configuration_scan_of_an_existing_fallback_root_without_config_files_find
     let issues = super::super::engine::detect_setup_configuration_issues(
         None,
         Some(temp.path()),
-        GameId::Fallout4.as_str(),
+        GameId::Fallout4,
     )
     .expect("an existing fallback root should scan cleanly");
 

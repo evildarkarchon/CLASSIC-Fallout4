@@ -77,9 +77,10 @@ returns an executable request plus a read-only view of what it decided.
 
 ## `classic::config`
 
-The namespace exposes the three configuration entry points the native frontends
-call (consumer-driven bridge, ADR-0013 and
-[ADR-0017](../adr/0017-single-installed-yaml-data-selector.md)):
+The namespace exposes the two configuration entry points the native frontends
+call (consumer-driven bridge, ADR-0013,
+[ADR-0017](../adr/0017-single-installed-yaml-data-selector.md), and
+[ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md)):
 
 - `locate_installation_root(executable_dir, working_dir) -> String` runs
   config's one shared
@@ -87,10 +88,6 @@ call (consumer-driven bridge, ADR-0013 and
   An empty input means that input is unavailable; an empty result means no
   Installation Root was found, and the caller owns its "CLASSIC Data not found"
   message. The CLI and GUI both call it at startup.
-- `save_local_yaml_paths(local_yaml_path, game_root, docs_root)` persists the
-  game and documents folders through the standalone Game Local writer. An empty
-  path argument leaves that key unchanged; failures surface as `rust::Error`.
-  The GUI calls it after the user confirms the Game Setup paths.
 - `load_help_popup_main(installation_root) -> Result<String>` delegates to
   `classic_config_core::load_installed_help_popup_main`, selecting
   `CLASSIC Main.yaml` with the same `Updated -> absent-only read-only Previous
@@ -98,6 +95,8 @@ call (consumer-driven bridge, ADR-0013 and
   inspection (with no CWD fallback). Returns trimmed non-empty
   `CLASSIC_Interface.help_popup_main` prose or a formatted `rust::Error`.
   `classic-gui` calls it from its Help button handler.
+
+`save_local_yaml_paths` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md) once **Game Local Facts** became strictly read-only.
 
 Full YAML Data loading (Explicit, Installed, and Local Ignore recovery loading),
 the `YamlData` getters, and the Display Label resolvers for the configuration
@@ -120,7 +119,9 @@ The files namespace contains the filesystem operations the GUI calls:
 - game-target backup management (`backup_manager_*`, `CxxBackupManager`), which
   delegates to `classic_resource_core::backup`, the owner of the game-target
   backup since #250
-- `write_file_string(...)` and the encoding-aware `read_report_file(...)`
+- encoding-aware `read_report_file(...)` (`write_file_string` retired under
+  [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md) once Game
+  Setup Report persistence moved into `classic::scangame`)
 - non-recursive Autoscan Report discovery
 
 These helpers do not provide a direct Autoscan Report writer for scan results.
