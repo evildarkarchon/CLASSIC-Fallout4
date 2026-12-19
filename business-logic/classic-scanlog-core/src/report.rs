@@ -1060,12 +1060,6 @@ impl ReportGenerator {
                         self.crashgen_name
                     ));
                 }
-                Some(CrashgenVersionStatus::NewerThanKnown) => {
-                    lines.push(format!(
-                        "✅ *Your {} version is newer than known versions.*\n\n",
-                        self.crashgen_name
-                    ));
-                }
                 Some(CrashgenVersionStatus::Outdated) => {
                     lines.push(format!(
                         "***❌ WARNING: YOUR {} IS OUTDATED! PLEASE UPDATE TO A VALID VERSION!***\n\n",

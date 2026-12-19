@@ -70,7 +70,7 @@ fn literal_dir_glob(dir: &Path, components: &[&str]) -> String {
 /// use std::path::PathBuf;
 /// use classic_scanlog_core::LogCollector;
 ///
-/// # async fn example() -> anyhow::Result<()> {
+/// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 /// let collector = LogCollector::new(
 ///     PathBuf::from("."),
 ///     Some(PathBuf::from("C:/Users/.../My Games/Fallout4/F4SE")),
@@ -586,7 +586,7 @@ impl LogCollector {
     /// use std::path::PathBuf;
     /// use classic_scanlog_core::LogCollector;
     ///
-    /// # async fn example() -> anyhow::Result<()> {
+    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
     /// let collector = LogCollector::new(
     ///     PathBuf::from("."),
     ///     Some(PathBuf::from("C:/Users/.../My Games/Fallout4/F4SE")),

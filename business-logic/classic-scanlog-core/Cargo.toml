@@ -49,38 +49,19 @@ glob = "0.3"
 
 # Parsing and pattern matching
 regex = { workspace = true }
-memchr = { workspace = true }
 aho-corasick = { workspace = true }
 
-# Parallel processing
-rayon = { workspace = true }
-crossbeam = { workspace = true }
+# Adaptive concurrency
 num_cpus = { workspace = true }  # Optimization 1.8: For adaptive concurrency
 
 # Async runtime
 tokio = { workspace = true, features = ["full"] }
-futures = { workspace = true }
-
-# Caching and concurrency
-quick_cache = { workspace = true }
-dashmap = { workspace = true }
-parking_lot = { workspace = true }
-lru = { workspace = true }
-linked-hash-map = { workspace = true }
 
 # Ordered collections (preserves YAML key order for Python parity)
 indexmap = { workspace = true }
-rustc-hash = { workspace = true }  # Optimization 1.2: Fast hasher for FormID counting
-
-# String optimization
-smartstring = { workspace = true }
 
 # Error handling
-anyhow = { workspace = true }
 thiserror = { workspace = true }
-
-# Version parsing
-semver = { workspace = true }
 
 # Logging
 log = { workspace = true }
