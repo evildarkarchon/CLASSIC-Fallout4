@@ -1079,9 +1079,8 @@ async fn discover_scan_source(
         Request::Standard(standard) => {
             let configuration = &standard.configuration;
             let source = &standard.source;
-            let yaml_dir_data = configuration.installation_root.join("CLASSIC Data");
             let xse_folder = resolve_xse_folder_for_scan(
-                &yaml_dir_data,
+                &configuration.installation_root,
                 configuration.game.as_str(),
                 &configuration.game_version,
                 source.configured_documents_root.as_deref(),

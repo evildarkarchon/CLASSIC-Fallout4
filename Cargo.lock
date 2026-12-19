@@ -806,7 +806,9 @@ dependencies = [
  "classic-scanlog-core",
  "classic-shared-core",
  "classic-user-settings-core",
+ "classic-version-registry-core",
  "classic-vocabulary",
+ "log",
  "tempfile",
 ]
 
