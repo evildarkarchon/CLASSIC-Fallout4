@@ -74,7 +74,7 @@ pub enum UpdateError {
 
     /// SHA-256 of a downloaded file disagrees with the manifest-declared
     /// value. Produced during YAML Data apply when `install_atomic` returns
-    /// `FileIOError::ChecksumMismatch`.
+    /// `YamlInstallError::ChecksumMismatch`.
     #[error("SHA-256 mismatch for {file}: expected {expected}, got {actual}")]
     ChecksumMismatch {
         /// Manifest-declared file name (e.g. `CLASSIC Main.yaml`).

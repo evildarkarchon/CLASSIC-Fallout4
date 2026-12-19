@@ -880,10 +880,11 @@ That is useful for contributor ergonomics, but callers that need to preserve exa
 This crate does not replace the more specific error enums in higher layers such as:
 
 - `SettingsError` and `YamlError` in this crate's own [`yaml`](#generic-yaml-yaml) module
-- `ConfigError` in [`classic-config-core`](../../docs/api/classic-config-core.md)
+- `ConfigError` and `YamlInstallError` in [`classic-config-core`](../../docs/api/classic-config-core.md)
 - `FileIOError` in [`classic-file-io-core`](../../docs/api/classic-file-io-core.md)
+- `ResourceError`, `BackupError`, and `VersionBackupError` in [`classic-resource-core`](../../docs/api/classic-resource-core.md)
 - `FormIdValueLookupError` in [`classic-database-core`](../../docs/api/classic-database-core.md)
-- `AnalyzerError`, `CustomScanFolderError`, and `scan_run::contract::{InfrastructureError, ResumeError}` in [`classic-scanlog-core`](../../docs/api/classic-scanlog-core.md) (`ScanLogError` was internalized to `pub(crate)` per [ADR-0021](../adr/0021-consolidate-crash-log-document-parsing.md); `PapyrusError` was retired per [ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md))
+- `AnalyzerError`, `CustomScanFolderError`, `LogCollectionError`, and `scan_run::contract::{InfrastructureError, ResumeError}` in [`classic-scanlog-core`](../../docs/api/classic-scanlog-core.md) (`ScanLogError` was internalized to `pub(crate)` per [ADR-0021](../adr/0021-consolidate-crash-log-document-parsing.md); `PapyrusError` was retired per [ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md))
 
 In practice, `classic-shared-core` gives the repo a common foundation error vocabulary, but higher-level crates still define richer domain-specific errors where needed.
 

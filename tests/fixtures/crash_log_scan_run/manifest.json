@@ -553,6 +553,67 @@
         "symbols": [
           "new_for_scan"
         ]
+      },
+      {
+        "path": "business-logic/classic-file-io-core/src/lib.rs",
+        "symbols": [
+          "FileIOCore",
+          "pub mod core",
+          "pub mod similarity",
+          "calculate_similarity",
+          "similarity_ratio"
+        ]
+      },
+      {
+        "path": "business-logic/classic-file-io-core/src/hash.rs",
+        "symbols": [
+          "clear_cache",
+          "HASH_CACHE"
+        ]
+      },
+      {
+        "path": "business-logic/classic-file-io-core/src/error.rs",
+        "symbols": [
+          "ChecksumMismatch",
+          "CreateDirectoryError",
+          "WriteError",
+          "CacheError",
+          "JoinError",
+          "EncodingError"
+        ]
+      },
+      {
+        "path": "business-logic/classic-file-io-core/src/core.rs",
+        "symbols": [
+          "FileIOCore"
+        ],
+        "optional": true
+      },
+      {
+        "path": "business-logic/classic-file-io-core/src/similarity.rs",
+        "symbols": [
+          "calculate_similarity",
+          "similarity_ratio"
+        ],
+        "optional": true
+      },
+      {
+        "path": "business-logic/classic-resource-core/src/lib.rs",
+        "symbols": [
+          "pub mod game_files",
+          "GameFilesManager",
+          "FileOperation",
+          "FileOperationResult"
+        ]
+      },
+      {
+        "path": "business-logic/classic-resource-core/src/game_files.rs",
+        "symbols": [
+          "GameFilesManager",
+          "FileOperation",
+          "FileOperationResult"
+        ],
+        "optional": true
       }
     ],
     "cxx": [

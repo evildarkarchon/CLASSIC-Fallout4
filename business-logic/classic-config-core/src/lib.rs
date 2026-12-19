@@ -28,7 +28,9 @@ pub mod yamldata;
 // the YAML cache location owned below and are what the YAML Data Update
 // Channel drives; read-time `.prev` fallback is read-only inside
 // `installed_yaml_data`.
-pub use atomic_install::{InstallOutcome, RollbackOutcome, install_atomic, rollback};
+pub use atomic_install::{
+    InstallOutcome, RollbackOutcome, YamlInstallError, install_atomic, rollback,
+};
 pub use crashgen_expectation_parser::{
     CrashgenExpectationParseDiagnostic, CrashgenExpectationParseResult, parse_crashgen_expectations,
 };

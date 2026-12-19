@@ -1,111 +1,35 @@
-//! File hashing utilities for integrity verification.
+//! Stateless SHA-256 file hashing utilities for integrity verification.
 //!
-//! This module provides SHA256 hashing functionality with:
-//! - Chunked reading for memory efficiency
-//! - Bounded process-global path-keyed result caching
-//! - Comprehensive error handling
-//!
-//! ## Performance
-//! - 3-5x faster than Python hashlib implementation
-//! - Optimized 64KB chunk size for I/O throughput
-//!
-//! ## Example
-//! ```rust,no_run
-//! use classic_file_io_core::hash::FileHasher;
-//! use std::path::Path;
-//!
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let hash = FileHasher::hash_file(Path::new("game.exe"))?;
-//! println!("SHA256: {}", hash);
-//! # Ok(())
-//! # }
-//! ```
+//! Computes lowercase hexadecimal SHA-256 digests directly from disk in 64 KB
+//! chunks without any process-global cache, so out-of-band file modifications
+//! (such as patching or downgrading a game executable) are always observed.
 
 use crate::error::FileIOError;
-use quick_cache::sync::Cache;
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufReader, Read};
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
-use tracing::debug;
+use std::path::Path;
 
-/// Optimal chunk size for reading files during hashing (64KB).
-/// This balances memory usage with I/O throughput.
+/// Optimal chunk size for reading files during hashing (64 KB).
 const HASH_CHUNK_SIZE: usize = 64 * 1024;
 
-/// Maximum number of cached hashes in the process-global store.
-const HASH_CACHE_CAPACITY: usize = 1024;
-
-/// Process-global bounded hash cache keyed by the path the caller passed.
-static HASH_CACHE: LazyLock<Cache<PathBuf, String>> =
-    LazyLock::new(|| Cache::new(HASH_CACHE_CAPACITY));
-
-/// File hashing utility for integrity verification.
-///
-/// Provides SHA256 hashing backed by a single private process-global bounded
-/// `quick_cache` store (1024-entry capacity, keyed by path).
+/// Stateless SHA-256 file hashing utility.
 pub struct FileHasher;
 
 impl FileHasher {
-    /// Calculate SHA256 hash of a file with caching.
+    /// Calculates the lowercase hexadecimal SHA-256 hash of a file directly from disk.
     ///
-    /// This function reads the file in 64KB chunks for memory efficiency
-    /// and caches successful results by path in the process-global bounded
-    /// hash cache.
-    ///
-    /// # Arguments
-    /// * `path` - Path to the file to hash
-    ///
-    /// # Returns
-    /// Lowercase hexadecimal SHA256 hash string (64 characters)
+    /// Reads the file in 64 KB chunks for bounded memory usage and never serves
+    /// stale cached digests.
     ///
     /// # Errors
-    /// Returns `FileIOError` if:
-    /// - File does not exist
-    /// - Path is not a file
-    /// - File cannot be read (permissions)
-    /// - I/O error during reading
     ///
-    /// # Example
-    /// ```rust,no_run
-    /// # use classic_file_io_core::hash::FileHasher;
-    /// # use std::path::Path;
-    /// let hash = FileHasher::hash_file(Path::new("data.bin"))?;
-    /// assert_eq!(hash.len(), 64); // SHA256 is 256 bits = 64 hex chars
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
+    /// Returns [`FileIOError`] if:
+    /// - `path` does not exist ([`FileIOError::NotFound`])
+    /// - `path` is not a regular file ([`FileIOError::InvalidPath`])
+    /// - reading fails ([`FileIOError::IoError`])
     pub fn hash_file(path: &Path) -> Result<String, FileIOError> {
-        if let Some(cached_hash) = HASH_CACHE.get(path) {
-            debug!("Cache hit for hash: {}", path.display());
-            return Ok(cached_hash);
-        }
-
-        let hash = Self::hash_file_uncached(path)?;
-
-        HASH_CACHE.insert(path.to_path_buf(), hash.clone());
-        debug!("Cached hash for: {}", path.display());
-
-        Ok(hash)
-    }
-
-    /// Clear the process-global hash cache.
-    ///
-    /// Useful for testing or when files are known to have changed.
-    ///
-    /// # Example
-    /// ```rust
-    /// # use classic_file_io_core::hash::FileHasher;
-    /// FileHasher::clear_cache();
-    /// ```
-    pub fn clear_cache() {
-        HASH_CACHE.clear();
-        debug!("Hash cache cleared");
-    }
-
-    /// Calculate SHA256 for a file without mutating the cache.
-    fn hash_file_uncached(path: &Path) -> Result<String, FileIOError> {
         Self::validate_hash_target(path)?;
         Self::calculate_sha256(path)
     }
@@ -125,24 +49,17 @@ impl FileHasher {
         Ok(())
     }
 
-    /// Calculate SHA256 hash without caching (internal implementation).
-    ///
-    /// Reads file in chunks to handle large files efficiently.
     fn calculate_sha256(path: &Path) -> Result<String, FileIOError> {
-        // File::open and read errors automatically convert to IoError via #[from]
         let file = File::open(path)?;
-
         let mut reader = BufReader::with_capacity(HASH_CHUNK_SIZE, file);
         let mut hasher = Sha256::new();
         let mut buffer = vec![0u8; HASH_CHUNK_SIZE];
 
         loop {
             let bytes_read = reader.read(&mut buffer)?;
-
             if bytes_read == 0 {
                 break;
             }
-
             hasher.update(&buffer[..bytes_read]);
         }
 

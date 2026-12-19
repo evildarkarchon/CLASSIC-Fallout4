@@ -5,7 +5,7 @@
 //! Scan Folder), extracting structured timestamps from report filenames, and reading report
 //! contents with encoding detection through `classic-file-io-core`.
 
-use classic_file_io_core::{EncodingDetector, FileIOCore, FileIOError};
+use classic_file_io_core::{FileIOError, read_text_file, read_text_file_sync};
 use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -195,8 +195,7 @@ where
 ///
 /// Returns [`FileIOError`] when the file cannot be read.
 pub async fn read_report_file(path: &Path) -> Result<String, FileIOError> {
-    let io = FileIOCore::new("utf-8", "ignore", 4, 8);
-    io.read_file(path).await
+    read_text_file(path).await
 }
 
 /// Synchronously reads an Autoscan Report file with encoding detection via `classic-file-io-core`.
@@ -207,10 +206,7 @@ pub async fn read_report_file(path: &Path) -> Result<String, FileIOError> {
 ///
 /// Returns [`FileIOError`] when the file cannot be read.
 pub fn read_report_file_sync(path: &Path) -> Result<String, FileIOError> {
-    let bytes = std::fs::read(path)?;
-    let encoding = EncodingDetector::new().detect(&bytes);
-    let (decoded, _, _) = encoding.decode(&bytes);
-    Ok(decoded.into_owned())
+    read_text_file_sync(path)
 }
 
 fn dedup_key(path: &Path) -> String {

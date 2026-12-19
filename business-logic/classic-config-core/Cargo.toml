@@ -16,12 +16,6 @@ classic-shared-core = {path = "../../foundation/classic-shared-core"}
 
 classic-version-registry-core = {path = "../classic-version-registry-core"}
 
-# FileIOError, the published error type of the YAML Data install and rollback
-# operations this crate owns (src/atomic_install.rs; moved here from file I/O
-# in #248). The per-user YAML cache location is owned by this crate
-# (src/yaml_cache.rs), so config does not depend on classic-path-core.
-classic-file-io-core = {path = "../classic-file-io-core"}
-
 # Durable Publication (staging, no-clobber creation, verified backup, atomic
 # publish, and cross-process locking) for missing Local Ignore creation, the
 # Local Ignore reset critical section, and the YAML Data install path

@@ -13,8 +13,6 @@
 //! - **Resource Validation**: Check resource integrity and format
 //! - **Game-Target Backup**: Per-type (XSE, ReShade, Vulkan, ENB) backup,
 //!   restore, and removal under the game root ([`backup`])
-//! - **Game-File Operations**: Pattern-matched backup, restore, and removal of
-//!   game-root entries ([`game_files`])
 //! - **Version-Labelled Backup**: Copy a configuration file under a sanitized version label
 //!   ([`VersionBackupManager`], [`XseVersion`]); distinct from the game-target backup
 //!
@@ -45,14 +43,14 @@ pub use version_backup::{
     VersionBackupError, VersionBackupManager, VersionBackupResult, XseVersion,
 };
 
-// Game-target backup and game-file operations moved here from
-// classic-file-io-core (#250). File I/O does not re-export them: resource
-// depends on file I/O, so a re-export would close a dependency cycle.
+// Game-target backup moved here from classic-file-io-core (#250) and reports
+// its own `BackupError` (ADR-0024); zero-caller `game_files` retired under
+// ADR-0013 / ADR-0024.
 pub mod backup;
-pub mod game_files;
 
-pub use backup::{BackupInfo, BackupManager, BackupType, OpenBackupsDir, resolve_open_backups_dir};
-pub use game_files::{FileOperation, FileOperationResult, GameFilesManager};
+pub use backup::{
+    BackupError, BackupInfo, BackupManager, BackupType, OpenBackupsDir, resolve_open_backups_dir,
+};
 
 /// Resource management errors.
 #[derive(Error, Debug)]

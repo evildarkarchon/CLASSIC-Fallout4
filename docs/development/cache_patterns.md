@@ -7,7 +7,6 @@ This document describes the different caching patterns used in the CLASSIC Rust 
 | Pattern | Crate | Key Type | Value Type | Invalidation | Use Case |
 |---------|-------|----------|------------|--------------|----------|
 | File Mod-Time Cache | `classic-shared-core` (`yaml`) | `PathBuf` | YAML + metadata | Automatic (file change) | Config files |
-| Path Hash Cache | `classic-file-io-core` | `PathBuf` | `String` | Manual | File integrity |
 | Time Series Metrics | `classic-shared-core` (`performance_core`) | `String` | Rolling `Duration` stats | Manual | Performance data |
 | Typed FormID Lookup Cache | `classic-database-core` | `CacheKey` | `CacheEntry` | TTL + capacity eviction | FormID DB lookups |
 
@@ -55,36 +54,9 @@ if let Some(cached) = CACHE.get(&path) {
 
 ---
 
-### 2. Path Hash Cache
+### 2. Path Hash Cache *(Retired — ADR-0024)*
 
-**Location**: `business-logic/classic-file-io-core/src/hash.rs`
-
-**Purpose**: Cache SHA256 file hashes to avoid redundant calculations.
-
-**Key Features**:
-- Path-based keys for direct file lookup
-- Bounded 1024-entry capacity (`quick_cache`) in a single private process-global store
-- Explicit cache clearing via `FileHasher::clear_cache()`
-
-**Data Structure**:
-```rust
-static HASH_CACHE: LazyLock<quick_cache::sync::Cache<PathBuf, String>> =
-    LazyLock::new(|| quick_cache::sync::Cache::new(HASH_CACHE_CAPACITY));
-```
-
-**When to Use**:
-- File integrity verification
-- Detecting file changes via content hash
-- When the same files are hashed multiple times
-
-**Example Usage**:
-```rust
-// Single file (uses process-global bounded cache)
-let hash = FileHasher::hash_file(Path::new("game.exe"))?;
-
-// Cache cleanup
-FileHasher::clear_cache();
-```
+`classic-file-io-core`'s former freshness-blind process-global `HASH_CACHE` (`FileHasher::clear_cache()`) retired under [ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md). `FileHasher::hash_file` now computes stateless 64 KB streaming SHA-256 directly from disk so out-of-band file modifications are always observed immediately.
 
 ---
 
@@ -181,16 +153,16 @@ if let Some(entry) = query_cache.get(&key) {
    - No → Continue
 
 2. **Is the data a computed result?**
-   - Yes, file hash → **Path Hash Cache**
    - Yes, timing measurement → **Time Series Metrics**
+   - Yes, database FormID lookup → **Typed FormID Lookup Cache**
 
 ### Quick Reference
 
 | Scenario | Pattern |
 |----------|---------|
 | Parse config file once, reload if changed | File Mod-Time Cache |
-| Cache file SHA256 hashes | Path Hash Cache |
 | Track operation performance | Time Series Metrics |
+| Cache FormID SQLite lookups | Typed FormID Lookup Cache |
 ---
 
 ## Implementation Guidelines

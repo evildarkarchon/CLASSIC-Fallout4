@@ -18,7 +18,7 @@ use crate::named_record_finding_analyzer::NamedRecordFindingAnalysisResult;
 use crate::plugin_evidence_analyzer::PluginEvidenceAnalysisResult;
 use crate::scan_run::CrashLogScanSetupResult;
 use classic_config_core::{AutoscanReportPlacement, OutcomeKind, RuleSeverity};
-use classic_file_io_core::FileIOCore;
+use classic_file_io_core::write_text_file;
 use classic_version_registry_core::CrashgenVersionStatus;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,16 +32,14 @@ pub(crate) fn autoscan_report_path(log_path: &Path) -> PathBuf {
     log_path.with_file_name(format!("{stem}-AUTOSCAN.md"))
 }
 
-/// Write an Autoscan Report using the shared file I/O contract.
+/// Write an Autoscan Report using the shared stateless text writer.
 pub(crate) async fn write_autoscan_report(
-    file_io: &FileIOCore,
     log_path: &Path,
     report_lines: &[String],
 ) -> Result<PathBuf> {
     let autoscan_path = autoscan_report_path(log_path);
     let content = report_lines.join("");
-    file_io
-        .write_file(&autoscan_path, &content)
+    write_text_file(&autoscan_path, &content)
         .await
         .map_err(|error| {
             ScanLogError::ReportError(format!(

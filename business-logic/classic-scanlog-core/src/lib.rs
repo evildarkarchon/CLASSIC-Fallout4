@@ -68,8 +68,8 @@ pub use formid_finding_analyzer::{
 // Standard collection and Targeted input resolution moved here from
 // classic-file-io-core (#254); file I/O keeps no reverse re-export.
 pub use log_collection::{
-    CRASH_AUTOSCAN_PATTERN, CRASH_LOG_PATTERN, LogCollector, RejectedInput, TargetedResolution,
-    resolve_targeted_inputs,
+    CRASH_AUTOSCAN_PATTERN, CRASH_LOG_PATTERN, LogCollectionError, LogCollector, RejectedInput,
+    TargetedResolution, resolve_targeted_inputs,
 };
 pub use mod_guidance_analyzer::{
     ImportantModGuidance, ModConflictGuidance, ModGuidanceAnalysisInput, ModGuidanceAnalysisResult,

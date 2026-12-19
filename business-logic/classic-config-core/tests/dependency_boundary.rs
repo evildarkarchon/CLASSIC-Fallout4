@@ -71,4 +71,8 @@ fn config_core_has_no_atomicwrites_or_non_dev_tempfile_dependency() {
         !names.iter().any(|name| name == "tempfile"),
         "classic-config-core must keep tempfile in [dev-dependencies] only; staging is owned by classic-durable-publication"
     );
+    assert!(
+        !names.iter().any(|name| name == "classic-file-io-core"),
+        "classic-config-core must not depend on classic-file-io-core (ADR-0024); atomic_install uses YamlInstallError"
+    );
 }

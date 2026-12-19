@@ -10,13 +10,9 @@
 //! # Ownership
 //!
 //! YAML Data install and rollback policy belongs to config, which also owns
-//! the YAML cache location these operations write into (#248, ADR-0017). The
-//! module moved here from `classic-file-io-core`;
-//! `classic_file_io_core::install_atomic` and its siblings no longer exist,
-//! and file I/O does not re-export them because config depends on file I/O
-//! and the re-export would close a cycle. The error type stays [`FileIOError`]
-//! so the published error codes and every binding's projection of them are
-//! unchanged by the move.
+//! the YAML cache location these operations write into (#248, ADR-0017, ADR-0024).
+//! Failures are reported as config-owned [`YamlInstallError`], severing the
+//! former error-only dependency on `classic-file-io-core`.
 //!
 //! # Flow
 //!
@@ -32,8 +28,7 @@
 //!    lock, verifies the digest case-insensitively, deletes `source_tmp` and
 //!    aborts on mismatch, synchronizes the staged bytes, rotates `<target>` to
 //!    `<target>.prev`, and moves `source_tmp` onto `target`.
-//! 3. Map the neutral publication failure back onto the published
-//!    [`FileIOError`] codes, which are unchanged by that move.
+//! 3. Map the neutral publication failure onto config-owned [`YamlInstallError`].
 //!
 //! The rollback generation is the shared module's, not this module's: `.prev`
 //! is reachable only through `install_verified`, `rollback_installed`, and
@@ -52,7 +47,7 @@
 //!
 //! # Error surface
 //!
-//! SHA-256 mismatch is surfaced via the [`FileIOError::ChecksumMismatch`]
+//! SHA-256 mismatch is surfaced via the [`YamlInstallError::ChecksumMismatch`]
 //! variant so callers can distinguish integrity failures from ordinary I/O
 //! errors without pattern-matching on error strings.
 //!
@@ -74,8 +69,50 @@
 //! `rollback_installed`.
 
 use classic_durable_publication::{self as durable_publication, LockPolicy};
-use classic_file_io_core::FileIOError;
 use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+/// Typed errors returned by [`install_atomic`] and [`rollback`].
+#[derive(Debug, Error)]
+pub enum YamlInstallError {
+    /// Standard I/O error occurred while reading a staged file.
+    #[error("I/O error: {0}")]
+    IoError(#[from] std::io::Error),
+
+    /// Requested staged file does not exist.
+    #[error("File not found: {0}")]
+    NotFound(String),
+
+    /// Target or staged file path violated an install/rollback precondition.
+    #[error("Invalid path: {0}")]
+    InvalidPath(String),
+
+    /// Lock acquisition, file staging, rename, or synchronization failed.
+    #[error("Failed to write file {path}: {source}")]
+    WriteError {
+        /// Path involved in the failed operation.
+        path: PathBuf,
+        /// Underlying I/O error.
+        source: std::io::Error,
+    },
+
+    /// SHA-256 integrity check failed during an atomic install.
+    ///
+    /// The `expected` value comes from the authoritative source (e.g., a
+    /// release manifest) and `actual` is the digest computed from the
+    /// downloaded bytes. `path` is the temporary file whose content failed
+    /// verification; it is deleted before this error is returned so callers
+    /// never see a tainted file on disk.
+    #[error("SHA-256 mismatch for {path}: expected {expected}, got {actual}")]
+    ChecksumMismatch {
+        /// Path to the source file whose content failed verification.
+        path: PathBuf,
+        /// Manifest-declared (expected) digest.
+        expected: String,
+        /// Digest actually computed from file bytes.
+        actual: String,
+    },
+}
 
 /// Outcome of a successful [`install_atomic`] call.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,40 +155,36 @@ fn install_lock_policy() -> LockPolicy {
     LockPolicy::sibling(LOCK_SUFFIX)
 }
 
-/// Map a neutral durable-publication failure onto the published [`FileIOError`] codes.
+/// Map a neutral durable-publication failure onto [`YamlInstallError`].
 ///
-/// The published error surface of [`install_atomic`] is unchanged by moving
-/// onto the shared module, so this is a translation of an existing contract
-/// rather than a new one: every stage failure and every lock failure was
-/// already a [`FileIOError::WriteError`] naming the same path, and a digest
-/// mismatch was already a [`FileIOError::ChecksumMismatch`] carrying the
-/// caller's expected digest verbatim.
+/// Every stage failure and lock failure becomes [`YamlInstallError::WriteError`]
+/// naming the same path, and a digest mismatch becomes
+/// [`YamlInstallError::ChecksumMismatch`] carrying the caller's expected digest
+/// verbatim.
 ///
 /// The two backup variants are unreachable here — `install_verified` publishes
 /// no backup — but they are mapped rather than panicked on, so that a change in
 /// the shared enum cannot turn into an abort in an install path.
-fn map_publication_error(error: durable_publication::PublicationError) -> FileIOError {
+fn map_publication_error(error: durable_publication::PublicationError) -> YamlInstallError {
     use durable_publication::PublicationError as Failure;
 
     match error {
         Failure::Stage { path, source, .. }
         | Failure::LockOpen { path, source }
-        | Failure::LockAcquire { path, source } => FileIOError::WriteError { path, source },
+        | Failure::LockAcquire { path, source } => YamlInstallError::WriteError { path, source },
         Failure::DigestMismatch {
             path,
             expected,
             actual,
-        } => FileIOError::ChecksumMismatch {
+        } => YamlInstallError::ChecksumMismatch {
             path,
             expected,
             actual: actual.sha256_hex(),
         },
-        // The prior implementation reached the staged bytes through the shared
-        // file hasher, whose open and read failures surfaced as `IoError`.
         Failure::StagedUnreadable { source, .. } | Failure::BackupUnreadable { source, .. } => {
-            FileIOError::IoError(source)
+            YamlInstallError::IoError(source)
         }
-        Failure::BackupMismatch { path, .. } => FileIOError::WriteError {
+        Failure::BackupMismatch { path, .. } => YamlInstallError::WriteError {
             path,
             source: std::io::Error::other(
                 "published backup bytes differ from the retained original",
@@ -164,42 +197,42 @@ fn map_publication_error(error: durable_publication::PublicationError) -> FileIO
 /// `<target>.prev` and verifying the SHA-256 digest before any rename.
 ///
 /// `expected_sha256` is compared case-insensitively so callers can pass either
-/// the lowercase `FileHasher` output or an uppercase manifest value.
+/// a lowercase or uppercase hex digest.
 ///
 /// # Errors
 ///
-/// - [`FileIOError::InvalidPath`] — `source_tmp` does not live in the same
-///   directory as `target` (same-directory rename invariant), or `target` has
-///   no parent directory.
-/// - [`FileIOError::NotFound`] — `source_tmp` does not exist.
-/// - [`FileIOError::ChecksumMismatch`] — SHA-256 of `source_tmp` does not match
+/// - [`YamlInstallError::InvalidPath`] — `source_tmp` does not live in the same
+///   directory as `target` (same-directory rename invariant), `target` has
+///   no parent directory, or `source_tmp` is not a regular file.
+/// - [`YamlInstallError::NotFound`] — `source_tmp` does not exist.
+/// - [`YamlInstallError::ChecksumMismatch`] — SHA-256 of `source_tmp` does not match
 ///   `expected_sha256`. The temporary file is deleted before this error is
 ///   returned.
-/// - [`FileIOError::WriteError`] — the install lock could not be taken, or any
+/// - [`YamlInstallError::WriteError`] — the install lock could not be taken, or any
 ///   of the underlying renames or synchronization calls failed.
-/// - [`FileIOError::IoError`] — `source_tmp` could not be read for digest
+/// - [`YamlInstallError::IoError`] — `source_tmp` could not be read for digest
 ///   verification.
 pub fn install_atomic(
     target: &Path,
     source_tmp: &Path,
     expected_sha256: &str,
-) -> Result<InstallOutcome, FileIOError> {
+) -> Result<InstallOutcome, YamlInstallError> {
     let parent = target.parent().ok_or_else(|| {
-        FileIOError::InvalidPath(format!(
+        YamlInstallError::InvalidPath(format!(
             "target has no parent directory: {}",
             target.display()
         ))
     })?;
 
     let tmp_parent = source_tmp.parent().ok_or_else(|| {
-        FileIOError::InvalidPath(format!(
+        YamlInstallError::InvalidPath(format!(
             "source_tmp has no parent directory: {}",
             source_tmp.display()
         ))
     })?;
 
     if !paths_refer_to_same_directory(parent, tmp_parent) {
-        return Err(FileIOError::InvalidPath(format!(
+        return Err(YamlInstallError::InvalidPath(format!(
             "source_tmp must live in the same directory as target (target parent: {}, tmp parent: {})",
             parent.display(),
             tmp_parent.display(),
@@ -207,15 +240,13 @@ pub fn install_atomic(
     }
 
     if !source_tmp.exists() {
-        return Err(FileIOError::NotFound(source_tmp.display().to_string()));
+        return Err(YamlInstallError::NotFound(source_tmp.display().to_string()));
     }
 
     // A directory (or anything else that is not a regular file) at the staged
-    // path is a caller mistake rather than an integrity failure, and it was
-    // already reported this way when the shared file hasher validated its
-    // target. Keep it here, where "what counts as an installable file" belongs.
+    // path is a caller mistake rather than an integrity failure.
     if !source_tmp.is_file() {
-        return Err(FileIOError::InvalidPath(format!(
+        return Err(YamlInstallError::InvalidPath(format!(
             "Path is not a file: {}",
             source_tmp.display()
         )));
@@ -273,9 +304,9 @@ pub fn install_atomic(
 /// - If `<target>.prev` exists but `target` does not (interrupted-install
 ///   recovery): the previous copy is promoted to the canonical path without
 ///   swapping.
-pub fn rollback(target: &Path) -> Result<RollbackOutcome, FileIOError> {
+pub fn rollback(target: &Path) -> Result<RollbackOutcome, YamlInstallError> {
     if target.parent().is_none() {
-        return Err(FileIOError::InvalidPath(format!(
+        return Err(YamlInstallError::InvalidPath(format!(
             "target has no parent directory: {}",
             target.display()
         )));
@@ -291,7 +322,7 @@ pub fn rollback(target: &Path) -> Result<RollbackOutcome, FileIOError> {
         }
         durable_publication::Rollback::RolledBack(publication) => {
             // Post-rollback durability uncertainty is logged and explicitly
-            // consumed rather than changing `RollbackOutcome` or `FileIOError`
+            // consumed rather than changing `RollbackOutcome` or `YamlInstallError`
             // (tracked separately under #153).
             if let durable_publication::Durability::Unknown(source) = publication.into_durability()
             {
