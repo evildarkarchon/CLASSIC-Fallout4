@@ -4,42 +4,64 @@
 #include <QDebug>
 #include <QTimer>
 
+#include <optional>
+
 #include "classic_cxx_bridge/scanner.h"
 #include "rust/cxx.h"
 
-PapyrusWorker::PapyrusWorker(QObject* parent)
-    : QObject(parent)
+namespace {
+PapyrusMonitorStats toMonitorStats(const classic::scanner::PapyrusStatsDto& dto)
 {
+    return PapyrusMonitorStats{
+        dto.dumps,
+        dto.stacks,
+        dto.warnings,
+        dto.errors,
+        dto.lines_processed,
+        dto.dumps_stacks_ratio,
+    };
+}
+} // namespace
+
+struct PapyrusWorker::Impl {
+    std::optional<rust::Box<classic::scanner::CxxPapyrusMonitor>> monitor;
+};
+
+PapyrusWorker::PapyrusWorker(QObject* parent, int pollIntervalMs)
+    : QObject(parent)
+    , m_impl(std::make_unique<Impl>())
+    , m_pollIntervalMs(pollIntervalMs > 0 ? pollIntervalMs : kDefaultPollIntervalMs)
+{
+    qRegisterMetaType<PapyrusMonitorStats>("PapyrusMonitorStats");
+}
+
+PapyrusWorker::~PapyrusWorker()
+{
+    stop();
 }
 
 void PapyrusWorker::start(const QString& logPath)
 {
-    try {
-        // Create the Rust PapyrusAnalyzer via CXX bridge.
-        // rust::Box<CxxPapyrusAnalyzer> is move-only; we release() it into
-        // a raw pointer so we can store it as a member without exposing
-        // the CXX-generated type in the header.
-        auto analyzer = classic::scanner::papyrus_analyzer_new(classic::toRustString(logPath));
-        m_analyzer = analyzer.into_raw();
+    stop();
+    m_logPath = logPath;
 
-        // Check log exists before starting
-        auto* rawAnalyzer = static_cast<classic::scanner::CxxPapyrusAnalyzer*>(m_analyzer);
-        if (!classic::scanner::papyrus_log_exists(*rawAnalyzer)) {
-            emit monitoringError(QStringLiteral("Papyrus log file not found: ") + logPath);
+    try {
+        m_impl->monitor.emplace(classic::scanner::papyrus_monitor_new(classic::toRustString(logPath)));
+        qDebug() << "PapyrusWorker: monitoring started for" << logPath;
+
+        // Run an immediate first poll so Waiting / Attached / ReadError state renders without
+        // waiting for the first periodic QTimer tick.
+        onPollTimer();
+
+        if (!m_impl->monitor.has_value()) {
             return;
         }
 
-        // Initialize monitoring (positions cursor at end of file)
-        classic::scanner::papyrus_start_monitoring(*rawAnalyzer);
-
-        qDebug() << "PapyrusWorker: monitoring started for" << logPath;
-
-        // Start 1-second polling timer
-        m_timer = new QTimer(this);
-        m_timer->setInterval(1000);
-        connect(m_timer, &QTimer::timeout, this, &PapyrusWorker::onPollTimer);
-        m_timer->start();
-
+        if (!m_timer) {
+            m_timer = new QTimer(this);
+            connect(m_timer, &QTimer::timeout, this, &PapyrusWorker::onPollTimer);
+        }
+        m_timer->start(m_pollIntervalMs);
     } catch (const rust::Error& e) {
         emit monitoringError(QString::fromUtf8(e.what()));
     } catch (const std::exception& e) {
@@ -49,32 +71,43 @@ void PapyrusWorker::start(const QString& logPath)
 
 void PapyrusWorker::stop()
 {
-    qDebug() << "PapyrusWorker: monitoring stopped";
-    if (m_timer) {
+    if (m_timer && m_timer->isActive()) {
         m_timer->stop();
     }
 
-    // Clean up the Rust analyzer by re-wrapping it in a Box (which drops it)
-    if (m_analyzer) {
-        auto* rawAnalyzer = static_cast<classic::scanner::CxxPapyrusAnalyzer*>(m_analyzer);
-        // Reconstruct Box to trigger Rust Drop
-        rust::Box<classic::scanner::CxxPapyrusAnalyzer>::from_raw(rawAnalyzer);
-        m_analyzer = nullptr;
+    if (m_impl && m_impl->monitor.has_value()) {
+        qDebug() << "PapyrusWorker: monitoring stopped";
+        m_impl->monitor.reset();
     }
 }
 
 void PapyrusWorker::onPollTimer()
 {
-    if (!m_analyzer) {
+    if (!m_impl || !m_impl->monitor.has_value()) {
         return;
     }
 
     try {
-        auto* rawAnalyzer = static_cast<classic::scanner::CxxPapyrusAnalyzer*>(m_analyzer);
-        auto stats = classic::scanner::papyrus_check_updates(*rawAnalyzer);
-
-        emit statsUpdated(stats.dumps, stats.stacks, stats.warnings, stats.errors, stats.lines_processed,
-                          stats.dumps_stacks_ratio);
+        const auto step = classic::scanner::papyrus_monitor_poll(**m_impl->monitor);
+        switch (step.kind) {
+        case classic::scanner::PapyrusPollEventKind::NoChange:
+            break;
+        case classic::scanner::PapyrusPollEventKind::Waiting:
+            emit waitingForLog(m_logPath);
+            break;
+        case classic::scanner::PapyrusPollEventKind::Attached:
+        case classic::scanner::PapyrusPollEventKind::Updated:
+            emit statsUpdated(toMonitorStats(step.stats));
+            emit monitoringActive(m_logPath);
+            break;
+        case classic::scanner::PapyrusPollEventKind::Rotated:
+            emit statsUpdated(toMonitorStats(step.stats));
+            emit logRotated(m_logPath);
+            break;
+        case classic::scanner::PapyrusPollEventKind::ReadError:
+            emit monitoringError(classic::toQString(step.error_message));
+            break;
+        }
     } catch (const rust::Error& e) {
         emit monitoringError(QString::fromUtf8(e.what()));
     } catch (const std::exception& e) {

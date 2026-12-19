@@ -197,6 +197,18 @@ C++ frontends branch solely on the frozen `outcome` / `severity` **Vocabulary To
 
 ---
 
+## Papyrus Monitor poll errors (ADR-0022)
+
+`classic_scanlog_core::PapyrusMonitor::poll_once()` returns `Option<PapyrusPollEvent>`. Missing-file transitions (`ErrorKind::NotFound`) emit `PapyrusPollEvent::Waiting` rather than an error, while any other open, metadata, directory-target, seek, or read I/O failure is treated as non-fatal and emitted as `Some(PapyrusPollEvent::ReadError(String))` without destroying valid attached state so subsequent polls recover automatically once the file is readable.
+
+| Surface | Failure shape |
+| --- | --- |
+| C++ (CXX, `classic::scanner`) | `papyrus_monitor_new(log_path)` and `papyrus_monitor_poll(monitor)` never throw for poll I/O failures. `papyrus_monitor_poll` returns the non-throwing typed poll-error DTO envelope `PapyrusPollStepDto { kind: PapyrusPollEventKind::ReadError, error_message, stats }`, carrying the non-empty `error_message` alongside the monitor's current last-known `stats` (`PapyrusStatsDto`) rather than throwing `rust::Error` or swallowing read failures. |
+
+C++ frontends branch on `kind` (`PapyrusPollEventKind`), display `error_message` on `ReadError`, and keep their polling timer active so monitoring recovers automatically. See [`classic-cpp-bridge-data-entrypoints.md`](classic-cpp-bridge-data-entrypoints.md#papyrus-monitor), [`classic-scanlog-core.md`](classic-scanlog-core.md), and [ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md).
+
+---
+
 ## Why The Bridge Uses Sentinels
 
 **C++ uses empty-string sentinels** because Qt callers (`classic-gui/`) are written to check `.isEmpty()` and display "not found" UI. Changing to exceptions would break existing call sites and require rewriting the GUI error handling flow.

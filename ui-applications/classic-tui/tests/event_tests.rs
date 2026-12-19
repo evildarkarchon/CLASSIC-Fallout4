@@ -1,4 +1,6 @@
-use classic_tui::app::{App, Overlay, ReportEntry, TabIndex};
+use classic_scanlog_core::PapyrusStats;
+use classic_shared_core::get_runtime;
+use classic_tui::app::{App, Overlay, PapyrusMonitorStatus, ReportEntry, TabIndex};
 use classic_tui::results_markdown::MarkdownLink;
 use classic_tui::tabs::main_tab::MainFocus;
 use crossterm::event::{
@@ -9,7 +11,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[test]
 fn keyboard_tab_traversal_moves_focus() {
@@ -54,6 +56,118 @@ fn f8_opens_the_retained_scan_summary_overlay() {
     app.handle_event(Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)));
 
     assert_eq!(app.scan_summary_scroll, 1);
+}
+
+#[test]
+fn f7_opens_and_closes_papyrus_monitor_overlay_with_esc_and_f7() {
+    let mut app = App::new_for_testing();
+
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE)));
+    assert_eq!(app.active_overlay, Some(Overlay::PapyrusMonitor));
+    assert!(!app.is_papyrus_polling());
+
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE)));
+    assert_eq!(app.active_overlay, None);
+
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE)));
+    assert_eq!(app.active_overlay, Some(Overlay::PapyrusMonitor));
+
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    assert_eq!(app.active_overlay, None);
+}
+
+#[test]
+fn main_options_papyrus_button_opens_papyrus_monitor_overlay_via_enter_and_click() {
+    let backend = TestBackend::new(120, 40);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    let mut app = App::new_for_testing();
+    app.active_tab = TabIndex::MainOptions;
+    app.main_focus = MainFocus::Papyrus;
+
+    app.handle_event(Event::Key(KeyEvent::new(
+        KeyCode::Enter,
+        KeyModifiers::NONE,
+    )));
+    assert_eq!(app.active_overlay, Some(Overlay::PapyrusMonitor));
+
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    assert_eq!(app.active_overlay, None);
+
+    terminal
+        .draw(|frame| app.render(frame))
+        .expect("draw frame");
+
+    let papyrus_area = app.click_areas.main.papyrus;
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: papyrus_area.x + 1,
+        row: papyrus_area.y + 1,
+        modifiers: KeyModifiers::NONE,
+    };
+    app.handle_event(Event::Mouse(click));
+    assert_eq!(app.active_overlay, Some(Overlay::PapyrusMonitor));
+}
+
+#[test]
+fn papyrus_monitor_esc_f7_and_ctrl_c_stop_polling_and_reset_state() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let log_path = root.path().join("Logs").join("Papyrus.0.log");
+    std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+    std::fs::write(&log_path, "[01/01/2026] init\n").unwrap();
+
+    let settings_yaml = format!(
+        "schema_version: \"1.0\"\nCLASSIC_Settings:\n  Papyrus Log Path: '{}'\n",
+        log_path.display()
+    );
+    std::fs::write(root.path().join("CLASSIC Settings.yaml"), settings_yaml).unwrap();
+
+    let mut app = App::new_with_settings_root(root.path(), None);
+
+    // 1. Open via F7, receive initial event, close via Esc.
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE)));
+    assert_eq!(app.active_overlay, Some(Overlay::PapyrusMonitor));
+    assert!(app.is_papyrus_polling());
+    let first = get_runtime()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_millis(500), app.async_rx.recv()).await
+        })
+        .expect("initial poll event should arrive promptly")
+        .expect("channel open");
+    app.handle_async_message(first);
+    assert_eq!(
+        app.papyrus_monitor_status(),
+        &PapyrusMonitorStatus::Monitoring
+    );
+
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    assert_eq!(app.active_overlay, None);
+    assert!(!app.is_papyrus_polling());
+    assert_eq!(app.papyrus_monitor_status(), &PapyrusMonitorStatus::Idle);
+    assert!(app.papyrus_monitor_path().is_none());
+    assert_eq!(app.papyrus_monitor_stats(), &PapyrusStats::default());
+
+    // 2. Reopen via F7, close via F7.
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE)));
+    assert!(app.is_papyrus_polling());
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE)));
+    assert_eq!(app.active_overlay, None);
+    assert!(!app.is_papyrus_polling());
+    assert_eq!(app.papyrus_monitor_status(), &PapyrusMonitorStatus::Idle);
+
+    // 3. Reopen via F7, quit via Ctrl+C while overlay is open.
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE)));
+    assert!(app.is_papyrus_polling());
+    assert!(!app.should_quit);
+
+    app.handle_event(Event::Key(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+    )));
+    assert!(app.should_quit);
+    assert_eq!(app.active_overlay, None);
+    assert!(!app.is_papyrus_polling());
+    assert_eq!(app.papyrus_monitor_status(), &PapyrusMonitorStatus::Idle);
+    assert!(app.papyrus_monitor_path().is_none());
 }
 
 #[test]

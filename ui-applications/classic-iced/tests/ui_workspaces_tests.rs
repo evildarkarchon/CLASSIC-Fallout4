@@ -20,13 +20,13 @@ use classic_iced::shell::workflow::commit_user_settings_update_blocking;
 use classic_iced::theme::layout;
 use classic_iced::widgets::split_pane::{DIVIDER_HANDLE_WIDTH, split_pane_widths};
 use classic_iced::workspaces::backups::{self, BackupOperationKind, BackupTargetSnapshot};
-use classic_iced::workspaces::papyrus::{self, PapyrusPollEvent};
+use classic_iced::workspaces::papyrus;
 use classic_iced::workspaces::results::{self, LARGE_REPORT_THRESHOLD_BYTES, ReportViewerState};
 use classic_iced::workspaces::settings;
 use classic_iced::workspaces::updates::{self, YamlCheckResult};
 use classic_resource_core::{BackupType, OpenBackupsDir};
-use classic_scanlog_core::PapyrusStats;
 use classic_scanlog_core::report_discovery::{DiscoveredReport, parse_report_filename_timestamp};
+use classic_scanlog_core::{PapyrusPollEvent, PapyrusStats};
 use classic_update_core::{
     AppNotificationDisplayContent, AppUpdateOutcome, ApprovedYamlFile, Classification,
     UpdateDisplaySeverity, YamlApplyDisplayContent, YamlCheckDisplayContent,

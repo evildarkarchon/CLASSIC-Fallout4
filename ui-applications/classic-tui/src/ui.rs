@@ -1,11 +1,11 @@
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Position, Rect};
 use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Text};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Borders, Gauge, Paragraph, Tabs, Wrap};
 
 use crate::PresentedLine;
-use crate::app::{App, ClickAreas, Overlay, TabIndex};
+use crate::app::{App, ClickAreas, Overlay, PapyrusMonitorStatus, TabIndex};
 use crate::tabs::articles_tab::{ArticlesTabRenderData, render_articles_tab};
 use crate::tabs::backup_tab::{BackupTabRenderData, render_backup_tab};
 use crate::tabs::main_tab::{MainFocus, MainTabRenderData, render_main_tab};
@@ -66,7 +66,7 @@ impl App {
                     focus: self.main_focus,
                     scan_in_progress: self.scan_in_progress,
                     update_checking: self.update_checking,
-                    papyrus_active: self.papyrus_active,
+                    papyrus_active: self.is_papyrus_monitor_active(),
                     staging_validation: self.staging_validation_state(),
                     custom_validation: self.custom_validation_state(),
                 };
@@ -178,13 +178,10 @@ impl App {
             return;
         };
 
-        let (maximum_width, maximum_height) = if matches!(
-            overlay,
-            Overlay::Help | Overlay::ScanSummary | Overlay::LocalIgnoreRecovery
-        ) {
-            (88, 22)
-        } else {
-            (68, 11)
+        let (maximum_width, maximum_height) = match overlay {
+            Overlay::Help | Overlay::ScanSummary | Overlay::LocalIgnoreRecovery => (88, 22),
+            Overlay::PapyrusMonitor => (96, 16),
+            _ => (68, 11),
         };
         let width = area.width.min(maximum_width);
         let height = area.height.min(maximum_height);
@@ -214,6 +211,7 @@ impl App {
                 "Local Ignore Recovery Required",
                 severity_styled(&self.local_ignore_recovery_lines()),
             ),
+            Overlay::PapyrusMonitor => ("Papyrus Monitor", self.papyrus_monitor_overlay_text()),
             Overlay::ConfirmRemoveBackup(backup_type) => {
                 let text = format!(
                     "Remove {} backup?\n\nThis will delete all backed up files permanently.\n\nPress Enter to confirm, Esc to cancel",
@@ -251,6 +249,147 @@ impl App {
         };
 
         frame.render_widget(paragraph, overlay_area);
+    }
+
+    fn papyrus_monitor_overlay_text(&self) -> Text<'static> {
+        let (status_line, status_color, waiting_hint) = match self.papyrus_monitor_status() {
+            PapyrusMonitorStatus::NotConfigured => {
+                return Text::from(vec![
+                    Line::from("Papyrus Monitor is not configured").style(
+                        Style::default()
+                            .fg(theme::WARNING)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Line::from(""),
+                    Line::from(
+                        "Configure Documents Folder or Papyrus Log Path in User Settings \
+                         (CLASSIC Settings.yaml) to monitor Papyrus.0.log.",
+                    ),
+                    Line::from(""),
+                    Line::from("Press Esc or F7 to close.")
+                        .style(Style::default().fg(theme::TEXT_MUTED)),
+                ]);
+            }
+            PapyrusMonitorStatus::Waiting => (
+                "Status: Waiting — Waiting for Papyrus.0.log...".to_string(),
+                theme::WARNING,
+                Some("Ensure Papyrus logging is enabled and launch the game."),
+            ),
+            PapyrusMonitorStatus::Monitoring => (
+                "Status: Monitoring — Live updates active".to_string(),
+                theme::SUCCESS_TEXT,
+                None,
+            ),
+            PapyrusMonitorStatus::Rotated => (
+                "Status: Rotated — Log rotated, counters reset".to_string(),
+                theme::WARNING,
+                None,
+            ),
+            PapyrusMonitorStatus::Error(message) => {
+                (format!("Status: Error — {message}"), theme::ERROR, None)
+            }
+            PapyrusMonitorStatus::Idle => ("Status: Stopped".to_string(), theme::TEXT_MUTED, None),
+        };
+
+        let path_display = self
+            .papyrus_monitor_path()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "(none)".to_string());
+
+        let stats = self.papyrus_monitor_stats();
+        let dumps_color = if stats.dumps > 0 {
+            theme::NOTICE
+        } else {
+            theme::TEXT_PRIMARY
+        };
+        let stacks_color = if stats.stacks > 0 {
+            theme::NOTICE
+        } else {
+            theme::TEXT_PRIMARY
+        };
+        let warnings_color = if stats.warnings > 0 {
+            theme::WARNING
+        } else {
+            theme::TEXT_PRIMARY
+        };
+        let errors_color = if stats.errors > 0 {
+            theme::ERROR
+        } else {
+            theme::TEXT_PRIMARY
+        };
+
+        let mut lines = vec![
+            Line::from(status_line).style(
+                Style::default()
+                    .fg(status_color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Line::from(vec![
+                Span::styled("Path: ", Style::default().fg(theme::TEXT_MUTED)),
+                Span::styled(path_display, Style::default().fg(theme::TEXT_PRIMARY)),
+            ]),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled("Dumps:           ", Style::default().fg(theme::TEXT_MUTED)),
+                Span::styled(
+                    format!("{:<12}", stats.dumps),
+                    Style::default()
+                        .fg(dumps_color)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("Warnings:        ", Style::default().fg(theme::TEXT_MUTED)),
+                Span::styled(
+                    stats.warnings.to_string(),
+                    Style::default()
+                        .fg(warnings_color)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled("Stacks:          ", Style::default().fg(theme::TEXT_MUTED)),
+                Span::styled(
+                    format!("{:<12}", stats.stacks),
+                    Style::default()
+                        .fg(stacks_color)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("Errors:          ", Style::default().fg(theme::TEXT_MUTED)),
+                Span::styled(
+                    stats.errors.to_string(),
+                    Style::default()
+                        .fg(errors_color)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled("Lines Processed: ", Style::default().fg(theme::TEXT_MUTED)),
+                Span::styled(
+                    format!("{:<12}", stats.lines_processed),
+                    Style::default()
+                        .fg(theme::TEXT_PRIMARY)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("Dumps/Stacks:    ", Style::default().fg(theme::TEXT_MUTED)),
+                Span::styled(
+                    format!("{:.2}", stats.dumps_to_stacks_ratio()),
+                    Style::default()
+                        .fg(theme::TEXT_PRIMARY)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            Line::from(""),
+        ];
+
+        if let Some(hint) = waiting_hint {
+            lines.push(Line::from(hint).style(Style::default().fg(theme::TEXT_MUTED)));
+        }
+
+        lines.push(
+            Line::from("Press Esc or F7 to close and stop monitoring.")
+                .style(Style::default().fg(theme::TEXT_MUTED)),
+        );
+
+        Text::from(lines)
     }
 
     fn render_cursor(&self, frame: &mut Frame<'_>) {

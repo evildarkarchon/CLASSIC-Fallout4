@@ -3,6 +3,7 @@
 #include "core/guiusersettings.h"
 #include "widgets/adaptiveprogressbar.h"
 #include "workers/scanrunpresentation.h"
+#include <cstdint>
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QLineEdit>
@@ -33,11 +34,16 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
-    explicit MainWindow(QWidget* parent = nullptr);
+    /// Optional `dataRootOverride` and `runStartup = false` allow deterministic UI testing against
+    /// an isolated installation root without triggering interactive startup workflows.
+    explicit MainWindow(QWidget* parent = nullptr, const QString& dataRootOverride = QString(),
+                        bool runStartup = true);
     ~MainWindow() override;
 
     void setVersion(const QString& version);
     void setStatusMessage(const QString& message);
+    /// Overrides the Papyrus Monitor worker poll cadence (used by GUI tests for fast polling).
+    void setPapyrusPollIntervalMs(int intervalMs);
 
 private:
     void setupUi();
@@ -82,6 +88,9 @@ private:
     bool handleTargetedDrop(QDropEvent* event);
     void acknowledgeTargetedDrop(int addedCount, int duplicateCount, int nonLocalCount, bool unsupportedPayload,
                                  bool wrongTab);
+    void startPapyrusWorker(const QString& logPath);
+    void stopPapyrusMonitoring(const QString& statusMessage = QStringLiteral("Papyrus monitoring stopped"));
+    void syncPapyrusMonitorWithSettings();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -165,8 +174,13 @@ private:
 
     // Papyrus monitoring state
     PapyrusDialog* m_papyrusDialog = nullptr;
+    QString m_activePapyrusLogPath;
+    uint64_t m_papyrusSessionId = 0;
+    bool m_papyrusWasMonitoring = false;
+    int m_papyrusPollIntervalMs = 1000;
 
     // Data root paths
+    QString m_dataRootOverride;
     QString m_dataRoot;
     QString m_dataDir;
     classic::gui::GuiUserSettingsSnapshot m_guiSettings;

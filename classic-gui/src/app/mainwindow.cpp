@@ -19,6 +19,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QSet>
+#include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QSpacerItem>
 #include <QSplitter>
@@ -188,8 +189,9 @@ void logInteractiveStartupOutcomes(const classic::gui::GuiUserSettingsInteractiv
 
 // ── Construction / Destruction ─────────────────────────────────────
 
-MainWindow::MainWindow(QWidget* parent)
+MainWindow::MainWindow(QWidget* parent, const QString& dataRootOverride, bool runStartup)
     : QMainWindow(parent)
+    , m_dataRootOverride(dataRootOverride)
 {
     setAcceptDrops(true);
     setupUi();
@@ -197,11 +199,16 @@ MainWindow::MainWindow(QWidget* parent)
     loadSettings();
     initializeControllers();
     connectSignals();
-    runStartupWorkflows();
+    if (runStartup) {
+        runStartupWorkflows();
+    }
 }
 
 MainWindow::~MainWindow()
 {
+    if (m_papyrusDialog || (m_threadManager && m_threadManager->isRunning(QStringLiteral("papyrus")))) {
+        stopPapyrusMonitoring();
+    }
     if (m_geometryInitialized && m_lastTabIndex >= 0) {
         saveTabGeometry(m_lastTabIndex);
     }
@@ -250,6 +257,11 @@ void MainWindow::setStatusMessage(const QString& message)
     fmt.replace(QStringLiteral("%v"), QStringLiteral("%%v"));
     fmt.replace(QStringLiteral("%m"), QStringLiteral("%%m"));
     m_progressBar->setFormat(fmt);
+}
+
+void MainWindow::setPapyrusPollIntervalMs(int intervalMs)
+{
+    m_papyrusPollIntervalMs = intervalMs > 0 ? intervalMs : PapyrusWorker::kDefaultPollIntervalMs;
 }
 
 // ── UI Setup ───────────────────────────────────────────────────────
@@ -716,9 +728,10 @@ void MainWindow::loadSettings()
     m_updateCheckOnStartup = m_guiSettings.update.updateCheck;
     m_autoSwitchToResultsAfterScan = m_guiSettings.frontend.autoSwitchAfterScan;
 
-    m_dataRoot = findDataRoot();
+    m_dataRoot = m_dataRootOverride.isEmpty() ? findDataRoot() : m_dataRootOverride;
     if (m_dataRoot.isEmpty()) {
         m_dataDir = QString();
+        syncPapyrusMonitorWithSettings();
         return;
     }
     m_dataDir = m_dataRoot + QStringLiteral("/CLASSIC Data");
@@ -755,6 +768,8 @@ void MainWindow::loadSettings()
     if (m_resultsController) {
         initResultsReportDir();
     }
+
+    syncPapyrusMonitorWithSettings();
 }
 
 void MainWindow::saveRememberedPath(RememberedPath path)
@@ -1630,7 +1645,7 @@ void MainWindow::onTogglePapyrusMonitor()
     bool isChecked = m_btnPapyrusMonitor->isChecked();
 
     if (isChecked) {
-        // Starting monitoring: read Papyrus log path from settings
+        // Starting monitoring: read resolved Papyrus log path from typed User Settings
         if (m_dataDir.isEmpty()) {
             QMessageBox::warning(this, QStringLiteral("Error"), QStringLiteral("CLASSIC Data directory not found."));
             m_btnPapyrusMonitor->setChecked(false);
@@ -1640,69 +1655,149 @@ void MainWindow::onTogglePapyrusMonitor()
         QString papyrusLogPath;
         try {
             const auto setup = classic::gui::GuiUserSettings::open(m_dataRoot);
-            papyrusLogPath = setup.gameSetup.papyrusLog.value_or(QString{});
+            papyrusLogPath = setup.gameSetup.resolvedPapyrusLog.value_or(QString{});
         } catch (...) {
             // The warning below explains the unavailable typed path to the user.
         }
 
         if (papyrusLogPath.isEmpty()) {
-            QMessageBox::warning(this, QStringLiteral("Error"),
-                                 QStringLiteral("Papyrus log path is not configured.\n"
-                                                "The path is usually:\n"
-                                                "<Documents>/My Games/Fallout4/Logs/Script/Papyrus.0.log\n\n"
-                                                "Please set it in Settings."));
+            QMessageBox::warning(
+                this, QStringLiteral("Error"),
+                QStringLiteral("Papyrus log path is not configured.\n\n"
+                               "Configure either Documents Folder (for <Documents>/Logs/Script/Papyrus.0.log) "
+                               "or Papyrus Log Path in Settings."));
             m_btnPapyrusMonitor->setChecked(false);
             return;
         }
 
         // Update button appearance
         m_btnPapyrusMonitor->setText(QStringLiteral("STOP PAPYRUS MONITORING"));
-        setStatusMessage(QStringLiteral("Papyrus monitoring active"));
 
-        // Create worker + thread
-        auto* thread = new QThread();
-        auto* worker = new PapyrusWorker();
-
-        // Create the monitoring dialog
+        // Create the non-modal monitoring dialog
         m_papyrusDialog = new PapyrusDialog(this);
+        connect(m_papyrusDialog, &PapyrusDialog::stopRequested, this, [this]() { stopPapyrusMonitoring(); });
 
-        // Wire stats updates from worker to dialog
-        connect(worker, &PapyrusWorker::statsUpdated, m_papyrusDialog, &PapyrusDialog::updateStats);
-
-        // Wire error signal
-        connect(worker, &PapyrusWorker::monitoringError, this, [this](const QString& msg) {
-            setStatusMessage(QStringLiteral("Papyrus error: ") + msg);
-            // Auto-stop on error
-            m_btnPapyrusMonitor->setChecked(false);
-            onTogglePapyrusMonitor();
-        });
-
-        // Wire dialog close/stop to cleanup
-        connect(m_papyrusDialog, &PapyrusDialog::stopRequested, this, [this]() {
-            m_btnPapyrusMonitor->setChecked(false);
-            onTogglePapyrusMonitor();
-        });
-
-        // Start worker on thread
-        connect(thread, &QThread::started, worker, [worker, papyrusLogPath]() { worker->start(papyrusLogPath); });
-
-        m_threadManager->startWorker(QStringLiteral("papyrus"), thread, worker);
+        startPapyrusWorker(papyrusLogPath);
 
         // Show the dialog (non-modal)
         m_papyrusDialog->show();
 
     } else {
-        // Stopping monitoring
-        m_threadManager->stopWorker(QStringLiteral("papyrus"));
+        stopPapyrusMonitoring();
+    }
+}
 
-        m_btnPapyrusMonitor->setText(QStringLiteral("START PAPYRUS MONITORING"));
-        setStatusMessage(QStringLiteral("Papyrus monitoring stopped"));
+void MainWindow::startPapyrusWorker(const QString& logPath)
+{
+    if (!m_papyrusDialog || !m_threadManager) {
+        return;
+    }
 
-        if (m_papyrusDialog) {
-            m_papyrusDialog->close();
-            m_papyrusDialog->deleteLater();
-            m_papyrusDialog = nullptr;
+    const uint64_t sessionId = ++m_papyrusSessionId;
+    m_activePapyrusLogPath = logPath;
+    m_papyrusWasMonitoring = false;
+
+    m_papyrusDialog->updateStats(PapyrusMonitorStats{});
+    m_papyrusDialog->setMonitoringStatus(QStringLiteral("Waiting for Papyrus.0.log...\n%1").arg(logPath));
+    setStatusMessage(QStringLiteral("Waiting for Papyrus.0.log..."));
+
+    auto* thread = new QThread();
+    auto* worker = new PapyrusWorker(nullptr, m_papyrusPollIntervalMs);
+
+    connect(worker, &PapyrusWorker::waitingForLog, this, [this, sessionId](const QString& path) {
+        if (sessionId != m_papyrusSessionId || !m_papyrusDialog) {
+            return;
         }
+        if (m_papyrusWasMonitoring) {
+            m_papyrusDialog->updateStats(PapyrusMonitorStats{});
+            m_papyrusWasMonitoring = false;
+        }
+        m_papyrusDialog->setMonitoringStatus(QStringLiteral("Waiting for Papyrus.0.log...\n%1").arg(path));
+        setStatusMessage(QStringLiteral("Waiting for Papyrus.0.log..."));
+    });
+
+    connect(worker, &PapyrusWorker::statsUpdated, this,
+            [this, sessionId](const PapyrusMonitorStats& stats) {
+                if (sessionId != m_papyrusSessionId || !m_papyrusDialog) {
+                    return;
+                }
+                m_papyrusDialog->updateStats(stats);
+            });
+
+    connect(worker, &PapyrusWorker::monitoringActive, this, [this, sessionId](const QString& path) {
+        if (sessionId != m_papyrusSessionId || !m_papyrusDialog) {
+            return;
+        }
+        m_papyrusWasMonitoring = true;
+        m_papyrusDialog->setMonitoringStatus(QStringLiteral("Monitoring Papyrus.0.log\n%1").arg(path));
+        setStatusMessage(QStringLiteral("Papyrus monitoring active"));
+    });
+
+    connect(worker, &PapyrusWorker::logRotated, this, [this, sessionId](const QString& path) {
+        if (sessionId != m_papyrusSessionId || !m_papyrusDialog) {
+            return;
+        }
+        m_papyrusWasMonitoring = true;
+        m_papyrusDialog->setMonitoringStatus(
+            QStringLiteral("Log rotated \u2014 counters reset\n%1").arg(path));
+        setStatusMessage(QStringLiteral("Papyrus log rotated \u2014 counters reset"));
+    });
+
+    connect(worker, &PapyrusWorker::monitoringError, this, [this, sessionId](const QString& msg) {
+        if (sessionId != m_papyrusSessionId || !m_papyrusDialog) {
+            return;
+        }
+        m_papyrusDialog->setMonitoringStatus(
+            QStringLiteral("Monitoring error: %1\n%2").arg(msg, m_activePapyrusLogPath));
+        setStatusMessage(QStringLiteral("Papyrus error: ") + msg);
+    });
+
+    connect(thread, &QThread::started, worker, [worker, logPath]() { worker->start(logPath); });
+
+    m_threadManager->startWorker(QStringLiteral("papyrus"), thread, worker);
+}
+
+void MainWindow::stopPapyrusMonitoring(const QString& statusMessage)
+{
+    ++m_papyrusSessionId;
+    m_activePapyrusLogPath.clear();
+    m_papyrusWasMonitoring = false;
+
+    if (m_threadManager) {
+        m_threadManager->stopWorker(QStringLiteral("papyrus"));
+    }
+
+    if (m_btnPapyrusMonitor) {
+        const QSignalBlocker blocker(m_btnPapyrusMonitor);
+        m_btnPapyrusMonitor->setChecked(false);
+        m_btnPapyrusMonitor->setText(QStringLiteral("START PAPYRUS MONITORING"));
+    }
+
+    setStatusMessage(statusMessage);
+
+    if (m_papyrusDialog) {
+        auto* dialog = std::exchange(m_papyrusDialog, nullptr);
+        dialog->disconnect(this);
+        dialog->close();
+        dialog->deleteLater();
+    }
+}
+
+void MainWindow::syncPapyrusMonitorWithSettings()
+{
+    if (!m_papyrusDialog) {
+        return;
+    }
+
+    const QString nextPath = m_guiSettings.gameSetup.resolvedPapyrusLog.value_or(QString{});
+    if (nextPath.isEmpty()) {
+        stopPapyrusMonitoring(
+            QStringLiteral("Papyrus monitoring stopped: Papyrus log path is not configured"));
+        return;
+    }
+
+    if (nextPath != m_activePapyrusLogPath) {
+        startPapyrusWorker(nextPath);
     }
 }
 

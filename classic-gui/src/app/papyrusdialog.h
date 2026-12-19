@@ -1,5 +1,7 @@
 #pragma once
 
+#include "workers/papyrusworker.h"
+
 #include <QDialog>
 #include <QLabel>
 #include <QPushButton>
@@ -16,10 +18,9 @@ public:
     explicit PapyrusDialog(QWidget* parent = nullptr);
 
     /// Update all stat labels with new values from the monitoring worker.
-    void updateStats(uint32_t dumps, uint32_t stacks, uint32_t warnings, uint32_t errors, uint32_t linesProcessed,
-                     double dumpsStacksRatio);
+    void updateStats(const PapyrusMonitorStats& stats);
 
-    /// Set the status text ("Monitoring...", "Stopped", etc.).
+    /// Set the status text ("Waiting for Papyrus.0.log...", "Monitoring Papyrus.0.log", etc.).
     void setMonitoringStatus(const QString& status);
 
 signals:
