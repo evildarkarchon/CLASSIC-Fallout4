@@ -18,9 +18,8 @@ use crate::game_setup_report::{
     write_game_setup_report_sync,
 };
 use crate::texture_compliance::scan_game_textures;
-use crate::xse_folder::{
-    load_version_registry_or_embedded, resolve_xse_log_for_scan_with_registry,
-};
+use crate::xse_folder::resolve_xse_log_for_scan_with_registry;
+use classic_config_core::load_installed_version_registry_or_embedded;
 use classic_path_core::{is_restricted_system_path, normalize_game_executable_path};
 use classic_shared_core::GameId;
 use classic_user_settings_core::{GameSetupSettings, UserSettings, UserSettingsUpdate};
@@ -154,7 +153,7 @@ pub fn run_game_setup_intake_from_settings(
     installation_root: &Path,
     settings: &GameSetupSettings,
 ) -> GameSetupIntakeResult {
-    let version_registry = load_version_registry_or_embedded(installation_root);
+    let version_registry = load_installed_version_registry_or_embedded(installation_root);
     let mut intake = GameSetupIntake::from_user_settings(settings)
         .with_version_registry(Arc::clone(&version_registry));
     let mut inspect_warning: Option<String> = None;

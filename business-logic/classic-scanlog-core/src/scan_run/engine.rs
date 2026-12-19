@@ -22,12 +22,12 @@ use crate::simplified_logs::{is_inside_simplified_logs, simplified_logs_director
 use crate::{ConfigIssue, ScanProgressPhase};
 #[cfg(test)]
 use classic_config_core::{
-    InstalledYamlDataLoadError, load_installed_version_registry_with_env,
+    InstalledYamlDataLoadError, load_installed_version_registry_with_env_or_embedded,
     load_installed_yaml_data_with_env,
 };
 use classic_config_core::{
     InstalledYamlDataLoadOutcome, InstalledYamlDataLoadRequest, LocalIgnoreRecoveryPlan,
-    LocalIgnoreResetOutcome, load_installed_version_registry, load_installed_yaml_data,
+    LocalIgnoreResetOutcome, load_installed_version_registry_or_embedded, load_installed_yaml_data,
 };
 use classic_database_core::FormIdValueLookup;
 use classic_scangame_core::resolve_xse_folder_for_scan_with_registry;
@@ -44,7 +44,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 #[cfg(test)]
-use super::test_support::{InfrastructureFault, ScanRunTestHooks};
+use super::test_support::{InfrastructureFault, ScanRunTestHooks, yaml_cache_env};
 
 const CANCELLED_BY_USER_MESSAGE: &str = "Cancelled by user";
 
@@ -605,19 +605,6 @@ async fn execute_prepared_scan_run(
     ))
 }
 
-/// Builds an isolated per-user YAML cache environment lookup for deterministic tests.
-#[cfg(test)]
-fn yaml_cache_env(cache_root: &Path) -> impl Fn(&str) -> Option<String> + use<> {
-    let cache_root = cache_root.to_string_lossy().into_owned();
-    move |name| match name {
-        #[cfg(target_os = "windows")]
-        "LOCALAPPDATA" => Some(cache_root.clone()),
-        #[cfg(not(target_os = "windows"))]
-        "XDG_CACHE_HOME" => Some(cache_root.clone()),
-        _ => None,
-    }
-}
-
 /// Loads the installation's `VersionRegistry` once per run for discovery and FCX setup,
 /// falling back fail-soft to compile-time embedded defaults when no usable Main YAML exists.
 fn load_installed_version_registry_for_run(
@@ -625,25 +612,14 @@ fn load_installed_version_registry_for_run(
     #[cfg(test)] hooks: &ScanRunTestHooks,
 ) -> Arc<VersionRegistry> {
     #[cfg(test)]
-    let loaded = match hooks.yaml_cache_root() {
-        Some(cache_root) => {
-            load_installed_version_registry_with_env(installation_root, yaml_cache_env(cache_root))
-        }
-        None => load_installed_version_registry(installation_root),
-    };
-    #[cfg(not(test))]
-    let loaded = load_installed_version_registry(installation_root);
-
-    match loaded {
-        Ok(installed) => installed.into_registry(),
-        Err(error) => {
-            log::warn!(
-                "Falling back to embedded Version Registry defaults for installation root {}: {error}",
-                installation_root.display()
-            );
-            VersionRegistry::embedded_arc()
-        }
+    if let Some(cache_root) = hooks.yaml_cache_root() {
+        return load_installed_version_registry_with_env_or_embedded(
+            installation_root,
+            yaml_cache_env(cache_root),
+        );
     }
+
+    load_installed_version_registry_or_embedded(installation_root)
 }
 
 /// Loads Installed YAML Data with a request-scoped cache environment for deterministic tests.

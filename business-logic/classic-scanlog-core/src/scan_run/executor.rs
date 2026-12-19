@@ -38,7 +38,8 @@ use crate::report::{
 use classic_database_core::FormIdValueLookup;
 use classic_file_io_core::FileIOCore;
 use classic_version_registry_core::{
-    CrashgenVersion, CrashgenVersionStatus, GameVersion as RegistryGameVersion,
+    CrashgenVersion, CrashgenVersionQuery, CrashgenVersionStatus,
+    GameVersion as RegistryGameVersion,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -636,14 +637,16 @@ impl ScanRunExecutor {
             .selected_version
             .as_ref()
             .is_some_and(|info| info.is_vr);
-        self.config.version_registry.check_crashgen_version(
-            &self.config.game,
-            is_vr,
-            detected_game_version.as_ref(),
-            crashgen_version_str,
-            crashgen_name,
-            Some(&self.config.crashgen_name),
-        )
+        self.config
+            .version_registry
+            .check_crashgen_version(&CrashgenVersionQuery {
+                game: &self.config.game,
+                is_vr,
+                detected_game_version: detected_game_version.as_ref(),
+                crashgen_version: crashgen_version_str,
+                crashgen_name,
+                fallback_crashgen_name: Some(&self.config.crashgen_name),
+            })
     }
 }
 

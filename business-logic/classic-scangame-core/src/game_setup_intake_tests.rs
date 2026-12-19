@@ -1056,3 +1056,115 @@ fn with_version_registry_uses_injected_executable_name_for_fallback_resolution()
         .expect("executable version check");
     assert_eq!(exe_check.state, GameSetupCheckState::Passed);
 }
+
+#[test]
+fn with_version_registry_auto_fallback_exe_path_matches_custom_default_when_version_unmatched() {
+    let custom_yaml = r#"Version_Registry:
+  schema_version: "1.0"
+  versions:
+    - id: "FO4_OG"
+      game: "Fallout4"
+      is_vr: false
+      version: "1.10.163.0"
+      display_name: "Fallout 4 Custom Exe"
+      short_name: "OG"
+      description: "Custom executable name"
+      docs_name: "Fallout4Custom"
+      steam_id: 377160
+      exe_hash: null
+      priority: 100
+      deprecated: false
+  unknown_version_handling:
+    strategy: "nearest_match"
+    defaults:
+      Fallout4: "FO4_OG"
+    log_level: "warning"
+"#;
+    let parsed = classic_shared_core::yaml::YamlOperations::new()
+        .parse_yaml(custom_yaml)
+        .expect("parse custom registry");
+    let custom_registry = Arc::new(
+        VersionRegistry::from_parsed_yaml(&parsed)
+            .expect("valid custom registry")
+            .expect("registry present"),
+    );
+
+    // Case 1: direct resolve_game_exe_path when VersionInfo is None and no exe exists on disk.
+    let missing_temp = TempDir::new().expect("temp dir");
+    let missing_game_root = missing_temp.path().join("Fallout4");
+    fs::create_dir_all(&missing_game_root).expect("game root");
+    let missing_intake = GameSetupIntake::new(GameId::Fallout4, "auto")
+        .with_game_root(&missing_game_root)
+        .with_version_registry(Arc::clone(&custom_registry));
+    let expected_missing_exe = missing_game_root.join("Fallout4Custom.exe");
+    assert_eq!(
+        resolve_game_exe_path(
+            &missing_intake,
+            Some(&missing_game_root),
+            None,
+            &custom_registry.resolve_executable_name(GameId::Fallout4, "auto"),
+        ),
+        Some(expected_missing_exe),
+        "resolve_game_exe_path must use fallback_exe_name when VersionInfo is None"
+    );
+
+    // Case 2: end-to-end auto run when executable at custom fallback path has an unrecognized version.
+    let unknown_temp = TempDir::new().expect("temp dir");
+    let unknown_game_root = unknown_temp.path().join("Fallout4");
+    let unknown_docs_root = unknown_temp.path().join("Docs");
+    fs::create_dir_all(&unknown_game_root).expect("game root");
+    fs::create_dir_all(&unknown_docs_root).expect("docs root");
+    write_valid_docs_inis(&unknown_docs_root);
+
+    let unknown_custom_exe = unknown_game_root.join("Fallout4Custom.exe");
+    fs::write(&unknown_custom_exe, versioned_pe_bytes((9, 9, 9, 0)))
+        .expect("write unrecognized custom exe");
+
+    let unknown_result = GameSetupIntake::new(GameId::Fallout4, "auto")
+        .with_game_root(&unknown_game_root)
+        .with_docs_root(&unknown_docs_root)
+        .with_version_registry(Arc::clone(&custom_registry))
+        .run();
+
+    assert_eq!(unknown_result.version.registry_id, None);
+    assert_eq!(
+        unknown_result.version.detected_exe_version.as_deref(),
+        Some("9.9.9.0")
+    );
+    assert_eq!(unknown_result.paths.game_exe_path, Some(unknown_custom_exe));
+    let unknown_exe_check = unknown_result
+        .checks
+        .iter()
+        .find(|check| check.kind == GameSetupCheckKind::ExecutableVersion)
+        .expect("executable version check");
+    assert_eq!(unknown_exe_check.state, GameSetupCheckState::Unsupported);
+
+    // Case 3: end-to-end auto run when executable at custom fallback path is non-PE / unreadable.
+    let unreadable_temp = TempDir::new().expect("temp dir");
+    let unreadable_game_root = unreadable_temp.path().join("Fallout4");
+    let unreadable_docs_root = unreadable_temp.path().join("Docs");
+    fs::create_dir_all(&unreadable_game_root).expect("game root");
+    fs::create_dir_all(&unreadable_docs_root).expect("docs root");
+    write_valid_docs_inis(&unreadable_docs_root);
+
+    let unreadable_custom_exe = unreadable_game_root.join("Fallout4Custom.exe");
+    fs::write(&unreadable_custom_exe, b"not-a-valid-pe").expect("write non-PE custom exe");
+
+    let unreadable_result = GameSetupIntake::new(GameId::Fallout4, "auto")
+        .with_game_root(&unreadable_game_root)
+        .with_docs_root(&unreadable_docs_root)
+        .with_version_registry(custom_registry)
+        .run();
+
+    assert_eq!(unreadable_result.version.registry_id, None);
+    assert_eq!(
+        unreadable_result.paths.game_exe_path,
+        Some(unreadable_custom_exe)
+    );
+    let unreadable_exe_check = unreadable_result
+        .checks
+        .iter()
+        .find(|check| check.kind == GameSetupCheckKind::ExecutableVersion)
+        .expect("executable version check");
+    assert_eq!(unreadable_exe_check.state, GameSetupCheckState::Warning);
+}

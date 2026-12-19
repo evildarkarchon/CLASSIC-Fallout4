@@ -52,7 +52,8 @@ pub use installed_yaml_data::{
     LocalIgnoreResetPublicationStage, LocalIgnoreResetResult, LocalIgnoreYamlDataState,
     inspect_installed_yaml_data, inspect_installed_yaml_data_with_env,
     load_installed_help_popup_main, load_installed_help_popup_main_with_env,
-    load_installed_version_registry, load_installed_version_registry_with_env,
+    load_installed_version_registry, load_installed_version_registry_or_embedded,
+    load_installed_version_registry_with_env, load_installed_version_registry_with_env_or_embedded,
     load_installed_yaml_data, load_installed_yaml_data_with_env,
 };
 // Per-user YAML cache location: where YAML Data updates are installed and
