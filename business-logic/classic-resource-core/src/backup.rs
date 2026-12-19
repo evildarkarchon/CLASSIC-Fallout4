@@ -6,14 +6,28 @@
 //! This is the game-target backup: one fixed backup directory per
 //! [`BackupType`] under the game root. It is distinct from the version-labelled
 //! XSE backup and keeps its own destination, conflict (replace-on-create), and
-//! recovery behavior. It moved here from `classic-file-io-core` (#250); the
-//! operations still return [`FileIOError`] so every binding error projection
-//! stays the same.
+//! recovery behavior. It reports failures as [`BackupError`] (ADR-0024).
 
 use chrono::{DateTime, Local};
-use classic_file_io_core::FileIOError;
 use std::path::{Path, PathBuf};
+use thiserror::Error;
 use tokio::fs;
+
+/// Errors returned by [`BackupManager`] game-target backup operations.
+#[derive(Debug, Error)]
+pub enum BackupError {
+    /// Standard I/O error occurred.
+    #[error("I/O error: {0}")]
+    IoError(#[from] std::io::Error),
+
+    /// Expected backup directory or matching game files were not found.
+    #[error("File not found: {0}")]
+    NotFound(String),
+
+    /// Source file path lacked a valid filename component.
+    #[error("Invalid path: {0}")]
+    InvalidPath(String),
+}
 
 /// Types of backups supported
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -203,7 +217,7 @@ impl BackupManager {
     }
 
     /// Check if a backup exists for the given type
-    pub async fn backup_exists(&self, backup_type: BackupType) -> Result<bool, FileIOError> {
+    pub async fn backup_exists(&self, backup_type: BackupType) -> Result<bool, BackupError> {
         let backup_dir = self.get_backup_dir(backup_type);
         Ok(backup_dir.exists() && fs::read_dir(&backup_dir).await.is_ok())
     }
@@ -212,7 +226,7 @@ impl BackupManager {
     pub async fn get_backup_info(
         &self,
         backup_type: BackupType,
-    ) -> Result<BackupInfo, FileIOError> {
+    ) -> Result<BackupInfo, BackupError> {
         let backup_dir = self.get_backup_dir(backup_type);
         let exists = backup_dir.exists();
 
@@ -248,7 +262,7 @@ impl BackupManager {
     /// Create a backup of the specified type
     ///
     /// Copies matching files from game root to backup directory with timestamp
-    pub async fn create_backup(&self, backup_type: BackupType) -> Result<BackupInfo, FileIOError> {
+    pub async fn create_backup(&self, backup_type: BackupType) -> Result<BackupInfo, BackupError> {
         let backup_dir = self.get_backup_dir(backup_type);
 
         // Remove existing backup if present
@@ -268,7 +282,7 @@ impl BackupManager {
             for source_path in matches {
                 let file_name = source_path
                     .file_name()
-                    .ok_or_else(|| FileIOError::InvalidPath(source_path.display().to_string()))?;
+                    .ok_or_else(|| BackupError::InvalidPath(source_path.display().to_string()))?;
                 let dest_path = backup_dir.join(file_name);
 
                 // Copy file
@@ -280,7 +294,7 @@ impl BackupManager {
         if file_count == 0 {
             // No files found to backup
             fs::remove_dir(&backup_dir).await?;
-            return Err(FileIOError::NotFound(format!(
+            return Err(BackupError::NotFound(format!(
                 "No files found matching {} patterns",
                 backup_type.display_name()
             )));
@@ -292,11 +306,11 @@ impl BackupManager {
     /// Restore a backup of the specified type
     ///
     /// Copies files from backup directory back to game root
-    pub async fn restore_backup(&self, backup_type: BackupType) -> Result<usize, FileIOError> {
+    pub async fn restore_backup(&self, backup_type: BackupType) -> Result<usize, BackupError> {
         let backup_dir = self.get_backup_dir(backup_type);
 
         if !backup_dir.exists() {
-            return Err(FileIOError::NotFound(format!(
+            return Err(BackupError::NotFound(format!(
                 "Backup not found: {}",
                 backup_dir.display()
             )));
@@ -310,7 +324,7 @@ impl BackupManager {
             if source_path.is_file() {
                 let file_name = source_path
                     .file_name()
-                    .ok_or_else(|| FileIOError::InvalidPath(source_path.display().to_string()))?;
+                    .ok_or_else(|| BackupError::InvalidPath(source_path.display().to_string()))?;
                 let dest_path = self.game_root.join(file_name);
 
                 // Copy file back
@@ -323,7 +337,7 @@ impl BackupManager {
     }
 
     /// Remove a backup of the specified type
-    pub async fn remove_backup(&self, backup_type: BackupType) -> Result<(), FileIOError> {
+    pub async fn remove_backup(&self, backup_type: BackupType) -> Result<(), BackupError> {
         let backup_dir = self.get_backup_dir(backup_type);
 
         if backup_dir.exists() {
@@ -338,7 +352,7 @@ impl BackupManager {
         &self,
         dir: &Path,
         pattern: &str,
-    ) -> Result<Vec<PathBuf>, FileIOError> {
+    ) -> Result<Vec<PathBuf>, BackupError> {
         let mut matches = Vec::new();
 
         if !dir.exists() {

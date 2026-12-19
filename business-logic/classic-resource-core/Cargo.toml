@@ -13,17 +13,9 @@ crate-type = ["rlib"] # Pure Rust library only
 [dependencies]
 # Generic path primitives and PathError
 classic-shared-core = { path = "../../foundation/classic-shared-core" }
-# The game-target backup and game-file operations (#250) keep returning
-# `FileIOError` from here, so their binding error projections stay the same.
-# Those modules do not need Durable Publication; resource core must not gain
-# that edge for them.
-classic-file-io-core = { path = "../classic-file-io-core" }
 
-# Async file operations for the game-target backup and game-file operations
-tokio = { workspace = true, features = ["fs", "rt", "macros"] }
-
-# Logging
-tracing = { workspace = true }
+# Async file operations for the game-target backup (`backup.rs`)
+tokio = { workspace = true, features = ["fs"] }
 
 # Backup creation timestamps
 chrono = "0.4"
@@ -43,6 +35,7 @@ serde = { workspace = true, features = ["derive"] }
 [dev-dependencies]
 # Testing
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints.rust]
 deprecated = "deny"

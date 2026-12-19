@@ -90,7 +90,7 @@ fn sha256_mismatch_deletes_tmp_and_preserves_state() {
 
     // Lie about the hash.
     let err = install_atomic(&target, &tmp, &sha256_hex(b"different-payload")).unwrap_err();
-    assert!(matches!(err, FileIOError::ChecksumMismatch { .. }));
+    assert!(matches!(err, YamlInstallError::ChecksumMismatch { .. }));
 
     assert!(!tmp.exists(), "tmp must be deleted on mismatch");
     assert_eq!(read_file(&target), b"keep-me");
@@ -106,7 +106,7 @@ fn rejects_source_in_different_directory() {
     write_file(&tmp, b"payload");
 
     let err = install_atomic(&target, &tmp, &sha256_hex(b"payload")).unwrap_err();
-    assert!(matches!(err, FileIOError::InvalidPath(_)));
+    assert!(matches!(err, YamlInstallError::InvalidPath(_)));
 }
 
 #[test]
@@ -414,5 +414,5 @@ fn rollback_recovers_from_stale_rollback_tmp() {
 #[test]
 fn rollback_rejects_target_without_parent_directory() {
     let err = rollback(Path::new("/")).unwrap_err();
-    assert!(matches!(err, FileIOError::InvalidPath(_)));
+    assert!(matches!(err, YamlInstallError::InvalidPath(_)));
 }

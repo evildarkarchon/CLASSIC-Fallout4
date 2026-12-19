@@ -617,7 +617,6 @@ version = "9.2.0"
 dependencies = [
  "anyhow",
  "classic-durable-publication",
- "classic-file-io-core",
  "classic-shared-core",
  "classic-version-registry-core",
  "classic-vocabulary",
@@ -698,23 +697,13 @@ dependencies = [
 name = "classic-file-io-core"
 version = "9.2.0"
 dependencies = [
- "anyhow",
  "criterion 0.6.0",
- "dashmap",
  "encoding_rs",
- "futures",
- "log",
  "memmap2",
- "parking_lot 0.13.0",
- "quick_cache",
- "regex",
- "serial_test 3.5.0",
  "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
- "walkdir",
 ]
 
 [[package]]
@@ -786,14 +775,12 @@ name = "classic-resource-core"
 version = "9.2.0"
 dependencies = [
  "chrono",
- "classic-file-io-core",
  "classic-shared-core",
  "regex",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
  "walkdir",
 ]
 
@@ -941,7 +928,6 @@ version = "9.2.0"
 dependencies = [
  "classic-config-core",
  "classic-durable-publication",
- "classic-file-io-core",
  "classic-shared-core",
  "classic-vocabulary",
  "log",
@@ -950,6 +936,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

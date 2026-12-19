@@ -8,8 +8,7 @@
 //! rollback generation, rollback swaps it back, and rollback promotes `.prev`
 //! when the canonical file is missing.
 
-use classic_config_core::{RollbackOutcome, install_atomic, rollback};
-use classic_file_io_core::FileIOError;
+use classic_config_core::{RollbackOutcome, YamlInstallError, install_atomic, rollback};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -74,7 +73,7 @@ fn digest_mismatch_keeps_typed_error_and_leaves_target_untouched() {
     std::fs::write(&staged, b"tampered").unwrap();
 
     let error = install_atomic(&target, &staged, &sha256_hex(b"expected")).unwrap_err();
-    assert!(matches!(error, FileIOError::ChecksumMismatch { .. }));
+    assert!(matches!(error, YamlInstallError::ChecksumMismatch { .. }));
     assert!(!staged.exists(), "a rejected staged file is deleted");
     assert_eq!(std::fs::read(&target).unwrap(), b"bundled");
     assert!(!prev_of(&target).exists());

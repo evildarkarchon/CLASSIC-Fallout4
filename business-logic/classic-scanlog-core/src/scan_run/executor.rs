@@ -36,7 +36,7 @@ use crate::report::{
     AutoscanReportAssembler, AutoscanReportFacts, autoscan_report_path, write_autoscan_report,
 };
 use classic_database_core::FormIdValueLookup;
-use classic_file_io_core::FileIOCore;
+use classic_file_io_core::read_text_file;
 use classic_version_registry_core::{
     CrashgenVersion, CrashgenVersionQuery, CrashgenVersionStatus,
     GameVersion as RegistryGameVersion,
@@ -99,7 +99,6 @@ pub(super) struct ScanRunExecutor {
     config: AnalysisConfig,
     /// Immutable setup snapshot owned by the enclosing Crash Log Scan Run.
     scan_run_setup: Option<Arc<CrashLogScanSetupResult>>,
-    file_io: FileIOCore,
     plugin_evidence_analyzer: PluginEvidenceAnalyzer,
     formid_finding_analyzer: FormIDFindingAnalyzer,
     suspect_analyzer: CrashSuspectAnalyzer,
@@ -198,7 +197,6 @@ impl ScanRunExecutor {
         Ok(Self {
             config,
             scan_run_setup,
-            file_io: FileIOCore::new("utf-8", "ignore", 100, 50),
             plugin_evidence_analyzer,
             formid_finding_analyzer: FormIDFindingAnalyzer::new(effective_lookup),
             suspect_analyzer,
@@ -394,7 +392,7 @@ impl ScanRunExecutor {
         let mut report_write_error = None;
 
         if !report_lines.is_empty() {
-            match write_autoscan_report(&self.file_io, &crash_log, &report_lines).await {
+            match write_autoscan_report(&crash_log, &report_lines).await {
                 Ok(path) => autoscan_report = Some(path),
                 Err(write_error) => {
                     disposition = LogDisposition::Failed;
@@ -412,7 +410,6 @@ impl ScanRunExecutor {
             && self.config.simplify_logs
             && let Some(directory) = self.simplified_logs_directory.as_deref()
             && let Err(copy_error) = crate::simplified_logs::write_simplified_log(
-                &self.file_io,
                 directory,
                 &crash_log,
                 &doc.processed_lines,
@@ -569,7 +566,7 @@ impl ScanRunExecutor {
     }
 
     async fn prepare_parsed_document(&self, log_path: &Path) -> Result<ParsedCrashLog> {
-        let log_content = self.file_io.read_file(log_path).await?;
+        let log_content = read_text_file(log_path).await?;
         Ok(crash_log_document::parse(
             &log_content,
             ParseOptions {

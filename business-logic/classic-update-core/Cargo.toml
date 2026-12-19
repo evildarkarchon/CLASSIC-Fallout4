@@ -24,9 +24,7 @@ classic-durable-publication = { path = "../classic-durable-publication" }
 
 # YAML update delivery dependencies. Config owns the per-user YAML cache
 # location, the shippable schema ranges, Installed YAML Data inspection, and
-# the verified install / one-step rollback operations (#248). File I/O
-# supplies only `FileIOError`, the typed error those operations return.
-classic-file-io-core = { path = "../classic-file-io-core" }
+# the verified install / one-step rollback operations (#248, ADR-0024).
 classic-config-core = { path = "../classic-config-core" }
 
 # Async runtime
@@ -55,9 +53,8 @@ url = "2.5"
 tempfile = { workspace = true }
 mockito = "1.5"  # HTTP mocking for tests
 tokio = { workspace = true, features = ["full", "test-util"] }
-# Integration tests use FileHasher to compute bundled-file sha256 that must
-# match the mocked manifest.json for the UpToDate branch assertion.
-classic-file-io-core = { path = "../classic-file-io-core" }
+# Integration tests compute SHA-256 digests directly for mocked manifest.json entries.
+sha2 = { workspace = true }
 
 [lints.rust]
 deprecated = "deny"

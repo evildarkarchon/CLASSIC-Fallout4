@@ -8,26 +8,36 @@
 //!
 //! Collection policy moved here from `classic-file-io-core` (#254) so the
 //! file I/O owner no longer depends on XSE Folder resolution or operation
-//! context. The filesystem failures it reports keep their existing typed
-//! [`FileIOError`] values so binding projections stay unchanged.
+//! context, and reports failures through scanlog-owned [`LogCollectionError`]
+//! (ADR-0024).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use thiserror::Error;
 use tokio::fs;
 use tracing::debug;
 
-use classic_file_io_core::FileIOError;
-
 use crate::simplified_logs::canonical_simplified_logs_directory;
+
+/// Errors returned by Crash Log collection and directory-move operations.
+#[derive(Debug, Error)]
+pub enum LogCollectionError {
+    /// Standard I/O error occurred.
+    #[error("I/O error: {0}")]
+    IoError(#[from] std::io::Error),
+
+    /// Glob compilation, glob traversal, or directory setup failed.
+    #[error("I/O operation failed: {0}")]
+    Io(String),
+}
 
 fn cancellation_requested(cancellation: Option<&AtomicBool>) -> bool {
     cancellation.is_some_and(|flag| flag.load(Ordering::Acquire))
 }
 
-/// Result type for Crash Log collection: failures keep the general file I/O
-/// owner's typed [`FileIOError`] so existing binding error mapping applies.
-pub type Result<T> = std::result::Result<T, FileIOError>;
+/// Result type for Crash Log collection operations.
+pub type Result<T> = std::result::Result<T, LogCollectionError>;
 
 /// File pattern for standard crash log files
 pub const CRASH_LOG_PATTERN: &str = "crash-*.log";
@@ -139,7 +149,7 @@ impl LogCollector {
     ///
     /// # Errors
     ///
-    /// Returns [`FileIOError`] when either directory cannot be created.
+    /// Returns [`LogCollectionError`] when either directory cannot be created.
     async fn ensure_directories(&self, cancellation: Option<&AtomicBool>) -> Result<bool> {
         if cancellation_requested(cancellation) {
             return Ok(false);
@@ -148,7 +158,7 @@ impl LogCollector {
         fs::create_dir_all(&self.crash_logs_dir)
             .await
             .map_err(|e| {
-                FileIOError::Io(format!(
+                LogCollectionError::Io(format!(
                     "Failed to create Crash Logs directory at {}: {}",
                     self.crash_logs_dir.display(),
                     e
@@ -159,7 +169,7 @@ impl LogCollector {
         }
 
         fs::create_dir_all(&self.pastebin_dir).await.map_err(|e| {
-            FileIOError::Io(format!(
+            LogCollectionError::Io(format!(
                 "Failed to create Pastebin directory at {}: {}",
                 self.pastebin_dir.display(),
                 e
@@ -191,7 +201,7 @@ impl LogCollector {
     ///
     /// # Errors
     ///
-    /// Returns [`FileIOError`] for invalid glob patterns, unreadable glob
+    /// Returns [`LogCollectionError`] for invalid glob patterns, unreadable glob
     /// entries, or failed file renames.
     async fn move_files(
         &self,
@@ -213,17 +223,17 @@ impl LogCollector {
         // is escaped so brackets in a configured path stay literal.
         let pattern_str = literal_dir_glob(source_dir, &[pattern]);
 
-        for entry in glob::glob(&pattern_str)
-            .map_err(|e| FileIOError::Io(format!("Invalid glob pattern '{}': {}", pattern, e)))?
-        {
+        for entry in glob::glob(&pattern_str).map_err(|e| {
+            LogCollectionError::Io(format!("Invalid glob pattern '{}': {}", pattern, e))
+        })? {
             // Yield only between glob entries so cancellation never interrupts
             // an in-flight filesystem mutation.
             tokio::task::yield_now().await;
             if cancellation_requested(cancellation) {
                 return Ok(None);
             }
-            let source_path =
-                entry.map_err(|e| FileIOError::Io(format!("Failed to read glob entry: {}", e)))?;
+            let source_path = entry
+                .map_err(|e| LogCollectionError::Io(format!("Failed to read glob entry: {}", e)))?;
 
             if let Some(filename) = source_path.file_name() {
                 let target_path = target_dir.join(filename);
@@ -231,7 +241,7 @@ impl LogCollector {
                 // Only move if target doesn't exist
                 if !target_path.exists() {
                     fs::rename(&source_path, &target_path).await.map_err(|e| {
-                        FileIOError::Io(format!(
+                        LogCollectionError::Io(format!(
                             "Failed to move {} to {}: {}",
                             source_path.display(),
                             target_path.display(),
@@ -276,7 +286,7 @@ impl LogCollector {
     ///
     /// # Errors
     ///
-    /// Returns [`FileIOError`] for invalid glob patterns, unreadable glob
+    /// Returns [`LogCollectionError`] for invalid glob patterns, unreadable glob
     /// entries, or failed file copies.
     async fn copy_files(
         &self,
@@ -299,17 +309,17 @@ impl LogCollector {
         // is escaped so brackets in a configured path stay literal.
         let pattern_str = literal_dir_glob(source_dir, &[pattern]);
 
-        for entry in glob::glob(&pattern_str)
-            .map_err(|e| FileIOError::Io(format!("Invalid glob pattern '{}': {}", pattern, e)))?
-        {
+        for entry in glob::glob(&pattern_str).map_err(|e| {
+            LogCollectionError::Io(format!("Invalid glob pattern '{}': {}", pattern, e))
+        })? {
             // Yield only between glob entries so cancellation never interrupts
             // an in-flight filesystem mutation.
             tokio::task::yield_now().await;
             if cancellation_requested(cancellation) {
                 return Ok(None);
             }
-            let source_path =
-                entry.map_err(|e| FileIOError::Io(format!("Failed to read glob entry: {}", e)))?;
+            let source_path = entry
+                .map_err(|e| LogCollectionError::Io(format!("Failed to read glob entry: {}", e)))?;
 
             if let Some(filename) = source_path.file_name() {
                 let target_path = target_dir.join(filename);
@@ -317,7 +327,7 @@ impl LogCollector {
                 // Only copy if target doesn't exist
                 if !target_path.exists() {
                     fs::copy(&source_path, &target_path).await.map_err(|e| {
-                        FileIOError::Io(format!(
+                        LogCollectionError::Io(format!(
                             "Failed to copy {} to {}: {}",
                             source_path.display(),
                             target_path.display(),
@@ -354,7 +364,7 @@ impl LogCollector {
     ///
     /// # Errors
     ///
-    /// Returns [`FileIOError`] when a glob cannot be traversed or a matching
+    /// Returns [`LogCollectionError`] when a glob cannot be traversed or a matching
     /// base-folder file cannot be renamed.
     pub async fn move_from_base_folder(&self) -> Result<usize> {
         Ok(self
@@ -368,7 +378,7 @@ impl LogCollector {
     ///
     /// # Errors
     ///
-    /// Returns [`FileIOError`] when a glob entry cannot be read or a matching
+    /// Returns [`LogCollectionError`] when a glob entry cannot be read or a matching
     /// file cannot be moved.
     async fn move_from_base_folder_until_cancelled(
         &self,
@@ -417,7 +427,7 @@ impl LogCollector {
     ///
     /// # Errors
     ///
-    /// Returns [`FileIOError`] when a glob cannot be traversed or a matching
+    /// Returns [`LogCollectionError`] when a glob cannot be traversed or a matching
     /// XSE file cannot be copied.
     pub async fn copy_from_xse_folder(&self) -> Result<usize> {
         Ok(self
@@ -431,7 +441,7 @@ impl LogCollector {
     ///
     /// # Errors
     ///
-    /// Returns [`FileIOError`] when a glob entry cannot be read or a matching
+    /// Returns [`LogCollectionError`] when a glob entry cannot be read or a matching
     /// file cannot be copied.
     async fn copy_from_xse_folder_until_cancelled(
         &self,
@@ -468,7 +478,7 @@ impl LogCollector {
     ///
     /// # Errors
     ///
-    /// Returns [`FileIOError`] when a recursive glob cannot be created or one
+    /// Returns [`LogCollectionError`] when a recursive glob cannot be created or one
     /// of its entries cannot be read.
     pub async fn collect_crash_logs(&self) -> Result<Vec<PathBuf>> {
         Ok(self
@@ -482,7 +492,7 @@ impl LogCollector {
     ///
     /// # Errors
     ///
-    /// Returns [`FileIOError`] when a recursive glob cannot be created or one
+    /// Returns [`LogCollectionError`] when a recursive glob cannot be created or one
     /// of its directory entries cannot be read.
     async fn collect_crash_logs_until_cancelled(
         &self,
@@ -499,14 +509,15 @@ impl LogCollector {
             let pattern_str = literal_dir_glob(&self.crash_logs_dir, &["**", CRASH_LOG_PATTERN]);
 
             for entry in glob::glob(&pattern_str)
-                .map_err(|e| FileIOError::Io(format!("Invalid glob pattern: {}", e)))?
+                .map_err(|e| LogCollectionError::Io(format!("Invalid glob pattern: {}", e)))?
             {
                 tokio::task::yield_now().await;
                 if cancellation_requested(cancellation) {
                     return Ok(None);
                 }
-                let path = entry
-                    .map_err(|e| FileIOError::Io(format!("Failed to read glob entry: {}", e)))?;
+                let path = entry.map_err(|e| {
+                    LogCollectionError::Io(format!("Failed to read glob entry: {}", e))
+                })?;
                 crash_files.push(path);
             }
         }
@@ -519,14 +530,15 @@ impl LogCollector {
             let pattern_str = literal_dir_glob(custom_folder, &[CRASH_LOG_PATTERN]);
 
             for entry in glob::glob(&pattern_str)
-                .map_err(|e| FileIOError::Io(format!("Invalid glob pattern: {}", e)))?
+                .map_err(|e| LogCollectionError::Io(format!("Invalid glob pattern: {}", e)))?
             {
                 tokio::task::yield_now().await;
                 if cancellation_requested(cancellation) {
                     return Ok(None);
                 }
-                let path = entry
-                    .map_err(|e| FileIOError::Io(format!("Failed to read glob entry: {}", e)))?;
+                let path = entry.map_err(|e| {
+                    LogCollectionError::Io(format!("Failed to read glob entry: {}", e))
+                })?;
                 crash_files.push(path);
             }
         }
@@ -553,7 +565,7 @@ impl LogCollector {
     ///
     /// # Errors
     ///
-    /// Returns [`FileIOError`] when directory creation, glob traversal, a
+    /// Returns [`LogCollectionError`] when directory creation, glob traversal, a
     /// matching rename, or a matching copy fails.
     ///
     /// # Example
@@ -591,7 +603,7 @@ impl LogCollector {
     ///
     /// # Errors
     ///
-    /// Returns [`FileIOError`] when directory creation, glob traversal, a move,
+    /// Returns [`LogCollectionError`] when directory creation, glob traversal, a move,
     /// or a copy fails before cancellation is observed.
     pub(crate) async fn collect_all_with_cancellation(
         &self,

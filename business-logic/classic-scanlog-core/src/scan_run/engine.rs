@@ -655,6 +655,7 @@ fn execution_error(error: ScanLogError, database_path: Option<PathBuf>) -> Infra
         ScanLogError::Internal(_) => (InfrastructureErrorStage::InternalInvariant, None),
         ScanLogError::IoError(_)
         | ScanLogError::FileIOError(_)
+        | ScanLogError::LogCollectionError(_)
         | ScanLogError::ConfigError(_)
         | ScanLogError::AnalysisError(_)
         | ScanLogError::ReportError(_) => (InfrastructureErrorStage::Initialization, None),

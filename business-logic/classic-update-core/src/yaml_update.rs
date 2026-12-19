@@ -58,8 +58,7 @@ use classic_config_core::{
     InstalledYamlDataInspection, InstalledYamlDataInspectionRequest, client_schemas,
     ensure_yaml_cache_dir_with_env, inspect_installed_yaml_data_with_env,
 };
-use classic_config_core::{RollbackOutcome as FsRollbackOutcome, install_atomic};
-use classic_file_io_core::FileIOError;
+use classic_config_core::{RollbackOutcome as FsRollbackOutcome, YamlInstallError, install_atomic};
 use classic_shared_core::GameId;
 use classic_shared_core::path_core::PathError;
 use classic_shared_core::yaml::{Compatibility, SchemaCompat, SchemaVersion, schema_compat_check};
@@ -1682,7 +1681,7 @@ async fn install_one(
             schema_version: entry.schema_version.clone(),
             created_prev: outcome.created_prev,
         }),
-        Err(FileIOError::ChecksumMismatch {
+        Err(YamlInstallError::ChecksumMismatch {
             expected, actual, ..
         }) => {
             // Ensure our own tmp is cleaned up on integrity failure as well.

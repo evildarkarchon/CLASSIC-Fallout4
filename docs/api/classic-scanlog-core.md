@@ -498,13 +498,13 @@ primitives stay available for direct Rust callers (the CXX bridge does not
 expose them today). Calling them does not start, schedule, or finalize a run,
 and never moves Unsolved Logs.
 
-Root re-exports: `LogCollector`, `CRASH_LOG_PATTERN` (`crash-*.log`),
-`CRASH_AUTOSCAN_PATTERN` (`crash-*-AUTOSCAN.md`), `resolve_targeted_inputs`,
-`TargetedResolution`, and `RejectedInput`. `log_collection::Result<T>` is
-`Result<T, classic_file_io_core::FileIOError>`: the moved APIs kept their typed
-filesystem error so CXX bridge error projections did not change. There is no
-re-export from `classic_file_io_core`; import these names from
-`classic_scanlog_core`.
+Root re-exports: `LogCollector`, `LogCollectionError`, `CRASH_LOG_PATTERN`
+(`crash-*.log`), `CRASH_AUTOSCAN_PATTERN` (`crash-*-AUTOSCAN.md`),
+`resolve_targeted_inputs`, `TargetedResolution`, and `RejectedInput`.
+`log_collection::Result<T>` is `Result<T, LogCollectionError>` ([ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md)),
+mapped into crate-internal `ScanLogError::LogCollectionError` with the same
+`"File I/O error: {0}"` infrastructure-error prefix. There is no re-export from
+`classic_file_io_core`; import these names from `classic_scanlog_core`.
 
 ### `LogCollector`
 
@@ -516,7 +516,7 @@ Construction and accessors:
 
 *(The zero-caller `LogCollector::new_for_scan` constructor retired under [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md) and is locked out in `tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`). Crash Log Scan Run Standard discovery derives the XSE Folder through `classic_scangame_core::resolve_xse_folder_for_scan` / `resolve_xse_folder_for_scan_with_registry` anchored to `installation_root` and passes it to `LogCollector::new`.)*
 
-Workflow methods, all `async` and returning `Result<_, FileIOError>`:
+Workflow methods, all `async` and returning `Result<_, LogCollectionError>`:
 
 - `move_from_base_folder() -> usize`
 - `copy_from_xse_folder() -> usize`

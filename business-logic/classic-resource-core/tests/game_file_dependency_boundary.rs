@@ -1,11 +1,8 @@
-//! Structural guard for the game-file policy's dependency boundary (#250).
+//! Structural guard for `classic-resource-core`'s dependency boundary (#250, ADR-0024).
 //!
-//! The game-target backup and game-file operations moved from
-//! `classic-file-io-core` into resource core. They never relied on Durable
-//! Publication, so the move must not drag that edge into resource core, and
-//! resource core must reach file I/O directly (it reuses `FileIOError`) rather
-//! than the other way round. A successful call cannot observe a missing Cargo
-//! edge, so this reads the manifests directly.
+//! Game-target backups live here with their own `BackupError` and never rely on
+//! Durable Publication or `classic-file-io-core`. A successful call cannot
+//! observe a missing Cargo edge, so this reads the manifests directly.
 
 use std::path::Path;
 
@@ -40,20 +37,24 @@ fn read_manifest(crate_dir: &str) -> String {
 }
 
 #[test]
-fn resource_core_owns_game_file_policy_without_durable_publication() {
+fn resource_core_owns_backup_policy_without_file_io_or_durable_publication() {
     let names = normal_dependency_names(&read_manifest("classic-resource-core"));
 
     // Sanity check that the parser saw the real table, so an empty parse
-    // cannot make the absence assertion pass vacuously.
+    // cannot make the absence assertions pass vacuously.
     assert!(
-        names.iter().any(|name| name == "classic-file-io-core"),
-        "resource core must depend inward on classic-file-io-core; got {names:?}"
+        names.iter().any(|name| name == "classic-shared-core"),
+        "expected classic-shared-core in {names:?}"
+    );
+    assert!(
+        !names.iter().any(|name| name == "classic-file-io-core"),
+        "classic-resource-core must not depend on classic-file-io-core (ADR-0024); got {names:?}"
     );
     assert!(
         !names
             .iter()
             .any(|name| name == "classic-durable-publication"),
-        "the game-file policy does not use Durable Publication; resource core must not depend on it"
+        "the backup policy does not use Durable Publication; resource core must not depend on it"
     );
 }
 
@@ -67,6 +68,6 @@ fn file_io_core_does_not_depend_on_resource_core() {
     );
     assert!(
         !names.iter().any(|name| name == "classic-resource-core"),
-        "classic-file-io-core must not depend on classic-resource-core; the game-file policy is owned by resource"
+        "classic-file-io-core must not depend on classic-resource-core; the backup policy is owned by resource"
     );
 }

@@ -69,11 +69,9 @@ fn write_simplified_log_creates_the_folder_and_replaces_an_existing_copy() {
     let temp = tempdir().expect("tempdir should succeed");
     let directory = simplified_logs_directory(temp.path());
     let crash_log = temp.path().join("Crash Logs").join("crash-write.log");
-    let file_io = FileIOCore::default();
 
     let first = get_runtime()
         .block_on(write_simplified_log(
-            &file_io,
             &directory,
             &crash_log,
             &["first".to_string(), "pass".to_string()],
@@ -81,7 +79,6 @@ fn write_simplified_log_creates_the_folder_and_replaces_an_existing_copy() {
         .expect("the first copy should be written");
     let second = get_runtime()
         .block_on(write_simplified_log(
-            &file_io,
             &directory,
             &crash_log,
             &["second".to_string()],

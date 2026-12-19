@@ -12,7 +12,7 @@
 //! Scan Folder inside `Simplified Logs` is not scanned (audit S7).
 
 use crate::error::{Result, ScanLogError};
-use classic_file_io_core::FileIOCore;
+use classic_file_io_core::write_text_file;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -94,7 +94,6 @@ pub fn is_inside_simplified_logs(installation_root: &Path, path: &Path) -> bool 
 /// Returns [`ScanLogError::ReportError`] when the folder cannot be created or the
 /// copy cannot be written.
 pub(crate) async fn write_simplified_log(
-    file_io: &FileIOCore,
     directory: &Path,
     crash_log: &Path,
     lines: &[String],
@@ -112,7 +111,7 @@ pub(crate) async fn write_simplified_log(
     let path = simplified_log_path(directory, crash_log);
     let mut content = lines.join("\n");
     content.push('\n');
-    file_io.write_file(&path, &content).await.map_err(|error| {
+    write_text_file(&path, &content).await.map_err(|error| {
         ScanLogError::ReportError(format!(
             "Failed to write simplified log {}: {}",
             path.display(),

@@ -8,12 +8,12 @@
 // `#[tokio::test]` expands to a runtime builder that clippy.toml's single-runtime guard cannot skip.
 #![allow(clippy::disallowed_methods)]
 
-use classic_file_io_core::FileHasher;
 use classic_update_core::{
     ApprovedYamlFile, UpdateChannel, UpdateDisplaySeverity, UpdateError, UpdateOverrides,
     YamlApplyOutcome, YamlCheckOutcome, YamlDataUpdateApproval, YamlRollbackOutcome,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -83,10 +83,10 @@ fn write_bundled_install(installation_root: &Path) {
 }
 
 fn sha256_bytes(bytes: &[u8]) -> String {
-    let tmp = TempDir::new().unwrap();
-    let path = tmp.path().join("blob");
-    fs::write(&path, bytes).unwrap();
-    FileHasher::hash_file(&path).unwrap()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn asset_download_url(server_base: &str, tag: &str, encoded_name: &str) -> String {
