@@ -1213,3 +1213,48 @@ fn resolve_game_executable_name_handles_fallout4_vr_auto_and_explicit_modes() {
         "Starfield.exe"
     );
 }
+
+#[test]
+fn test_from_yaml_content_uses_main_version_registry_for_metadata_fallbacks() {
+    let main_with_custom_registry = r#"
+CLASSIC_Info:
+  version: "9.2.0"
+Version_Registry:
+  versions:
+    - id: FO4_CUSTOM
+      game: Fallout4
+      is_vr: false
+      version: "1.99.42.1"
+      short_name: "CUSTOM"
+      docs_name: "Fallout4"
+      crashgen_versions:
+        - version: "9.8.7"
+          name: "CustomCrashgen"
+          acronym: "CCG"
+      xse:
+        acronym: "CF4SE"
+      priority: 500
+  unknown_version_handling:
+    defaults:
+      Fallout4: FO4_CUSTOM
+"#;
+    let minimal_game = r#"
+Game_Info:
+  Main_Root_Name: "Fallout 4"
+"#;
+    let ignore = "CLASSIC_Ignore_Fallout4: []\n";
+
+    let config = YamlDataCore::from_yaml_content(
+        main_with_custom_registry,
+        minimal_game,
+        ignore,
+        "Fallout4".to_string(),
+        "auto".to_string(),
+    )
+    .expect("from_yaml_content should parse custom Version_Registry");
+
+    assert_eq!(config.game_version, "1.99.42.1");
+    assert_eq!(config.xse_acronym, "CF4SE");
+    assert_eq!(config.crashgen_name, "CustomCrashgen");
+    assert_eq!(config.crashgen_latest_og, "9.8.7");
+}
