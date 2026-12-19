@@ -5212,6 +5212,270 @@ fn targeted_run_plugin_limit_notice_renders_for_a_vr_log() {
 }
 
 #[test]
+fn targeted_run_plugin_limit_notice_renders_for_a_vr_log_under_fallout4vr_game_id() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_custom_yaml_tree(
+        &root.join("CLASSIC Data"),
+        &format!("Mods_Warn:\n  Mods_Plugin_Limit: \"{TEST_PLUGIN_LIMIT_NOTICE}\"\n"),
+        "  - '(void*)'\n",
+        "",
+        None,
+    );
+
+    let log_dir = root.join("Selected");
+    std::fs::create_dir_all(&log_dir).expect("selected directory should be created");
+    let log_path = log_dir.join("crash-fallout4vr-ff.log");
+    std::fs::write(
+        &log_path,
+        crash_log_text(
+            "Fallout 4 VR v1.2.72",
+            "Buffout 4 v1.38.1",
+            Some("[0] Fallout4VR.exe+0733512"),
+            &["[00] Fallout4.esm", "[FF] PluginLimit.esp"],
+        ),
+    )
+    .expect("fixture crash log should be written");
+
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4VR,
+            game_version: "auto".to_string(),
+            options: contract::Options::default(),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_path],
+        },
+    );
+
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("isolated-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("Fallout4VR targeted scan run should succeed");
+    let report = std::fs::read_to_string(
+        result.logs[0]
+            .autoscan_report
+            .as_ref()
+            .expect("successful log should write an Autoscan Report"),
+    )
+    .expect("autoscan report should be readable");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(report.contains(TEST_PLUGIN_LIMIT_NOTICE));
+}
+
+#[test]
+fn targeted_run_plugin_limit_notice_does_not_trigger_for_ng_with_crashgen_137_or_newer() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_custom_yaml_tree(
+        &root.join("CLASSIC Data"),
+        &format!("Mods_Warn:\n  Mods_Plugin_Limit: \"{TEST_PLUGIN_LIMIT_NOTICE}\"\n"),
+        "  - '(void*)'\n",
+        "",
+        None,
+    );
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-ng-137-ff.log",
+        &crash_log_text(
+            "Fallout 4 v1.10.984",
+            "Buffout 4 v1.37.0",
+            Some("[0] Fallout4.exe+0733512"),
+            &["[00] Fallout4.esm", "[FF] LastPlugin.esp"],
+        ),
+        contract::Options::default(),
+    );
+    let report = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(!report.contains(TEST_PLUGIN_LIMIT_NOTICE));
+}
+
+#[test]
+fn targeted_run_plugin_limit_notice_renders_for_an_ae_log() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_custom_yaml_tree(
+        &root.join("CLASSIC Data"),
+        &format!("Mods_Warn:\n  Mods_Plugin_Limit: \"{TEST_PLUGIN_LIMIT_NOTICE}\"\n"),
+        "  - '(void*)'\n",
+        "",
+        None,
+    );
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-ae-ff.log",
+        &crash_log_text(
+            "Fallout 4 v1.11.191",
+            "Buffout 4 v1.36.0",
+            Some("[0] Fallout4.exe+0733512"),
+            &["[00] Fallout4.esm", "[FF] PluginLimit.esp"],
+        ),
+        contract::Options::default(),
+    );
+    let report = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(report.contains(TEST_PLUGIN_LIMIT_NOTICE));
+}
+
+#[test]
+fn targeted_run_fallout4vr_matches_fo4_vr_crashgen_version_rules() {
+    for (buffout_version, expect_valid) in [("1.38.1", true), ("1.28.6", false)] {
+        let temp = tempdir().expect("tempdir should succeed");
+        let root = temp.path();
+        write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+
+        let log_dir = root.join("Selected");
+        std::fs::create_dir_all(&log_dir).expect("selected directory should be created");
+        let log_path = log_dir.join(format!("crash-vr-version-{buffout_version}.log"));
+        let log_contents = [
+            "Fallout 4 VR v1.2.72",
+            &format!("Buffout 4 v{buffout_version}"),
+            "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0 Fallout4VR.exe+0000000",
+            "",
+            "[Compatibility]",
+            "Achievements: true",
+            "SYSTEM SPECS:",
+            "GPU #1: NVIDIA GeForce RTX 4090",
+            "PROBABLE CALL STACK:",
+            "    [0] Fallout4VR.exe+0733512",
+            "MODULES:",
+            "    Fallout4VR.exe v1.2.72.0",
+            "F4SE PLUGINS:",
+            &format!("    buffout4.dll v{buffout_version}"),
+            "PLUGINS:",
+            "    [00] Fallout4.esm",
+        ]
+        .join("\n");
+        std::fs::write(&log_path, log_contents).expect("fixture crash log should be written");
+
+        let request = contract::Request::targeted(
+            contract::Configuration {
+                installation_root: root.to_path_buf(),
+                game: GameId::Fallout4VR,
+                game_version: "auto".to_string(),
+                options: contract::Options::default(),
+                scan_facts: CrashLogScanFacts::default(),
+                max_concurrent: Some(1),
+            },
+            TargetedCrashLogScanSource {
+                inputs: vec![log_path],
+            },
+        );
+
+        let result = get_runtime()
+            .block_on(contract::execute_with_test_hooks(
+                request,
+                &contract::Cancellation::new(),
+                None,
+                ScanRunTestHooks::default().with_yaml_cache_root(root.join("isolated-cache")),
+                contract::ObserverFailurePolicy::ContinueRun,
+            ))
+            .expect("Fallout4VR targeted scan run should succeed");
+        let report = std::fs::read_to_string(
+            result.logs[0]
+                .autoscan_report
+                .as_ref()
+                .expect("successful log should write an Autoscan Report"),
+        )
+        .expect("autoscan report should be readable");
+
+        assert_eq!(
+            result.logs[0].disposition,
+            contract::LogDisposition::Succeeded
+        );
+        if expect_valid {
+            assert!(
+                report.contains("✅ *You have a valid version of Buffout 4!*"),
+                "Buffout {buffout_version} on Fallout4VR should be valid:\n{report}"
+            );
+        } else {
+            assert!(
+                report.contains("***❌ WARNING: YOUR Buffout 4 IS OUTDATED!"),
+                "Buffout {buffout_version} on Fallout4VR should be outdated:\n{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn targeted_run_uppercase_nvidia_gpu_activates_gpu_gated_mod_guidance() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_custom_yaml_tree(
+        &root.join("CLASSIC Data"),
+        "",
+        "  - '(void*)'\n",
+        concat!(
+            "Mods_CORE:\n",
+            "  - detect: WeaponDebrisCrashFix\n",
+            "    name: Weapon Debris Crash Fix\n",
+            "    description: |\n",
+            "      Recommended for Nvidia GPUs.\n",
+            "    gpu: nvidia\n",
+        ),
+        None,
+    );
+
+    let log_contents = [
+        "Fallout 4 v1.10.163",
+        "Buffout 4 v1.38.1",
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0 Fallout4.exe+0000000",
+        "",
+        "SYSTEM SPECS:",
+        "    GPU #1: NVIDIA GeForce RTX 4090",
+        "PROBABLE CALL STACK:",
+        "    [0] Fallout4.exe+0733512",
+        "MODULES:",
+        "    Fallout4.exe v1.10.163.0",
+        "F4SE PLUGINS:",
+        "    buffout4.dll v1.38.1",
+        "PLUGINS:",
+        "    [00] Fallout4.esm",
+    ]
+    .join("\n");
+
+    let (result, report) = run_single_targeted_log(
+        root,
+        "crash-uppercase-nvidia.log",
+        &log_contents,
+        contract::Options::default(),
+    );
+    let report = report.expect("successful log should write an Autoscan Report");
+
+    assert_eq!(
+        result.logs[0].disposition,
+        contract::LogDisposition::Succeeded
+    );
+    assert!(
+        report.contains("Weapon Debris Crash Fix"),
+        "uppercase NVIDIA GPU #1 line should trigger Nvidia-gated Mod Guidance:\n{report}"
+    );
+    assert!(report.contains("Recommended for Nvidia GPUs."));
+}
+
+#[test]
 fn targeted_run_reports_monotonic_progress_phases_for_fixture() {
     let temp = tempdir().expect("tempdir should succeed");
     let root = temp.path();

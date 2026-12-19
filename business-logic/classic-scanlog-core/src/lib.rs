@@ -27,6 +27,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 // Public utility modules and the final Crash Log Scan Run contract.
 pub mod analyzer;
 pub(crate) mod autoscan_report_contribution_collector;
+pub(crate) mod crash_log_document;
 pub mod crash_pattern;
 pub mod crash_suspect_analyzer;
 pub mod crashgen_registry;

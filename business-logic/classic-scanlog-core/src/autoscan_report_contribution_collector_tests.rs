@@ -72,7 +72,7 @@ fn collection_distinguishes_not_performed_from_always_performed_empty_analysis()
             main_error: "ordinary main error",
             combined_crash_lines: &[],
             combined_crash_text: "",
-            system_segment_lines: &[],
+            gpu_vendor: None,
             plugins,
         }))
         .expect("gated collection should succeed");
@@ -108,7 +108,7 @@ fn applicable_analyses_retain_present_empty_results() {
         main_error: "ordinary main error",
         combined_crash_lines: &combined_crash_lines,
         combined_crash_text: "ordinary crash evidence",
-        system_segment_lines: &[],
+        gpu_vendor: None,
         plugins: Some(&plugins),
     };
     let result = classic_shared_core::get_runtime()
@@ -172,7 +172,7 @@ fn formid_operational_failure_preserves_findings_without_value_enrichment() {
             main_error: "ordinary main error",
             combined_crash_lines: &combined_crash_lines,
             combined_crash_text: "Form ID: 0x01123456",
-            system_segment_lines: &[],
+            gpu_vendor: None,
             plugins: Some(&plugins),
         }))
         .expect("an optional FormID lookup failure must not abort report collection");
@@ -218,7 +218,7 @@ fn formid_malformed_lookup_result_preserves_findings_without_value_enrichment() 
             main_error: "ordinary main error",
             combined_crash_lines: &combined_crash_lines,
             combined_crash_text: "Form ID: 0x01123456",
-            system_segment_lines: &[],
+            gpu_vendor: None,
             plugins: Some(&plugins),
         }))
         .expect("a malformed optional lookup reply must not abort report collection");
@@ -255,7 +255,7 @@ fn immutable_collector_reuse_is_deterministic_sequentially_and_concurrently() {
         main_error: "Unhandled exception in example.dll",
         combined_crash_lines: &combined_crash_lines,
         combined_crash_text: "Example.esp Form ID: 0x01123456",
-        system_segment_lines: &[],
+        gpu_vendor: None,
         plugins: Some(&plugins),
     };
 
@@ -283,4 +283,75 @@ fn immutable_collector_reuse_is_deterministic_sequentially_and_concurrently() {
     assert_eq!(first, concurrent_right);
     assert_eq!(first.suspect_count(), 1);
     assert_eq!(first.formid_count(), 1);
+}
+
+#[test]
+fn forwards_gpu_vendor_directly_to_mod_guidance_analyzer() {
+    use crate::mod_guidance_analyzer::ModGuidanceMatchState;
+    use classic_config_core::CoreModEntry;
+
+    let mut fixture = AnalyzerFixture::new(FormIdValueLookup::disabled());
+    fixture.mod_guidance = ModGuidanceAnalyzer::new(
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        vec![CoreModEntry {
+            detect: "weapon_debris_fix.dll".to_string(),
+            name: "Nvidia Weapon Debris Fix".to_string(),
+            description: "Recommended for Nvidia GPUs".to_string(),
+            gpu: Some("nvidia".to_string()),
+            gpu_mismatch_warning: Some("Only needed on Nvidia".to_string()),
+            exclude_when: None,
+        }],
+    )
+    .expect("GPU-gated ModGuidanceAnalyzer should build");
+
+    let collector = fixture.collector();
+    let settings = CrashgenSettingsSnapshot::new();
+    let xse_modules = HashSet::new();
+    let plugins = IndexMap::new();
+
+    let nvidia_result = classic_shared_core::get_runtime()
+        .block_on(collector.collect(AutoscanReportCollectionInput {
+            crashgen_settings: &settings,
+            xse_modules: &xse_modules,
+            crashgen_version: None,
+            config_layout: ConfigLayout::Unknown,
+            fake_bot_compatible_mode: false,
+            main_error: "",
+            combined_crash_lines: &[],
+            combined_crash_text: "",
+            gpu_vendor: Some("nvidia"),
+            plugins: Some(&plugins),
+        }))
+        .expect("collector should forward nvidia gpu_vendor");
+    let important = &nvidia_result
+        .mod_guidance
+        .expect("present empty plugins map still runs Mod Guidance")
+        .important_mods;
+    assert_eq!(important.len(), 1);
+    assert_eq!(important[0].state, ModGuidanceMatchState::Missing);
+
+    let amd_result = classic_shared_core::get_runtime()
+        .block_on(collector.collect(AutoscanReportCollectionInput {
+            crashgen_settings: &settings,
+            xse_modules: &xse_modules,
+            crashgen_version: None,
+            config_layout: ConfigLayout::Unknown,
+            fake_bot_compatible_mode: false,
+            main_error: "",
+            combined_crash_lines: &[],
+            combined_crash_text: "",
+            gpu_vendor: Some("amd"),
+            plugins: Some(&plugins),
+        }))
+        .expect("collector should forward amd gpu_vendor");
+    assert!(
+        amd_result
+            .mod_guidance
+            .expect("present empty plugins map still runs Mod Guidance")
+            .important_mods
+            .is_empty(),
+        "missing Nvidia-only mod should not be recommended on AMD"
+    );
 }

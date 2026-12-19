@@ -17,7 +17,6 @@ use crate::error::{Result, ScanLogError};
 use crate::formid_finding_analyzer::{
     FormIDFindingAnalysisInput, FormIDFindingAnalysisResult, FormIDFindingAnalyzer, FormIDPlugin,
 };
-use crate::gpu_detector::GpuDetector;
 use crate::mod_guidance_analyzer::{
     ModGuidanceAnalysisInput, ModGuidanceAnalysisResult, ModGuidanceAnalyzer,
 };
@@ -84,8 +83,8 @@ pub(crate) struct AutoscanReportCollectionInput<'a> {
     pub(crate) combined_crash_lines: &'a [String],
     /// Combined crash evidence as one string for Crash Suspect stack matching.
     pub(crate) combined_crash_text: &'a str,
-    /// System segment lines used to derive optional GPU facts.
-    pub(crate) system_segment_lines: &'a [String],
+    /// Lowercase GPU vendor identifier derived from `SYSTEM SPECS:`, when detected.
+    pub(crate) gpu_vendor: Option<&'a str>,
     /// Parsed plugins in load-order order, or `None` when parsing did not run or failed.
     pub(crate) plugins: Option<&'a IndexMap<String, String>>,
 }
@@ -158,12 +157,11 @@ impl<'a> AutoscanReportContributionCollector<'a> {
         );
 
         let mod_guidance = if let Some(plugins) = input.plugins {
-            let user_gpu = detected_gpu(input.system_segment_lines);
             Some(
                 self.mod_guidance
                     .analyze(ModGuidanceAnalysisInput {
                         plugins,
-                        user_gpu: user_gpu.as_deref(),
+                        user_gpu: input.gpu_vendor,
                         xse_modules: input.xse_modules,
                     })
                     .map_err(analyzer_failure)?,
@@ -246,17 +244,6 @@ impl<'a> AutoscanReportContributionCollector<'a> {
 /// Converts the shared analyzer envelope into the established per-log failure shape.
 fn analyzer_failure(error: AnalyzerError) -> ScanLogError {
     ScanLogError::AnalysisError(error.formatted_message())
-}
-
-/// Derives the normalized optional GPU manufacturer consumed by Mod Guidance.
-fn detected_gpu(system_segment_lines: &[String]) -> Option<String> {
-    if system_segment_lines.is_empty() {
-        return None;
-    }
-
-    let gpu_info = GpuDetector::get_gpu_info(system_segment_lines);
-    let manufacturer = gpu_info.manufacturer.as_str();
-    (manufacturer != "Unknown").then(|| manufacturer.to_lowercase())
 }
 
 #[rustfmt::skip]

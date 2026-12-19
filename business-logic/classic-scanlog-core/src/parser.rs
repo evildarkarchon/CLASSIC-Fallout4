@@ -268,18 +268,6 @@ impl LogParser {
         Self::parse_all_sections_impl(lines)
     }
 
-    /// Segments borrowed lines without copying their text.
-    ///
-    /// Same contract as `parse_all_sections_arc`; each returned slice points into
-    /// the caller's lines. The scan path uses this so a Crash Log's lines are not
-    /// copied into `Arc<str>` just to be segmented (audit S8).
-    pub(crate) fn parse_all_sections_borrowed<'a>(
-        &self,
-        lines: &[&'a str],
-    ) -> HashMap<String, Vec<&'a str>> {
-        Self::parse_all_sections_impl(lines)
-    }
-
     /// Internal single-pass anchor-first segmentation implementation.
     ///
     /// Generic over the line carrier so every public form shares one state
