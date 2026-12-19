@@ -67,10 +67,13 @@ fn papyrus_window_size_clamps_to_minimum_and_tracks_persist_eligibility() {
 }
 
 #[test]
-fn resolve_papyrus_log_path_prefers_explicit_override_over_documents_root() {
+fn papyrus_workspace_resolves_log_path_from_game_setup_settings() {
     let temp = TempDir::new().expect("temp dir");
     let settings = prepare_interactive_startup(temp.path()).settings;
-    assert_eq!(resolve_papyrus_log_path(&settings), None);
+    assert_eq!(
+        PapyrusWorkspace::from_settings(&settings).resolved_log_path,
+        None
+    );
 
     // Configure documents_root -> derives <documents_root>/Logs/Script/Papyrus.0.log.
     let docs_dir = temp.path().join("MyDocs");
@@ -84,7 +87,7 @@ fn resolve_papyrus_log_path_prefers_explicit_override_over_documents_root() {
 
     let with_docs = UserSettings::open(temp.path());
     assert_eq!(
-        resolve_papyrus_log_path(&with_docs),
+        PapyrusWorkspace::from_settings(&with_docs).resolved_log_path,
         Some(docs_dir.join("Logs").join("Script").join("Papyrus.0.log"))
     );
 
@@ -98,7 +101,10 @@ fn resolve_papyrus_log_path_prefers_explicit_override_over_documents_root() {
     accepted2.commit(temp.path()).unwrap();
 
     let with_override = UserSettings::open(temp.path());
-    assert_eq!(resolve_papyrus_log_path(&with_override), Some(custom_log));
+    assert_eq!(
+        PapyrusWorkspace::from_settings(&with_override).resolved_log_path,
+        Some(custom_log)
+    );
 }
 
 #[test]

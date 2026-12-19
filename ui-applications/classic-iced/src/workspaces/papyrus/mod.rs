@@ -7,7 +7,7 @@ pub mod workflow;
 
 use std::path::{Path, PathBuf};
 
-use classic_scanlog_core::PapyrusStats;
+use classic_scanlog_core::{PapyrusPollEvent, PapyrusStats};
 use classic_user_settings_core::{Revision, UserSettings};
 use iced::{Size, Subscription, window};
 
@@ -51,28 +51,6 @@ impl PapyrusWindowSize {
     }
 }
 
-/// Resolves the target `Papyrus.0.log` path from typed [`UserSettings`].
-///
-/// Prefers an explicit `Papyrus Log Path` override when configured; otherwise derives
-/// `<documents_root>/Logs/Script/Papyrus.0.log`. Returns `None` when neither is set.
-#[must_use]
-pub fn resolve_papyrus_log_path(settings: &UserSettings) -> Option<PathBuf> {
-    let setup = settings.game_setup_settings();
-    if let Some(explicit) = setup.papyrus_log().map(str::trim).filter(|s| !s.is_empty()) {
-        return Some(PathBuf::from(explicit));
-    }
-    let docs = setup
-        .documents_root()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())?;
-    Some(
-        PathBuf::from(docs)
-            .join("Logs")
-            .join("Script")
-            .join("Papyrus.0.log"),
-    )
-}
-
 /// Live monitoring status displayed inside the detached `Papyrus Monitor` window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PapyrusMonitorStatus {
@@ -86,21 +64,6 @@ pub enum PapyrusMonitorStatus {
     Monitoring { path: PathBuf, rotated_notice: bool },
     /// Non-fatal I/O error reading `Papyrus.0.log`; polling continues every 1 s.
     Error { path: PathBuf, message: String },
-}
-
-/// Incremental events emitted by the detached `Papyrus Monitor` polling subscription.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PapyrusPollEvent {
-    /// Target `Papyrus.0.log` does not exist yet (or was removed while monitoring).
-    Waiting,
-    /// Successfully attached to `Papyrus.0.log` (initial open or auto-attach after waiting).
-    Attached { stats: PapyrusStats },
-    /// New lines appended to `Papyrus.0.log`.
-    Updated { stats: PapyrusStats },
-    /// File shrank / rotated — counters were reset and re-read from the start of the new log.
-    Rotated { stats: PapyrusStats },
-    /// Non-fatal I/O error inspecting or reading the file; polling continues.
-    ReadError(String),
 }
 
 /// Read-only shell context supplied to [`PapyrusWorkspace::reduce`].
@@ -208,7 +171,7 @@ impl PapyrusWorkspace {
             active: false,
             current_size: initial_size,
             persisted_size: initial_size,
-            resolved_log_path: resolve_papyrus_log_path(settings),
+            resolved_log_path: settings.game_setup_settings().resolved_papyrus_log_path(),
             status: PapyrusMonitorStatus::Idle,
             stats: PapyrusStats::new(),
         }
@@ -256,7 +219,7 @@ impl PapyrusWorkspace {
     /// When the resolved path changes while the monitor is open, resets counters and updates
     /// status immediately so `Subscription::run_with` re-keys cleanly onto the new path.
     pub fn on_settings_updated(&mut self, settings: &UserSettings) {
-        let next_path = resolve_papyrus_log_path(settings);
+        let next_path = settings.game_setup_settings().resolved_papyrus_log_path();
         if next_path == self.resolved_log_path {
             return;
         }
@@ -406,7 +369,7 @@ impl PapyrusWorkspace {
         self.opening = true;
         self.active = true;
         self.stats = PapyrusStats::new();
-        self.resolved_log_path = resolve_papyrus_log_path(settings);
+        self.resolved_log_path = settings.game_setup_settings().resolved_papyrus_log_path();
         self.status = match &self.resolved_log_path {
             Some(path) => PapyrusMonitorStatus::Waiting {
                 expected_path: path.clone(),

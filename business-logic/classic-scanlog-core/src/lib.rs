@@ -79,7 +79,7 @@ pub use named_record_finding_analyzer::{
     NamedRecordFinding, NamedRecordFindingAnalysisInput, NamedRecordFindingAnalysisResult,
     NamedRecordFindingAnalyzer,
 };
-pub use papyrus::{PapyrusAnalyzer, PapyrusError, PapyrusStats};
+pub use papyrus::{PapyrusAnalyzer, PapyrusError, PapyrusMonitor, PapyrusPollEvent, PapyrusStats};
 pub use plugin_evidence_analyzer::{
     PluginEvidence, PluginEvidenceAnalysisInput, PluginEvidenceAnalysisResult,
     PluginEvidenceAnalyzer,
