@@ -1,4 +1,4 @@
-use super::{App, AsyncMessage, LastScanRun, Overlay, TabIndex};
+use super::{App, AsyncMessage, LastScanRun, Overlay, PapyrusMonitorStatus, TabIndex};
 use crate::widgets::path_input::PathValidationState;
 use classic_scanlog_core::scan_run::contract::{
     Cancellation, Event as ScanRunEvent, LocalIgnoreRecoveryDecision, LogDisposition, LogEvent,
@@ -6,7 +6,7 @@ use classic_scanlog_core::scan_run::contract::{
 };
 use classic_scanlog_core::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRunStatus,
-    ScanProgressPhase,
+    PapyrusPollEvent, PapyrusStats, ScanProgressPhase,
 };
 use classic_shared_core::get_runtime;
 use std::path::{Path, PathBuf};
@@ -2129,4 +2129,220 @@ fn start_game_files_scan_lists_non_compliant_unpacked_dds_and_ba2_dx10_textures_
     assert!(content.contains("Data/Pack - Textures.ba2 :: textures/pack/bad_mod2.dds (1022x512"));
     assert!(!content.contains("valid_rect.dds"));
     assert!(!content.contains("ok_square.dds"));
+}
+
+#[test]
+fn papyrus_monitor_resolves_documents_folder_and_streams_immediate_waiting_then_attached() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let docs_dir = root.path().join("MyDocs");
+    std::fs::create_dir_all(&docs_dir).unwrap();
+    let expected_log = docs_dir.join("Logs").join("Script").join("Papyrus.0.log");
+
+    let settings_yaml = format!(
+        "schema_version: \"1.0\"\nCLASSIC_Settings:\n  Documents Folder Path: '{}'\n",
+        docs_dir.display()
+    );
+    std::fs::write(root.path().join("CLASSIC Settings.yaml"), settings_yaml).unwrap();
+
+    let mut app = App::new_with_settings_root(root.path(), None);
+    app.toggle_papyrus();
+
+    assert_eq!(app.active_overlay, Some(Overlay::PapyrusMonitor));
+    assert!(app.is_papyrus_polling());
+    assert_eq!(app.papyrus_monitor_path(), Some(expected_log.as_path()));
+
+    // Immediate first tick emits Waiting well before the 1 s interval.
+    let first = get_runtime()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_millis(500), app.async_rx.recv()).await
+        })
+        .expect("immediate first poll tick should deliver Waiting")
+        .expect("channel should stay open");
+    app.handle_async_message(first);
+    assert_eq!(app.papyrus_monitor_status(), &PapyrusMonitorStatus::Waiting);
+
+    // Creating Papyrus.0.log after waiting triggers auto-attach from byte 0 on the next tick.
+    std::fs::create_dir_all(expected_log.parent().unwrap()).unwrap();
+    std::fs::write(
+        &expected_log,
+        concat!(
+            "[01/01/2026 - 12:00:00AM] Dumping Stacks\n",
+            "[01/01/2026 - 12:00:01AM] Dumping Stack 1\n",
+            "[01/01/2026 - 12:00:02AM] Dumping Stack 2\n",
+            "[01/01/2026 - 12:00:03AM] warning: minor issue\n",
+            "[01/01/2026 - 12:00:04AM] error: script fault\n",
+        ),
+    )
+    .unwrap();
+
+    let second = get_runtime()
+        .block_on(async { tokio::time::timeout(Duration::from_secs(3), app.async_rx.recv()).await })
+        .expect("next 1 s tick should attach to newly created Papyrus.0.log")
+        .expect("channel should stay open");
+    app.handle_async_message(second);
+
+    assert_eq!(
+        app.papyrus_monitor_status(),
+        &PapyrusMonitorStatus::Monitoring
+    );
+    assert_eq!(app.papyrus_monitor_stats().dumps, 1);
+    assert_eq!(app.papyrus_monitor_stats().stacks, 2);
+    assert_eq!(app.papyrus_monitor_stats().warnings, 1);
+    assert_eq!(app.papyrus_monitor_stats().errors, 1);
+    assert_eq!(app.papyrus_monitor_stats().lines_processed, 5);
+    assert!((app.papyrus_monitor_stats().dumps_to_stacks_ratio() - 0.5).abs() < 1e-9);
+
+    app.close_overlay();
+}
+
+#[test]
+fn papyrus_monitor_explicit_path_wins_handles_rotation_waiting_error_and_ignores_stale_session() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let docs_dir = root.path().join("MyDocs");
+    let explicit_log = root.path().join("CustomLogs").join("Papyrus.0.log");
+    std::fs::create_dir_all(&docs_dir).unwrap();
+    std::fs::create_dir_all(explicit_log.parent().unwrap()).unwrap();
+    std::fs::write(&explicit_log, "[01/01/2026] existing line\n").unwrap();
+
+    let settings_yaml = format!(
+        "schema_version: \"1.0\"\nCLASSIC_Settings:\n  Documents Folder Path: '{}'\n  Papyrus Log Path: '{}'\n",
+        docs_dir.display(),
+        explicit_log.display()
+    );
+    std::fs::write(root.path().join("CLASSIC Settings.yaml"), settings_yaml).unwrap();
+
+    let mut app = App::new_with_settings_root(root.path(), None);
+    app.open_papyrus_monitor();
+    assert_eq!(app.papyrus_monitor_path(), Some(explicit_log.as_path()));
+    let session_id = app
+        .papyrus_monitor_session_id()
+        .expect("configured session should have an ID");
+
+    // Immediate first tick attaches at EOF of pre-existing log.
+    let first = get_runtime()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_millis(500), app.async_rx.recv()).await
+        })
+        .expect("immediate first tick should deliver Attached")
+        .expect("channel should stay open");
+    app.handle_async_message(first);
+    assert_eq!(
+        app.papyrus_monitor_status(),
+        &PapyrusMonitorStatus::Monitoring
+    );
+
+    // Live update sets counters.
+    let updated_stats = PapyrusStats {
+        dumps: 3,
+        stacks: 6,
+        warnings: 2,
+        errors: 1,
+        last_modified: None,
+        lines_processed: 12,
+    };
+    app.handle_async_message(AsyncMessage::PapyrusPollEvent {
+        session_id,
+        event: PapyrusPollEvent::Updated {
+            stats: updated_stats.clone(),
+        },
+    });
+    assert_eq!(
+        app.papyrus_monitor_status(),
+        &PapyrusMonitorStatus::Monitoring
+    );
+    assert_eq!(app.papyrus_monitor_stats(), &updated_stats);
+
+    // Stale event from a different session ID is completely ignored.
+    app.handle_async_message(AsyncMessage::PapyrusPollEvent {
+        session_id: session_id.wrapping_sub(1),
+        event: PapyrusPollEvent::Waiting,
+    });
+    assert_eq!(
+        app.papyrus_monitor_status(),
+        &PapyrusMonitorStatus::Monitoring
+    );
+    assert_eq!(app.papyrus_monitor_stats(), &updated_stats);
+
+    // Rotation resets counters to the rotated snapshot and sets Rotated status.
+    let rotated_stats = PapyrusStats {
+        dumps: 0,
+        stacks: 1,
+        warnings: 0,
+        errors: 0,
+        last_modified: None,
+        lines_processed: 1,
+    };
+    app.handle_async_message(AsyncMessage::PapyrusPollEvent {
+        session_id,
+        event: PapyrusPollEvent::Rotated {
+            stats: rotated_stats.clone(),
+        },
+    });
+    assert_eq!(app.papyrus_monitor_status(), &PapyrusMonitorStatus::Rotated);
+    assert_eq!(app.papyrus_monitor_stats(), &rotated_stats);
+
+    // Non-fatal ReadError surfaces the message while preserving counters.
+    app.handle_async_message(AsyncMessage::PapyrusPollEvent {
+        session_id,
+        event: PapyrusPollEvent::ReadError("access denied".to_string()),
+    });
+    assert_eq!(
+        app.papyrus_monitor_status(),
+        &PapyrusMonitorStatus::Error("access denied".to_string())
+    );
+    assert_eq!(app.papyrus_monitor_stats(), &rotated_stats);
+
+    // Returning to Waiting resets counters back to zero.
+    app.handle_async_message(AsyncMessage::PapyrusPollEvent {
+        session_id,
+        event: PapyrusPollEvent::Waiting,
+    });
+    assert_eq!(app.papyrus_monitor_status(), &PapyrusMonitorStatus::Waiting);
+    assert_eq!(app.papyrus_monitor_stats(), &PapyrusStats::default());
+
+    app.close_overlay();
+}
+
+#[test]
+fn dropping_app_immediately_cancels_active_papyrus_polling_task() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let log_path = root.path().join("Logs").join("Papyrus.0.log");
+    std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+    std::fs::write(&log_path, "[01/01/2026] init\n").unwrap();
+
+    let settings_yaml = format!(
+        "schema_version: \"1.0\"\nCLASSIC_Settings:\n  Papyrus Log Path: '{}'\n",
+        log_path.display()
+    );
+    std::fs::write(root.path().join("CLASSIC Settings.yaml"), settings_yaml).unwrap();
+
+    let mut app = App::new_with_settings_root(root.path(), None);
+    app.open_papyrus_monitor();
+    assert!(app.is_papyrus_polling());
+
+    // Wait for the immediate first tick so the polling task is confirmed running and now parked on
+    // its 1 s interval.
+    let _first = get_runtime()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_millis(500), app.async_rx.recv()).await
+        })
+        .expect("immediate tick should arrive")
+        .expect("channel should stay open");
+
+    // Extract the real receiver before dropping `App`. Once `App` drops, its own `async_tx` is
+    // dropped and ONLY the polling task holds a sender clone; `Drop` must cancel/abort that task
+    // immediately so the channel closes well before the 1 s poll interval.
+    let (_dummy_tx, dummy_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut observed_rx = std::mem::replace(&mut app.async_rx, dummy_rx);
+    drop(app);
+
+    let closed = get_runtime()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_millis(300), observed_rx.recv()).await
+        })
+        .expect("polling task must stop promptly on Drop instead of waiting for the 1 s tick");
+    assert!(
+        closed.is_none(),
+        "no further messages should be delivered after App drops"
+    );
 }

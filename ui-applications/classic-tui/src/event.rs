@@ -95,6 +95,15 @@ impl App {
                         apply_overlay_scroll(&mut self.scan_summary_scroll, other);
                     }
                 },
+                Overlay::PapyrusMonitor => match key.code {
+                    KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        self.stop_papyrus_monitor();
+                        self.active_overlay = None;
+                        self.should_quit = true;
+                    }
+                    KeyCode::Esc | KeyCode::F(7) => self.close_overlay(),
+                    _ => {}
+                },
                 _ => match key.code {
                     KeyCode::Esc | KeyCode::Enter => self.close_overlay(),
                     _ => {}
@@ -104,6 +113,7 @@ impl App {
         }
 
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            self.stop_papyrus_monitor();
             self.should_quit = true;
             return;
         }
@@ -135,6 +145,7 @@ impl App {
                 return;
             }
             KeyCode::Char('q') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.stop_papyrus_monitor();
                 self.should_quit = true;
                 return;
             }

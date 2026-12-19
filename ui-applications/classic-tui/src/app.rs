@@ -16,7 +16,7 @@ use classic_scanlog_core::scan_run::contract::{
     LocalIgnoreRecoveryDecision, ObserverDeliveryFailure, ObserverFailurePolicy, ResumeError,
     RunResult, SettledRunResult,
 };
-use classic_scanlog_core::validate_custom_scan_folder;
+use classic_scanlog_core::{PapyrusPollEvent, validate_custom_scan_folder};
 use classic_shared_core::get_runtime;
 use classic_update_core::{AppNotificationDisplayContent, AppUpdateCheck};
 use classic_user_settings_core::{
@@ -32,8 +32,11 @@ use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 
 mod backup_workflow;
+mod papyrus_workflow;
 mod results_workflow;
 mod update_workflow;
+
+pub use papyrus_workflow::PapyrusMonitorStatus;
 
 use crate::results_markdown::MarkdownLink;
 use crate::scan_run::{
@@ -164,6 +167,11 @@ pub enum Overlay {
     /// This variant is intentionally payload-free. `Overlay` is cloned on every key press, so the
     /// non-cloneable pending recovery lives in [`App::pending_local_ignore_recovery`] instead.
     LocalIgnoreRecovery,
+    /// Live **Papyrus Monitor** overlay tailing the resolved `Papyrus.0.log`.
+    ///
+    /// This variant is intentionally payload-free because `Overlay` is cloned on every key press;
+    /// live status, counters, session ID, and polling cancellation live on [`App`].
+    PapyrusMonitor,
 }
 
 /// Non-cloneable owner of one Crash Log Scan Run paused on Local Ignore recovery.
@@ -365,6 +373,13 @@ pub enum AsyncMessage {
     BackupError(String),
     HelpPopupLoaded(Option<String>),
     GameFilesScanFinished(Result<WrittenGameSetupReport, String>),
+    /// Live lifecycle/telemetry event emitted by the active Papyrus Monitor polling task.
+    ///
+    /// Tagged with `session_id` so stale events queued from a just-closed session are ignored.
+    PapyrusPollEvent {
+        session_id: u64,
+        event: PapyrusPollEvent,
+    },
 }
 
 pub type UrlOpener = fn(&str) -> Result<(), String>;
@@ -413,7 +428,7 @@ pub struct App {
     pub update_checking: bool,
     pub last_update_check: Option<AppUpdateCheck>,
     pub last_update_display: Option<AppNotificationDisplayContent>,
-    pub papyrus_active: bool,
+    papyrus_monitor: papyrus_workflow::PapyrusMonitorState,
     pub pending_backup_remove: Option<BackupType>,
     pub pending_delete_report: Option<PathBuf>,
 
@@ -555,7 +570,7 @@ impl App {
             update_checking: false,
             last_update_check: None,
             last_update_display: None,
-            papyrus_active: false,
+            papyrus_monitor: papyrus_workflow::PapyrusMonitorState::default(),
             pending_backup_remove: None,
             pending_delete_report: None,
             should_quit: false,
@@ -609,6 +624,7 @@ impl App {
             self.tick();
         }
 
+        self.stop_papyrus_monitor();
         self.persist_state();
         Ok(())
     }
@@ -748,6 +764,9 @@ impl App {
                             Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
                     }
                 }
+            }
+            AsyncMessage::PapyrusPollEvent { session_id, event } => {
+                self.apply_papyrus_poll_event(session_id, event);
             }
         }
     }
@@ -1226,16 +1245,6 @@ impl App {
         });
     }
 
-    pub fn toggle_papyrus(&mut self) {
-        self.papyrus_active = !self.papyrus_active;
-        self.scan_status = if self.papyrus_active {
-            "Papyrus monitoring enabled".to_string()
-        } else {
-            "Papyrus monitoring disabled".to_string()
-        };
-        self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
-    }
-
     pub fn open_crash_logs_folder(&mut self) {
         let path = self.classic_root.join("Crash Logs");
         if let Err(error) = std::fs::create_dir_all(&path) {
@@ -1262,6 +1271,9 @@ impl App {
             // pending recovery being dropped unsettled.
             self.cancel_local_ignore_recovery();
             return;
+        }
+        if matches!(self.active_overlay, Some(Overlay::PapyrusMonitor)) {
+            self.stop_papyrus_monitor();
         }
         self.active_overlay = None;
         self.pending_backup_remove = None;
