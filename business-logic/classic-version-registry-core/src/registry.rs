@@ -1,20 +1,17 @@
-//! Process-global version registry snapshot.
+//! Immutable Version Registry snapshot backed by parsed Main YAML Data or compile-time defaults.
 //!
-//! This module provides the main `VersionRegistry` type that manages game version
-//! metadata, loaded from YAML with fallback to the embedded `CLASSIC Main.yaml`.
-//!
-//! [`get_version_registry`] initializes one process-global `VersionRegistry`
-//! snapshot lazily on first use: it searches the relative YAML locations against
-//! the working directory at that moment, reading any discovered file directly
-//! without touching the shared YAML-file cache, and falls back to the embedded
-//! `CLASSIC Main.yaml`. Later working-directory or file changes never reload it.
+//! [`VersionRegistry::from_parsed_yaml`] validates and constructs a registry snapshot from an
+//! already-parsed `CLASSIC Main.yaml` document. Compile-time embedded defaults are exposed
+//! explicitly via [`VersionRegistry::embedded`] and [`VersionRegistry::embedded_arc`] for
+//! callers without an Installation Root or as a fail-soft fallback.
 
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-use classic_shared_core::yaml::{YamlError, YamlOperations};
+use classic_shared_core::GameId;
+use classic_shared_core::yaml::YamlOperations;
 
+use crate::crashgen::{CrashgenVersion, CrashgenVersionStatus};
 use crate::matching::{MatchResult, VersionMatcher};
 use crate::models::{
     AddressLibraryConfig, CompatibleRange, CrashgenConfig, LogLevel, UnknownVersionHandling,
@@ -25,26 +22,27 @@ use crate::{GameVersion, VersionRegistryError};
 const EMBEDDED_CLASSIC_MAIN_YAML: &str =
     include_str!("../../../CLASSIC Data/databases/CLASSIC Main.yaml");
 
-/// Process-global lazy Version Registry snapshot backing [`get_version_registry`].
-static VERSION_REGISTRY: OnceLock<VersionRegistry> = OnceLock::new();
+/// Compile-time embedded Version Registry snapshot backing [`VersionRegistry::embedded`] and
+/// [`VersionRegistry::embedded_arc`].
+static EMBEDDED_VERSION_REGISTRY: OnceLock<Arc<VersionRegistry>> = OnceLock::new();
 
-/// Thread-safe version registry for game version metadata.
+/// Thread-safe immutable version registry for game version metadata.
 ///
-/// A `VersionRegistry` is an immutable snapshot of version metadata loaded
-/// lazily on first use from YAML configuration, falling back to the embedded
-/// `CLASSIC Main.yaml` if loading fails. [`get_version_registry`] returns the
-/// process-global snapshot.
+/// A `VersionRegistry` holds parsed `Version_Registry` metadata from Main YAML Data,
+/// or the compile-time embedded defaults exposed by [`VersionRegistry::embedded`] and
+/// [`VersionRegistry::embedded_arc`].
 ///
 /// # Usage
 ///
-/// ```rust,no_run
-/// use classic_version_registry_core::get_version_registry;
+/// ```rust
+/// use classic_version_registry_core::VersionRegistry;
 ///
-/// let registry = get_version_registry();
+/// let registry = VersionRegistry::embedded();
 /// if let Some(og) = registry.get_by_id("FO4_OG") {
-///     println!("OG version: {}", og.version);
+///     assert_eq!(og.short_name, "OG");
 /// }
 /// ```
+#[derive(Debug)]
 pub struct VersionRegistry {
     /// Version info indexed by ID.
     versions: HashMap<String, VersionInfo>,
@@ -55,145 +53,161 @@ pub struct VersionRegistry {
 }
 
 impl VersionRegistry {
-    /// Initialize the registry, loading from YAML or using defaults.
-    fn initialize() -> Self {
-        // Try to find and load YAML configuration
-        if let Ok(registry) = Self::try_load_from_yaml() {
-            return registry;
-        }
-
-        // Fall back to the same YAML data embedded at compile time.
-        Self::load_embedded_defaults().expect("embedded CLASSIC Main.yaml fallback must be valid")
-    }
-
-    /// Try to load the registry from YAML configuration.
-    fn try_load_from_yaml() -> Result<Self, VersionRegistryError> {
-        // Try common locations for CLASSIC Main.yaml
-        let possible_paths = [
-            "CLASSIC Data/databases/CLASSIC Main.yaml",
-            "databases/CLASSIC Main.yaml",
-            "CLASSIC Main.yaml",
-        ];
-
-        for path_str in &possible_paths {
-            let path = Path::new(path_str);
-            if path.exists()
-                && let Ok(registry) = Self::load_from_yaml(path)
-            {
-                return Ok(registry);
-            }
-        }
-
-        Err(VersionRegistryError::NotFound(
-            "CLASSIC Main.yaml not found".to_string(),
-        ))
-    }
-
-    /// Load the registry from a YAML file.
+    /// Return a shared reference to the compile-time embedded `VersionRegistry` defaults.
     ///
-    /// Reads and parses the file directly instead of through the shared
-    /// path/mtime YAML-file cache. The process-global registry loads its file
-    /// at most once, so the cache would save nothing, and bypassing it keeps
-    /// Version Registry initialization from adding entries or moving counters
-    /// on the shared YAML-file cache.
-    fn load_from_yaml(yaml_path: &Path) -> Result<Self, VersionRegistryError> {
-        let content = std::fs::read_to_string(yaml_path).map_err(YamlError::from)?;
-        let yaml = YamlOperations::new().parse_yaml(&content)?;
-
-        Self::load_from_parsed_yaml(&yaml, true)
+    /// Parses the checked-in `CLASSIC Main.yaml` once and never reads from disk or the
+    /// current working directory.
+    #[must_use]
+    pub fn embedded() -> &'static Self {
+        Arc::as_ref(Self::embedded_cell())
     }
 
-    fn load_from_yaml_str(
-        yaml_content: &str,
-        use_embedded_unknown_fallback: bool,
-    ) -> Result<Self, VersionRegistryError> {
-        let yaml_ops = YamlOperations::new();
-        let yaml = yaml_ops.parse_yaml(yaml_content)?;
-        Self::load_from_parsed_yaml(&yaml, use_embedded_unknown_fallback)
+    /// Return a cheap `Arc` clone of the compile-time embedded `VersionRegistry` defaults.
+    ///
+    /// Shares the same backing allocation as [`VersionRegistry::embedded`].
+    #[must_use]
+    pub fn embedded_arc() -> Arc<Self> {
+        Arc::clone(Self::embedded_cell())
     }
 
-    pub(crate) fn load_embedded_defaults() -> Result<Self, VersionRegistryError> {
-        Self::load_from_yaml_str(EMBEDDED_CLASSIC_MAIN_YAML, false)
+    fn embedded_cell() -> &'static Arc<Self> {
+        EMBEDDED_VERSION_REGISTRY.get_or_init(|| {
+            let yaml = YamlOperations::new()
+                .parse_yaml(EMBEDDED_CLASSIC_MAIN_YAML)
+                .expect("embedded CLASSIC Main.yaml must parse");
+            let registry = Self::parse_from_yaml(&yaml, false)
+                .expect("embedded CLASSIC Main.yaml Version_Registry must be valid")
+                .expect("embedded CLASSIC Main.yaml must define Version_Registry");
+            Arc::new(registry)
+        })
     }
 
-    fn load_from_parsed_yaml(
+    /// Parse and strictly validate a `VersionRegistry` from an already-parsed Main YAML document.
+    ///
+    /// Returns `Ok(None)` when the top-level `Version_Registry` key is absent. When present,
+    /// validates the section strictly:
+    /// - `Version_Registry` must be a mapping;
+    /// - `versions` must be a non-empty sequence of mappings with unique non-empty `id`s and
+    ///   valid `version` strings;
+    /// - any present `compatible_range` (on a version or Crashgen entry) must be a mapping with
+    ///   valid `min`/`max` bounds satisfying `min <= max`;
+    /// - any present `crashgen_versions` must be a sequence of non-empty strings or mappings with
+    ///   a non-empty `version` string;
+    /// - any present `unknown_version_handling` must be a mapping (omitting it falls back to
+    ///   [`VersionRegistry::embedded`]'s handling).
+    ///
+    /// `xse.runtime_versions` remains lenient/additive, and unknown extra keys are ignored for
+    /// forward compatibility.
+    pub fn from_parsed_yaml(yaml: &yaml_rust2::Yaml) -> Result<Option<Self>, VersionRegistryError> {
+        Self::parse_from_yaml(yaml, true)
+    }
+
+    fn parse_from_yaml(
         yaml: &yaml_rust2::Yaml,
         use_embedded_unknown_fallback: bool,
-    ) -> Result<Self, VersionRegistryError> {
-        let yaml_ops = YamlOperations::new();
+    ) -> Result<Option<Self>, VersionRegistryError> {
+        let yaml_rust2::Yaml::Hash(root_map) = yaml else {
+            return Ok(None);
+        };
 
-        // Try to get Version_Registry.versions
-        let versions_yaml = yaml_ops
-            .get_setting(yaml, "Version_Registry.versions")
-            .ok_or_else(|| {
-                VersionRegistryError::NotFound("Version_Registry.versions not found".to_string())
-            })?;
+        let Some(registry_yaml) = yaml_map_get(root_map, "Version_Registry") else {
+            return Ok(None);
+        };
 
-        // Parse versions array
-        let versions_array = match &versions_yaml {
-            yaml_rust2::Yaml::Array(arr) => arr,
-            _ => {
-                return Err(VersionRegistryError::InvalidConfig(
-                    "Version_Registry.versions is not an array".to_string(),
-                ));
-            }
+        let yaml_rust2::Yaml::Hash(registry_map) = registry_yaml else {
+            return Err(VersionRegistryError::InvalidConfig(
+                "Version_Registry must be a mapping".to_string(),
+            ));
+        };
+
+        let versions_yaml = yaml_map_get(registry_map, "versions").ok_or_else(|| {
+            VersionRegistryError::InvalidConfig("Version_Registry.versions is missing".to_string())
+        })?;
+
+        let yaml_rust2::Yaml::Array(versions_array) = versions_yaml else {
+            return Err(VersionRegistryError::InvalidConfig(
+                "Version_Registry.versions must be a sequence".to_string(),
+            ));
         };
 
         if versions_array.is_empty() {
-            return Err(VersionRegistryError::NotFound(
-                "Version_Registry.versions is empty".to_string(),
+            return Err(VersionRegistryError::InvalidConfig(
+                "Version_Registry.versions must not be empty".to_string(),
             ));
         }
 
         let mut versions = HashMap::new();
         let mut by_version = HashMap::new();
 
-        for v_yaml in versions_array {
-            if let Ok(version_info) = Self::parse_version_yaml(v_yaml) {
-                by_version.insert(version_info.version_string(), version_info.clone());
-                versions.insert(version_info.id.clone(), version_info);
+        for (index, v_yaml) in versions_array.iter().enumerate() {
+            let version_info = Self::parse_version_yaml(v_yaml, index)?;
+            if versions.contains_key(&version_info.id) {
+                return Err(VersionRegistryError::InvalidConfig(format!(
+                    "Duplicate version id '{}' in Version_Registry.versions",
+                    version_info.id
+                )));
             }
+            by_version.insert(version_info.version_string(), version_info.clone());
+            versions.insert(version_info.id.clone(), version_info);
         }
 
-        if versions.is_empty() {
-            return Err(VersionRegistryError::NotFound(
-                "No valid versions parsed from YAML".to_string(),
-            ));
-        }
+        let unknown_handling =
+            if let Some(handling_yaml) = yaml_map_get(registry_map, "unknown_version_handling") {
+                if !matches!(handling_yaml, yaml_rust2::Yaml::Hash(_)) {
+                    return Err(VersionRegistryError::InvalidConfig(
+                        "Version_Registry.unknown_version_handling must be a mapping".to_string(),
+                    ));
+                }
+                Self::parse_unknown_handling_yaml(handling_yaml)
+            } else if use_embedded_unknown_fallback {
+                Self::embedded().unknown_handling.clone()
+            } else {
+                return Err(VersionRegistryError::InvalidConfig(
+                    "Version_Registry.unknown_version_handling is missing".to_string(),
+                ));
+            };
 
-        // Load unknown version handling
-        let unknown_handling = if let Some(handling_yaml) =
-            yaml_ops.get_setting(yaml, "Version_Registry.unknown_version_handling")
-        {
-            Self::parse_unknown_handling_yaml(&handling_yaml)
-        } else if use_embedded_unknown_fallback {
-            Self::load_embedded_defaults()?.unknown_handling
-        } else {
-            return Err(VersionRegistryError::NotFound(
-                "Version_Registry.unknown_version_handling not found".to_string(),
-            ));
-        };
-
-        Ok(Self {
+        Ok(Some(Self {
             versions,
             by_version,
             unknown_handling,
-        })
+        }))
     }
 
-    /// Parse a single version entry from YAML.
-    fn parse_version_yaml(yaml: &yaml_rust2::Yaml) -> Result<VersionInfo, VersionRegistryError> {
+    /// Parse and strictly validate a single version entry from YAML.
+    fn parse_version_yaml(
+        yaml: &yaml_rust2::Yaml,
+        index: usize,
+    ) -> Result<VersionInfo, VersionRegistryError> {
+        let yaml_rust2::Yaml::Hash(entry_map) = yaml else {
+            return Err(VersionRegistryError::InvalidConfig(format!(
+                "Version_Registry.versions[{index}] must be a mapping"
+            )));
+        };
+
         let yaml_ops = YamlOperations::new();
 
-        let id = yaml_ops.get_string_value(yaml, "id", "");
-        if id.is_empty() {
-            return Err(VersionRegistryError::InvalidConfig(
-                "Version entry missing 'id' field".to_string(),
-            ));
-        }
+        let id = yaml_map_get(entry_map, "id")
+            .and_then(yaml_rust2::Yaml::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                VersionRegistryError::InvalidConfig(format!(
+                    "Version_Registry.versions[{index}] missing non-empty 'id' field"
+                ))
+            })?;
 
-        let version_str = yaml_ops.get_string_value(yaml, "version", "");
-        let version = GameVersion::parse(&version_str)?;
+        let version_str = yaml_map_get(entry_map, "version")
+            .and_then(yaml_rust2::Yaml::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                VersionRegistryError::InvalidConfig(format!(
+                    "Version entry '{id}' missing non-empty 'version' field"
+                ))
+            })?;
+        let version = GameVersion::parse(version_str)?;
 
         // Parse address library config
         let address_library = yaml_ops
@@ -254,14 +268,13 @@ impl VersionRegistry {
             .with_runtime_versions(runtime_versions)
         });
 
-        // Parse compatible range
-        let compatible_range = if let Some(cr_yaml) = yaml_ops.get_setting(yaml, "compatible_range")
-        {
-            let min_str = yaml_ops.get_string_value(&cr_yaml, "min", "");
-            let max_str = yaml_ops.get_string_value(&cr_yaml, "max", "");
-            CompatibleRange::from_strings(&min_str, &max_str).ok()
-        } else {
-            None
+        // Strictly parse compatible_range when present.
+        let compatible_range = match yaml_map_get(entry_map, "compatible_range") {
+            Some(cr_yaml) => Some(Self::parse_compatible_range_yaml(
+                cr_yaml,
+                &format!("version entry '{id}'"),
+            )?),
+            None => None,
         };
 
         // Parse priority (with default of 100)
@@ -283,14 +296,14 @@ impl VersionRegistry {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
-        // Parse exe_hash
+        // Parse exe_hash (nullable/optional)
         let exe_hash = yaml_ops
             .get_setting(yaml, "exe_hash")
             .and_then(|v| v.as_str().map(String::from))
             .filter(|s| !s.is_empty());
 
-        // Parse crashgen_versions (supports both simple strings and structured format)
-        let crashgen_versions = Self::parse_crashgen_versions_yaml(yaml, &yaml_ops);
+        // Strictly parse crashgen_versions when present.
+        let crashgen_versions = Self::parse_crashgen_versions_yaml(entry_map, &id, &yaml_ops)?;
 
         Ok(VersionInfo {
             id,
@@ -316,47 +329,96 @@ impl VersionRegistry {
         })
     }
 
-    /// Parse crashgen_versions from YAML.
-    ///
-    /// Supports two formats:
-    /// 1. Simple string list: `["1.28.6", "1.38.1"]`
-    /// 2. Structured format: `[{ version: "1.28.6", name: "Buffout 4", ... }]`
-    fn parse_crashgen_versions_yaml(
-        yaml: &yaml_rust2::Yaml,
-        yaml_ops: &YamlOperations,
-    ) -> Vec<CrashgenConfig> {
-        let crashgen_yaml = match yaml_ops.get_setting(yaml, "crashgen_versions") {
-            Some(v) => v,
-            None => return Vec::new(),
+    fn parse_compatible_range_yaml(
+        cr_yaml: &yaml_rust2::Yaml,
+        context: &str,
+    ) -> Result<CompatibleRange, VersionRegistryError> {
+        let yaml_rust2::Yaml::Hash(range_map) = cr_yaml else {
+            return Err(VersionRegistryError::InvalidConfig(format!(
+                "compatible_range on {context} must be a mapping"
+            )));
         };
 
-        let array = match &crashgen_yaml {
-            yaml_rust2::Yaml::Array(arr) => arr,
-            _ => return Vec::new(),
-        };
+        let min_str = yaml_map_get(range_map, "min")
+            .and_then(yaml_rust2::Yaml::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                VersionRegistryError::InvalidConfig(format!(
+                    "compatible_range on {context} missing non-empty 'min' string"
+                ))
+            })?;
 
-        array
-            .iter()
-            .filter_map(|item| Self::parse_single_crashgen_yaml(item, yaml_ops))
-            .collect()
+        let max_str = yaml_map_get(range_map, "max")
+            .and_then(yaml_rust2::Yaml::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                VersionRegistryError::InvalidConfig(format!(
+                    "compatible_range on {context} missing non-empty 'max' string"
+                ))
+            })?;
+
+        CompatibleRange::from_strings(min_str, max_str)
     }
 
-    /// Parse a single crashgen entry (either string or structured).
+    /// Parse `crashgen_versions` strictly from a version entry mapping.
+    ///
+    /// Supports two formats:
+    /// 1. Simple non-empty string list: `["1.28.6", "1.38.1"]`
+    /// 2. Structured mapping list: `[{ version: "1.28.6", name: "Buffout 4", ... }]`
+    fn parse_crashgen_versions_yaml(
+        entry_map: &yaml_rust2::yaml::Hash,
+        version_id: &str,
+        yaml_ops: &YamlOperations,
+    ) -> Result<Vec<CrashgenConfig>, VersionRegistryError> {
+        let Some(crashgen_yaml) = yaml_map_get(entry_map, "crashgen_versions") else {
+            return Ok(Vec::new());
+        };
+
+        let yaml_rust2::Yaml::Array(array) = crashgen_yaml else {
+            return Err(VersionRegistryError::InvalidConfig(format!(
+                "crashgen_versions on version entry '{version_id}' must be a sequence"
+            )));
+        };
+
+        let mut configs = Vec::with_capacity(array.len());
+        for (index, item) in array.iter().enumerate() {
+            configs.push(Self::parse_single_crashgen_yaml(
+                item, version_id, index, yaml_ops,
+            )?);
+        }
+        Ok(configs)
+    }
+
+    /// Parse a single crashgen entry (either non-empty string or structured mapping).
     fn parse_single_crashgen_yaml(
         yaml: &yaml_rust2::Yaml,
+        version_id: &str,
+        index: usize,
         yaml_ops: &YamlOperations,
-    ) -> Option<CrashgenConfig> {
+    ) -> Result<CrashgenConfig, VersionRegistryError> {
         match yaml {
-            // Simple string format: "1.28.6"
             yaml_rust2::Yaml::String(version) => {
-                Some(CrashgenConfig::from_version_string(version.clone()))
-            }
-            // Structured format: { version: "1.28.6", name: "Buffout 4", ... }
-            yaml_rust2::Yaml::Hash(_) => {
-                let version = yaml_ops.get_string_value(yaml, "version", "");
-                if version.is_empty() {
-                    return None;
+                let trimmed = version.trim();
+                if trimmed.is_empty() {
+                    return Err(VersionRegistryError::InvalidConfig(format!(
+                        "crashgen_versions[{index}] on version entry '{version_id}' must be a non-empty string"
+                    )));
                 }
+                Ok(CrashgenConfig::from_version_string(trimmed.to_string()))
+            }
+            yaml_rust2::Yaml::Hash(item_map) => {
+                let version = yaml_map_get(item_map, "version")
+                    .and_then(yaml_rust2::Yaml::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .ok_or_else(|| {
+                        VersionRegistryError::InvalidConfig(format!(
+                            "crashgen_versions[{index}] on version entry '{version_id}' missing non-empty 'version' string"
+                        ))
+                    })?;
 
                 let name = yaml_ops.get_string_value(yaml, "name", "");
                 let acronym = yaml_ops.get_string_value(yaml, "acronym", "");
@@ -368,17 +430,15 @@ impl VersionRegistry {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
 
-                // Parse optional compatible_range
-                let compatible_range =
-                    if let Some(cr_yaml) = yaml_ops.get_setting(yaml, "compatible_range") {
-                        let min_str = yaml_ops.get_string_value(&cr_yaml, "min", "");
-                        let max_str = yaml_ops.get_string_value(&cr_yaml, "max", "");
-                        CompatibleRange::from_strings(&min_str, &max_str).ok()
-                    } else {
-                        None
-                    };
+                let compatible_range = match yaml_map_get(item_map, "compatible_range") {
+                    Some(cr_yaml) => Some(Self::parse_compatible_range_yaml(
+                        cr_yaml,
+                        &format!("crashgen_versions[{index}] of version entry '{version_id}'"),
+                    )?),
+                    None => None,
+                };
 
-                Some(CrashgenConfig {
+                Ok(CrashgenConfig {
                     version,
                     name,
                     acronym,
@@ -389,7 +449,9 @@ impl VersionRegistry {
                     exact_match,
                 })
             }
-            _ => None,
+            _ => Err(VersionRegistryError::InvalidConfig(format!(
+                "crashgen_versions[{index}] on version entry '{version_id}' must be a string or mapping"
+            ))),
         }
     }
 
@@ -411,30 +473,6 @@ impl VersionRegistry {
         let defaults_map = yaml_ops.get_hashmap_value(yaml, "defaults");
 
         UnknownVersionHandling::new(strategy, defaults_map, log_level)
-    }
-
-    /// Create a registry for testing (bypasses singleton).
-    #[cfg(test)]
-    pub fn new_for_testing(
-        versions: HashMap<String, VersionInfo>,
-        by_version: HashMap<String, VersionInfo>,
-        unknown_handling: UnknownVersionHandling,
-    ) -> Self {
-        Self {
-            versions,
-            by_version,
-            unknown_handling,
-        }
-    }
-
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        HashMap<String, VersionInfo>,
-        HashMap<String, VersionInfo>,
-        UnknownVersionHandling,
-    ) {
-        (self.versions, self.by_version, self.unknown_handling)
     }
 
     // === Public Lookup API ===
@@ -554,14 +592,12 @@ impl VersionRegistry {
     ///
     /// # Example
     ///
-    /// ```rust,no_run
-    /// use classic_version_registry_core::get_version_registry;
+    /// ```rust
+    /// use classic_version_registry_core::VersionRegistry;
     ///
-    /// let registry = get_version_registry();
+    /// let registry = VersionRegistry::embedded();
     /// let configs = registry.get_crashgen_versions("FO4_OG");
-    /// for config in configs {
-    ///     println!("{}: {}", config.name, config.version);
-    /// }
+    /// assert!(!configs.is_empty());
     /// ```
     #[must_use]
     pub fn get_crashgen_versions(&self, id: &str) -> Vec<&CrashgenConfig> {
@@ -584,12 +620,12 @@ impl VersionRegistry {
     ///
     /// # Example
     ///
-    /// ```rust,no_run
-    /// use classic_version_registry_core::get_version_registry;
+    /// ```rust
+    /// use classic_version_registry_core::VersionRegistry;
     ///
-    /// let registry = get_version_registry();
+    /// let registry = VersionRegistry::embedded();
     /// let versions = registry.get_crashgen_version_strings("FO4_OG");
-    /// // Returns ["1.38.1", "1.3.0"]
+    /// assert!(!versions.is_empty());
     /// ```
     #[must_use]
     pub fn get_crashgen_version_strings(&self, id: &str) -> Vec<&str> {
@@ -612,14 +648,11 @@ impl VersionRegistry {
     ///
     /// # Example
     ///
-    /// ```rust,no_run
-    /// use classic_version_registry_core::get_version_registry;
+    /// ```rust
+    /// use classic_version_registry_core::VersionRegistry;
     ///
-    /// let registry = get_version_registry();
-    /// if let Some(config) = registry.get_crashgen_for_version("FO4_OG", "1.28.6") {
-    ///     println!("Name: {}", config.name);
-    ///     println!("Download: {}", config.download_url);
-    /// }
+    /// let registry = VersionRegistry::embedded();
+    /// assert!(registry.get_crashgen_for_version("FO4_OG", "1.28.6").is_some());
     /// ```
     #[must_use]
     pub fn get_crashgen_for_version(
@@ -637,24 +670,276 @@ impl VersionRegistry {
     pub fn unknown_version_handling(&self) -> &UnknownVersionHandling {
         &self.unknown_handling
     }
+
+    // === Canonical Normalization & High-Level Resolution API ===
+
+    /// Normalize a game or root name into `(canonical_game_key, is_vr)`.
+    ///
+    /// Maps `"Fallout4VR"` / `"Fallout 4 VR"` to `("Fallout4", true)`, `"Fallout4"` /
+    /// `"Fallout 4"` to `("Fallout4", false)`, and trims any other identifier with `is_vr = false`.
+    #[must_use]
+    pub fn normalize_game_key(game: &str) -> (&str, bool) {
+        let trimmed = game.trim();
+        let normalized = normalize_registry_key(trimmed);
+        match normalized.as_str() {
+            "fallout4vr" => ("Fallout4", true),
+            "fallout4" => ("Fallout4", false),
+            _ => (trimmed, false),
+        }
+    }
+
+    /// Normalize a [`GameId`] into `(canonical_game_key, is_vr)`.
+    ///
+    /// Maps [`GameId::Fallout4VR`] to `("Fallout4", true)` so VR shares the Fallout 4
+    /// registry namespace with VR mode enabled.
+    #[must_use]
+    pub const fn normalize_game_id(game_id: GameId) -> (&'static str, bool) {
+        match game_id {
+            GameId::Fallout4 => ("Fallout4", false),
+            GameId::Fallout4VR => ("Fallout4", true),
+            GameId::Skyrim => ("Skyrim", false),
+            GameId::Starfield => ("Starfield", false),
+        }
+    }
+
+    /// Resolve a `VersionInfo` entry for a `(game_or_root, selected_game_version)` pair.
+    ///
+    /// Normalization and precedence rules:
+    /// - `"Fallout4VR"` (and `"Fallout 4 VR"`) normalizes to `"Fallout4"` with VR mode on
+    ///   when `selected_game_version` is `"auto"`, empty, or `"VR"`.
+    /// - An explicit non-VR selection such as `"Original"` / `"OG"`, `"NextGen"` / `"NG"`, or
+    ///   `"AnniversaryEdition"` / `"AE"` overrides VR mode (for example,
+    ///   `("Fallout4VR", "Original")` resolves to `FO4_OG`).
+    /// - Custom entry `short_name` / `id` values and exact/compatible `GameVersion` strings
+    ///   (such as `"1.10.163"` or `"1.2.72"`) are also resolved against this registry.
+    /// - Automatic (`"auto"` or blank) selections check `unknown_version_handling.defaults`
+    ///   first and fall back to the highest-priority entry matching the game and VR mode.
+    /// - Returns `None` for empty/unsupported games or unrecognized explicit selections.
+    #[must_use]
+    pub fn resolve_version_info(
+        &self,
+        main_root_name: &str,
+        selected_game_version: &str,
+    ) -> Option<&VersionInfo> {
+        let root_trimmed = main_root_name.trim();
+        if root_trimmed.is_empty() {
+            return None;
+        }
+
+        let (canonical_game, root_is_vr) = Self::normalize_game_key(root_trimmed);
+        let selected_trimmed = selected_game_version.trim();
+        let is_auto = selected_trimmed.is_empty() || selected_trimmed.eq_ignore_ascii_case("auto");
+
+        if !is_auto {
+            // Known edition aliases (OG, NG, AE, VR).
+            if let Some(short_name) = selected_short_name(selected_trimmed) {
+                let target_is_vr = short_name == "VR";
+                if let Some(info) = self.get_all().into_iter().find(|info| {
+                    info.is_vr == target_is_vr
+                        && info.short_name.eq_ignore_ascii_case(short_name)
+                        && main_root_matches_registry_info(canonical_game, root_trimmed, info)
+                }) {
+                    return Some(info);
+                }
+                if target_is_vr {
+                    return self.resolve_default_version_info(canonical_game, root_trimmed, true);
+                }
+                return None;
+            }
+
+            // Direct match on a custom short_name or id defined in this registry.
+            if let Some(info) = self.get_all().into_iter().find(|info| {
+                (info.short_name.eq_ignore_ascii_case(selected_trimmed)
+                    || info.id.eq_ignore_ascii_case(selected_trimmed))
+                    && main_root_matches_registry_info(canonical_game, root_trimmed, info)
+            }) {
+                return Some(info);
+            }
+
+            // Explicit version string such as "1.10.163" or "1.2.72".
+            if let Ok(parsed) = GameVersion::parse(selected_trimmed) {
+                let matching: Vec<&VersionInfo> = self
+                    .get_all()
+                    .into_iter()
+                    .filter(|info| {
+                        main_root_matches_registry_info(canonical_game, root_trimmed, info)
+                            && info.is_compatible_with(&parsed)
+                    })
+                    .collect();
+
+                return matching
+                    .iter()
+                    .copied()
+                    .find(|info| info.is_vr == root_is_vr)
+                    .or_else(|| matching.into_iter().next());
+            }
+
+            return None;
+        }
+
+        self.resolve_default_version_info(canonical_game, root_trimmed, root_is_vr)
+    }
+
+    fn resolve_default_version_info(
+        &self,
+        canonical_game: &str,
+        root_trimmed: &str,
+        target_is_vr: bool,
+    ) -> Option<&VersionInfo> {
+        let mut default_keys = Vec::new();
+        let compact_root: String = root_trimmed
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect();
+        if target_is_vr {
+            default_keys.push(format!("{canonical_game}VR"));
+        }
+        default_keys.push(canonical_game.to_string());
+        default_keys.push(root_trimmed.to_string());
+        if !compact_root.is_empty() {
+            default_keys.push(compact_root);
+        }
+
+        for key in &default_keys {
+            if let Some(default_id) = self.unknown_version_handling().get_default(key)
+                && let Some(info) = self.get_by_id(default_id)
+                && info.is_vr == target_is_vr
+                && main_root_matches_registry_info(canonical_game, root_trimmed, info)
+            {
+                return Some(info);
+            }
+        }
+
+        self.get_all().into_iter().find(|info| {
+            info.is_vr == target_is_vr
+                && main_root_matches_registry_info(canonical_game, root_trimmed, info)
+        })
+    }
+
+    /// Resolve the expected game executable filename for `(game_id, selected_version)`.
+    ///
+    /// Uses `<docs_name>.exe` from [`Self::resolve_version_info`] when a matching registry entry
+    /// carries a non-empty `docs_name`, falling back to [`GameId::exe_name`] otherwise.
+    #[must_use]
+    pub fn resolve_executable_name(&self, game_id: GameId, selected_version: &str) -> String {
+        self.resolve_version_info(game_id.as_str(), selected_version)
+            .map(|info| info.docs_name.trim())
+            .filter(|docs_name| !docs_name.is_empty())
+            .map(|docs_name| format!("{docs_name}.exe"))
+            .unwrap_or_else(|| game_id.exe_name().to_string())
+    }
+
+    /// Find the compatible version entry's `short_name` for a detected game version.
+    ///
+    /// Normalizes `game` (so `"Fallout4VR"` searches the `"Fallout4"` registry namespace) and
+    /// checks `VersionInfo::is_compatible_with` in priority order.
+    #[must_use]
+    pub fn resolve_compatible_short_name(
+        &self,
+        game: &str,
+        detected: &GameVersion,
+    ) -> Option<&str> {
+        let (canonical_game, game_is_vr) = Self::normalize_game_key(game);
+        let candidates = self.get_all_for_game(canonical_game, None);
+
+        if game_is_vr
+            && let Some(short_name) = candidates
+                .iter()
+                .filter(|info| info.is_vr && info.is_compatible_with(detected))
+                .map(|info| info.short_name.trim())
+                .find(|short_name| !short_name.is_empty())
+        {
+            return Some(short_name);
+        }
+
+        candidates
+            .into_iter()
+            .filter(|info| info.is_compatible_with(detected))
+            .map(|info| info.short_name.trim())
+            .find(|short_name| !short_name.is_empty())
+    }
+
+    /// Evaluate a detected Crashgen version header against the matched game version's floors
+    /// and `exact_match` exceptions.
+    ///
+    /// Normalizes `game` via [`Self::normalize_game_key`] so `"Fallout4VR"` matches VR entries
+    /// even if `is_vr` is `false`. Returns `(parsed_version, NoSupportedVersion)` when
+    /// `detected_game_version` is `None` or matches no registry entry.
+    #[must_use]
+    pub fn check_crashgen_version(
+        &self,
+        game: &str,
+        is_vr: bool,
+        detected_game_version: Option<&GameVersion>,
+        crashgen_version_str: &str,
+        crashgen_name: Option<&str>,
+        fallback_crashgen_name: Option<&str>,
+    ) -> (CrashgenVersion, CrashgenVersionStatus) {
+        let current = CrashgenVersion::parse_or_default(crashgen_version_str);
+        let Some(detected_game_version) = detected_game_version else {
+            return (current, CrashgenVersionStatus::NoSupportedVersion);
+        };
+
+        let (canonical_game, game_is_vr) = Self::normalize_game_key(game);
+        let match_result =
+            self.match_version(detected_game_version, canonical_game, is_vr || game_is_vr);
+
+        match match_result.version_info.as_ref() {
+            Some(version_info) => version_info.check_crashgen_version(
+                crashgen_version_str,
+                crashgen_name,
+                fallback_crashgen_name,
+            ),
+            None => (current, CrashgenVersionStatus::NoSupportedVersion),
+        }
+    }
 }
 
-/// Get the process-global version registry snapshot.
+fn normalize_registry_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect()
+}
+
+fn selected_short_name(selected_game_version: &str) -> Option<&'static str> {
+    match normalize_registry_key(selected_game_version).as_str() {
+        "original" | "og" => Some("OG"),
+        "nextgen" | "ng" => Some("NG"),
+        "anniversaryedition" | "anniversary" | "ae" => Some("AE"),
+        "vr" => Some("VR"),
+        _ => None,
+    }
+}
+
+fn main_root_matches_registry_info(
+    canonical_game: &str,
+    main_root_name: &str,
+    info: &VersionInfo,
+) -> bool {
+    let normalized_canonical = normalize_registry_key(canonical_game);
+    let normalized_root = normalize_registry_key(main_root_name);
+    let info_game = normalize_registry_key(&info.game);
+    let info_docs = normalize_registry_key(&info.docs_name);
+
+    (!normalized_canonical.is_empty() && info_game == normalized_canonical)
+        || (!normalized_root.is_empty()
+            && (info_game == normalized_root || info_docs == normalized_root))
+}
+
+/// Temporary forwarding shim returning [`VersionRegistry::embedded`].
 ///
-/// Lazily initializes the registry on first call by searching relative paths
-/// for `CLASSIC Main.yaml` and falling back to the embedded copy.
-///
-/// # Examples
-///
-/// ```rust,no_run
-/// use classic_version_registry_core::get_version_registry;
-///
-/// let registry = get_version_registry();
-/// let og = registry.get_by_id("FO4_OG");
-/// ```
+/// Retained until downstream crates finish migrating to snapshot-owned registries
+/// and explicit [`VersionRegistry::embedded`] calls.
 #[must_use]
 pub fn get_version_registry() -> &'static VersionRegistry {
-    VERSION_REGISTRY.get_or_init(VersionRegistry::initialize)
+    VersionRegistry::embedded()
+}
+
+fn yaml_map_get<'a>(map: &'a yaml_rust2::yaml::Hash, key: &str) -> Option<&'a yaml_rust2::Yaml> {
+    map.iter()
+        .find_map(|(k, v)| (k.as_str() == Some(key)).then_some(v))
 }
 
 #[cfg(test)]

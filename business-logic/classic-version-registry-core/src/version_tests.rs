@@ -66,3 +66,59 @@ fn test_same_major() {
     assert!(v1.same_major(&v2));
     assert!(!v1.same_major(&v3));
 }
+
+#[test]
+fn to_compact_string_omits_zero_build_and_preserves_nonzero_build() {
+    assert_eq!(
+        GameVersion::new(1, 10, 163, 0).to_compact_string(),
+        "1.10.163"
+    );
+    assert_eq!(GameVersion::new(1, 2, 72, 0).to_compact_string(), "1.2.72");
+    assert_eq!(
+        GameVersion::new(1, 10, 163, 1).to_compact_string(),
+        "1.10.163.1"
+    );
+    assert_eq!(
+        GameVersion::new(1, 11, 221, 42).to_compact_string(),
+        "1.11.221.42"
+    );
+}
+
+#[test]
+fn parse_from_text_extracts_3_and_4_part_versions_from_headers() {
+    assert_eq!(
+        GameVersion::parse_from_text("Fallout 4 v1.10.163"),
+        Some(GameVersion::new(1, 10, 163, 0))
+    );
+    assert_eq!(
+        GameVersion::parse_from_text("Fallout 4 v1.10.163.0"),
+        Some(GameVersion::new(1, 10, 163, 0))
+    );
+    assert_eq!(
+        GameVersion::parse_from_text("Fallout 4 v1.10.163.1"),
+        Some(GameVersion::new(1, 10, 163, 1))
+    );
+    assert_eq!(
+        GameVersion::parse_from_text("Fallout 4 VR V1.2.72.5 (Steam)"),
+        Some(GameVersion::new(1, 2, 72, 5))
+    );
+    assert_eq!(
+        GameVersion::parse_from_text("1.11.191.0"),
+        Some(GameVersion::new(1, 11, 191, 0))
+    );
+    assert_eq!(
+        GameVersion::parse_from_text("Log 2.0 Fallout 4 v1.10.984."),
+        Some(GameVersion::new(1, 10, 984, 0))
+    );
+}
+
+#[test]
+fn parse_from_text_rejects_missing_short_five_part_or_all_zero_versions() {
+    assert_eq!(GameVersion::parse_from_text(""), None);
+    assert_eq!(GameVersion::parse_from_text("Fallout 4"), None);
+    assert_eq!(GameVersion::parse_from_text("Fallout 4 v1.10"), None);
+    assert_eq!(GameVersion::parse_from_text("Fallout 4 v0.0.0"), None);
+    assert_eq!(GameVersion::parse_from_text("0.0.0.0"), None);
+    assert_eq!(GameVersion::parse_from_text("1.2.3.4.5"), None);
+    assert_eq!(GameVersion::parse_from_text("v99999999999999999.1.2"), None);
+}

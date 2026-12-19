@@ -1,44 +1,43 @@
 //! CLASSIC Version Registry Core - Pure Rust version management
 //!
-//! This crate provides game version detection and matching for CLASSIC as pure
-//! Rust. It is used directly by Rust applications (TUI, CLI) and through the
-//! C++ bridge.
+//! This crate provides game version detection, matching, canonical resolution,
+//! Crash Log header version parsing, and Crashgen floor/exception evaluation as
+//! pure Rust.
 //!
 //! ## Features
 //!
-//! - **Version Lookup**: Find version info by ID, exact version, or short name
-//! - **Version Matching**: Match unknown versions to nearest known version
-//! - **YAML Loading**: Load version data from CLASSIC Main.yaml
-//! - **Embedded YAML Fallback**: Use the checked-in CLASSIC Main.yaml when runtime loading fails
+//! - **Strict YAML Loading**: Parse and validate `Version_Registry` from parsed Main YAML Data
+//! - **Explicit Embedded Defaults**: Compile-time embedded `CLASSIC Main.yaml` via
+//!   [`VersionRegistry::embedded`] and [`VersionRegistry::embedded_arc`]
+//! - **Version Lookup & Matching**: Resolve versions by ID, mode, short name, range, or distance
+//! - **Crashgen Evaluation**: Pure-Rust `CrashgenVersion` parsing and floor/`exact_match` checks
 //!
 //! ## Architecture
 //!
-//! - Pure Rust, usable by TUI/CLI directly
-//! - Thread-safe lazy process-global snapshot behind [`get_version_registry`]
-//! - Custom `GameVersion` type for 4-component versions (e.g., 1.10.163.0)
+//! - Pure Rust with zero filesystem/CWD probing
+//! - Immutable `VersionRegistry` snapshots owned by Installed/Explicit YAML Data
+//! - Custom `GameVersion` type for 4-component versions (e.g., `1.10.163.0`)
 //!
 //! # Usage Example
 //!
-//! ```rust,no_run
-//! use classic_version_registry_core::{get_version_registry, GameVersion};
+//! ```rust
+//! use classic_version_registry_core::{GameVersion, VersionRegistry};
 //!
-//! // Get singleton registry
-//! let registry = get_version_registry();
+//! // Explicit compile-time embedded defaults (when no Installation Root snapshot exists)
+//! let registry = VersionRegistry::embedded();
 //!
 //! // Lookup by ID
 //! if let Some(og) = registry.get_by_id("FO4_OG") {
-//!     println!("OG version: {}", og.version);
+//!     assert_eq!(og.version.to_compact_string(), "1.10.163");
 //! }
 //!
 //! // Match unknown version
 //! let detected = GameVersion::parse("1.10.500.0").unwrap();
 //! let result = registry.match_version(&detected, "Fallout4", false);
-//! if result.should_warn() {
-//!     println!("Warning: {}", result.message);
-//! }
+//! assert!(result.should_warn());
 //! ```
 
-mod defaults;
+mod crashgen;
 mod error;
 mod fallout4_version;
 mod matching;
@@ -47,6 +46,7 @@ mod registry;
 mod version;
 
 // Re-export public API
+pub use crashgen::{CrashgenVersion, CrashgenVersionStatus};
 pub use error::VersionRegistryError;
 pub use fallout4_version::*;
 pub use matching::{MatchConfidence, MatchResult, VersionMatcher};
