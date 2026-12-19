@@ -108,6 +108,8 @@ struct CompiledConfiguration {
     solutions: Vec<CompiledSolution>,
     important_mods: Vec<CompiledImportantMod>,
     important_matcher: Option<AhoCorasick>,
+    ignored_entries: HashSet<String>,
+    ignored_important_indices: HashSet<usize>,
 }
 
 #[derive(Debug)]
@@ -149,10 +151,45 @@ impl ModGuidanceAnalyzer {
         solutions: Vec<ModSolutionEntry>,
         important_mods: Vec<CoreModEntry>,
     ) -> AnalyzerResult<Self> {
+        Self::with_ignored_entries(
+            conflicts,
+            frequent_crashes,
+            solutions,
+            important_mods,
+            Vec::new(),
+        )
+    }
+
+    /// Validates and compiles all four YAML-backed Mod Guidance rule families along with
+    /// case-insensitive ignored plugin/DLL entries (such as Local Ignore YAML Data).
+    ///
+    /// Ignored plugins and XSE modules are excluded from conflict, frequent-crash, and solution
+    /// matching (while exception plugins still suppress already-patched guidance), and any
+    /// important-mod entry whose detection token matches an ignored entry is omitted so ignoring
+    /// a mod suppresses its guidance without misreporting it as missing.
+    pub fn with_ignored_entries(
+        conflicts: Vec<ModConflictEntry>,
+        frequent_crashes: Vec<ModSolutionEntry>,
+        solutions: Vec<ModSolutionEntry>,
+        important_mods: Vec<CoreModEntry>,
+        ignored_entries: Vec<String>,
+    ) -> AnalyzerResult<Self> {
         let (conflicts, conflict_matcher, conflict_tokens) = compile_conflicts(conflicts)?;
         let frequent_crashes = compile_solution_group(frequent_crashes, "frequent-crash")?;
         let solutions = compile_solution_group(solutions, "solution")?;
         let (important_mods, important_matcher) = compile_important_mods(important_mods)?;
+        let ignored_entries = compile_ignored_entries(ignored_entries)?;
+        let ignored_important_indices = important_mods
+            .iter()
+            .enumerate()
+            .filter_map(|(index, compiled)| {
+                let detect = compiled.entry.detect.to_lowercase();
+                ignored_entries
+                    .iter()
+                    .any(|ignored| ignored.contains(&detect))
+                    .then_some(index)
+            })
+            .collect();
 
         Ok(Self {
             configuration: Arc::new(CompiledConfiguration {
@@ -163,6 +200,8 @@ impl ModGuidanceAnalyzer {
                 solutions,
                 important_mods,
                 important_matcher,
+                ignored_entries,
+                ignored_important_indices,
             }),
         })
     }
@@ -195,6 +234,7 @@ impl ModGuidanceAnalyzer {
             .chain(xse_modules.iter().map(String::as_str))
             .collect::<Vec<_>>()
             .join(" ");
+        let ignored = &self.configuration.ignored_entries;
         // XSE modules participate in conflict matching, not just the important-mod
         // haystack. Some conflicting pairs ship as plugin-less DLLs (Upscaling.dll vs
         // FSR3_AA.dll), and the plugin parser only admits `.esp`/`.esm`/`.esl` names, so
@@ -207,16 +247,33 @@ impl ModGuidanceAnalyzer {
             plugins
                 .iter()
                 .map(|(name, _)| name.as_str())
-                .chain(xse_modules.iter().map(String::as_str)),
+                .chain(xse_modules.iter().map(String::as_str))
+                .filter(|name| ignored.is_empty() || !ignored.contains(name.trim())),
         );
+        let filtered_plugins;
+        let active_plugins = if ignored.is_empty() {
+            plugins.as_slice()
+        } else {
+            filtered_plugins = plugins
+                .iter()
+                .filter(|(name, _)| !ignored.contains(name.trim()))
+                .cloned()
+                .collect::<Vec<_>>();
+            filtered_plugins.as_slice()
+        };
 
         Ok(ModGuidanceAnalysisResult {
             conflicts: analyze_conflicts(&self.configuration.conflicts, &conflict_tokens),
-            frequent_crashes: analyze_solutions(&self.configuration.frequent_crashes, &plugins),
-            solutions: analyze_solutions(&self.configuration.solutions, &plugins),
+            frequent_crashes: analyze_solutions(
+                &self.configuration.frequent_crashes,
+                active_plugins,
+                &plugins,
+            ),
+            solutions: analyze_solutions(&self.configuration.solutions, active_plugins, &plugins),
             important_mods: analyze_important_mods(
                 &self.configuration.important_mods,
                 self.configuration.important_matcher.as_ref(),
+                &self.configuration.ignored_important_indices,
                 &important_haystack,
                 &plugin_names,
                 input.user_gpu,
@@ -449,10 +506,30 @@ fn matched_token_identities<'a>(
         .collect()
 }
 
+/// Validates and normalizes case-insensitive ignored plugin/DLL entries.
+fn compile_ignored_entries(entries: Vec<String>) -> AnalyzerResult<HashSet<String>> {
+    entries
+        .into_iter()
+        .map(|entry| {
+            let entry = entry.trim();
+            if entry.is_empty() {
+                return Err(invalid_configuration(
+                    "Mod Guidance ignored entry must not be empty".to_string(),
+                ));
+            }
+            Ok(entry.to_lowercase())
+        })
+        .collect()
+}
+
 /// Evaluates structured any/all criteria and exception suppression.
+///
+/// Criteria match only non-ignored `active_plugins`, while `exceptions` inspect
+/// `all_plugins` so ignoring a fix/patch plugin does not un-suppress already-patched guidance.
 fn analyze_solutions(
     entries: &[CompiledSolution],
-    plugins: &[(String, String)],
+    active_plugins: &[(String, String)],
+    all_plugins: &[(String, String)],
 ) -> Vec<ModSolutionGuidance> {
     entries
         .iter()
@@ -460,7 +537,7 @@ fn analyze_solutions(
             let mut matched_plugin_ids = Vec::new();
             let mut matched_count = 0;
             for matcher in &compiled.criterion_matchers {
-                if let Some((_, plugin_id)) = plugins
+                if let Some((_, plugin_id)) = active_plugins
                     .iter()
                     .find(|(plugin_name, _)| matcher.is_match(plugin_name))
                 {
@@ -481,7 +558,7 @@ fn analyze_solutions(
 
             let suppressed = compiled.exception_matchers.iter().any(|(token, matcher)| {
                 !compiled.criterion_tokens.contains(token)
-                    && plugins
+                    && all_plugins
                         .iter()
                         .any(|(plugin_name, _)| matcher.is_match(plugin_name))
             });
@@ -504,6 +581,7 @@ fn analyze_solutions(
 fn analyze_important_mods(
     entries: &[CompiledImportantMod],
     matcher: Option<&AhoCorasick>,
+    ignored_important_indices: &HashSet<usize>,
     haystack: &str,
     plugin_names: &HashSet<String>,
     user_gpu: Option<&str>,
@@ -520,10 +598,11 @@ fn analyze_important_mods(
         .iter()
         .enumerate()
         .filter_map(|(entry_index, compiled)| {
-            if compiled
-                .excluded_plugins
-                .iter()
-                .any(|plugin| plugin_names.contains(plugin))
+            if ignored_important_indices.contains(&entry_index)
+                || compiled
+                    .excluded_plugins
+                    .iter()
+                    .any(|plugin| plugin_names.contains(plugin))
             {
                 return None;
             }

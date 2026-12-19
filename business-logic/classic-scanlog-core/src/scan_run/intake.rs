@@ -130,7 +130,8 @@ pub(super) struct AnalysisConfig {
     pub(super) ignore_plugins: Vec<String>,
     /// Records to ignore during analysis (e.g., FormIDs, record types)
     pub(super) ignore_records: Vec<String>,
-    /// General items to ignore during analysis (catch-all ignore list)
+    /// User-configured Local Ignore YAML Data entries (`CLASSIC Ignore.yaml`) applied
+    /// to Plugin Evidence and Mod Guidance analysis (blank entries are dropped).
     pub(super) ignore_list: Vec<String>,
 
     /// Whether to show FormID values in reports (requires FormID lookup)

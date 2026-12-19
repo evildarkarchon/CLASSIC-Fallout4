@@ -277,3 +277,85 @@ fn semantic_settings_analyzer_routes_to_addictol_rules_and_avoids_scaffold() {
             .any(|outcome| outcome.message.contains("scaffold (rules pending)"))
     );
 }
+
+#[test]
+fn executor_drops_blank_local_ignore_entries_and_wires_active_ignores() {
+    use classic_config_core::{
+        CoreModEntry, ModConflictEntry, ModSolutionCriteria, ModSolutionEntry,
+    };
+    use indexmap::IndexMap;
+
+    let mut config = test_analysis_config("Fallout4", "auto");
+    config.ignore_plugins = vec!["Fallout4.esm".to_string()];
+    config.ignore_list = vec![
+        String::new(),
+        "   ".to_string(),
+        "  IgnoredPlugin.esp  ".to_string(),
+        "IgnoredCore.dll".to_string(),
+    ];
+    config.mods_conf = vec![ModConflictEntry {
+        mod_a: "IgnoredPlugin".to_string(),
+        mod_b: "KeptPlugin".to_string(),
+        name_a: "Ignored Plugin".to_string(),
+        name_b: "Kept Plugin".to_string(),
+        description: "Conflict suppressed by Local Ignore".to_string(),
+        fix: None,
+        link: None,
+    }];
+    config.mods_solu = vec![ModSolutionEntry {
+        id: "kept-solution".to_string(),
+        criteria: ModSolutionCriteria::Any(vec!["KeptPlugin.esp".to_string()]),
+        exceptions: Vec::new(),
+        name: "Kept Solution".to_string(),
+        description: "Remains active when not ignored".to_string(),
+    }];
+    config.mods_core = vec![CoreModEntry {
+        detect: "IgnoredCore.dll".to_string(),
+        name: "Ignored Core".to_string(),
+        description: "Suppressed by Local Ignore".to_string(),
+        gpu: None,
+        gpu_mismatch_warning: None,
+        exclude_when: None,
+    }];
+
+    let executor = test_executor(config);
+
+    let call_stack = vec![
+        "[0] Fallout4.esm".to_string(),
+        "[1] IgnoredPlugin.esp".to_string(),
+        "[2] KeptPlugin.esp".to_string(),
+    ];
+    let plugin_evidence = executor
+        .plugin_evidence_analyzer
+        .analyze(crate::PluginEvidenceAnalysisInput {
+            call_stack: &call_stack,
+            plugins: vec!["Fallout4.esm", "IgnoredPlugin.esp", "KeptPlugin.esp"],
+        })
+        .expect("Plugin Evidence analysis should succeed");
+    assert_eq!(
+        plugin_evidence
+            .evidence
+            .iter()
+            .map(|entry| entry.plugin.as_str())
+            .collect::<Vec<_>>(),
+        vec!["keptplugin.esp"]
+    );
+
+    let plugins = IndexMap::from([
+        ("IgnoredPlugin.esp".to_string(), "01".to_string()),
+        ("KeptPlugin.esp".to_string(), "02".to_string()),
+    ]);
+    let xse_modules = HashSet::from(["ignoredcore.dll".to_string()]);
+    let mod_guidance = executor
+        .mod_guidance_analyzer
+        .analyze(crate::ModGuidanceAnalysisInput {
+            plugins: &plugins,
+            user_gpu: Some("amd"),
+            xse_modules: &xse_modules,
+        })
+        .expect("Mod Guidance analysis should succeed");
+    assert!(mod_guidance.conflicts.is_empty());
+    assert!(mod_guidance.important_mods.is_empty());
+    assert_eq!(mod_guidance.solutions.len(), 1);
+    assert_eq!(mod_guidance.solutions[0].id, "kept-solution");
+}

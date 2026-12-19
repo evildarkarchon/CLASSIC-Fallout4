@@ -455,3 +455,145 @@ fn conflict_analysis_rejects_blank_present_fix() {
         "Mod Guidance conflict fix must not be empty"
     );
 }
+
+#[test]
+fn with_ignored_entries_rejects_empty_or_whitespace_entry() {
+    let error = ModGuidanceAnalyzer::with_ignored_entries(
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        vec!["   ".to_string()],
+    )
+    .expect_err("whitespace-only ignored entries must fail configuration validation");
+
+    assert_eq!(error.analyzer(), AnalyzerKind::ModGuidance);
+    assert_eq!(error.code(), AnalyzerErrorCode::InvalidConfiguration);
+    assert_eq!(
+        error.message(),
+        "Mod Guidance ignored entry must not be empty"
+    );
+}
+
+#[test]
+fn ignored_entries_suppress_conflicts_frequent_crashes_solutions_and_important_mods() {
+    let dll_conflict = ModConflictEntry {
+        mod_a: "upscaling.dll".to_string(),
+        mod_b: "fsr3_aa.dll".to_string(),
+        name_a: "Upscaling".to_string(),
+        name_b: "FSR 3 Antialiasing".to_string(),
+        description: "Redundant DLL upscalers".to_string(),
+        fix: None,
+        link: None,
+    };
+    let analyzer = ModGuidanceAnalyzer::with_ignored_entries(
+        vec![conflict(), dll_conflict],
+        vec![solution(
+            "frequent",
+            "frequent.esp",
+            "Frequent Crash Mod",
+            "Authored frequent-crash guidance",
+        )],
+        vec![solution(
+            "solution",
+            "solution.esp",
+            "Solution Mod",
+            "Authored solution guidance",
+        )],
+        important_mods(),
+        vec![
+            "  ALPHA.ESP  ".to_string(),
+            "upscaling.dll".to_string(),
+            "FREQUENT.ESP".to_string(),
+            "solution.esp".to_string(),
+            "Installed.dll".to_string(),
+            "missing.dll".to_string(),
+            "RIVAL.DLL".to_string(),
+        ],
+    )
+    .expect("valid Mod Guidance configuration with ignored entries");
+
+    let plugins = IndexMap::from([
+        ("Alpha.esp".to_string(), "02".to_string()),
+        ("Beta.esp".to_string(), "03".to_string()),
+        ("Frequent.esp".to_string(), "04".to_string()),
+        ("Solution.esp".to_string(), "05".to_string()),
+        ("Rival.esp".to_string(), "06".to_string()),
+    ]);
+    let xse_modules = HashSet::from([
+        "Installed.dll".to_string(),
+        "Rival.dll".to_string(),
+        "Upscaling.dll".to_string(),
+        "FSR3_AA.dll".to_string(),
+    ]);
+    let result = analyzer
+        .analyze(ModGuidanceAnalysisInput {
+            plugins: &plugins,
+            user_gpu: Some("amd"),
+            xse_modules: &xse_modules,
+        })
+        .expect("analysis should succeed");
+
+    assert!(result.conflicts.is_empty());
+    assert!(result.frequent_crashes.is_empty());
+    assert!(result.solutions.is_empty());
+    assert!(
+        result.important_mods.is_empty(),
+        "ignoring installed, missing, and GPU-mismatched important mods must omit them without misreporting installed mods as missing: {:?}",
+        result.important_mods
+    );
+}
+
+#[test]
+fn ignored_entries_preserve_solution_exceptions_and_important_mod_exclusions() {
+    let patched_solution = ModSolutionEntry {
+        id: "patched".to_string(),
+        criteria: ModSolutionCriteria::Any(vec!["problem.esp".to_string()]),
+        exceptions: vec!["fixpatch.esp".to_string()],
+        name: "Patched Mod".to_string(),
+        description: "Must stay suppressed by FixPatch.esp".to_string(),
+    };
+    let excluded_important = CoreModEntry {
+        detect: "PRP.esp".to_string(),
+        name: "Previs Repair Pack".to_string(),
+        description: "Must stay excluded by TotalConversion.esm".to_string(),
+        gpu: None,
+        gpu_mismatch_warning: None,
+        exclude_when: Some(CoreModExclude::PluginAny(vec![
+            "TotalConversion.esm".to_string(),
+        ])),
+    };
+    let analyzer = ModGuidanceAnalyzer::with_ignored_entries(
+        Vec::new(),
+        Vec::new(),
+        vec![patched_solution],
+        vec![excluded_important],
+        vec![
+            "FixPatch.esp".to_string(),
+            "TotalConversion.esm".to_string(),
+        ],
+    )
+    .expect("valid Mod Guidance configuration");
+
+    let plugins = IndexMap::from([
+        ("Problem.esp".to_string(), "01".to_string()),
+        ("FixPatch.esp".to_string(), "02".to_string()),
+        ("TotalConversion.esm".to_string(), "03".to_string()),
+    ]);
+    let result = analyzer
+        .analyze(ModGuidanceAnalysisInput {
+            plugins: &plugins,
+            user_gpu: Some("amd"),
+            xse_modules: &HashSet::new(),
+        })
+        .expect("analysis should succeed");
+
+    assert!(
+        result.solutions.is_empty(),
+        "ignoring an exception plugin must not re-enable patched solution guidance"
+    );
+    assert!(
+        result.important_mods.is_empty(),
+        "ignoring an exclude_when plugin must not misreport excluded important mods as missing"
+    );
+}

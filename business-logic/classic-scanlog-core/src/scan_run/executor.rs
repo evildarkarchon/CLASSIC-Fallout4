@@ -135,8 +135,21 @@ impl ScanRunExecutor {
         simplified_logs_directory: Option<PathBuf>,
         #[cfg(test)] test_hooks: ScanRunTestHooks,
     ) -> Result<Self> {
-        let plugin_evidence_analyzer = PluginEvidenceAnalyzer::new(config.ignore_plugins.clone())
-            .map_err(analyzer_config_error)?;
+        // User-edited Local Ignore YAML Data may contain blank strings (accepted by YAML
+        // schema validation). Drop blank entries here so user formatting never fails scan
+        // initialization, while preserving strict validation on game YAML `ignore_plugins`.
+        let local_ignores: Vec<String> = config
+            .ignore_list
+            .iter()
+            .map(|entry| entry.trim())
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_string)
+            .collect();
+
+        let mut plugin_evidence_ignores = config.ignore_plugins.clone();
+        plugin_evidence_ignores.extend(local_ignores.iter().cloned());
+        let plugin_evidence_analyzer =
+            PluginEvidenceAnalyzer::new(plugin_evidence_ignores).map_err(analyzer_config_error)?;
 
         let suspect_analyzer = CrashSuspectAnalyzer::new(
             config.suspect_error_rules.clone(),
@@ -144,11 +157,12 @@ impl ScanRunExecutor {
         )
         .map_err(analyzer_config_error)?;
 
-        let mod_guidance_analyzer = ModGuidanceAnalyzer::new(
+        let mod_guidance_analyzer = ModGuidanceAnalyzer::with_ignored_entries(
             config.mods_conf.clone(),
             config.mods_freq.clone(),
             config.mods_solu.clone(),
             config.mods_core.clone(),
+            local_ignores,
         )
         .map_err(analyzer_config_error)?;
 

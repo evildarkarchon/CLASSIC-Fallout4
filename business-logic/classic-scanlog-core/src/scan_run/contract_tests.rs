@@ -6200,3 +6200,467 @@ fn scan_run_closes_formid_lookup_deterministically_after_cancellation() {
     std::fs::remove_file(&main_db)
         .expect("FormID SQLite DB file should be removable after cancelled run closes lookup");
 }
+
+/// Writes an isolated CLASSIC installation tree exercising all six Focused Semantic Analyzers
+/// so Local Ignore YAML Data filtering and recovery transitions are observable in report output.
+fn write_local_ignore_filtering_fixture(
+    root: &std::path::Path,
+    default_ignorefile_yaml: &str,
+    local_ignore_bytes: Option<&[u8]>,
+) -> PathBuf {
+    let data = root.join("CLASSIC Data");
+    let databases = data.join("databases");
+    std::fs::create_dir_all(&databases).expect("fixture databases directory should be created");
+
+    let indented_default_ignore = default_ignorefile_yaml
+        .lines()
+        .map(|line| format!("    {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(
+        databases.join("CLASSIC Main.yaml"),
+        format!(
+            concat!(
+                "schema_version: \"2.0\"\n",
+                "CLASSIC_Info:\n",
+                "  version: \"9.2.0\"\n",
+                "  version_date: \"2026-12-18\"\n",
+                "  default_ignorefile: |\n",
+                "{}\n",
+                "CLASSIC_Interface:\n",
+                "  autoscan_text_Fallout4: \"Autoscan Fallout 4\"\n",
+                "catch_log_records:\n",
+                "  - NamedTarget\n",
+                "exclude_log_records: []\n",
+            ),
+            indented_default_ignore
+        ),
+    )
+    .expect("fixture Main YAML should be written");
+
+    std::fs::write(
+        databases.join("CLASSIC Fallout4.yaml"),
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "Game_Info:\n",
+            "  XSE_Acronym: F4SE\n",
+            "  GameVersion: \"1.10.163\"\n",
+            "  GameVersionNEW: \"1.10.984\"\n",
+            "  CRASHGEN_LatestVer: \"1.37.0\"\n",
+            "  CRASHGEN_LogName: \"Buffout 4\"\n",
+            "  Main_Root_Name: Fallout4\n",
+            "Warnings_CRASHGEN:\n",
+            "  Warn_NOPlugins: \"No plugins found\"\n",
+            "  Warn_Outdated: \"Outdated\"\n",
+            "Crashlog_Plugins_Exclude: []\n",
+            "Crashlog_Records_Exclude: []\n",
+            "Crashlog_Error_Check:\n",
+            "  - id: main-error-rule\n",
+            "    name: Main Signal Suspect\n",
+            "    severity: 5\n",
+            "    main_error_contains_any: [MainSignal]\n",
+            "Crashlog_Stack_Check: []\n",
+            "Mods_CONF:\n",
+            "  - mod_a: AlphaConflict\n",
+            "    mod_b: BetaConflict\n",
+            "    name_a: Alpha Conflict Mod\n",
+            "    name_b: Beta Conflict Mod\n",
+            "    description: \"Plugin conflict description.\"\n",
+            "  - mod_a: Upscaling.dll\n",
+            "    mod_b: FSR3_AA.dll\n",
+            "    name_a: Upscaling DLL\n",
+            "    name_b: FSR3 Antialiasing DLL\n",
+            "    description: \"DLL conflict description.\"\n",
+            "Mods_CORE:\n",
+            "  - detect: InstalledCore.dll\n",
+            "    name: Installed Core Mod\n",
+            "    description: \"Installed core mod description.\"\n",
+            "  - detect: GpuOnly.dll\n",
+            "    name: GPU-Specific Important Mod\n",
+            "    description: \"GPU core mod description.\"\n",
+            "    gpu: nvidia\n",
+            "    gpu_mismatch_warning: \"Authored GPU mismatch notice\"\n",
+            "  - detect: MissingCore\n",
+            "    name: Missing Core Mod\n",
+            "    description: \"Install Missing Core Mod.\"\n",
+            "Mods_FREQ:\n",
+            "  - id: frequent-entry\n",
+            "    criteria:\n",
+            "      any: [FrequentMod]\n",
+            "    name: Frequent Crash Guidance\n",
+            "    description: \"Frequent crash description.\"\n",
+            "Mods_SOLU:\n",
+            "  - id: solution-entry\n",
+            "    criteria:\n",
+            "      any: [SolutionMod]\n",
+            "    name: Solution Mod Guidance\n",
+            "    description: \"Solution guidance description.\"\n",
+            "Crashgen_Registry:\n",
+            "  \"Buffout 4\":\n",
+            "    display_section: \"[Patches]\"\n",
+            "    ignore_keys: []\n",
+            "    checks: []\n",
+            "    settings_rules_version: 1\n",
+            "    settings_rules:\n",
+            "      preflight: []\n",
+            "      checks:\n",
+            "        - id: settings-check\n",
+            "          target:\n",
+            "            section: Patches\n",
+            "            key: StableSetting\n",
+            "            type: bool\n",
+            "          when:\n",
+            "            plugin_any: [expectation-trigger.dll]\n",
+            "          expect:\n",
+            "            equals: true\n",
+            "          messages:\n",
+            "            fail: \"StableSetting should be true\"\n",
+            "            fix: \"Enable StableSetting\"\n",
+            "            pass: \"StableSetting passed for expectation-trigger\"\n",
+            "          severity: warning\n",
+            "  default:\n",
+            "    display_section: \"\"\n",
+            "    ignore_keys: []\n",
+            "    checks: []\n",
+        ),
+    )
+    .expect("fixture Game YAML should be written");
+
+    if let Some(bytes) = local_ignore_bytes {
+        std::fs::write(data.join("CLASSIC Ignore.yaml"), bytes)
+            .expect("fixture Local Ignore YAML should be written");
+    }
+
+    let log_path = root.join("crash-local-ignore.log");
+    std::fs::write(
+        &log_path,
+        concat!(
+            "Fallout 4 v1.10.163\n",
+            "Buffout 4 v1.37.0\n",
+            "\n",
+            "Unhandled exception \"MainSignal Problematic.dll\" at 0x7FF6EF4C3512 Fallout4.exe+0733512\n",
+            "\n",
+            "[Patches]\n",
+            "StableSetting: true\n",
+            "DisabledSetting: false\n",
+            "\n",
+            "SYSTEM SPECS:\n",
+            "    OS: Microsoft Windows 11 Pro\n",
+            "    CPU: AMD Ryzen 7 7800X3D\n",
+            "    GPU #1: AMD Radeon RX 7900 XTX\n",
+            "\n",
+            "PROBABLE CALL STACK:\n",
+            "    [0] AlphaConflict.esp Form ID: 0x01ABCDEF\n",
+            "    [1] AlphaConflict.esp Form ID: 0x01ABCDEF\n",
+            "    [2] SolutionMod.esp\n",
+            "    NamedTarget: RecordEvidence\n",
+            "\n",
+            "MODULES:\n",
+            "    Fallout4.exe v1.10.163.0\n",
+            "F4SE PLUGINS:\n",
+            "    buffout4.dll v1.37.0\n",
+            "    expectation-trigger.dll v1.0.0\n",
+            "    InstalledCore.dll v1.0.0\n",
+            "    GpuOnly.dll v1.0.0\n",
+            "    Upscaling.dll v1.0.0\n",
+            "    FSR3_AA.dll v1.0.0\n",
+            "\n",
+            "PLUGINS:\n",
+            "    [01] AlphaConflict.esp\n",
+            "    [02] BetaConflict.esp\n",
+            "    [03] FrequentMod.esp\n",
+            "    [04] SolutionMod.esp\n",
+        ),
+    )
+    .expect("fixture Crash Log should be written");
+
+    log_path
+}
+
+#[test]
+fn local_ignore_existing_suppresses_plugin_evidence_and_mod_guidance_only() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let local_ignore = concat!(
+        "CLASSIC_Ignore_Fallout4:\n",
+        "  - \"\"\n",
+        "  - \"   \"\n",
+        "  - alphaconflict.esp\n",
+        "  - UPSCALING.DLL\n",
+        "  - FrequentMod.esp\n",
+        "  - solutionmod.esp\n",
+        "  - InstalledCore.dll\n",
+        "  - gpuonly.dll\n",
+        "  - MissingCore.esp\n",
+        "  - expectation-trigger.dll\n",
+        "  - Problematic.dll\n",
+    );
+    let log_path = write_local_ignore_filtering_fixture(
+        root,
+        "CLASSIC_Ignore_Fallout4: []\n",
+        Some(local_ignore.as_bytes()),
+    );
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "Original".to_string(),
+            options: contract::Options::new(false, false),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_path.clone()],
+        },
+    );
+
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("isolated-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("existing Local Ignore run should complete");
+
+    assert_eq!(result.status, contract::RunStatus::Completed);
+    assert_eq!(
+        result
+            .installed_yaml_data
+            .as_ref()
+            .expect("intake metadata should be present")
+            .local_ignore_state,
+        contract::LocalIgnoreRunState::Existing
+    );
+    assert_eq!(result.logs[0].plugin_count, 4);
+    assert_eq!(result.logs[0].formid_count, 2);
+    assert_eq!(result.logs[0].suspect_count, 2);
+
+    let report = std::fs::read_to_string(
+        result.logs[0]
+            .autoscan_report
+            .as_ref()
+            .expect("Autoscan Report should be persisted"),
+    )
+    .expect("Autoscan Report should be readable");
+
+    // Plugin Evidence suppresses ignored plugins cleanly.
+    assert!(report.contains("* COULDN'T FIND ANY PLUGIN SUSPECTS *"));
+    assert!(!report.contains("- alphaconflict.esp |"));
+    assert!(!report.contains("- solutionmod.esp |"));
+
+    // Mod Guidance suppresses plugin conflicts, DLL conflicts, frequent crashes, solutions,
+    // and important mods (without flipping InstalledCore.dll to Missing).
+    assert!(!report.contains("Alpha Conflict Mod"));
+    assert!(!report.contains("Upscaling DLL"));
+    assert!(!report.contains("Frequent Crash Guidance"));
+    assert!(!report.contains("Solution Mod Guidance"));
+    assert!(!report.contains("Installed Core Mod"));
+    assert!(!report.contains("Authored GPU mismatch notice"));
+    assert!(!report.contains("Missing Core Mod"));
+
+    // FormID Finding, Crash Suspects, Crashgen Settings, and Named Records stay unaffected.
+    assert!(report.contains("- AlphaConflict.esp | 01ABCDEF | 2"));
+    assert!(report.contains("Main Signal Suspect"));
+    assert!(report.contains("MAIN ERROR REPORTS THAT A DLL FILE WAS INVOLVED"));
+    assert!(report.contains("StableSetting passed for expectation-trigger"));
+    assert!(report.contains("DisabledSetting is disabled"));
+    assert!(report.contains("- NamedTarget: RecordEvidence | 1"));
+}
+
+#[test]
+fn local_ignore_recovery_proceed_without_ignore_retains_findings_and_reset_applies_defaults() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let malformed_ignore = b"CLASSIC_Ignore_Fallout4: [unterminated";
+    let default_ignore = concat!(
+        "CLASSIC_Ignore_Fallout4:\n",
+        "  - AlphaConflict.esp\n",
+        "  - Upscaling.dll\n",
+        "  - GpuOnly.dll\n",
+    );
+    let log_path =
+        write_local_ignore_filtering_fixture(root, default_ignore, Some(malformed_ignore));
+    let ignore_path = root.join("CLASSIC Data/CLASSIC Ignore.yaml");
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "Original".to_string(),
+            options: contract::Options::new(false, false),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_path.clone()],
+        },
+    );
+
+    // 1) ProceedWithoutIgnore retains all findings and leaves the malformed file untouched.
+    let mut paused_proceed = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request.clone(),
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("isolated-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("malformed Local Ignore should pause for recovery");
+    assert_eq!(
+        paused_proceed.status,
+        contract::RunStatus::LocalIgnoreRecoveryRequired
+    );
+    let pending_proceed = paused_proceed
+        .take_pending_recovery()
+        .expect("pending recovery should be offered");
+    let proceeded = get_runtime()
+        .block_on(pending_proceed.settle(
+            Some(contract::LocalIgnoreRecoveryDecision::ProceedWithoutIgnore),
+            None,
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("ProceedWithoutIgnore should complete");
+    assert_eq!(
+        proceeded
+            .installed_yaml_data
+            .as_ref()
+            .expect("settled metadata should be present")
+            .local_ignore_state,
+        contract::LocalIgnoreRunState::ProceedWithoutIgnore
+    );
+    assert_eq!(
+        std::fs::read(&ignore_path).expect("malformed Local Ignore should stay readable"),
+        malformed_ignore
+    );
+    let proceed_report = std::fs::read_to_string(
+        proceeded.logs[0]
+            .autoscan_report
+            .as_ref()
+            .expect("ProceedWithoutIgnore should write report"),
+    )
+    .expect("ProceedWithoutIgnore report should be readable");
+    assert!(proceed_report.contains("- alphaconflict.esp | 2"));
+    assert!(proceed_report.contains("- solutionmod.esp | 1"));
+    assert!(proceed_report.contains("Alpha Conflict Mod"));
+    assert!(proceed_report.contains("Upscaling DLL"));
+    assert!(proceed_report.contains("Authored GPU mismatch notice"));
+    assert!(proceed_report.contains("Frequent Crash Guidance"));
+    assert!(proceed_report.contains("Solution Mod Guidance"));
+
+    // 2) ResetToDefault repairs Local Ignore and applies the reset defaults in the resumed run.
+    let mut paused_reset = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("isolated-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("unchanged malformed Local Ignore should pause again");
+    assert_eq!(
+        paused_reset.status,
+        contract::RunStatus::LocalIgnoreRecoveryRequired
+    );
+    let pending_reset = paused_reset
+        .take_pending_recovery()
+        .expect("pending recovery should be offered for reset");
+    let reset = get_runtime()
+        .block_on(pending_reset.settle(
+            Some(contract::LocalIgnoreRecoveryDecision::ResetToDefault),
+            None,
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("ResetToDefault should complete");
+    assert_eq!(
+        reset
+            .installed_yaml_data
+            .as_ref()
+            .expect("reset metadata should be present")
+            .local_ignore_state,
+        contract::LocalIgnoreRunState::ResetToDefault
+    );
+    assert_eq!(
+        std::fs::read_to_string(&ignore_path).expect("reset Local Ignore should be readable"),
+        default_ignore
+    );
+    let reset_report = std::fs::read_to_string(
+        reset.logs[0]
+            .autoscan_report
+            .as_ref()
+            .expect("ResetToDefault should write report"),
+    )
+    .expect("ResetToDefault report should be readable");
+
+    assert_ne!(proceed_report, reset_report);
+    // Reset default entries took effect immediately during the resumed run.
+    assert!(!reset_report.contains("- alphaconflict.esp |"));
+    assert!(!reset_report.contains("Alpha Conflict Mod"));
+    assert!(!reset_report.contains("Upscaling DLL"));
+    assert!(!reset_report.contains("Authored GPU mismatch notice"));
+    // Non-ignored entries and FormID attribution remained intact.
+    assert!(reset_report.contains("- solutionmod.esp | 1"));
+    assert!(reset_report.contains("Frequent Crash Guidance"));
+    assert!(reset_report.contains("Solution Mod Guidance"));
+    assert!(reset_report.contains("✔️ Installed Core Mod is installed!"));
+    assert!(reset_report.contains("❌ Missing Core Mod is not installed!"));
+    assert!(reset_report.contains("- AlphaConflict.esp | 01ABCDEF | 2"));
+}
+
+#[test]
+fn local_ignore_generated_from_main_defaults_takes_effect_in_same_run() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let default_ignore = concat!(
+        "CLASSIC_Ignore_Fallout4:\n",
+        "  - AlphaConflict.esp\n",
+        "  - SolutionMod.esp\n",
+    );
+    let log_path = write_local_ignore_filtering_fixture(root, default_ignore, None);
+    let request = contract::Request::targeted(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "Original".to_string(),
+            options: contract::Options::new(false, false),
+            scan_facts: CrashLogScanFacts::default(),
+            max_concurrent: Some(1),
+        },
+        TargetedCrashLogScanSource {
+            inputs: vec![log_path],
+        },
+    );
+
+    let result = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("isolated-cache")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect("generated Local Ignore run should complete");
+
+    assert_eq!(result.status, contract::RunStatus::Completed);
+    assert_eq!(
+        result
+            .installed_yaml_data
+            .as_ref()
+            .expect("generated metadata should be present")
+            .local_ignore_state,
+        contract::LocalIgnoreRunState::Generated
+    );
+    let report = std::fs::read_to_string(
+        result.logs[0]
+            .autoscan_report
+            .as_ref()
+            .expect("generated run should write report"),
+    )
+    .expect("generated report should be readable");
+
+    assert!(report.contains("* COULDN'T FIND ANY PLUGIN SUSPECTS *"));
+    assert!(!report.contains("Alpha Conflict Mod"));
+    assert!(!report.contains("Solution Mod Guidance"));
+    assert!(report.contains("Frequent Crash Guidance"));
+    assert!(report.contains("- AlphaConflict.esp | 01ABCDEF | 2"));
+}
