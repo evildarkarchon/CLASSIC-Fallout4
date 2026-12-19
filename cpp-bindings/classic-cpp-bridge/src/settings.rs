@@ -271,6 +271,11 @@ fn user_settings_game_setup_settings_dto(settings: &UserSettings) -> ffi::GameSe
     let (has_papyrus_log, papyrus_log) = setup
         .papyrus_log()
         .map_or((false, String::new()), |value| (true, value.to_string()));
+    let (has_resolved_papyrus_log, resolved_papyrus_log) = setup
+        .resolved_papyrus_log_path()
+        .map_or((false, String::new()), |path| {
+            (true, path.to_string_lossy().into_owned())
+        });
 
     ffi::GameSetupSettingsDto {
         managed_game: setup.managed_game().as_str().to_string(),
@@ -298,6 +303,8 @@ fn user_settings_game_setup_settings_dto(settings: &UserSettings) -> ffi::GameSe
         has_papyrus_log,
         papyrus_log,
         papyrus_log_origin: setup.papyrus_log_origin().as_str().to_string(),
+        has_resolved_papyrus_log,
+        resolved_papyrus_log,
         classification: settings.classification().as_str().to_string(),
         revision: settings.revision().token(),
         commit_eligibility: settings.commit_eligibility().as_str().to_string(),
@@ -849,6 +856,8 @@ mod ffi {
         has_papyrus_log: bool,
         papyrus_log: String,
         papyrus_log_origin: String,
+        has_resolved_papyrus_log: bool,
+        resolved_papyrus_log: String,
         classification: String,
         revision: String,
         commit_eligibility: String,

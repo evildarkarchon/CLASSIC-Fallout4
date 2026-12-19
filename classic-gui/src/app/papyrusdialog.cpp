@@ -45,16 +45,26 @@ void PapyrusDialog::setupUi()
     addStatRow(4, QStringLiteral("Lines Processed:"), m_lblLinesProcessed);
     addStatRow(5, QStringLiteral("Dumps/Stacks Ratio:"), m_lblDumpsStacksRatio);
 
+    m_lblDumps->setObjectName(QStringLiteral("lblPapyrusDumps"));
+    m_lblStacks->setObjectName(QStringLiteral("lblPapyrusStacks"));
+    m_lblWarnings->setObjectName(QStringLiteral("lblPapyrusWarnings"));
+    m_lblErrors->setObjectName(QStringLiteral("lblPapyrusErrors"));
+    m_lblLinesProcessed->setObjectName(QStringLiteral("lblPapyrusLinesProcessed"));
+    m_lblDumpsStacksRatio->setObjectName(QStringLiteral("lblPapyrusRatio"));
+
     mainLayout->addLayout(grid);
     mainLayout->addStretch();
 
     // Status label
     m_lblStatus = new QLabel(QStringLiteral("Monitoring..."));
+    m_lblStatus->setObjectName(QStringLiteral("lblPapyrusStatus"));
     m_lblStatus->setAlignment(Qt::AlignCenter);
+    m_lblStatus->setWordWrap(true);
     mainLayout->addWidget(m_lblStatus);
 
     // Stop button
     m_btnStop = new QPushButton(QStringLiteral("STOP MONITORING"));
+    m_btnStop->setObjectName(QStringLiteral("btnStopPapyrusMonitoring"));
     m_btnStop->setFixedHeight(36);
     mainLayout->addWidget(m_btnStop);
 
@@ -78,6 +88,11 @@ void PapyrusDialog::updateStats(uint32_t dumps, uint32_t stacks, uint32_t warnin
 void PapyrusDialog::setMonitoringStatus(const QString& status)
 {
     m_lblStatus->setText(status);
+}
+
+QString PapyrusDialog::monitoringStatus() const
+{
+    return m_lblStatus ? m_lblStatus->text() : QString();
 }
 
 void PapyrusDialog::closeEvent(QCloseEvent* event)

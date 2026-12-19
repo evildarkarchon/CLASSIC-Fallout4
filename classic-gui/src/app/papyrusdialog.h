@@ -19,8 +19,11 @@ public:
     void updateStats(uint32_t dumps, uint32_t stacks, uint32_t warnings, uint32_t errors, uint32_t linesProcessed,
                      double dumpsStacksRatio);
 
-    /// Set the status text ("Monitoring...", "Stopped", etc.).
+    /// Set the status text ("Waiting for Papyrus.0.log...", "Monitoring Papyrus.0.log", etc.).
     void setMonitoringStatus(const QString& status);
+
+    /// Return the current displayed monitoring status text.
+    QString monitoringStatus() const;
 
 signals:
     /// Emitted when the user clicks "STOP MONITORING" or closes the dialog.

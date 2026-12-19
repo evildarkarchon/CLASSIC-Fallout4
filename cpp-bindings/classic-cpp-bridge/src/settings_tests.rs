@@ -284,6 +284,11 @@ fn test_user_settings_game_setup_snapshot_preserves_paths_origins_and_alias_diag
         "C:/Users/Test/Documents/My Games/Fallout4VR/Logs/Script/Papyrus.0.log"
     );
     assert_eq!(snapshot.papyrus_log_origin, "document");
+    assert!(snapshot.has_resolved_papyrus_log);
+    assert_eq!(
+        snapshot.resolved_papyrus_log,
+        "C:/Users/Test/Documents/My Games/Fallout4VR/Logs/Script/Papyrus.0.log"
+    );
     assert_eq!(snapshot.classification, "current");
     assert_eq!(snapshot.commit_eligibility, "eligible");
     assert!(snapshot.revision.starts_with("sha256:"));
@@ -300,6 +305,54 @@ fn test_user_settings_game_setup_snapshot_preserves_paths_origins_and_alias_diag
         ],
         "Game Setup diagnostics must precede shared Crash Log Scan diagnostics"
     );
+}
+
+#[test]
+fn test_game_setup_dto_projects_resolved_papyrus_log_override_fallback_and_absent() {
+    let root = tempfile::tempdir().unwrap();
+
+    // Neither configured -> absent
+    let empty_defaults =
+        user_settings_open_gui_settings(&root.path().display().to_string()).game_setup;
+    assert!(!empty_defaults.has_resolved_papyrus_log);
+    assert!(empty_defaults.resolved_papyrus_log.is_empty());
+
+    // Documents root only -> derived fallback under <documents_root>/Logs/Script/Papyrus.0.log
+    std::fs::write(
+        root.path().join("CLASSIC Settings.yaml"),
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "CLASSIC_Settings:\n",
+            "  Documents Folder Path: 'D:/Documents/My Games/Fallout4'\n",
+        ),
+    )
+    .unwrap();
+    let fallback = user_settings_open_gui_settings(&root.path().display().to_string()).game_setup;
+    assert!(!fallback.has_papyrus_log);
+    assert!(fallback.has_resolved_papyrus_log);
+    assert_eq!(
+        std::path::PathBuf::from(&fallback.resolved_papyrus_log),
+        std::path::PathBuf::from("D:/Documents/My Games/Fallout4")
+            .join("Logs")
+            .join("Script")
+            .join("Papyrus.0.log")
+    );
+
+    // Explicit Papyrus Log Path wins over Documents Folder Path
+    std::fs::write(
+        root.path().join("CLASSIC Settings.yaml"),
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "CLASSIC_Settings:\n",
+            "  Documents Folder Path: 'D:/Documents/My Games/Fallout4'\n",
+            "  Papyrus Log Path: 'E:/CustomLogs/Papyrus.0.log'\n",
+        ),
+    )
+    .unwrap();
+    let explicit = user_settings_open_gui_settings(&root.path().display().to_string()).game_setup;
+    assert!(explicit.has_papyrus_log);
+    assert!(explicit.has_resolved_papyrus_log);
+    assert_eq!(explicit.resolved_papyrus_log, "E:/CustomLogs/Papyrus.0.log");
 }
 
 #[test]

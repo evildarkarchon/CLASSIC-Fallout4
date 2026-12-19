@@ -52,6 +52,7 @@ struct GuiGameSetupSettings {
     std::optional<QString> iniFolder;
     std::optional<QString> modsRoot;
     std::optional<QString> papyrusLog;
+    std::optional<QString> resolvedPapyrusLog;
 };
 
 /// Stable identity for one maintained native GUI window.

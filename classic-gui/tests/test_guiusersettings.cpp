@@ -80,6 +80,8 @@ private slots:
     void missing_open_does_not_create_file_and_commit_missing_bootstraps_or_conflicts();
     /// Opening a current document projects every saved Game Setup path byte-for-byte.
     void open_projects_every_saved_setup_path();
+    /// Opening projects resolvedPapyrusLog from explicit override, Documents Folder fallback, or absent.
+    void open_projects_resolved_papyrus_log_override_fallback_and_absent();
     /// Accepting all Game Setup paths persists them through one atomic User Settings Update.
     void accepted_paths_commit_as_one_user_settings_update();
     /// One explicit remembered-path action leaves every unselected path unchanged.
@@ -401,7 +403,38 @@ void GuiUserSettingsTests::open_projects_every_saved_setup_path()
     QCOMPARE(snapshot.scan.customScanInput.value(), QStringLiteral("D:/CLASSIC/Crash Logs"));
     QCOMPARE(snapshot.gameSetup.papyrusLog.value(),
              QStringLiteral("D:/Documents/My Games/Fallout4/Logs/Script/Papyrus.0.log"));
+    QCOMPARE(snapshot.gameSetup.resolvedPapyrusLog.value(),
+             QStringLiteral("D:/Documents/My Games/Fallout4/Logs/Script/Papyrus.0.log"));
     QVERIFY(snapshot.diagnostics.empty());
+}
+
+void GuiUserSettingsTests::open_projects_resolved_papyrus_log_override_fallback_and_absent()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+
+    const auto emptyDefaults = classic::gui::GuiUserSettings::open(root.path());
+    QVERIFY(!emptyDefaults.gameSetup.papyrusLog.has_value());
+    QVERIFY(!emptyDefaults.gameSetup.resolvedPapyrusLog.has_value());
+
+    writeSettings(root.path(),
+                  QByteArrayLiteral("schema_version: \"1.0\"\n"
+                                    "CLASSIC_Settings:\n"
+                                    "  Documents Folder Path: 'D:/Documents/My Games/Fallout4'\n"));
+    const auto fallback = classic::gui::GuiUserSettings::open(root.path());
+    QVERIFY(!fallback.gameSetup.papyrusLog.has_value());
+    QVERIFY(fallback.gameSetup.resolvedPapyrusLog.has_value());
+    QCOMPARE(QDir::fromNativeSeparators(fallback.gameSetup.resolvedPapyrusLog.value()),
+             QStringLiteral("D:/Documents/My Games/Fallout4/Logs/Script/Papyrus.0.log"));
+
+    writeSettings(root.path(),
+                  QByteArrayLiteral("schema_version: \"1.0\"\n"
+                                    "CLASSIC_Settings:\n"
+                                    "  Documents Folder Path: 'D:/Documents/My Games/Fallout4'\n"
+                                    "  Papyrus Log Path: 'E:/Overrides/Papyrus.0.log'\n"));
+    const auto explicitOverride = classic::gui::GuiUserSettings::open(root.path());
+    QCOMPARE(explicitOverride.gameSetup.papyrusLog.value(), QStringLiteral("E:/Overrides/Papyrus.0.log"));
+    QCOMPARE(explicitOverride.gameSetup.resolvedPapyrusLog.value(), QStringLiteral("E:/Overrides/Papyrus.0.log"));
 }
 
 void GuiUserSettingsTests::accepted_paths_commit_as_one_user_settings_update()

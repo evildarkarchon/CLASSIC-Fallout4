@@ -3,42 +3,64 @@
 #include <QObject>
 #include <QString>
 
+#include <cstdint>
+#include <memory>
+
 class QTimer;
 
-/// Background worker for Papyrus log monitoring via 1-second polling.
+/// Background worker for live Papyrus Monitor polling.
 ///
-/// Runs on a QThread managed by ThreadManager. Creates a CXX Papyrus
-/// analyzer, calls start_monitoring() once, then polls check_updates()
-/// every second. Stats are forwarded to the UI via the statsUpdated signal.
+/// Runs on a QThread managed by ThreadManager. Owns a Rust CxxPapyrusMonitor
+/// behind a private RAII pImpl, runs an immediate initial poll inside
+/// start(logPath), and polls periodically on a QTimer thereafter. Non-fatal
+/// ReadError steps emit monitoringError without stopping the timer so
+/// monitoring recovers automatically once the file becomes readable again.
 class PapyrusWorker : public QObject {
     Q_OBJECT
 
 public:
-    explicit PapyrusWorker(QObject* parent = nullptr);
+    static constexpr int kDefaultPollIntervalMs = 1000;
+
+    explicit PapyrusWorker(QObject* parent = nullptr, int pollIntervalMs = kDefaultPollIntervalMs);
+    ~PapyrusWorker() override;
+
+    PapyrusWorker(const PapyrusWorker&) = delete;
+    PapyrusWorker& operator=(const PapyrusWorker&) = delete;
+
+    int pollIntervalMs() const;
 
 public slots:
-    /// Begin monitoring the Papyrus log at the given path.
-    /// Called once after the worker is moved to its thread.
+    /// Begin (or re-key) monitoring the Papyrus log at the given path.
+    /// Runs an immediate initial poll before starting the periodic QTimer.
     void start(const QString& logPath);
 
-    /// Stop the polling timer. Called from the main thread via signal.
+    /// Stop the polling timer and release the Rust monitor handle.
     void stop();
 
 signals:
-    /// Emitted every polling cycle with updated Papyrus stats.
+    /// Emitted when Papyrus.0.log does not exist yet or was removed while monitoring.
+    void waitingForLog(QString logPath);
+
+    /// Emitted when the monitor attaches to Papyrus.0.log or processes live line updates.
+    void monitoringActive(QString logPath);
+
+    /// Emitted with current counters on Attached, Updated, and Rotated poll steps.
     void statsUpdated(uint32_t dumps, uint32_t stacks, uint32_t warnings, uint32_t errors, uint32_t linesProcessed,
                       double dumpsStacksRatio);
 
-    /// Emitted if monitoring setup fails (e.g. log file not found).
+    /// Emitted when Papyrus.0.log shrank (rotated/truncated) and counters were reset.
+    void logRotated(QString logPath);
+
+    /// Emitted on non-fatal I/O errors; polling remains active so monitoring recovers.
     void monitoringError(QString message);
 
 private slots:
     void onPollTimer();
 
 private:
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
     QTimer* m_timer = nullptr;
-
-    // Opaque pointer to Rust CxxPapyrusAnalyzer (Box<T> stored as void*).
-    // We use void* because the CXX-generated type is only available in the .cpp.
-    void* m_analyzer = nullptr;
+    QString m_logPath;
+    int m_pollIntervalMs = kDefaultPollIntervalMs;
 };

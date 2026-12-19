@@ -1,57 +1,110 @@
 use super::*;
-use classic_scanlog_core::papyrus::PapyrusStats;
+use classic_scanlog_core::PapyrusStats;
+use std::fs::{self, OpenOptions};
 use std::io::Write;
-use tempfile::NamedTempFile;
 
 #[test]
-fn test_papyrus_analyzer_new() {
-    let analyzer = papyrus_analyzer_new("/some/path/Papyrus.0.log");
-    // Should not panic; analyzer wraps the path without file access
-    assert!(!papyrus_log_exists(&analyzer));
+fn test_papyrus_monitor_poll_covers_waiting_attached_no_change_updated_rotated_and_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let log_path = dir.path().join("Papyrus.0.log");
+    let mut monitor = papyrus_monitor_new(&log_path.to_string_lossy());
+
+    // Missing file -> Waiting once, then NoChange on repeated polls
+    let first = papyrus_monitor_poll(&mut monitor);
+    assert_eq!(first.kind, ffi::PapyrusPollEventKind::Waiting);
+    assert!(first.error_message.is_empty());
+    assert_eq!(first.stats.lines_processed, 0);
+
+    let still_missing = papyrus_monitor_poll(&mut monitor);
+    assert_eq!(still_missing.kind, ffi::PapyrusPollEventKind::NoChange);
+    assert!(still_missing.error_message.is_empty());
+
+    // Create file after waiting -> Attached from byte 0
+    fs::write(
+        &log_path,
+        "[01/01/2026 - 12:00:00AM] Dumping Stacks\n[01/01/2026 - 12:00:01AM] warning: minor\n",
+    )
+    .unwrap();
+    let attached = papyrus_monitor_poll(&mut monitor);
+    assert_eq!(attached.kind, ffi::PapyrusPollEventKind::Attached);
+    assert!(attached.error_message.is_empty());
+    assert_eq!(attached.stats.dumps, 1);
+    assert_eq!(attached.stats.warnings, 1);
+    assert_eq!(attached.stats.lines_processed, 2);
+
+    // No new bytes -> NoChange
+    let idle = papyrus_monitor_poll(&mut monitor);
+    assert_eq!(idle.kind, ffi::PapyrusPollEventKind::NoChange);
+    assert!(idle.error_message.is_empty());
+
+    // Append complete lines -> Updated
+    {
+        let mut file = OpenOptions::new().append(true).open(&log_path).unwrap();
+        writeln!(file, "[01/01/2026 - 12:00:02AM] Dumping Stack").unwrap();
+        writeln!(file, "[01/01/2026 - 12:00:03AM] error: script failure").unwrap();
+        file.flush().unwrap();
+    }
+    let updated = papyrus_monitor_poll(&mut monitor);
+    assert_eq!(updated.kind, ffi::PapyrusPollEventKind::Updated);
+    assert!(updated.error_message.is_empty());
+    assert_eq!(updated.stats.dumps, 1);
+    assert_eq!(updated.stats.stacks, 1);
+    assert_eq!(updated.stats.warnings, 1);
+    assert_eq!(updated.stats.errors, 1);
+    assert_eq!(updated.stats.lines_processed, 4);
+    assert_eq!(updated.stats.dumps_stacks_ratio, 1.0);
+
+    // Shrink/truncate file -> Rotated with reset counters
+    fs::write(&log_path, "[01/01/2026 - 12:01:00AM] error: fresh\n").unwrap();
+    let rotated = papyrus_monitor_poll(&mut monitor);
+    assert_eq!(rotated.kind, ffi::PapyrusPollEventKind::Rotated);
+    assert!(rotated.error_message.is_empty());
+    assert_eq!(rotated.stats.dumps, 0);
+    assert_eq!(rotated.stats.stacks, 0);
+    assert_eq!(rotated.stats.warnings, 0);
+    assert_eq!(rotated.stats.errors, 1);
+    assert_eq!(rotated.stats.lines_processed, 1);
+
+    // Delete file -> Waiting with zeroed counters
+    fs::remove_file(&log_path).unwrap();
+    let deleted = papyrus_monitor_poll(&mut monitor);
+    assert_eq!(deleted.kind, ffi::PapyrusPollEventKind::Waiting);
+    assert!(deleted.error_message.is_empty());
+    assert_eq!(deleted.stats.lines_processed, 0);
 }
 
 #[test]
-fn test_papyrus_log_exists_with_real_file() {
-    let temp = NamedTempFile::new().unwrap();
-    let path = temp.path().to_str().unwrap();
-    let analyzer = papyrus_analyzer_new(path);
-    assert!(papyrus_log_exists(&analyzer));
+fn test_papyrus_monitor_preexisting_file_attaches_at_eof() {
+    let dir = tempfile::tempdir().unwrap();
+    let log_path = dir.path().join("Papyrus.0.log");
+    fs::write(
+        &log_path,
+        "[01/01/2026 - 12:00:00AM] Dumping Stacks\n[01/01/2026 - 12:00:01AM] error: old\n",
+    )
+    .unwrap();
+
+    let mut monitor = papyrus_monitor_new(&log_path.to_string_lossy());
+    let attached = papyrus_monitor_poll(&mut monitor);
+    assert_eq!(attached.kind, ffi::PapyrusPollEventKind::Attached);
+    assert!(attached.error_message.is_empty());
+    assert_eq!(attached.stats.dumps, 0);
+    assert_eq!(attached.stats.errors, 0);
+    assert_eq!(attached.stats.lines_processed, 0);
 }
 
 #[test]
-fn test_papyrus_start_monitoring_nonexistent() {
-    let mut analyzer = papyrus_analyzer_new("/nonexistent/Papyrus.0.log");
-    let result = papyrus_start_monitoring(&mut analyzer);
-    assert!(result.is_err());
-}
+fn test_papyrus_monitor_poll_surfaces_read_error_without_swallowing() {
+    let dir = tempfile::tempdir().unwrap();
+    // Pointing at a directory forces a non-NotFound ReadError from PapyrusMonitor.
+    let mut monitor = papyrus_monitor_new(&dir.path().to_string_lossy());
 
-#[test]
-fn test_papyrus_start_monitoring_and_check_updates() {
-    let mut temp = NamedTempFile::new().unwrap();
-    writeln!(temp, "Initial line").unwrap();
-    temp.flush().unwrap();
-
-    let path = temp.path().to_str().unwrap();
-    let mut analyzer = papyrus_analyzer_new(path);
-
-    // Start monitoring positions at end of file
-    papyrus_start_monitoring(&mut analyzer).unwrap();
-
-    // No new data yet -- stats should be empty
-    let dto = papyrus_check_updates(&mut analyzer);
-    assert_eq!(dto.dumps, 0);
-    assert_eq!(dto.lines_processed, 0);
-
-    // Append new data
-    writeln!(temp, "Dumping Stacks for thread 0xABC").unwrap();
-    writeln!(temp, "[2024/01/01] error: Something bad").unwrap();
-    temp.flush().unwrap();
-
-    // Now check_updates should pick up the new lines
-    let dto = papyrus_check_updates(&mut analyzer);
-    assert_eq!(dto.dumps, 1);
-    assert_eq!(dto.errors, 1);
-    assert_eq!(dto.lines_processed, 2);
+    let step = papyrus_monitor_poll(&mut monitor);
+    assert_eq!(step.kind, ffi::PapyrusPollEventKind::ReadError);
+    assert!(
+        !step.error_message.is_empty(),
+        "poll errors must surface across the CXX seam instead of being swallowed"
+    );
+    assert_eq!(step.stats.lines_processed, 0);
 }
 
 #[test]
