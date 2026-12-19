@@ -252,46 +252,43 @@ impl App {
     }
 
     fn papyrus_monitor_overlay_text(&self) -> Text<'static> {
-        if matches!(
-            self.papyrus_monitor_status(),
-            PapyrusMonitorStatus::NotConfigured
-        ) {
-            return Text::from(vec![
-                Line::from("Papyrus Monitor is not configured").style(
-                    Style::default()
-                        .fg(theme::WARNING)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Line::from(""),
-                Line::from(
-                    "Configure Documents Folder or Papyrus Log Path in User Settings \
-                     (CLASSIC Settings.yaml) to monitor Papyrus.0.log.",
-                ),
-                Line::from(""),
-                Line::from("Press Esc or F7 to close.")
-                    .style(Style::default().fg(theme::TEXT_MUTED)),
-            ]);
-        }
-
-        let (status_line, status_color) = match self.papyrus_monitor_status() {
+        let (status_line, status_color, waiting_hint) = match self.papyrus_monitor_status() {
+            PapyrusMonitorStatus::NotConfigured => {
+                return Text::from(vec![
+                    Line::from("Papyrus Monitor is not configured").style(
+                        Style::default()
+                            .fg(theme::WARNING)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Line::from(""),
+                    Line::from(
+                        "Configure Documents Folder or Papyrus Log Path in User Settings \
+                         (CLASSIC Settings.yaml) to monitor Papyrus.0.log.",
+                    ),
+                    Line::from(""),
+                    Line::from("Press Esc or F7 to close.")
+                        .style(Style::default().fg(theme::TEXT_MUTED)),
+                ]);
+            }
             PapyrusMonitorStatus::Waiting => (
                 "Status: Waiting — Waiting for Papyrus.0.log...".to_string(),
                 theme::WARNING,
+                Some("Ensure Papyrus logging is enabled and launch the game."),
             ),
             PapyrusMonitorStatus::Monitoring => (
                 "Status: Monitoring — Live updates active".to_string(),
                 theme::SUCCESS_TEXT,
+                None,
             ),
             PapyrusMonitorStatus::Rotated => (
                 "Status: Rotated — Log rotated, counters reset".to_string(),
                 theme::WARNING,
+                None,
             ),
             PapyrusMonitorStatus::Error(message) => {
-                (format!("Status: Error — {message}"), theme::ERROR)
+                (format!("Status: Error — {message}"), theme::ERROR, None)
             }
-            PapyrusMonitorStatus::Idle | PapyrusMonitorStatus::NotConfigured => {
-                ("Status: Stopped".to_string(), theme::TEXT_MUTED)
-            }
+            PapyrusMonitorStatus::Idle => ("Status: Stopped".to_string(), theme::TEXT_MUTED, None),
         };
 
         let path_display = self
@@ -383,11 +380,8 @@ impl App {
             Line::from(""),
         ];
 
-        if matches!(self.papyrus_monitor_status(), PapyrusMonitorStatus::Waiting) {
-            lines.push(
-                Line::from("Ensure Papyrus logging is enabled and launch the game.")
-                    .style(Style::default().fg(theme::TEXT_MUTED)),
-            );
+        if let Some(hint) = waiting_hint {
+            lines.push(Line::from(hint).style(Style::default().fg(theme::TEXT_MUTED)));
         }
 
         lines.push(

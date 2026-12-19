@@ -99,6 +99,18 @@ pub enum PapyrusPollEvent {
     ReadError(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MonitorState {
+    /// Before any poll has observed the target file or its absence.
+    Initial,
+    /// Target file has been observed absent (or removed while monitoring). Attaches from byte 0
+    /// once the file appears. `reported` suppresses duplicate `Waiting` events until interrupted
+    /// by attachment or a non-fatal `ReadError`.
+    Waiting { reported: bool },
+    /// Attached to an existing `Papyrus.0.log` at `last_position`.
+    Attached,
+}
+
 /// Stateful live **Papyrus Monitor** for a single `Papyrus.0.log` file.
 ///
 /// Owns waiting, initial EOF vs. create-after-wait attachment, raw-byte cursor tracking,
@@ -110,9 +122,7 @@ pub struct PapyrusMonitor {
     stats: PapyrusStats,
     last_position: u64,
     partial_line: Vec<u8>,
-    attached: bool,
-    was_waiting: bool,
-    reported_waiting: bool,
+    state: MonitorState,
 }
 
 impl PapyrusMonitor {
@@ -124,9 +134,7 @@ impl PapyrusMonitor {
             stats: PapyrusStats::new(),
             last_position: 0,
             partial_line: Vec::new(),
-            attached: false,
-            was_waiting: false,
-            reported_waiting: false,
+            state: MonitorState::Initial,
         }
     }
 
@@ -150,23 +158,23 @@ impl PapyrusMonitor {
         let mut file = match File::open(&self.log_path) {
             Ok(file) => file,
             Err(err) if err.kind() == ErrorKind::NotFound => return self.handle_not_found(),
-            Err(err) => return Some(PapyrusPollEvent::ReadError(err.to_string())),
+            Err(err) => return self.read_error(err.to_string()),
         };
 
         let metadata = match file.metadata() {
             Ok(metadata) => metadata,
             Err(err) if err.kind() == ErrorKind::NotFound => return self.handle_not_found(),
-            Err(err) => return Some(PapyrusPollEvent::ReadError(err.to_string())),
+            Err(err) => return self.read_error(err.to_string()),
         };
 
         if metadata.is_dir() {
-            return Some(PapyrusPollEvent::ReadError(format!(
+            return self.read_error(format!(
                 "Target Papyrus log path is a directory: {}",
                 self.log_path.display()
-            )));
+            ));
         }
 
-        if !self.attached {
+        if self.state != MonitorState::Attached {
             return self.attach_open_file(&mut file, &metadata);
         }
 
@@ -179,12 +187,12 @@ impl PapyrusMonitor {
         }
 
         if let Err(err) = file.seek(SeekFrom::Start(self.last_position)) {
-            return Some(PapyrusPollEvent::ReadError(err.to_string()));
+            return self.read_error(err.to_string());
         }
 
         let mut buffer = Vec::new();
         if let Err(err) = file.read_to_end(&mut buffer) {
-            return Some(PapyrusPollEvent::ReadError(err.to_string()));
+            return self.read_error(err.to_string());
         }
 
         if buffer.is_empty() {
@@ -192,35 +200,40 @@ impl PapyrusMonitor {
         }
 
         self.last_position = self.last_position.saturating_add(buffer.len() as u64);
+        self.stats.last_modified = metadata.modified().ok();
         let completed_lines =
             process_complete_lines(&mut self.partial_line, &buffer, &mut self.stats);
         if completed_lines == 0 {
             return None;
         }
 
-        self.stats.last_modified = metadata.modified().ok();
         Some(PapyrusPollEvent::Updated {
             stats: self.stats.clone(),
         })
     }
 
-    fn handle_not_found(&mut self) -> Option<PapyrusPollEvent> {
-        if self.attached {
-            self.attached = false;
-            self.was_waiting = true;
-            self.reported_waiting = true;
-            self.stats = PapyrusStats::new();
-            self.last_position = 0;
-            self.partial_line.clear();
-            return Some(PapyrusPollEvent::Waiting);
+    fn read_error(&mut self, message: String) -> Option<PapyrusPollEvent> {
+        if let MonitorState::Waiting { reported } = &mut self.state {
+            *reported = false;
         }
+        Some(PapyrusPollEvent::ReadError(message))
+    }
 
-        self.was_waiting = true;
-        if !self.reported_waiting {
-            self.reported_waiting = true;
-            return Some(PapyrusPollEvent::Waiting);
+    fn handle_not_found(&mut self) -> Option<PapyrusPollEvent> {
+        match self.state {
+            MonitorState::Attached => {
+                self.state = MonitorState::Waiting { reported: true };
+                self.stats = PapyrusStats::new();
+                self.last_position = 0;
+                self.partial_line.clear();
+                Some(PapyrusPollEvent::Waiting)
+            }
+            MonitorState::Initial | MonitorState::Waiting { reported: false } => {
+                self.state = MonitorState::Waiting { reported: true };
+                Some(PapyrusPollEvent::Waiting)
+            }
+            MonitorState::Waiting { reported: true } => None,
         }
-        None
     }
 
     fn attach_open_file(
@@ -228,17 +241,16 @@ impl PapyrusMonitor {
         file: &mut File,
         metadata: &std::fs::Metadata,
     ) -> Option<PapyrusPollEvent> {
-        if self.was_waiting {
+        if matches!(self.state, MonitorState::Waiting { .. }) {
             let (stats, last_position, partial_line) = match read_from_start(file, metadata) {
                 Ok(parsed) => parsed,
-                Err(err) => return Some(PapyrusPollEvent::ReadError(err.to_string())),
+                Err(err) => return self.read_error(err.to_string()),
             };
 
             self.stats = stats;
             self.last_position = last_position;
             self.partial_line = partial_line;
-            self.attached = true;
-            self.reported_waiting = false;
+            self.state = MonitorState::Attached;
             return Some(PapyrusPollEvent::Attached {
                 stats: self.stats.clone(),
             });
@@ -249,8 +261,7 @@ impl PapyrusMonitor {
         self.stats = stats;
         self.last_position = metadata.len();
         self.partial_line.clear();
-        self.attached = true;
-        self.reported_waiting = false;
+        self.state = MonitorState::Attached;
         Some(PapyrusPollEvent::Attached {
             stats: self.stats.clone(),
         })
