@@ -117,8 +117,10 @@ Config-owned selection and immutable loading of Installed YAML Data.
 - `load_installed_help_popup_main()` - synchronous Installation Root-anchored help-text loader used by interactive frontends
 - `load_installed_help_popup_main_with_env()` - deterministic Rust test/tooling seam for cache-environment injection
 - `InstalledVersionRegistry` / `InstalledVersionRegistryError` - Main-only selected `Arc<VersionRegistry>` snapshot, provenance, and diagnostics ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md))
-- `load_installed_version_registry()` - synchronous Installation Root-anchored Main-only **Version Registry** loader used by Game Setup Intake, Scan Launch, and XSE Folder resolution
+- `load_installed_version_registry()` - synchronous Installation Root-anchored Main-only **Version Registry** loader
 - `load_installed_version_registry_with_env()` - deterministic Rust test/tooling seam for cache-environment injection
+- `load_installed_version_registry_or_embedded()` - fail-soft helper that loads via `load_installed_version_registry()` and logs a warning before falling back to `VersionRegistry::embedded_arc()` when no usable Main YAML Data exists on disk; shared by Game Setup Intake, Scan Launch, XSE Folder resolution, and Scan Run discovery/setup
+- `load_installed_version_registry_with_env_or_embedded()` - deterministic Rust test/tooling seam for fail-soft cache-environment injection
 
 ### Vocabulary Tokens and Display Labels
 
@@ -400,7 +402,7 @@ Aliasing rather than redeclaring does widen what this type offers by the shared 
 - An empty `installation_root` or failure across every allowed candidate returns `InstalledVersionRegistryError::NoUsableSource { diagnostics }`.
 - `InstalledVersionRegistry` exposes `registry() -> &Arc<VersionRegistry>`, `into_registry(self) -> Arc<VersionRegistry>`, `provenance() -> InstalledYamlDataProvenance`, and `diagnostics() -> &[InstalledYamlDataDiagnostic]`.
 
-Consumed by `classic-scangame-core` (`game_setup_workflow`, `xse_folder`), `classic-scan-launch`, and `classic-scanlog-core` (FCX Mode setup), each falling back fail-soft to `VersionRegistry::embedded()` / `embedded_arc()` when no usable Main YAML Data exists on disk.
+`load_installed_version_registry_or_embedded(installation_root: &Path) -> Arc<VersionRegistry>` (and its environment-injectable test twin `load_installed_version_registry_with_env_or_embedded`) wrap this selector with shared fail-soft fallback to `VersionRegistry::embedded_arc()` (logging a warning on fallback). Consumed by `classic-scangame-core` (`game_setup_workflow`, `xse_folder`), `classic-scan-launch`, and `classic-scanlog-core` (discovery and FCX Mode setup).
 
 ## `YamlDataCore`
 

@@ -52,7 +52,7 @@ pub use models::{
     AddressLibFormat, AddressLibraryConfig, CompatibleRange, CrashgenConfig, LogLevel,
     UnknownVersionHandling, UnknownVersionStrategy, VersionInfo, XseConfig,
 };
-pub use registry::VersionRegistry;
+pub use registry::{CrashgenVersionQuery, VersionRegistry};
 pub use version::GameVersion;
 
 /// Result type for version registry operations.

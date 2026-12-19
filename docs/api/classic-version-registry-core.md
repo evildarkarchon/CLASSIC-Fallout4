@@ -25,7 +25,7 @@ Use this crate when you need to:
 - access compile-time embedded defaults explicitly when no Installation Root exists (`VersionRegistry::embedded`, `VersionRegistry::embedded_arc`)
 - normalize game keys and `GameId` values (`Fallout4VR` → `"Fallout4"` + VR mode) and resolve version metadata or expected executable filenames (`resolve_version_info`, `resolve_executable_name`)
 - look up known game versions by ID, exact version, or short name, or match a detected game version (including loose 3-/4-part Crash Log header versions via `GameVersion::parse_from_text` and `resolve_compatible_short_name`)
-- evaluate Crashgen version headers against configured floors and `exact_match` exceptions (`CrashgenVersion`, `CrashgenVersionStatus`, `check_crashgen_version`)
+- evaluate Crashgen version headers against configured floors and `exact_match` exceptions (`CrashgenVersion`, `CrashgenVersionStatus`, `CrashgenVersionQuery`, `check_crashgen_version`)
 - retrieve per-version metadata used by higher layers, including Address Library, XSE, and crashgen data
 
 Do not use this crate for:
@@ -55,6 +55,7 @@ This crate does not expose its modules directly. `lib.rs` re-exports the public 
 - `MatchConfidence` - `Exact`, `Range`, `Nearest`, `Default`, or `Unknown`
 - `CrashgenVersion` - pure-Rust 3-part Crashgen version (`major.minor.patch`) with `parse`, `parse_or_default`, `to_tuple`, and `check_version_status_with_exceptions`
 - `CrashgenVersionStatus` - `Valid`, `Outdated`, or `NoSupportedVersion`
+- `CrashgenVersionQuery<'a>` - borrowed query parameters for `VersionRegistry::check_crashgen_version`
 
 ## Metadata models
 
@@ -123,6 +124,7 @@ Important fields include:
 Important methods:
 
 - `version_string() -> String`
+- `executable_name() -> Option<String>` - derives `<docs_name>.exe` from the trimmed `docs_name`, or `None` when blank
 - `is_compatible_with(detected) -> bool`
 - `get_crashgen_version_strings() -> Vec<&str>` returns non-`exact_match` crashgen versions
   suitable for floor-based validation
@@ -176,7 +178,7 @@ Crashgen-specific helpers:
 - `get_crashgen_version_strings(id) -> Vec<&str>` returns non-`exact_match` crashgen versions
   suitable for floor-based validation
 - `get_crashgen_for_version(id, crashgen_version) -> Option<&CrashgenConfig>`
-- `check_crashgen_version(game, is_vr, detected_game_version, crashgen_version_str, crashgen_name, fallback_crashgen_name) -> (CrashgenVersion, CrashgenVersionStatus)` - normalizes `game`, matches `detected_game_version`, and delegates to `VersionInfo::check_crashgen_version`
+- `check_crashgen_version(&CrashgenVersionQuery<'_>) -> (CrashgenVersion, CrashgenVersionStatus)` - normalizes `query.game`, matches `query.detected_game_version`, and delegates to `VersionInfo::check_crashgen_version`
 
 Behavior worth knowing from the source:
 
@@ -239,7 +241,7 @@ The model types expose constructor helpers that are useful in tests, defaults, a
 The source-visible flow under [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md) is:
 
 1. **Snapshot-owned (Installation Root / Explicit YAML Data)**: `classic-config-core` parses Main YAML Data once, validates any present `Version_Registry` section strictly with `VersionRegistry::from_parsed_yaml(&yaml)`, and stores one immutable `Arc<VersionRegistry>` on `InstalledYamlDataSnapshot` and `ExplicitYamlDataSnapshot` (falling back to `VersionRegistry::embedded_arc()` only when `Version_Registry` is omitted from minimal test fixtures).
-2. **Main-only Installation Root selector**: outside full scan snapshots, `classic_config_core::load_installed_version_registry(installation_root)` selects Main YAML Data (`Updated → absent-only read-only Previous → Bundled`) requiring a present `Version_Registry` section, while Game Setup Intake, Scan Launch, and XSE Folder resolution fall back fail-soft to `VersionRegistry::embedded()` if no usable Main YAML Data exists on disk.
+2. **Main-only Installation Root selector**: outside full scan snapshots, `classic_config_core::load_installed_version_registry(installation_root)` selects Main YAML Data (`Updated → absent-only read-only Previous → Bundled`) requiring a present `Version_Registry` section, and `classic_config_core::load_installed_version_registry_or_embedded(installation_root)` provides the shared fail-soft fallback to `VersionRegistry::embedded_arc()` used by Game Setup Intake, Scan Launch, XSE Folder resolution, and Scan Run setup/discovery.
 3. **Stateless embedded callers**: callers with no Installation Root (such as `classic-iced` Settings draft/view executable hints and `classic::path::resolve_fallout4_exe_name`) call `VersionRegistry::embedded()` explicitly.
 4. Matching then proceeds in this order:
    - exact version lookup

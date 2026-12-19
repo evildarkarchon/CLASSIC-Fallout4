@@ -1326,7 +1326,7 @@ impl InstalledHelpPopupMain {
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum InstalledHelpPopupMainError {
     /// Neither updated nor bundled Main YAML Data supplied usable `CLASSIC_Interface.help_popup_main` text.
-    #[error("{}", format_no_usable_help_popup_main(diagnostics))]
+    #[error("{}", format_no_usable_main_source("Main help text", diagnostics))]
     NoUsableSource {
         /// Every actionable diagnostic observed before selection failed.
         diagnostics: Vec<InstalledYamlDataDiagnostic>,
@@ -1371,35 +1371,26 @@ impl InstalledVersionRegistry {
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum InstalledVersionRegistryError {
     /// Neither updated nor bundled Main YAML Data supplied a usable `Version_Registry` section.
-    #[error("{}", format_no_usable_version_registry(diagnostics))]
+    #[error("{}", format_no_usable_main_source("Version Registry", diagnostics))]
     NoUsableSource {
         /// Every actionable diagnostic observed before selection failed.
         diagnostics: Vec<InstalledYamlDataDiagnostic>,
     },
 }
 
-fn format_no_usable_version_registry(diagnostics: &[InstalledYamlDataDiagnostic]) -> String {
+fn format_no_usable_main_source(
+    target: &str,
+    diagnostics: &[InstalledYamlDataDiagnostic],
+) -> String {
     if diagnostics.is_empty() {
-        return "no usable Installed YAML Data source for Version Registry".to_string();
+        return format!("no usable Installed YAML Data source for {target}");
     }
     let details = diagnostics
         .iter()
         .map(format_installed_yaml_data_diagnostic_summary)
         .collect::<Vec<_>>()
         .join("; ");
-    format!("no usable Installed YAML Data source for Version Registry: {details}")
-}
-
-fn format_no_usable_help_popup_main(diagnostics: &[InstalledYamlDataDiagnostic]) -> String {
-    if diagnostics.is_empty() {
-        return "no usable Installed YAML Data source for Main help text".to_string();
-    }
-    let details = diagnostics
-        .iter()
-        .map(format_installed_yaml_data_diagnostic_summary)
-        .collect::<Vec<_>>()
-        .join("; ");
-    format!("no usable Installed YAML Data source for Main help text: {details}")
+    format!("no usable Installed YAML Data source for {target}: {details}")
 }
 
 fn format_installed_yaml_data_diagnostic_summary(
@@ -1507,6 +1498,57 @@ pub fn load_installed_help_popup_main(
     load_installed_help_popup_main_with_env(installation_root, system_env)
 }
 
+/// Select one Main-only payload through the canonical `Updated -> absent-only read-only
+/// Previous -> Bundled` selector with no current-working-directory fallback.
+fn select_installed_main_with_env<T, F, E>(
+    installation_root: &Path,
+    env: F,
+    extract: E,
+) -> Result<
+    (
+        T,
+        InstalledYamlDataProvenance,
+        Vec<InstalledYamlDataDiagnostic>,
+    ),
+    Vec<InstalledYamlDataDiagnostic>,
+>
+where
+    F: Fn(&str) -> Option<String>,
+    E: Fn(OwnedInstalledYamlDataFile) -> Result<T, String>,
+{
+    if installation_root.as_os_str().is_empty() {
+        return Err(vec![InstalledYamlDataDiagnostic {
+            role: Some(InstalledYamlDataRole::Main),
+            candidate: None,
+            path: None,
+            kind: InstalledYamlDataDiagnosticKind::Missing,
+            message: "Installation Root is empty; no Installed YAML Data can be selected"
+                .to_string(),
+        }]);
+    }
+
+    let bundled_dir = installation_root.join("CLASSIC Data").join("databases");
+    let mut diagnostics = Vec::new();
+    let cache_dir = resolve_cache_dir_with_diagnostics(env, &mut diagnostics);
+
+    let (provenance, value) = select_file_with(
+        InstalledYamlDataRole::Main,
+        "CLASSIC Main.yaml",
+        client_schemas::MAIN_YAML,
+        cache_dir.as_deref(),
+        &bundled_dir,
+        &mut diagnostics,
+        |owned| {
+            let provenance = owned.inspected.provenance();
+            let value = extract(owned)?;
+            Ok((provenance, value))
+        },
+    )
+    .map_err(|()| diagnostics.clone())?;
+
+    Ok((value, provenance, diagnostics))
+}
+
 /// Testable form of [`load_installed_help_popup_main`] with injected cache environment lookup.
 ///
 /// The environment callback controls only per-user cache resolution. Bundled candidates are
@@ -1519,38 +1561,11 @@ pub fn load_installed_help_popup_main_with_env<F>(
 where
     F: Fn(&str) -> Option<String>,
 {
-    if installation_root.as_os_str().is_empty() {
-        return Err(InstalledHelpPopupMainError::NoUsableSource {
-            diagnostics: vec![InstalledYamlDataDiagnostic {
-                role: Some(InstalledYamlDataRole::Main),
-                candidate: None,
-                path: None,
-                kind: InstalledYamlDataDiagnosticKind::Missing,
-                message: "Installation Root is empty; no Installed YAML Data can be selected"
-                    .to_string(),
-            }],
-        });
-    }
-
-    let bundled_dir = installation_root.join("CLASSIC Data").join("databases");
-    let mut diagnostics = Vec::new();
-    let cache_dir = resolve_cache_dir_with_diagnostics(env, &mut diagnostics);
-
-    let (provenance, text) = select_file_with(
-        InstalledYamlDataRole::Main,
-        "CLASSIC Main.yaml",
-        client_schemas::MAIN_YAML,
-        cache_dir.as_deref(),
-        &bundled_dir,
-        &mut diagnostics,
-        |owned| {
-            let text = extract_help_popup_main(&owned.yaml)?;
-            Ok((owned.inspected.provenance(), text))
-        },
-    )
-    .map_err(|()| InstalledHelpPopupMainError::NoUsableSource {
-        diagnostics: diagnostics.clone(),
-    })?;
+    let (text, provenance, diagnostics) =
+        select_installed_main_with_env(installation_root, env, |owned| {
+            extract_help_popup_main(&owned.yaml)
+        })
+        .map_err(|diagnostics| InstalledHelpPopupMainError::NoUsableSource { diagnostics })?;
 
     Ok(InstalledHelpPopupMain {
         text,
@@ -1586,46 +1601,51 @@ pub fn load_installed_version_registry_with_env<F>(
 where
     F: Fn(&str) -> Option<String>,
 {
-    if installation_root.as_os_str().is_empty() {
-        return Err(InstalledVersionRegistryError::NoUsableSource {
-            diagnostics: vec![InstalledYamlDataDiagnostic {
-                role: Some(InstalledYamlDataRole::Main),
-                candidate: None,
-                path: None,
-                kind: InstalledYamlDataDiagnosticKind::Missing,
-                message: "Installation Root is empty; no Installed YAML Data can be selected"
-                    .to_string(),
-            }],
-        });
-    }
-
-    let bundled_dir = installation_root.join("CLASSIC Data").join("databases");
-    let mut diagnostics = Vec::new();
-    let cache_dir = resolve_cache_dir_with_diagnostics(env, &mut diagnostics);
-
-    let (provenance, registry) = select_file_with(
-        InstalledYamlDataRole::Main,
-        "CLASSIC Main.yaml",
-        client_schemas::MAIN_YAML,
-        cache_dir.as_deref(),
-        &bundled_dir,
-        &mut diagnostics,
-        |owned| {
-            let registry = owned
+    let (registry, provenance, diagnostics) =
+        select_installed_main_with_env(installation_root, env, |owned| {
+            owned
                 .version_registry
-                .ok_or_else(|| "required `Version_Registry` section is missing".to_string())?;
-            Ok((owned.inspected.provenance(), registry))
-        },
-    )
-    .map_err(|()| InstalledVersionRegistryError::NoUsableSource {
-        diagnostics: diagnostics.clone(),
-    })?;
+                .ok_or_else(|| "required `Version_Registry` section is missing".to_string())
+        })
+        .map_err(|diagnostics| InstalledVersionRegistryError::NoUsableSource { diagnostics })?;
 
     Ok(InstalledVersionRegistry {
         registry,
         provenance,
         diagnostics,
     })
+}
+
+/// Load the installation's `VersionRegistry` from Installed YAML Data, falling back fail-soft
+/// to [`VersionRegistry::embedded_arc`] (and logging a warning) when no usable Main YAML Data
+/// with a `Version_Registry` section is available.
+#[must_use]
+pub fn load_installed_version_registry_or_embedded(
+    installation_root: &Path,
+) -> Arc<VersionRegistry> {
+    load_installed_version_registry_with_env_or_embedded(installation_root, system_env)
+}
+
+/// Testable form of [`load_installed_version_registry_or_embedded`] with injected cache
+/// environment lookup.
+#[must_use]
+pub fn load_installed_version_registry_with_env_or_embedded<F>(
+    installation_root: &Path,
+    env: F,
+) -> Arc<VersionRegistry>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    match load_installed_version_registry_with_env(installation_root, env) {
+        Ok(loaded) => loaded.into_registry(),
+        Err(error) => {
+            log::warn!(
+                "Falling back to embedded Version Registry defaults for installation root {}: {error}",
+                installation_root.display()
+            );
+            VersionRegistry::embedded_arc()
+        }
+    }
 }
 
 /// Inspect installed Main and game YAML Data without reading or modifying Local Ignore.

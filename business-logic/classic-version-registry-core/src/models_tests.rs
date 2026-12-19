@@ -441,3 +441,33 @@ fn version_info_infers_filters_and_partitions_mixed_crashgens() {
     let (_, status) = info.check_crashgen_version("v1.7.0", None, Some("Addictol"));
     assert_eq!(status, CrashgenVersionStatus::Valid);
 }
+
+#[test]
+fn version_info_executable_name_derives_trimmed_docs_name_or_none() {
+    let mut info = VersionInfo {
+        id: "FO4_CUSTOM".to_string(),
+        game: "Fallout4".to_string(),
+        is_vr: false,
+        version: GameVersion::new(1, 10, 163, 0),
+        display_name: "Custom".to_string(),
+        short_name: "CUSTOM".to_string(),
+        description: String::new(),
+        docs_name: "  Fallout4Custom  ".to_string(),
+        steam_id: 377160,
+        address_library: None,
+        xse: None,
+        compatible_range: None,
+        priority: 100,
+        deprecated: false,
+        exe_hash: None,
+        crashgen_versions: Vec::new(),
+    };
+
+    assert_eq!(
+        info.executable_name().as_deref(),
+        Some("Fallout4Custom.exe")
+    );
+
+    info.docs_name = "   ".to_string();
+    assert_eq!(info.executable_name(), None);
+}

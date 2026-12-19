@@ -38,8 +38,7 @@ only the Installation Root's normal locations. Every launch rule from ADR-0009 i
 classic-scan-launch ──► classic-scanlog-core             (owns the request)
                     ├─► classic-user-settings-core        (owns the saved values and FormID rows)
                     ├─► classic-scangame-core             (owns the one XSE log lookup, #283)
-                    ├─► classic-config-core               (loads Installed Version Registry from Installation Root)
-                    ├─► classic-version-registry-core     (resolves game executable name with embedded fallback)
+                    ├─► classic-config-core               (loads Installed Version Registry with embedded fallback)
                     └─► classic-path-core                 (normalizes saved executable against game root)
 ```
 
@@ -62,7 +61,7 @@ pub fn prepare_launch(
 ```
 
 `prepare_launch` loads the Installation Root's **Version Registry** via
-`classic_config_core::load_installed_version_registry` (falling back fail-soft to
+`classic_config_core::load_installed_version_registry_or_embedded` (falling back fail-soft to
 `VersionRegistry::embedded_arc()`) and resolves the XSE log via `classic-scangame-core` only when
 FCX Mode is on ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md)).
 

@@ -483,6 +483,14 @@ impl VersionInfo {
         self.version.to_string()
     }
 
+    /// Derive the expected executable filename (`<docs_name>.exe`) from this
+    /// version entry's trimmed `docs_name`, or `None` when `docs_name` is blank.
+    #[must_use]
+    pub fn executable_name(&self) -> Option<String> {
+        let docs_name = self.docs_name.trim();
+        (!docs_name.is_empty()).then(|| format!("{docs_name}.exe"))
+    }
+
     /// Check if a detected version is compatible with this version.
     ///
     /// Uses the compatible_range if defined, otherwise requires exact match.

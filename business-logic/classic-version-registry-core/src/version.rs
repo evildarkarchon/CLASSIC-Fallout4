@@ -337,7 +337,7 @@ impl Default for GameVersion {
     }
 }
 
-fn consume_ascii_digits(bytes: &[u8], start: usize) -> usize {
+pub(crate) fn consume_ascii_digits(bytes: &[u8], start: usize) -> usize {
     let mut end = start;
     while end < bytes.len() && bytes[end].is_ascii_digit() {
         end += 1;

@@ -8,31 +8,15 @@
 //! Setup, Crash Log collection (`classic-scanlog-core`), and Crash Log Scan
 //! Launch all resolve through here.
 
-use classic_config_core::{GameLocalFacts, load_installed_version_registry, read_game_local_facts};
+use classic_config_core::{
+    GameLocalFacts, load_installed_version_registry_or_embedded, read_game_local_facts,
+};
 use classic_version_registry_core::VersionRegistry;
 use classic_xse_core::{
     XseGameLocalFacts, XseLogError, resolve_xse_folder_from_game_local_facts,
     resolve_xse_log_from_game_local_facts,
 };
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
-/// Load the installation's `VersionRegistry` from Installed YAML Data, falling
-/// back fail-soft to [`VersionRegistry::embedded_arc`] (and logging a warning)
-/// when no usable installed Main YAML Data is available.
-#[must_use]
-pub(crate) fn load_version_registry_or_embedded(installation_root: &Path) -> Arc<VersionRegistry> {
-    match load_installed_version_registry(installation_root) {
-        Ok(loaded) => loaded.into_registry(),
-        Err(error) => {
-            log::warn!(
-                "Falling back to embedded Version Registry defaults for installation root {}: {error}",
-                installation_root.display()
-            );
-            VersionRegistry::embedded_arc()
-        }
-    }
-}
 
 /// Resolve the XSE Folder for `game` from the installation at `installation_root`.
 ///
@@ -54,7 +38,7 @@ pub fn resolve_xse_folder_for_scan(
     configured_docs_root: Option<&Path>,
 ) -> Option<PathBuf> {
     let installation_root = installation_root.as_ref();
-    let version_registry = load_version_registry_or_embedded(installation_root);
+    let version_registry = load_installed_version_registry_or_embedded(installation_root);
     resolve_xse_folder_for_scan_with_registry(
         installation_root,
         game,
@@ -115,7 +99,7 @@ pub fn resolve_xse_log_for_scan(
     configured_docs_root: Option<&Path>,
 ) -> Result<Option<PathBuf>, XseLogError> {
     let installation_root = installation_root.as_ref();
-    let version_registry = load_version_registry_or_embedded(installation_root);
+    let version_registry = load_installed_version_registry_or_embedded(installation_root);
     resolve_xse_log_for_scan_with_registry(
         installation_root,
         game,

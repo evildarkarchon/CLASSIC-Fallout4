@@ -6,6 +6,8 @@
 
 use std::fmt;
 
+use crate::version::consume_ascii_digits;
+
 /// Status of a Crashgen version relative to supported version floors and exact-match exceptions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CrashgenVersionStatus {
@@ -152,14 +154,6 @@ impl fmt::Display for CrashgenVersion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
     }
-}
-
-fn consume_ascii_digits(bytes: &[u8], start: usize) -> usize {
-    let mut end = start;
-    while end < bytes.len() && bytes[end].is_ascii_digit() {
-        end += 1;
-    }
-    end
 }
 
 #[cfg(test)]

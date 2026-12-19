@@ -1148,97 +1148,104 @@ fn check_crashgen_version_enforces_floors_exact_match_inference_and_vr_normaliza
     // OG Buffout legacy exact_match exception (1.28.6) is valid, 1.30.0 / 1.3.1 are outdated, 1.38.1+ valid.
     assert_eq!(
         registry
-            .check_crashgen_version(
-                "Fallout4",
-                false,
-                Some(&og),
-                "Buffout 4 v1.28.6",
-                None,
-                None
-            )
+            .check_crashgen_version(&CrashgenVersionQuery {
+                game: "Fallout4",
+                is_vr: false,
+                detected_game_version: Some(&og),
+                crashgen_version: "Buffout 4 v1.28.6",
+                crashgen_name: None,
+                fallback_crashgen_name: None,
+            })
             .1,
         CrashgenVersionStatus::Valid
     );
     assert_eq!(
         registry
-            .check_crashgen_version(
-                "Fallout4",
-                false,
-                Some(&og),
-                "Buffout 4 v1.30.0",
-                None,
-                None
-            )
+            .check_crashgen_version(&CrashgenVersionQuery {
+                game: "Fallout4",
+                is_vr: false,
+                detected_game_version: Some(&og),
+                crashgen_version: "Buffout 4 v1.30.0",
+                crashgen_name: None,
+                fallback_crashgen_name: None,
+            })
             .1,
         CrashgenVersionStatus::Outdated
     );
     assert_eq!(
         registry
-            .check_crashgen_version("Fallout4", false, Some(&og), "Buffout 4 v1.3.1", None, None)
+            .check_crashgen_version(&CrashgenVersionQuery {
+                game: "Fallout4",
+                is_vr: false,
+                detected_game_version: Some(&og),
+                crashgen_version: "Buffout 4 v1.3.1",
+                crashgen_name: None,
+                fallback_crashgen_name: None,
+            })
             .1,
         CrashgenVersionStatus::Outdated
     );
     assert_eq!(
         registry
-            .check_crashgen_version(
-                "Fallout4",
-                false,
-                Some(&og),
-                "Buffout 4 v1.38.1",
-                None,
-                None
-            )
+            .check_crashgen_version(&CrashgenVersionQuery {
+                game: "Fallout4",
+                is_vr: false,
+                detected_game_version: Some(&og),
+                crashgen_version: "Buffout 4 v1.38.1",
+                crashgen_name: None,
+                fallback_crashgen_name: None,
+            })
             .1,
         CrashgenVersionStatus::Valid
     );
 
     // AE Addictol product-name inference rejects below AE Addictol floor and accepts at/above floor.
-    let (parsed, status) = registry.check_crashgen_version(
-        "Fallout4",
-        false,
-        Some(&ae),
-        "Addictol v1.0.0 Feb 16 2026 08:02:06",
-        None,
-        None,
-    );
+    let (parsed, status) = registry.check_crashgen_version(&CrashgenVersionQuery {
+        game: "Fallout4",
+        is_vr: false,
+        detected_game_version: Some(&ae),
+        crashgen_version: "Addictol v1.0.0 Feb 16 2026 08:02:06",
+        crashgen_name: None,
+        fallback_crashgen_name: None,
+    });
     assert_eq!(parsed, CrashgenVersion::new(1, 0, 0));
     assert_eq!(status, CrashgenVersionStatus::Outdated);
 
-    let (parsed, status) = registry.check_crashgen_version(
-        "Fallout4",
-        false,
-        Some(&ae),
-        "Addictol v1.7.0 Feb 16 2026 08:02:06",
-        None,
-        None,
-    );
+    let (parsed, status) = registry.check_crashgen_version(&CrashgenVersionQuery {
+        game: "Fallout4",
+        is_vr: false,
+        detected_game_version: Some(&ae),
+        crashgen_version: "Addictol v1.7.0 Feb 16 2026 08:02:06",
+        crashgen_name: None,
+        fallback_crashgen_name: None,
+    });
     assert_eq!(parsed, CrashgenVersion::new(1, 7, 0));
     assert_eq!(status, CrashgenVersionStatus::Valid);
 
     // Fallout4VR normalization matches FO4_VR (Buffout floor 1.38.1, NO 1.28.6 OG exception).
     assert_eq!(
         registry
-            .check_crashgen_version(
-                "Fallout4VR",
-                false,
-                Some(&vr),
-                "Buffout 4 v1.38.1",
-                Some("Buffout 4"),
-                None,
-            )
+            .check_crashgen_version(&CrashgenVersionQuery {
+                game: "Fallout4VR",
+                is_vr: false,
+                detected_game_version: Some(&vr),
+                crashgen_version: "Buffout 4 v1.38.1",
+                crashgen_name: Some("Buffout 4"),
+                fallback_crashgen_name: None,
+            })
             .1,
         CrashgenVersionStatus::Valid
     );
     assert_eq!(
         registry
-            .check_crashgen_version(
-                "Fallout4VR",
-                false,
-                Some(&vr),
-                "Buffout 4 v1.28.6",
-                Some("Buffout 4"),
-                None,
-            )
+            .check_crashgen_version(&CrashgenVersionQuery {
+                game: "Fallout4VR",
+                is_vr: false,
+                detected_game_version: Some(&vr),
+                crashgen_version: "Buffout 4 v1.28.6",
+                crashgen_name: Some("Buffout 4"),
+                fallback_crashgen_name: None,
+            })
             .1,
         CrashgenVersionStatus::Outdated
     );
@@ -1246,13 +1253,27 @@ fn check_crashgen_version_enforces_floors_exact_match_inference_and_vr_normaliza
     // Missing detected game version or unknown game yields NoSupportedVersion.
     assert_eq!(
         registry
-            .check_crashgen_version("Fallout4", false, None, "Buffout 4 v1.38.1", None, None)
+            .check_crashgen_version(&CrashgenVersionQuery {
+                game: "Fallout4",
+                is_vr: false,
+                detected_game_version: None,
+                crashgen_version: "Buffout 4 v1.38.1",
+                crashgen_name: None,
+                fallback_crashgen_name: None,
+            })
             .1,
         CrashgenVersionStatus::NoSupportedVersion
     );
     assert_eq!(
         registry
-            .check_crashgen_version("Skyrim", false, Some(&og), "Buffout 4 v1.38.1", None, None)
+            .check_crashgen_version(&CrashgenVersionQuery {
+                game: "Skyrim",
+                is_vr: false,
+                detected_game_version: Some(&og),
+                crashgen_version: "Buffout 4 v1.38.1",
+                crashgen_name: None,
+                fallback_crashgen_name: None,
+            })
             .1,
         CrashgenVersionStatus::NoSupportedVersion
     );
@@ -1275,20 +1296,27 @@ Version_Registry:
     );
     assert_eq!(
         custom
-            .check_crashgen_version(
-                "Fallout4",
-                false,
-                Some(&og),
-                "Buffout 4 v1.38.1",
-                None,
-                None
-            )
+            .check_crashgen_version(&CrashgenVersionQuery {
+                game: "Fallout4",
+                is_vr: false,
+                detected_game_version: Some(&og),
+                crashgen_version: "Buffout 4 v1.38.1",
+                crashgen_name: None,
+                fallback_crashgen_name: None,
+            })
             .1,
         CrashgenVersionStatus::Outdated
     );
     assert_eq!(
         custom
-            .check_crashgen_version("Fallout4", false, Some(&og), "Buffout 4 v2.0.0", None, None)
+            .check_crashgen_version(&CrashgenVersionQuery {
+                game: "Fallout4",
+                is_vr: false,
+                detected_game_version: Some(&og),
+                crashgen_version: "Buffout 4 v2.0.0",
+                crashgen_name: None,
+                fallback_crashgen_name: None,
+            })
             .1,
         CrashgenVersionStatus::Valid
     );

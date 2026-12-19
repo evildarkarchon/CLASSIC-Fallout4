@@ -540,8 +540,12 @@ impl GameSetupIntake {
         );
         let mut version_facts = version_context.facts;
         checks.extend(version_context.checks);
-        let game_exe_path =
-            resolve_game_exe_path(self, game_root.as_deref(), version_context.info.as_ref());
+        let game_exe_path = resolve_game_exe_path(
+            self,
+            game_root.as_deref(),
+            version_context.info.as_ref(),
+            &fallback_exe_name,
+        );
 
         let paths = resolve_version_dependent_paths(
             self,
@@ -869,13 +873,15 @@ fn resolve_game_exe_path(
     intake: &GameSetupIntake,
     game_root: Option<&Path>,
     info: Option<&VersionInfo>,
+    fallback_exe_name: &str,
 ) -> Option<PathBuf> {
     let root = game_root?;
-    let fallback_exe = info
-        .map(|info| info.docs_name.trim())
-        .filter(|docs_name| !docs_name.is_empty())
-        .map(|docs_name| format!("{docs_name}.exe"))
-        .unwrap_or_else(|| version_info_exe_name(intake.game_id, info).to_string());
+    let fallback_exe = match info {
+        Some(info) => info
+            .executable_name()
+            .unwrap_or_else(|| version_info_exe_name(intake.game_id, Some(info)).to_string()),
+        None => fallback_exe_name.to_string(),
+    };
     normalize_game_executable_path(intake.game_exe_path.as_deref(), Some(root), &fallback_exe)
 }
 

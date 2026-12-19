@@ -26,6 +26,24 @@ const EMBEDDED_CLASSIC_MAIN_YAML: &str =
 /// [`VersionRegistry::embedded_arc`].
 static EMBEDDED_VERSION_REGISTRY: OnceLock<Arc<VersionRegistry>> = OnceLock::new();
 
+/// Borrowed inputs for evaluating a detected Crashgen version header against a
+/// [`VersionRegistry`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CrashgenVersionQuery<'a> {
+    /// Game or root name (normalized via [`VersionRegistry::normalize_game_key`]).
+    pub game: &'a str,
+    /// Whether VR mode is active (in addition to any VR signal in `game`).
+    pub is_vr: bool,
+    /// Detected game runtime version from the Crash Log header, if available.
+    pub detected_game_version: Option<&'a GameVersion>,
+    /// Raw Crashgen version string or header line (e.g., `"Buffout 4 v1.28.6"`).
+    pub crashgen_version: &'a str,
+    /// Explicit Crashgen product name or acronym (highest precedence), if known.
+    pub crashgen_name: Option<&'a str>,
+    /// Fallback Crashgen product name when neither `crashgen_name` nor header inference matches.
+    pub fallback_crashgen_name: Option<&'a str>,
+}
+
 /// Thread-safe immutable version registry for game version metadata.
 ///
 /// A `VersionRegistry` holds parsed `Version_Registry` metadata from Main YAML Data,
@@ -818,14 +836,13 @@ impl VersionRegistry {
 
     /// Resolve the expected game executable filename for `(game_id, selected_version)`.
     ///
-    /// Uses `<docs_name>.exe` from [`Self::resolve_version_info`] when a matching registry entry
-    /// carries a non-empty `docs_name`, falling back to [`GameId::exe_name`] otherwise.
+    /// Uses [`VersionInfo::executable_name`] (`<docs_name>.exe`) from
+    /// [`Self::resolve_version_info`] when a matching registry entry carries a non-empty
+    /// `docs_name`, falling back to [`GameId::exe_name`] otherwise.
     #[must_use]
     pub fn resolve_executable_name(&self, game_id: GameId, selected_version: &str) -> String {
         self.resolve_version_info(game_id.as_str(), selected_version)
-            .map(|info| info.docs_name.trim())
-            .filter(|docs_name| !docs_name.is_empty())
-            .map(|docs_name| format!("{docs_name}.exe"))
+            .and_then(VersionInfo::executable_name)
             .unwrap_or_else(|| game_id.exe_name().to_string())
     }
 
@@ -862,33 +879,31 @@ impl VersionRegistry {
     /// Evaluate a detected Crashgen version header against the matched game version's floors
     /// and `exact_match` exceptions.
     ///
-    /// Normalizes `game` via [`Self::normalize_game_key`] so `"Fallout4VR"` matches VR entries
-    /// even if `is_vr` is `false`. Returns `(parsed_version, NoSupportedVersion)` when
-    /// `detected_game_version` is `None` or matches no registry entry.
+    /// Normalizes `query.game` via [`Self::normalize_game_key`] so `"Fallout4VR"` matches VR
+    /// entries even if `query.is_vr` is `false`. Returns `(parsed_version, NoSupportedVersion)`
+    /// when `query.detected_game_version` is `None` or matches no registry entry.
     #[must_use]
     pub fn check_crashgen_version(
         &self,
-        game: &str,
-        is_vr: bool,
-        detected_game_version: Option<&GameVersion>,
-        crashgen_version_str: &str,
-        crashgen_name: Option<&str>,
-        fallback_crashgen_name: Option<&str>,
+        query: &CrashgenVersionQuery<'_>,
     ) -> (CrashgenVersion, CrashgenVersionStatus) {
-        let current = CrashgenVersion::parse_or_default(crashgen_version_str);
-        let Some(detected_game_version) = detected_game_version else {
+        let current = CrashgenVersion::parse_or_default(query.crashgen_version);
+        let Some(detected_game_version) = query.detected_game_version else {
             return (current, CrashgenVersionStatus::NoSupportedVersion);
         };
 
-        let (canonical_game, game_is_vr) = Self::normalize_game_key(game);
-        let match_result =
-            self.match_version(detected_game_version, canonical_game, is_vr || game_is_vr);
+        let (canonical_game, game_is_vr) = Self::normalize_game_key(query.game);
+        let match_result = self.match_version(
+            detected_game_version,
+            canonical_game,
+            query.is_vr || game_is_vr,
+        );
 
         match match_result.version_info.as_ref() {
             Some(version_info) => version_info.check_crashgen_version(
-                crashgen_version_str,
-                crashgen_name,
-                fallback_crashgen_name,
+                query.crashgen_version,
+                query.crashgen_name,
+                query.fallback_crashgen_name,
             ),
             None => (current, CrashgenVersionStatus::NoSupportedVersion),
         }

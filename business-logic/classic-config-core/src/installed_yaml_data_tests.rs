@@ -10,7 +10,8 @@ use crate::{
     LocalIgnoreResetOutcome, LocalIgnoreResetPublicationStage, LocalIgnoreYamlDataState,
     YamlDataContentIdentity, inspect_installed_yaml_data_with_env, load_installed_help_popup_main,
     load_installed_help_popup_main_with_env, load_installed_version_registry,
-    load_installed_version_registry_with_env, load_installed_yaml_data_with_env,
+    load_installed_version_registry_or_embedded, load_installed_version_registry_with_env,
+    load_installed_version_registry_with_env_or_embedded, load_installed_yaml_data_with_env,
 };
 use classic_shared_core::GameId;
 use classic_vocabulary::{Vocabulary, assert_vocabulary_conformance, from_token};
@@ -3590,4 +3591,42 @@ fn load_installed_version_registry_returns_no_usable_source_when_bundled_omits_v
             && diagnostic.path() == Some(bundled_path.as_path())
             && diagnostic.kind() == InstalledYamlDataDiagnosticKind::InvalidRoleData
     }));
+}
+
+#[test]
+fn load_installed_version_registry_or_embedded_returns_installed_or_falls_back_fail_soft() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    let bundled_databases = bundled_dir(installation.path());
+    std::fs::create_dir_all(&bundled_databases).expect("bundled dir should be created");
+    std::fs::write(
+        bundled_databases.join("CLASSIC Main.yaml"),
+        main_yaml_with_version_registry("9.2.0", "FO4_CUSTOM_BUNDLED", "1.88.1.0", "BF4SE"),
+    )
+    .expect("bundled Main should be written");
+
+    let installed = load_installed_version_registry_with_env_or_embedded(
+        installation.path(),
+        isolated_cache_env(cache_root.path()),
+    );
+    assert!(
+        installed.get_by_id("FO4_CUSTOM_BUNDLED").is_some(),
+        "usable installed Main YAML should supply its VersionRegistry"
+    );
+
+    let missing_root = tempdir().expect("empty installation root should be created");
+    let fallback = load_installed_version_registry_with_env_or_embedded(
+        missing_root.path(),
+        isolated_cache_env(cache_root.path()),
+    );
+    assert!(
+        fallback.get_by_id("FO4_OG").is_some(),
+        "missing installed Main YAML must fall back fail-soft to embedded defaults"
+    );
+
+    let empty_root_fallback = load_installed_version_registry_or_embedded(Path::new(""));
+    assert!(
+        empty_root_fallback.get_by_id("FO4_OG").is_some(),
+        "empty installation root must fall back fail-soft to embedded defaults"
+    );
 }
