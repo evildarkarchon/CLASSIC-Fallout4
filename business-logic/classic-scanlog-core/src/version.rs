@@ -1,28 +1,21 @@
-//! Version handling for crash generator version comparison
+//! Version handling for Crashgen version comparison
 //!
 //! This module provides crate-internal version parsing and floor-based
-//! comparison for crash generator versions (e.g., `"1.28.0"`, `"Buffout 4 v1.29.1"`).
+//! comparison for Crashgen versions (e.g., `"1.28.0"`, `"Buffout 4 v1.29.1"`).
 //!
 //! # Floor-based Version Checking
 //!
-//! `check_version_status_with_exceptions` treats configured crash generator
+//! `check_version_status_with_exceptions` treats configured Crashgen
 //! versions as minimum supported floors alongside optional exact-match
 //! exceptions. A detected version at or above the lowest configured floor is
-//! valid, allowing newer crash generators without a data-file update.
+//! valid, allowing newer Crashgens without a data-file update.
 
 use regex::Regex;
 use std::sync::LazyLock;
 
-fn compile_static_regex(pattern: &str, name: &str) -> Regex {
-    match Regex::new(pattern) {
-        Ok(regex) => regex,
-        Err(error) => panic!("invalid static regex {name}: {error}"),
-    }
-}
-
-/// Status of a crash generator version relative to supported version floors.
+/// Status of a Crashgen version relative to supported version floors.
 ///
-/// This enum represents the result of checking a crash generator version
+/// This enum represents the result of checking a Crashgen version
 /// against supported versions for a specific game version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CrashgenVersionStatus {
@@ -30,13 +23,14 @@ pub enum CrashgenVersionStatus {
     Valid,
     /// The version is older than the configured version floor.
     Outdated,
-    /// No crash generator is supported for this game version.
+    /// No Crashgen is supported for this game version.
     NoSupportedVersion,
 }
 
 /// Pattern to extract version numbers from strings like "Buffout 4 v1.28.0"
-static VERSION_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| compile_static_regex(r"v?(\d+)\.(\d+)\.?(\d*)", "VERSION_PATTERN"));
+static VERSION_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"v?(\d+)\.(\d+)\.?(\d*)").expect("VERSION_PATTERN static regex must compile")
+});
 
 /// Represents a crashgen version that can be compared.
 ///
@@ -123,7 +117,7 @@ impl std::fmt::Display for CrashgenVersion {
 }
 
 /// Parses a version string into a `CrashgenVersion`, defaulting to `0.0.0` on parse failure.
-pub fn crashgen_version_gen(version_str: &str) -> CrashgenVersion {
+pub(crate) fn parse_or_default(version_str: &str) -> CrashgenVersion {
     CrashgenVersion::parse(version_str).unwrap_or_default()
 }
 
@@ -133,7 +127,7 @@ pub fn check_crashgen_version_status_with_exceptions(
     floor_versions: &[&str],
     exception_versions: &[&str],
 ) -> CrashgenVersionStatus {
-    let detected = crashgen_version_gen(detected_version);
+    let detected = parse_or_default(detected_version);
     let floors: Vec<CrashgenVersion> = floor_versions
         .iter()
         .filter_map(|v| CrashgenVersion::parse(v))

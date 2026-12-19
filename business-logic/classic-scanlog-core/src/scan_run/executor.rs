@@ -21,11 +21,9 @@ use super::types::{
     ScanProgressPhase,
 };
 use crate::analyzer::AnalyzerError;
-use crate::autoscan_report_contribution_collector::{
-    AutoscanReportCollectionInput, AutoscanReportContributionCollector,
-};
+use crate::autoscan_report_contribution_collector::AutoscanReportContributionCollector;
 use crate::crash_log_document::{
-    self, GpuVendor, ParseOptions, ParsedCrashLog, PluginLimitStatus, has_real_buffout_module,
+    self, ParseOptions, ParsedCrashLog, PluginLimitStatus, has_real_buffout_module,
     normalize_registry_game_id,
 };
 use crate::crash_suspect_analyzer::CrashSuspectAnalyzer;
@@ -39,8 +37,7 @@ use crate::report::{
     AutoscanReportAssembler, AutoscanReportFacts, autoscan_report_path, write_autoscan_report,
 };
 use crate::version::{
-    CrashgenVersion, CrashgenVersionStatus, check_crashgen_version_status_with_exceptions,
-    crashgen_version_gen,
+    self, CrashgenVersion, CrashgenVersionStatus, check_crashgen_version_status_with_exceptions,
 };
 use classic_database_core::FormIdValueLookup;
 use classic_file_io_core::FileIOCore;
@@ -314,21 +311,7 @@ impl ScanRunExecutor {
             &self.formid_finding_analyzer,
             self.named_record_finding_analyzer.as_ref(),
         );
-        let contributions = match collector
-            .collect(AutoscanReportCollectionInput {
-                crashgen_settings: &doc.crashgen_settings,
-                xse_modules: &doc.loaded_modules,
-                crashgen_version: doc.header.parsed_crashgen_version,
-                config_layout: doc.config_layout,
-                fake_bot_compatible_mode: doc.fake_bot_compatible_mode,
-                main_error: &doc.header.main_error,
-                combined_crash_text: &doc.combined_crash_text,
-                combined_crash_lines: &doc.combined_crash_lines,
-                gpu_vendor: doc.gpu_vendor.map(GpuVendor::as_str),
-                plugins: doc.plugins.as_ref(),
-            })
-            .await
-        {
+        let contributions = match collector.collect(doc.as_collection_input()).await {
             Ok(contributions) => contributions,
             Err(error) => {
                 let text = error.to_string();
@@ -699,7 +682,7 @@ impl ScanRunExecutor {
         detected_game_version: Option<RegistryGameVersion>,
         crashgen_name: Option<&str>,
     ) -> (CrashgenVersion, CrashgenVersionStatus) {
-        let current = crashgen_version_gen(crashgen_version_str);
+        let current = version::parse_or_default(crashgen_version_str);
 
         let Some(detected_game_version) = detected_game_version else {
             return (current, CrashgenVersionStatus::NoSupportedVersion);

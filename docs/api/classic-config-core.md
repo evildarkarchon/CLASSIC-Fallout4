@@ -845,7 +845,7 @@ The rule model is shared infrastructure. It owns the typed rule model and evalua
 
 `ConfigLayout` still includes `Vr`, and the evaluator fully supports `Predicate::ConfigLayoutIs(ConfigLayout::Vr)`. Current source-backed usage differs by downstream crate:
 
-- in [`classic-scanlog-core`](classic-scanlog-core.md), `derive_scanlog_config_layout()` currently returns `Og` when a detected game version parses and `Unknown` otherwise; it does not use `Vr` as the primary OG/VR selector
+- in [`classic-scanlog-core`](classic-scanlog-core.md), `crash_log_document::parse` currently sets `ConfigLayout::Og` when a detected game version parses and `ConfigLayout::Unknown` otherwise; it does not use `Vr` as the primary OG/VR selector
 - scanlog currently treats `ConfigLayout` mostly as a coarse valid/invalid fact for settings evaluation
 - OG/VR selection for scanlog is handled earlier during Version Registry-backed config building, not inside this evaluator
 - in [`classic-scangame-core`](classic-scangame-core.md), TOML validation still infers `Og` vs `Vr` from the config file path and passes that fact into `EvaluationContext`

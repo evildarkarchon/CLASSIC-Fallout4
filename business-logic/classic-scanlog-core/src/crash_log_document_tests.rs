@@ -476,3 +476,51 @@ fn detects_gpu_vendor_ascii_case_insensitively_from_gpu_1_only() {
     );
     assert_eq!(unknown_gpu.gpu_vendor, None);
 }
+
+#[test]
+fn projects_parsed_crash_log_to_collection_input() {
+    let raw = [
+        "Fallout 4 v1.10.163",
+        "Buffout 4 v1.28.6",
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0001",
+        "[Patches]",
+        "MemoryManager: true",
+        "SYSTEM SPECS:",
+        "    GPU #1: NVIDIA GeForce RTX 4090",
+        "PROBABLE CALL STACK:",
+        "    [0] Fallout4.exe+0733512",
+        "MODULES:",
+        "    Buffout4.dll v1.28.6",
+        "PLUGINS:",
+        "    [00] Fallout4.esm",
+    ]
+    .join("\n");
+
+    let doc = parse(&raw, default_options());
+    let input = doc.as_collection_input();
+
+    assert_eq!(
+        input
+            .crashgen_settings
+            .value_for("Patches", "MemoryManager"),
+        Some("true")
+    );
+    assert!(input.xse_modules.contains("buffout4.dll"));
+    assert_eq!(input.crashgen_version, Some((1, 28, 6)));
+    assert_eq!(input.config_layout, ConfigLayout::Og);
+    assert!(!input.fake_bot_compatible_mode);
+    assert_eq!(
+        input.main_error,
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x0001"
+    );
+    assert_eq!(input.combined_crash_lines, &doc.combined_crash_lines);
+    assert_eq!(input.combined_crash_text, doc.combined_crash_text.as_str());
+    assert_eq!(input.gpu_vendor, Some("nvidia"));
+    assert_eq!(
+        input
+            .plugins
+            .and_then(|plugins| plugins.get("Fallout4.esm"))
+            .map(String::as_str),
+        Some("00")
+    );
+}

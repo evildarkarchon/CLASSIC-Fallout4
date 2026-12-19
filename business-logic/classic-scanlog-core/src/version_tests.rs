@@ -116,13 +116,13 @@ fn test_check_version_status_vr_between_entries() {
 }
 
 #[test]
-fn test_crashgen_version_gen() {
-    let v = crashgen_version_gen("v1.28.0");
+fn test_parse_or_default() {
+    let v = parse_or_default("v1.28.0");
     assert_eq!(v.major, 1);
     assert_eq!(v.minor, 28);
 
     // Invalid version defaults to 0.0.0
-    let v_invalid = crashgen_version_gen("invalid");
+    let v_invalid = parse_or_default("invalid");
     assert_eq!(v_invalid.major, 0);
 }
 

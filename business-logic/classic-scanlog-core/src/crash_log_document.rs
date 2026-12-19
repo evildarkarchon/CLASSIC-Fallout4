@@ -6,7 +6,8 @@
 //! case-insensitive GPU vendor detection into one pure, crate-private boundary
 //! (ADR-0021).
 
-use crate::version::{crashgen_version_gen, is_fake_bot_compatible_buffout_version};
+use crate::autoscan_report_contribution_collector::AutoscanReportCollectionInput;
+use crate::version::{self, is_fake_bot_compatible_buffout_version};
 use classic_config_core::{ConfigLayout, CrashgenSettingsSnapshot};
 use classic_version_registry_core::{GameVersion as RegistryGameVersion, get_version_registry};
 use indexmap::IndexMap;
@@ -14,34 +15,24 @@ use regex::Regex;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-fn compile_static_regex(pattern: &str, name: &str) -> Regex {
-    match Regex::new(pattern) {
-        Ok(regex) => regex,
-        Err(error) => panic!("invalid static regex {name}: {error}"),
-    }
-}
-
-/// Pattern for crash generator header lines like "Addictol v1.0.0".
+/// Pattern for Crashgen header lines like "Addictol v1.0.0".
 static CRASHGEN_HEADER_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    compile_static_regex(
-        r"^[A-Za-z][A-Za-z0-9 _.\-]{1,80}\s+v\d+\.\d+(?:\.\d+){0,2}\b",
-        "CRASHGEN_HEADER_PATTERN",
-    )
+    Regex::new(r"^[A-Za-z][A-Za-z0-9 _.\-]{1,80}\s+v\d+\.\d+(?:\.\d+){0,2}\b")
+        .expect("CRASHGEN_HEADER_PATTERN static regex must compile")
 });
 
 /// Pattern matching Crash Log plugin lines like `[00] Fallout4.esm` or `[FE:001] Light.esl`.
 static PLUGIN_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    compile_static_regex(
-        r"(?i)\s*\[(FE:([0-9A-F]{3})|[0-9A-F]{2})\]\s*(.+?(?:\.es[pml])+)",
-        "PLUGIN_PATTERN",
-    )
+    Regex::new(r"(?i)\s*\[(FE:([0-9A-F]{3})|[0-9A-F]{2})\]\s*(.+?(?:\.es[pml])+)")
+        .expect("PLUGIN_PATTERN static regex must compile")
 });
 
 const PLUGIN_LIMIT_MARKER: &str = "[FF]";
 
 /// Pattern to extract DLL module filenames, ignoring trailing version strings.
-static MODULE_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| compile_static_regex(r"(?i)(.*?\.dll)\s*v?.*", "MODULE_PATTERN"));
+static MODULE_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(.*?\.dll)\s*v?.*").expect("MODULE_PATTERN static regex must compile")
+});
 
 /// Caller-supplied options for pure Crash Log document parsing.
 #[derive(Clone, Copy, Debug, Default)]
@@ -139,6 +130,24 @@ pub(crate) struct ParsedCrashLog {
     pub(crate) gpu_vendor: Option<GpuVendor>,
 }
 
+impl ParsedCrashLog {
+    /// Projects this parsed Crash Log into the borrowed input expected by semantic collection.
+    pub(crate) fn as_collection_input(&self) -> AutoscanReportCollectionInput<'_> {
+        AutoscanReportCollectionInput {
+            crashgen_settings: &self.crashgen_settings,
+            xse_modules: &self.loaded_modules,
+            crashgen_version: self.header.parsed_crashgen_version,
+            config_layout: self.config_layout,
+            fake_bot_compatible_mode: self.fake_bot_compatible_mode,
+            main_error: &self.header.main_error,
+            combined_crash_text: &self.combined_crash_text,
+            combined_crash_lines: &self.combined_crash_lines,
+            gpu_vendor: self.gpu_vendor.map(GpuVendor::as_str),
+            plugins: self.plugins.as_ref(),
+        }
+    }
+}
+
 /// Normalizes a runtime game identifier into the shared Version Registry game key.
 pub(crate) fn normalize_registry_game_id(game: &str) -> &str {
     if game.eq_ignore_ascii_case("Fallout4VR") {
@@ -173,13 +182,26 @@ enum Section {
     StackDump,
 }
 
+fn match_game_anchor(trimmed: &str) -> Option<Section> {
+    if trimmed.starts_with("SYSTEM SPECS:") {
+        Some(Section::System)
+    } else if trimmed.starts_with("PROBABLE CALL STACK:") {
+        Some(Section::Callstack)
+    } else if trimmed.starts_with("MODULES:") {
+        Some(Section::Modules)
+    } else if trimmed.starts_with("PLUGINS:") {
+        Some(Section::Plugins)
+    } else if trimmed.starts_with("REGISTERS:") {
+        Some(Section::Registers)
+    } else if trimmed.starts_with("STACK:") {
+        Some(Section::StackDump)
+    } else {
+        None
+    }
+}
+
 fn is_game_anchor(trimmed: &str) -> bool {
-    trimmed.starts_with("SYSTEM SPECS:")
-        || trimmed.starts_with("PROBABLE CALL STACK:")
-        || trimmed.starts_with("MODULES:")
-        || trimmed.starts_with("PLUGINS:")
-        || trimmed.starts_with("REGISTERS:")
-        || trimmed.starts_with("STACK:")
+    match_game_anchor(trimmed).is_some()
 }
 
 fn is_xse_subheader(trimmed: &str) -> bool {
@@ -211,24 +233,11 @@ fn segment_lines<'a>(lines: &[&'a str]) -> RawSections<'a> {
     for &line in lines {
         let trimmed = line.trim();
 
-        if trimmed.starts_with("SYSTEM SPECS:") {
-            current_section = Section::System;
-            continue;
-        } else if trimmed.starts_with("PROBABLE CALL STACK:") {
-            current_section = Section::Callstack;
-            continue;
-        } else if trimmed.starts_with("MODULES:") {
-            current_section = Section::Modules;
-            xse_subheader_found = false;
-            continue;
-        } else if trimmed.starts_with("PLUGINS:") {
-            current_section = Section::Plugins;
-            continue;
-        } else if trimmed.starts_with("REGISTERS:") {
-            current_section = Section::Registers;
-            continue;
-        } else if trimmed.starts_with("STACK:") {
-            current_section = Section::StackDump;
+        if let Some(section) = match_game_anchor(trimmed) {
+            current_section = section;
+            if section == Section::Modules {
+                xse_subheader_found = false;
+            }
             continue;
         }
 
@@ -383,7 +392,7 @@ fn is_crashgen_version_line(normalized: &str) -> bool {
 }
 
 fn parse_registry_game_version(version_str: &str) -> Option<RegistryGameVersion> {
-    let parsed = crashgen_version_gen(version_str);
+    let parsed = version::parse_or_default(version_str);
     if parsed.major == 0 && parsed.minor == 0 && parsed.patch == 0 {
         return None;
     }
@@ -435,7 +444,7 @@ fn parse_header(processed_lines: &[String]) -> CrashLogHeader {
 
     let parsed_game_version = parse_registry_game_version(&game_version);
     let parsed_crashgen_version = {
-        let parsed = crashgen_version_gen(&crashgen_version);
+        let parsed = version::parse_or_default(&crashgen_version);
         if parsed.major == 0 && parsed.minor == 0 && parsed.patch == 0 {
             None
         } else {
@@ -529,23 +538,15 @@ fn classify_plugin_limit(
     let effective_game_version = non_empty_or(&header.game_version, options.fallback_game_version);
     let effective_crashgen_version =
         non_empty_or(&header.crashgen_version, options.fallback_crashgen_version);
-    let current = crashgen_version_gen(effective_crashgen_version);
+    let current = version::parse_or_default(effective_crashgen_version);
     let is_crashgen_pre_137 = (current.major, current.minor, current.patch) < (1, 37, 0);
     let registry_game_id = normalize_registry_game_id(options.registry_game_id);
 
     let detected_short_name = resolve_registry_short_name(registry_game_id, effective_game_version)
         .or_else(|| {
-            if !options.fallback_game_version_vr.is_empty()
-                && effective_game_version == options.fallback_game_version_vr
-            {
-                Some("VR".to_string())
-            } else if !options.fallback_game_version.is_empty()
-                && effective_game_version == options.fallback_game_version
-            {
-                resolve_registry_short_name(registry_game_id, options.fallback_game_version)
-            } else {
-                None
-            }
+            (!options.fallback_game_version_vr.is_empty()
+                && effective_game_version == options.fallback_game_version_vr)
+                .then(|| "VR".to_string())
         });
 
     match detected_short_name.as_deref() {
