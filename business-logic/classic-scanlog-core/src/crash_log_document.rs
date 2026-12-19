@@ -7,9 +7,11 @@
 //! (ADR-0021).
 
 use crate::autoscan_report_contribution_collector::AutoscanReportCollectionInput;
-use crate::version::{self, is_fake_bot_compatible_buffout_version};
+use crate::version::is_fake_bot_compatible_buffout_version;
 use classic_config_core::{ConfigLayout, CrashgenSettingsSnapshot};
-use classic_version_registry_core::{GameVersion as RegistryGameVersion, get_version_registry};
+use classic_version_registry_core::{
+    CrashgenVersion, GameVersion as RegistryGameVersion, VersionRegistry,
+};
 use indexmap::IndexMap;
 use regex::Regex;
 use std::collections::HashSet;
@@ -35,7 +37,7 @@ static MODULE_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Caller-supplied options for pure Crash Log document parsing.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct ParseOptions<'a> {
     /// Whether Simplify Logs line removal is enabled.
     pub(crate) simplify_logs: bool,
@@ -43,6 +45,8 @@ pub(crate) struct ParseOptions<'a> {
     pub(crate) remove_list: &'a [String],
     /// Game identifier used for Version Registry lookup (normalized internally).
     pub(crate) registry_game_id: &'a str,
+    /// Snapshot-scoped Version Registry governing `[FF]` plugin-limit classification.
+    pub(crate) version_registry: &'a VersionRegistry,
     /// Fallback game version string used when the Crash Log header omits one.
     pub(crate) fallback_game_version: &'a str,
     /// Fallback VR game version string used when the header version is not directly matched.
@@ -145,15 +149,6 @@ impl ParsedCrashLog {
             gpu_vendor: self.gpu_vendor.map(GpuVendor::as_str),
             plugins: self.plugins.as_ref(),
         }
-    }
-}
-
-/// Normalizes a runtime game identifier into the shared Version Registry game key.
-pub(crate) fn normalize_registry_game_id(game: &str) -> &str {
-    if game.eq_ignore_ascii_case("Fallout4VR") {
-        "Fallout4"
-    } else {
-        game
     }
 }
 
@@ -391,18 +386,6 @@ fn is_crashgen_version_line(normalized: &str) -> bool {
         || CRASHGEN_HEADER_PATTERN.is_match(normalized)
 }
 
-fn parse_registry_game_version(version_str: &str) -> Option<RegistryGameVersion> {
-    let parsed = version::parse_or_default(version_str);
-    if parsed.major == 0 && parsed.minor == 0 && parsed.patch == 0 {
-        return None;
-    }
-
-    let major = u32::try_from(parsed.major).ok()?;
-    let minor = u32::try_from(parsed.minor).ok()?;
-    let patch = u32::try_from(parsed.patch).ok()?;
-    Some(RegistryGameVersion::new(major, minor, patch, 0))
-}
-
 fn parse_header(processed_lines: &[String]) -> CrashLogHeader {
     let mut game_version: Option<String> = None;
     let mut crashgen_version: Option<String> = None;
@@ -442,9 +425,9 @@ fn parse_header(processed_lines: &[String]) -> CrashLogHeader {
     let crashgen_version = crashgen_version.unwrap_or_default();
     let main_error = main_error.unwrap_or_default();
 
-    let parsed_game_version = parse_registry_game_version(&game_version);
+    let parsed_game_version = RegistryGameVersion::parse_from_text(&game_version);
     let parsed_crashgen_version = {
-        let parsed = version::parse_or_default(&crashgen_version);
+        let parsed = CrashgenVersion::parse_or_default(&crashgen_version);
         if parsed.major == 0 && parsed.minor == 0 && parsed.patch == 0 {
             None
         } else {
@@ -514,13 +497,15 @@ fn parse_plugins(plugin_lines: &[&str]) -> Option<IndexMap<String, String>> {
     Some(plugin_map)
 }
 
-fn resolve_registry_short_name(registry_game_id: &str, game_version: &str) -> Option<String> {
-    let detected = parse_registry_game_version(game_version)?;
-    get_version_registry()
-        .get_all_for_game(registry_game_id, None)
-        .into_iter()
-        .find(|info| info.is_compatible_with(&detected))
-        .map(|info| info.short_name.to_ascii_uppercase())
+fn resolve_registry_short_name(
+    version_registry: &VersionRegistry,
+    registry_game_id: &str,
+    game_version: &str,
+) -> Option<String> {
+    let detected = RegistryGameVersion::parse_from_text(game_version)?;
+    version_registry
+        .resolve_compatible_short_name(registry_game_id, &detected)
+        .map(str::to_ascii_uppercase)
 }
 
 fn classify_plugin_limit(
@@ -538,16 +523,19 @@ fn classify_plugin_limit(
     let effective_game_version = non_empty_or(&header.game_version, options.fallback_game_version);
     let effective_crashgen_version =
         non_empty_or(&header.crashgen_version, options.fallback_crashgen_version);
-    let current = version::parse_or_default(effective_crashgen_version);
+    let current = CrashgenVersion::parse_or_default(effective_crashgen_version);
     let is_crashgen_pre_137 = (current.major, current.minor, current.patch) < (1, 37, 0);
-    let registry_game_id = normalize_registry_game_id(options.registry_game_id);
 
-    let detected_short_name = resolve_registry_short_name(registry_game_id, effective_game_version)
-        .or_else(|| {
-            (!options.fallback_game_version_vr.is_empty()
-                && effective_game_version == options.fallback_game_version_vr)
-                .then(|| "VR".to_string())
-        });
+    let detected_short_name = resolve_registry_short_name(
+        options.version_registry,
+        options.registry_game_id,
+        effective_game_version,
+    )
+    .or_else(|| {
+        (!options.fallback_game_version_vr.is_empty()
+            && effective_game_version == options.fallback_game_version_vr)
+            .then(|| "VR".to_string())
+    });
 
     match detected_short_name.as_deref() {
         Some("NG") if is_crashgen_pre_137 => PluginLimitStatus::DisabledForPre137Ng,

@@ -5,6 +5,7 @@ fn default_options<'a>() -> ParseOptions<'a> {
         simplify_logs: false,
         remove_list: &[],
         registry_game_id: "Fallout4",
+        version_registry: VersionRegistry::embedded(),
         fallback_game_version: "1.10.163",
         fallback_game_version_vr: "1.2.72",
         fallback_crashgen_version: "1.38.1",
@@ -522,5 +523,90 @@ fn projects_parsed_crash_log_to_collection_input() {
             .and_then(|plugins| plugins.get("Fallout4.esm"))
             .map(String::as_str),
         Some("00")
+    );
+}
+
+#[test]
+fn header_preserves_four_part_game_version_build_component() {
+    let doc = parse(
+        "Fallout 4 v1.11.221.4\nBuffout 4 v1.38.1\n",
+        default_options(),
+    );
+
+    assert_eq!(
+        doc.header.parsed_game_version,
+        Some(RegistryGameVersion::new(1, 11, 221, 4))
+    );
+}
+
+#[test]
+fn plugin_limit_classification_uses_supplied_version_registry() {
+    let yaml_text = concat!(
+        "Version_Registry:\n",
+        "  schema_version: \"1.0\"\n",
+        "  versions:\n",
+        "    - id: \"FO4_FUTURE_AE\"\n",
+        "      game: \"Fallout4\"\n",
+        "      is_vr: false\n",
+        "      version: \"1.12.500.0\"\n",
+        "      display_name: \"Fallout 4 Future AE\"\n",
+        "      short_name: \"AE\"\n",
+        "      docs_name: \"Fallout4\"\n",
+        "      steam_id: 377160\n",
+        "      compatible_range:\n",
+        "        min: \"1.12.500.0\"\n",
+        "        max: \"1.12.599.9\"\n",
+        "      priority: 300\n",
+        "    - id: \"FO4_FUTURE_NG\"\n",
+        "      game: \"Fallout4\"\n",
+        "      is_vr: false\n",
+        "      version: \"1.12.600.0\"\n",
+        "      display_name: \"Fallout 4 Future NG\"\n",
+        "      short_name: \"NG\"\n",
+        "      docs_name: \"Fallout4\"\n",
+        "      steam_id: 377160\n",
+        "      compatible_range:\n",
+        "        min: \"1.12.600.0\"\n",
+        "        max: \"1.12.699.9\"\n",
+        "      priority: 200\n",
+    );
+    let parsed_yaml = classic_shared_core::yaml::YamlOperations::new()
+        .parse_yaml(yaml_text)
+        .expect("custom Version_Registry YAML should parse");
+    let custom_registry = VersionRegistry::from_parsed_yaml(&parsed_yaml)
+        .expect("custom Version_Registry should validate")
+        .expect("custom Version_Registry should be present");
+
+    let custom_options = ParseOptions {
+        version_registry: &custom_registry,
+        ..default_options()
+    };
+
+    let future_ae_log = "Fallout 4 v1.12.500.3\nBuffout 4 v1.38.1\nPLUGINS:\n    [00] Fallout4.esm\n    [FF] Limit.esp\n";
+    let ae_doc = parse(future_ae_log, custom_options);
+    assert_eq!(
+        ae_doc.header.parsed_game_version,
+        Some(RegistryGameVersion::new(1, 12, 500, 3))
+    );
+    assert_eq!(ae_doc.plugin_limit, PluginLimitStatus::Triggered);
+
+    // Same log under embedded defaults does not recognize 1.12.500.3
+    assert_eq!(
+        parse(future_ae_log, default_options()).plugin_limit,
+        PluginLimitStatus::NotApplicable
+    );
+
+    // Custom NG range preserves pre-1.37 vs >= 1.37 semantics
+    let future_ng_pre_137 =
+        "Fallout 4 v1.12.600.0\nBuffout 4 v1.36.0\nPLUGINS:\n    [FF] Limit.esp\n";
+    assert_eq!(
+        parse(future_ng_pre_137, custom_options).plugin_limit,
+        PluginLimitStatus::DisabledForPre137Ng
+    );
+
+    let future_ng_137 = "Fallout 4 v1.12.600.0\nBuffout 4 v1.37.0\nPLUGINS:\n    [FF] Limit.esp\n";
+    assert_eq!(
+        parse(future_ng_137, custom_options).plugin_limit,
+        PluginLimitStatus::NotApplicable
     );
 }

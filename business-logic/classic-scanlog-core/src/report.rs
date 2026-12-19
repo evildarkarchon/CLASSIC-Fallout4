@@ -17,9 +17,9 @@ use crate::mod_guidance_analyzer::{
 use crate::named_record_finding_analyzer::NamedRecordFindingAnalysisResult;
 use crate::plugin_evidence_analyzer::PluginEvidenceAnalysisResult;
 use crate::scan_run::CrashLogScanSetupResult;
-use crate::version::CrashgenVersionStatus;
 use classic_config_core::{AutoscanReportPlacement, OutcomeKind, RuleSeverity};
 use classic_file_io_core::FileIOCore;
+use classic_version_registry_core::CrashgenVersionStatus;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
