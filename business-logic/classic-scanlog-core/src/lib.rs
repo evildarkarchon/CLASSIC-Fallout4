@@ -7,7 +7,7 @@
 //! - Custom-scan folder policy (restricted-path rejection and validation)
 //! - Rust-owned Crash Log Scan Run execution (`scan_run::contract`)
 //! - Simplified Logs copy placement and scan-input exclusion
-//! - Autoscan Report discovery and Papyrus log analysis
+//! - Autoscan Report discovery and live Papyrus Monitor telemetry
 //!
 //! Pure Rust business logic only; the C++ bridge is a separate adapter crate.
 //!
@@ -79,7 +79,7 @@ pub use named_record_finding_analyzer::{
     NamedRecordFinding, NamedRecordFindingAnalysisInput, NamedRecordFindingAnalysisResult,
     NamedRecordFindingAnalyzer,
 };
-pub use papyrus::{PapyrusAnalyzer, PapyrusError, PapyrusMonitor, PapyrusPollEvent, PapyrusStats};
+pub use papyrus::{PapyrusMonitor, PapyrusPollEvent, PapyrusStats};
 pub use plugin_evidence_analyzer::{
     PluginEvidence, PluginEvidenceAnalysisInput, PluginEvidenceAnalysisResult,
     PluginEvidenceAnalyzer,

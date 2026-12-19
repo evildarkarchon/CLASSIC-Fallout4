@@ -4,7 +4,7 @@ Contributor-facing API documentation for [`business-logic/classic-scanlog-core/`
 
 `classic-scanlog-core` owns two distinct kinds of behavior:
 
-- independently useful Crash Log discovery, custom-scan policy, report discovery, Simplified Logs, Papyrus, and Focused Semantic Analyzer utilities
+- independently useful Crash Log discovery, custom-scan policy, report discovery, Simplified Logs, Papyrus Monitor, and Focused Semantic Analyzer utilities
 - the single complete Crash Log Scan Run use-case boundary in `scan_run::contract`
 
 A new run always enters through `scan_run::contract::execute`. A run paused for
@@ -780,11 +780,45 @@ compares persisted bytes against the immutable
 corpus without calling private collector or formatting helpers. See
 [ADR-0005](../adr/0005-semantic-autoscan-report-contributions.md).
 
-### Papyrus
+### Papyrus Monitor
 
-`PapyrusAnalyzer` (`PapyrusError`, `PapyrusStats`) remains an independent
-utility for monitoring and inspecting Papyrus script logs. It does not start or
-partially execute a Crash Log Scan Run.
+`PapyrusMonitor` (`PapyrusPollEvent`, `PapyrusStats`) is the sole public
+**Papyrus Monitor** surface in `classic-scanlog-core::papyrus` (re-exported at
+the crate root). It tails a managed game's `Papyrus.0.log` independently of any
+**Crash Log Scan Run**:
+
+- `PapyrusMonitor::new(log_path: PathBuf)` constructs a session for one resolved
+  path (`log_path()` and `stats()` inspect the current path and counters).
+- `PapyrusMonitor::poll_once(&mut self) -> Option<PapyrusPollEvent>` performs
+  one synchronous poll step, opening the target file at most once per poll
+  (`File::open` + `file.metadata()` on the open handle):
+  - `PapyrusPollEvent::Waiting` — target file does not exist yet (emitted once
+    until it appears) or was deleted while attached (resetting counters, cursor,
+    and partial-line buffer).
+  - `PapyrusPollEvent::Attached { stats }` — attached at EOF with zeroed
+    counters when pre-existing on the first poll, or read from byte 0 when
+    created after waiting.
+  - `PapyrusPollEvent::Updated { stats }` — one or more complete `\n`-delimited
+    lines appended since the prior poll; tracks exact raw-byte offsets across
+    non-UTF-8 logs and buffers incomplete trailing bytes until `\n` arrives.
+  - `PapyrusPollEvent::Rotated { stats }` — file shrank (`current_len <
+    last_position`); counters, cursor, and partial-line buffer reset and the
+    file is re-read from byte 0.
+  - `PapyrusPollEvent::ReadError(String)` — non-fatal I/O failure inspecting or
+    reading the file; prior attached state is preserved so later polls recover
+    automatically once the file is readable.
+  - `None` — no observable state change occurred.
+
+`Papyrus.0.log` path resolution stays on
+`classic_user_settings_core::GameSetupSettings::resolved_papyrus_log_path()` so
+`classic-scanlog-core` keeps no normal dependency on `classic-user-settings-core`
+([ADR-0009](../adr/0009-single-scan-launch-and-pending-recovery.md)). The legacy
+`PapyrusAnalyzer` type (including `analyze_to_string()` and raw-cursor helpers)
+and `PapyrusError` were retired under
+[ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md)
+and [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)
+and are locked out in `tests/fixtures/crash_log_scan_run/manifest.json`
+(`forbiddenExports`).
 
 ---
 

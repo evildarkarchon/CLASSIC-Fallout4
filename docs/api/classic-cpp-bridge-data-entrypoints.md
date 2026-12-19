@@ -19,7 +19,7 @@ Reference: [`AGENTS.md`](../../AGENTS.md).
 | `classic::config` | `src/config.rs` | Installation Root discovery, Game Local YAML path persistence, and Installed YAML Data Help popup loading |
 | `classic::files` | `src/files.rs` | game-target backup, file writing, and Autoscan Report discovery/reading (delegating to `classic_scanlog_core::report_discovery`) |
 | `classic::markdown` | `src/markdown.rs` | Qt dark-theme HTML rendering via `pulldown-cmark` (delegating report Markdown normalization to `classic_scan_presentation::normalize_report_content`) |
-| `classic::scanner` | `src/scanner.rs` | final tagged Crash Log Scan Run contract, the Crash Log Scan Launch that builds its requests, and Papyrus monitoring |
+| `classic::scanner` | `src/scanner.rs` | final tagged Crash Log Scan Run contract, the Crash Log Scan Launch that builds its requests, and Papyrus Monitor polling |
 | `classic::update` | `src/update.rs` | first-party **App Update Notification** and **YAML Data Update Channel** operations projecting frozen **Vocabulary Tokens**, **Display Content**, and **YAML Data Update Approval** (ADR-0018) |
 
 No bridge namespace owns a second copy of Rust policy. In particular, C++ does
@@ -36,7 +36,10 @@ Rust-owned snapshots and commit outcomes into DTOs. The important workflows are:
 - open typed Update Preferences (`user_settings_open_update_preferences`), or
   every GUI-consumed group from one revision-cohesive snapshot
   (`user_settings_open_gui_settings`) and read-only Rust-owned published
-  defaults (`user_settings_gui_published_defaults`)
+  defaults (`user_settings_gui_published_defaults`). On `GameSetupSettingsDto`,
+  `has_resolved_papyrus_log` and `resolved_papyrus_log` project the Rust-owned
+  `GameSetupSettings::resolved_papyrus_log_path()` result
+  ([ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md))
 - run single-pass interactive User Settings startup (`user_settings_prepare_interactive_startup`)
   for `classic-gui`, or silent startup migration alone (`user_settings_migrate_if_required`)
   for non-interactive `classic-cli`
@@ -561,14 +564,33 @@ presents them in. The description itself is not.
 
 ---
 
-## Papyrus Monitoring
+## Papyrus Monitor
 
-The Papyrus analyzer entry points create an analyzer for an explicit log path,
-start monitoring, poll for updated statistics, and test existence. Papyrus
-inspection is independent of the Crash Log Scan Run lifecycle. The pure
-crash-log helpers (`detect_vr_log`, `detect_crash_pattern`,
-`classify_crash_pattern`) and the Papyrus full-analysis and reset entry points
-left the bridge with no frontend caller (#309).
+`classic::scanner` exposes a thin two-function **Papyrus Monitor** seam over
+`classic_scanlog_core::PapyrusMonitor`
+([ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md)):
+
+- `papyrus_monitor_new(log_path: &str) -> Box<CxxPapyrusMonitor>` creates an
+  opaque stateful monitor for a resolved `Papyrus.0.log` path (owned via RAII
+  `rust::Box<CxxPapyrusMonitor>` inside `classic-gui`'s `PapyrusWorker`).
+- `papyrus_monitor_poll(monitor: &mut CxxPapyrusMonitor) -> PapyrusPollStepDto`
+  runs one synchronous poll step and returns a typed `PapyrusPollStepDto`
+  carrying `kind: PapyrusPollEventKind` (`NoChange`, `Waiting`, `Attached`,
+  `Updated`, `Rotated`, or `ReadError`), `stats: PapyrusStatsDto`, and
+  `error_message: String` (populated for non-fatal `ReadError` instead of
+  swallowing read failures).
+
+**Papyrus Monitor** polling is independent of the **Crash Log Scan Run**
+lifecycle. The legacy five-symbol analyzer seam (`CxxPapyrusAnalyzer`,
+`papyrus_analyzer_new`, `papyrus_start_monitoring`, `papyrus_check_updates`,
+`papyrus_log_exists`) was retired under
+[ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md)
+and [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)
+and locked out in `tests/fixtures/crash_log_scan_run/manifest.json`
+(`forbiddenExports`). The pure crash-log helpers (`detect_vr_log`,
+`detect_crash_pattern`, `classify_crash_pattern`) and the older Papyrus
+full-analysis and reset entry points left the bridge earlier with no frontend
+caller (#309).
 
 ---
 
