@@ -257,8 +257,8 @@ A Crash Log Scan Run over Crash Logs resolved from paths explicitly selected by 
 _Avoid_: manual scan, selected-file scan
 
 **Version Registry**:
-The source of truth for supported game versions and their game-specific metadata, including XSE metadata used when deriving the XSE Folder.
-_Avoid_: hardcoded version table, version YAML
+The **Installed YAML Data**-backed source of truth for supported game versions, their game-specific metadata (including XSE metadata used when deriving the **XSE Folder**), and **Crashgen** version floors and exact-match exceptions; compile-time embedded defaults apply only when no **Installation Root** or registry section is available.
+_Avoid_: hardcoded version table, version YAML, global version singleton
 
 **Vocabulary Token**:
 The frozen machine-readable identifier for one variant of a CLASSIC domain concept, shared across Rust, the CXX bridge, and frontends.
