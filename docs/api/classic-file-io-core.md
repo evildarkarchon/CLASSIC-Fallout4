@@ -15,7 +15,7 @@ The game-target backup (`BackupManager`, `BackupType`, `BackupInfo`) and game-fi
 
 Crash Log collection (`LogCollector`, `CRASH_LOG_PATTERN`, `CRASH_AUTOSCAN_PATTERN`) and Targeted input resolution (`resolve_targeted_inputs`, `TargetedResolution`, `RejectedInput`) moved to [`classic-scanlog-core`](classic-scanlog-core.md#crash-log-collection-and-targeted-input-resolution) (#254). The old `classic_file_io_core::log_collection` module and its root re-exports are gone, with no forwarding re-export: scanlog depends on file I/O, so a re-export would close a dependency cycle. Rust callers import the same names from `classic_scanlog_core`. The moved APIs still report filesystem failures as this crate's `FileIOError`.
 
-Unwired DDS header parsing (`dds::DDSHeader`, `FileIOCore::read_dds_header*`, `FileIOError::DDSError`, and `classic-resource-core::dds::DDSAnalyzer`) retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md); cross-platform multiple-of-4 texture compliance is tracked in issue `#420`.
+Unwired DDS header parsing (`dds::DDSHeader`, `FileIOCore::read_dds_header*`, `FileIOError::DDSError`, and `classic-resource-core::dds::DDSAnalyzer`) retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md); cross-platform multiple-of-4 unpacked DDS and BA2 `DX10` texture compliance now lives in [`classic-scangame-core`](classic-scangame-core.md#3-texture-dimension-compliance-texture_compliance) (`#420`).
 
 It is a pure Rust business-logic crate. It does not own a UI surface, CXX bridge layer, or Tokio runtime.
 

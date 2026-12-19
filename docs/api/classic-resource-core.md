@@ -33,7 +33,7 @@ Use this crate when you need to:
 
 Do not use this crate for:
 
-- parsing plugin, BA2, NIF, DDS, or INI contents (unwired `DDSAnalyzer` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md); texture compliance is tracked in issue `#420`)
+- parsing plugin, BA2, NIF, DDS, or INI contents (unwired `DDSAnalyzer` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md); cross-platform texture compliance now lives in [`classic-scangame-core`](classic-scangame-core.md#3-texture-dimension-compliance-texture_compliance), `#420`)
 - resolving game-install or documents paths
 - validating archive internals or mod compatibility rules
 - general async file I/O, shared runtime ownership, or UI/CXX-bridge-specific behavior
@@ -238,7 +238,7 @@ Behavior worth knowing:
 
 ## Game-Target Backup And Game-File Operations
 
-*(Historical note: the former unwired `dds` module (`DDSAnalyzer`, `DDSIssue`, `GameTarget`) retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md); cross-platform multiple-of-4 texture compliance is tracked in issue `#420`.)*
+*(Historical note: the former unwired `dds` module (`DDSAnalyzer`, `DDSIssue`, `GameTarget`) retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md); cross-platform multiple-of-4 unpacked DDS and BA2 `DX10` texture compliance now lives in [`classic-scangame-core`](classic-scangame-core.md#3-texture-dimension-compliance-texture_compliance), `#420`.)*
 
 These two file-group operations moved here from `classic-file-io-core` in #250. The old `classic_file_io_core::backup` and `classic_file_io_core::game_files` modules and their root re-exports are gone, with no forwarding re-export: resource depends on file I/O, so a re-export would close a dependency cycle. Rust callers import the same names from `classic_resource_core`. Both operations still report failures as [`classic_file_io_core::FileIOError`](classic-file-io-core.md#fileioerror), not `ResourceError`, so the CXX error projection is unchanged. Neither uses Durable Publication.
 

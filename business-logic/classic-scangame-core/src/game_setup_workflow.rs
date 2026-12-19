@@ -17,7 +17,7 @@ use crate::game_setup_report::{
     GameSetupReportError, WrittenGameSetupReport, write_game_setup_report,
     write_game_setup_report_sync,
 };
-use crate::texture_compliance::{TextureComplianceReport, scan_game_textures};
+use crate::texture_compliance::scan_game_textures;
 use crate::xse_folder::resolve_xse_log_for_scan;
 use classic_config_core::resolve_game_executable_name;
 use classic_path_core::{is_restricted_system_path, normalize_game_executable_path};
@@ -29,16 +29,14 @@ use std::path::{Path, PathBuf};
 /// Combined outcome of running **Game Setup Intake**, texture dimension
 /// compliance scanning, and attempting to write the canonical **Game Setup Report**.
 ///
-/// Even when persisting the report fails, `intake` and `textures` are preserved
-/// so callers (such as `classic-gui`'s fallback dialog) still have the rendered
-/// report, check counts, and attention status.
+/// Even when persisting the report fails, `intake` is preserved so callers
+/// (such as `classic-gui`'s fallback dialog) still have the rendered report,
+/// check counts, and attention status.
 #[derive(Debug)]
 pub struct GameSetupScanOutcome {
     /// Completed **Game Setup Intake** result (including the `TextureDimensions`
     /// check when executed via the full game-files scan workflow).
     pub intake: GameSetupIntakeResult,
-    /// Structured texture compliance report when a game root was resolved and scanned.
-    pub textures: Option<TextureComplianceReport>,
     /// Outcome of publishing the canonical **Game Setup Report** via
     /// **Durable Publication**.
     pub report: Result<WrittenGameSetupReport, GameSetupReportError>,
@@ -205,7 +203,7 @@ pub async fn run_game_setup_scan_and_write_report(
     settings: GameSetupSettings,
 ) -> GameSetupScanOutcome {
     let root = installation_root.to_path_buf();
-    let (intake, textures) =
+    let intake =
         tokio::task::spawn_blocking(move || run_game_setup_scan_with_textures(&root, &settings))
             .await
             .unwrap_or_else(|err| {
@@ -214,15 +212,11 @@ pub async fn run_game_setup_scan_and_write_report(
                     .fatal_errors
                     .push(format!("Game Setup scan task panicked: {err}"));
                 fallback.rendered_report = fallback.render_report();
-                (fallback, None)
+                fallback
             });
 
     let report = write_game_setup_report(installation_root, &intake).await;
-    GameSetupScanOutcome {
-        intake,
-        textures,
-        report,
-    }
+    GameSetupScanOutcome { intake, report }
 }
 
 /// Opens **User Settings** read-only at `installation_root`, runs **Game Setup
@@ -252,26 +246,21 @@ pub fn run_game_setup_scan_and_write_report_for_installation_sync(
     installation_root: &Path,
 ) -> GameSetupScanOutcome {
     let settings = UserSettings::open(installation_root);
-    let (intake, textures) =
+    let intake =
         run_game_setup_scan_with_textures(installation_root, settings.game_setup_settings());
     let report = write_game_setup_report_sync(installation_root, &intake);
-    GameSetupScanOutcome {
-        intake,
-        textures,
-        report,
-    }
+    GameSetupScanOutcome { intake, report }
 }
 
 fn run_game_setup_scan_with_textures(
     installation_root: &Path,
     settings: &GameSetupSettings,
-) -> (GameSetupIntakeResult, Option<TextureComplianceReport>) {
+) -> GameSetupIntakeResult {
     let mut intake = run_game_setup_intake_from_settings(installation_root, settings);
-    let textures = match intake.paths.game_root.clone() {
+    match intake.paths.game_root.as_deref() {
         Some(game_root) => {
-            let report = scan_game_textures(&game_root);
+            let report = scan_game_textures(game_root);
             intake.checks.push(report.to_game_setup_check());
-            Some(report)
         }
         None => {
             intake.checks.push(GameSetupCheck::new(
@@ -279,11 +268,10 @@ fn run_game_setup_scan_with_textures(
                 GameSetupCheckState::Skipped,
                 "Texture dimension compliance check needs a resolved game root.",
             ));
-            None
         }
-    };
+    }
     intake.rendered_report = intake.render_report();
-    (intake, textures)
+    intake
 }
 
 /// Validates manually entered `game_root` and/or `docs_root` values for `game`.

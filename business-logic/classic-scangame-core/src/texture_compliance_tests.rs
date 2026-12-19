@@ -520,3 +520,64 @@ fn scan_game_textures_succeeds_cleanly_for_compliant_or_empty_installations() {
     assert_eq!(clean_report.ba2_archives_scanned, 1);
     assert_eq!(clean_report.ba2_entries_scanned, 1);
 }
+
+#[test]
+fn scan_game_textures_reports_read_error_when_game_root_is_unreadable_or_missing() {
+    let dir = TempDir::new().unwrap();
+    let missing_root = dir.path().join("does-not-exist");
+
+    let report = scan_game_textures(&missing_root);
+    assert!(report.has_findings());
+    assert!(matches!(
+        report.findings.first(),
+        Some(TextureComplianceFinding {
+            source: TextureSource::Directory { .. },
+            kind: TextureComplianceIssueKind::ReadError { .. },
+        })
+    ));
+
+    let check = report.to_game_setup_check();
+    assert_eq!(check.state, GameSetupCheckState::Failed);
+    assert!(
+        check
+            .details
+            .iter()
+            .any(|line| line.contains("Directory:") && line.contains("read error:"))
+    );
+}
+
+#[test]
+fn scan_game_textures_follows_symlinked_dds_files_when_supported() {
+    let dir = TempDir::new().unwrap();
+    let target_dir = dir.path().join("mod_staging");
+    let game_root = dir.path().join("Game");
+    let textures_dir = game_root.join("Data").join("Textures").join("linked");
+    std::fs::create_dir_all(&target_dir).unwrap();
+    std::fs::create_dir_all(&textures_dir).unwrap();
+
+    let real_dds = target_dir.join("deployed_bad.dds");
+    std::fs::write(&real_dds, build_dds_header(1022, 512, false)).unwrap();
+
+    let link_path = textures_dir.join("deployed_bad.dds");
+    #[cfg(unix)]
+    let link_result = std::os::unix::fs::symlink(&real_dds, &link_path);
+    #[cfg(windows)]
+    let link_result = std::os::windows::fs::symlink_file(&real_dds, &link_path);
+
+    if let Err(err) = link_result {
+        // Windows hosts without Developer Mode or symlink privilege return error 1314.
+        if err.kind() == std::io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(1314) {
+            return;
+        }
+        panic!("unexpected symlink creation failure: {err}");
+    }
+
+    let report = scan_game_textures(&game_root);
+    assert_eq!(report.unpacked_scanned, 1);
+    assert_eq!(report.findings.len(), 1);
+    assert!(
+        report.findings[0]
+            .format_report_line()
+            .contains("Data/Textures/linked/deployed_bad.dds (1022x512")
+    );
+}

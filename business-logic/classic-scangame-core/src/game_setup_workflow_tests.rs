@@ -287,14 +287,6 @@ fn game_setup_scan_and_write_report_includes_texture_compliance_while_startup_in
 
     // Full Game Files scan-and-write MUST scan unpacked DDS + BA2 DX10 and list every violation.
     let outcome = run_game_setup_scan_and_write_report_for_installation_sync(root.path());
-    let textures = outcome
-        .textures
-        .as_ref()
-        .expect("resolved game root should produce a texture compliance report");
-    assert_eq!(textures.unpacked_scanned, 3);
-    assert_eq!(textures.ba2_archives_scanned, 1);
-    assert_eq!(textures.ba2_entries_scanned, 2);
-    assert_eq!(textures.findings.len(), 3);
 
     let texture_check = outcome
         .intake
@@ -304,6 +296,11 @@ fn game_setup_scan_and_write_report_includes_texture_compliance_while_startup_in
         .expect("scan outcome should include texture_dimensions check");
     assert_eq!(texture_check.state, GameSetupCheckState::Failed);
     assert_eq!(texture_check.details.len(), 3);
+    assert!(
+        texture_check
+            .message
+            .contains("3 texture dimension compliance issues (2 unpacked DDS, 1 BA2 DX10)")
+    );
 
     let written = outcome.report.expect("report write should succeed");
     let markdown = std::fs::read_to_string(&written.path).unwrap();

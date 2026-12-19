@@ -279,3 +279,11 @@ add_classic_gui_qt_test(classic-gui-test-display-label-audit
 add_classic_gui_qt_test(classic-gui-test-yaml-update-wiring
     test_yaml_update_wiring.cpp
 )
+
+# Runtime GameFilesWorker test exercising unpacked DDS and BA2 DX10 texture
+# compliance across the CXX bridge against checked-in binary fixtures.
+add_classic_gui_qt_test(classic-gui-test-gamefilesworker
+    test_gamefilesworker.cpp
+    ${CMAKE_SOURCE_DIR}/src/workers/gamefilesworker.cpp
+)
+link_classic_gui_rust_bridge(classic-gui-test-gamefilesworker)

@@ -25,8 +25,9 @@ const BA2_TYPE_GNMF: &[u8; 4] = b"GNMF";
 const BA2_BASE_HEADER_LEN: u64 = 24;
 const BA2_HEADER_LEN_V2: u64 = 32;
 const BA2_HEADER_LEN_V3: u64 = 36;
-const BA2_DX10_FILE_HEADER_LEN: u16 = 24;
+const BA2_DX10_FILE_HEADER_LEN: usize = 24;
 const BA2_DX10_CHUNK_HEADER_LEN: usize = 24;
+const BA2_DX10_CHUNK_HEADER_LEN_U16: u16 = 24;
 const BA2_CHUNK_SENTINEL: u32 = 0xBAAD_F00D;
 
 /// Observed pixel dimensions of a texture.
@@ -139,7 +140,7 @@ pub enum Ba2Inspection {
     },
 }
 
-/// Location of a texture or archive that produced a compliance finding.
+/// Location of a texture, archive, or directory that produced a compliance finding.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TextureSource {
     /// Loose `.dds` file under the game installation's `Data/Textures` tree.
@@ -158,6 +159,11 @@ pub enum TextureSource {
     Ba2Archive {
         /// Archive path relative to the game root (forward-slash normalized).
         archive_relative_path: String,
+    },
+    /// Directory (`game_root`, `Data/`, or a subfolder) that could not be enumerated.
+    Directory {
+        /// Path relative to the game root (or the root path itself when unreadable).
+        relative_path: String,
     },
 }
 
@@ -211,6 +217,7 @@ impl TextureComplianceFinding {
             TextureSource::Ba2Archive {
                 archive_relative_path,
             } => format!("BA2 Archive: {archive_relative_path}"),
+            TextureSource::Directory { relative_path } => format!("Directory: {relative_path}"),
         };
 
         let detail = match &self.kind {
@@ -283,32 +290,38 @@ impl TextureComplianceReport {
     /// header without truncating detail lines.
     #[must_use]
     pub fn to_game_setup_check(&self) -> GameSetupCheck {
+        let unpacked_summary = plural(
+            self.unpacked_scanned,
+            "unpacked DDS file",
+            "unpacked DDS files",
+        );
+        let ba2_entries_summary = plural(
+            self.ba2_entries_scanned,
+            "BA2 DX10 entry",
+            "BA2 DX10 entries",
+        );
+        let ba2_archives_summary = plural(self.ba2_archives_scanned, "archive", "archives");
+
         if self.has_findings() {
             let total = self.findings.len();
             let unpacked_issues = self.unpacked_finding_count();
             let ba2_issues = self.ba2_finding_count();
+            let dir_issues = total.saturating_sub(unpacked_issues + ba2_issues);
+            let breakdown = if dir_issues == 0 {
+                format!("{unpacked_issues} unpacked DDS, {ba2_issues} BA2 DX10")
+            } else {
+                format!(
+                    "{unpacked_issues} unpacked DDS, {ba2_issues} BA2 DX10, {}",
+                    plural(dir_issues, "directory read error", "directory read errors")
+                )
+            };
             let message = format!(
-                "Found {} ({} unpacked DDS, {} BA2 DX10) across {} unpacked DDS {} and {} BA2 DX10 {} in {}.",
+                "Found {} ({breakdown}) across {unpacked_summary} and {ba2_entries_summary} in {ba2_archives_summary}.",
                 plural(
                     total,
                     "texture dimension compliance issue",
-                    "texture dimension compliance issues"
+                    "texture dimension compliance issues",
                 ),
-                unpacked_issues,
-                ba2_issues,
-                self.unpacked_scanned,
-                if self.unpacked_scanned == 1 {
-                    "file"
-                } else {
-                    "files"
-                },
-                self.ba2_entries_scanned,
-                if self.ba2_entries_scanned == 1 {
-                    "entry"
-                } else {
-                    "entries"
-                },
-                plural(self.ba2_archives_scanned, "archive", "archives"),
             );
             let details = self
                 .findings
@@ -332,20 +345,7 @@ impl TextureComplianceReport {
         }
 
         let message = format!(
-            "Checked {} unpacked DDS {} and {} BA2 DX10 {} across {}; all texture dimensions are non-zero multiples of 4.",
-            self.unpacked_scanned,
-            if self.unpacked_scanned == 1 {
-                "file"
-            } else {
-                "files"
-            },
-            self.ba2_entries_scanned,
-            if self.ba2_entries_scanned == 1 {
-                "entry"
-            } else {
-                "entries"
-            },
-            plural(self.ba2_archives_scanned, "archive", "archives"),
+            "Checked {unpacked_summary} and {ba2_entries_summary} across {ba2_archives_summary}; all texture dimensions are non-zero multiples of 4.",
         );
         GameSetupCheck::new(
             GameSetupCheckKind::TextureDimensions,
@@ -368,14 +368,30 @@ fn plural(count: usize, singular: &str, plural: &str) -> String {
 ///
 /// Both `width` and `height` must be non-zero multiples of 4; textures do not
 /// need to be square. Non-texture BA2 archives (`GNRL`, `GNMF`) are skipped.
+/// Symlinked texture files and subdirectories under `Data/Textures` are
+/// followed so symlink-based mod deployments (such as Vortex or Proton setups)
+/// are scanned while symlink cycles are surfaced as read errors.
 #[must_use]
 pub fn scan_game_textures(game_root: &Path) -> TextureComplianceReport {
     let mut report = TextureComplianceReport::default();
-    let data_dirs = find_child_dirs_case_insensitive(game_root, "data");
+    let data_dirs = match find_child_dirs_case_insensitive(game_root, "data") {
+        Ok(dirs) => dirs,
+        Err(err) => {
+            report.findings.push(TextureComplianceFinding {
+                source: TextureSource::Directory {
+                    relative_path: game_root.to_string_lossy().replace('\\', "/"),
+                },
+                kind: TextureComplianceIssueKind::ReadError {
+                    reason: err.to_string(),
+                },
+            });
+            return report;
+        }
+    };
 
     for data_dir in data_dirs {
-        scan_data_dir_ba2_archives(game_root, &data_dir, &mut report);
-        for textures_dir in find_child_dirs_case_insensitive(&data_dir, "textures") {
+        let textures_dirs = scan_data_dir(game_root, &data_dir, &mut report);
+        for textures_dir in textures_dirs {
             scan_unpacked_textures_dir(game_root, &textures_dir, &mut report);
         }
     }
@@ -384,39 +400,47 @@ pub fn scan_game_textures(game_root: &Path) -> TextureComplianceReport {
     report
 }
 
-fn scan_data_dir_ba2_archives(
+fn scan_data_dir(
     game_root: &Path,
     data_dir: &Path,
     report: &mut TextureComplianceReport,
-) {
+) -> Vec<PathBuf> {
     let entries = match fs::read_dir(data_dir) {
         Ok(entries) => entries,
         Err(err) => {
             report.findings.push(TextureComplianceFinding {
-                source: TextureSource::Ba2Archive {
-                    archive_relative_path: relative_display_path(game_root, data_dir),
+                source: TextureSource::Directory {
+                    relative_path: relative_display_path(game_root, data_dir),
                 },
                 kind: TextureComplianceIssueKind::ReadError {
                     reason: err.to_string(),
                 },
             });
-            return;
+            return Vec::new();
         }
     };
 
     let mut ba2_paths = Vec::new();
+    let mut textures_dirs = Vec::new();
     for entry_result in entries {
         match entry_result {
             Ok(entry) => {
                 let path = entry.path();
-                if path.is_file() && has_extension_ignore_ascii_case(&path, "ba2") {
+                if path.is_dir()
+                    && entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| name.eq_ignore_ascii_case("textures"))
+                {
+                    textures_dirs.push(path);
+                } else if path.is_file() && has_extension_ignore_ascii_case(&path, "ba2") {
                     ba2_paths.push(path);
                 }
             }
             Err(err) => {
                 report.findings.push(TextureComplianceFinding {
-                    source: TextureSource::Ba2Archive {
-                        archive_relative_path: relative_display_path(game_root, data_dir),
+                    source: TextureSource::Directory {
+                        relative_path: relative_display_path(game_root, data_dir),
                     },
                     kind: TextureComplianceIssueKind::ReadError {
                         reason: err.to_string(),
@@ -426,6 +450,7 @@ fn scan_data_dir_ba2_archives(
         }
     }
     ba2_paths.sort();
+    textures_dirs.sort();
 
     for archive_path in ba2_paths {
         let archive_rel = relative_display_path(game_root, &archive_path);
@@ -448,30 +473,19 @@ fn scan_data_dir_ba2_archives(
                     }
                 }
             }
-            Err(TextureHeaderError::Io(err)) => {
-                report.ba2_archives_scanned += 1;
-                report.findings.push(TextureComplianceFinding {
-                    source: TextureSource::Ba2Archive {
-                        archive_relative_path: archive_rel,
-                    },
-                    kind: TextureComplianceIssueKind::ReadError {
-                        reason: err.to_string(),
-                    },
-                });
-            }
             Err(err) => {
                 report.ba2_archives_scanned += 1;
                 report.findings.push(TextureComplianceFinding {
                     source: TextureSource::Ba2Archive {
                         archive_relative_path: archive_rel,
                     },
-                    kind: TextureComplianceIssueKind::CorruptHeader {
-                        reason: err.to_string(),
-                    },
+                    kind: header_error_to_issue_kind(err),
                 });
             }
         }
     }
+
+    textures_dirs
 }
 
 fn scan_unpacked_textures_dir(
@@ -479,7 +493,10 @@ fn scan_unpacked_textures_dir(
     textures_dir: &Path,
     report: &mut TextureComplianceReport,
 ) {
-    for entry_result in WalkDir::new(textures_dir).sort_by_file_name() {
+    for entry_result in WalkDir::new(textures_dir)
+        .follow_links(true)
+        .sort_by_file_name()
+    {
         match entry_result {
             Ok(entry) => {
                 if !entry.file_type().is_file() {
@@ -500,20 +517,10 @@ fn scan_unpacked_textures_dir(
                             });
                         }
                     }
-                    Err(TextureHeaderError::Io(err)) => {
-                        report.findings.push(TextureComplianceFinding {
-                            source: TextureSource::UnpackedDds { relative_path: rel },
-                            kind: TextureComplianceIssueKind::ReadError {
-                                reason: err.to_string(),
-                            },
-                        });
-                    }
                     Err(err) => {
                         report.findings.push(TextureComplianceFinding {
                             source: TextureSource::UnpackedDds { relative_path: rel },
-                            kind: TextureComplianceIssueKind::CorruptHeader {
-                                reason: err.to_string(),
-                            },
+                            kind: header_error_to_issue_kind(err),
                         });
                     }
                 }
@@ -521,7 +528,7 @@ fn scan_unpacked_textures_dir(
             Err(err) => {
                 let path = err.path().unwrap_or(textures_dir);
                 report.findings.push(TextureComplianceFinding {
-                    source: TextureSource::UnpackedDds {
+                    source: TextureSource::Directory {
                         relative_path: relative_display_path(game_root, path),
                     },
                     kind: TextureComplianceIssueKind::ReadError {
@@ -530,6 +537,17 @@ fn scan_unpacked_textures_dir(
                 });
             }
         }
+    }
+}
+
+fn header_error_to_issue_kind(err: TextureHeaderError) -> TextureComplianceIssueKind {
+    match err {
+        TextureHeaderError::Io(io_err) => TextureComplianceIssueKind::ReadError {
+            reason: io_err.to_string(),
+        },
+        other => TextureComplianceIssueKind::CorruptHeader {
+            reason: other.to_string(),
+        },
     }
 }
 
@@ -557,10 +575,11 @@ fn non_compliant_axis_message(dimensions: TextureDimensions) -> &'static str {
     }
 }
 
-fn find_child_dirs_case_insensitive(parent: &Path, expected_name: &str) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(parent) else {
-        return Vec::new();
-    };
+fn find_child_dirs_case_insensitive(
+    parent: &Path,
+    expected_name: &str,
+) -> Result<Vec<PathBuf>, std::io::Error> {
+    let entries = fs::read_dir(parent)?;
     let mut matched: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .filter_map(|entry| {
@@ -575,7 +594,7 @@ fn find_child_dirs_case_insensitive(parent: &Path, expected_name: &str) -> Vec<P
         })
         .collect();
     matched.sort();
-    matched
+    Ok(matched)
 }
 
 fn has_extension_ignore_ascii_case(path: &Path, expected: &str) -> bool {
@@ -721,7 +740,7 @@ pub fn read_ba2_dx10_entries_from_reader<R: Read + Seek>(
     }
 
     let min_entries_bytes = u64::from(file_count)
-        .checked_mul(u64::from(BA2_DX10_FILE_HEADER_LEN))
+        .checked_mul(BA2_DX10_FILE_HEADER_LEN as u64)
         .ok_or_else(|| TextureHeaderError::CorruptBa2Archive("file_count overflow".to_string()))?;
     let min_entries_end = header_len
         .checked_add(min_entries_bytes)
@@ -734,7 +753,7 @@ pub fn read_ba2_dx10_entries_from_reader<R: Read + Seek>(
 
     let mut raw_entries: Vec<(u32, u32, TextureDimensions)> =
         Vec::with_capacity((file_count as usize).min(4096));
-    let mut file_hdr = [0u8; BA2_DX10_FILE_HEADER_LEN as usize];
+    let mut file_hdr = [0u8; BA2_DX10_FILE_HEADER_LEN];
     let mut chunk_hdr = [0u8; BA2_DX10_CHUNK_HEADER_LEN];
 
     for entry_idx in 0..file_count {
@@ -744,9 +763,9 @@ pub fn read_ba2_dx10_entries_from_reader<R: Read + Seek>(
         let dir_hash = read_u32_le(&file_hdr, 8);
         let chunk_count = file_hdr[13];
         let chunk_hdr_len = read_u16_le(&file_hdr, 14);
-        if chunk_hdr_len != BA2_DX10_FILE_HEADER_LEN {
+        if chunk_hdr_len != BA2_DX10_CHUNK_HEADER_LEN_U16 {
             return Err(TextureHeaderError::CorruptBa2Archive(format!(
-                "entry #{entry_idx} has invalid DX10 chunk header length {chunk_hdr_len} (expected {BA2_DX10_FILE_HEADER_LEN})"
+                "entry #{entry_idx} has invalid DX10 chunk header length {chunk_hdr_len} (expected {BA2_DX10_CHUNK_HEADER_LEN_U16})"
             )));
         }
 
