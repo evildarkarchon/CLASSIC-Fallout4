@@ -297,6 +297,41 @@ reuses the exact prepared intake and selected snapshot without rediscovery or
 reselection. Changing Main/game files or creating a formerly missing Targeted
 input while paused cannot change the resumed run.
 
+#### Local Ignore YAML Data filtering scope
+
+During a Crash Log Scan Run, the accepted **Local Ignore YAML Data** list
+(`CLASSIC Ignore.yaml` → `YamlDataCore::ignore_list`, trimmed and
+case-insensitive with empty/whitespace-only entries dropped so user formatting
+cannot fail run initialization) applies to exactly two **Focused Semantic
+Analyzers**:
+
+- **Plugin Evidence** (`PluginEvidenceAnalyzer`): Local Ignore entries are
+  combined with game **YAML Data**'s `Crashlog_Plugins_Exclude`, suppressing
+  matching `.esm`/`.esp`/`.esl` plugins from call-stack plugin suspect results.
+- **Mod Guidance** (`ModGuidanceAnalyzer::with_ignored_entries`): matching
+  `.esm`/`.esp`/`.esl` plugins and `.dll` modules are excluded from conflict
+  pairs, frequent-crash criteria, and solution criteria (while `exceptions`
+  still inspect the full plugin list so ignoring a patch plugin does not
+  re-enable already-patched guidance), and any important-mod entry whose
+  `detect` token matches an ignored entry is omitted cleanly without
+  misreporting an installed mod as missing or disrupting `exclude_when`
+  exclusions.
+
+The remaining four analyzers (**FormID Finding**, **Crash Suspect**, **Crashgen
+Settings Analysis**, and **Named Record Finding**), load-order `plugin_count`,
+`[FF]` plugin-limit classification, and **Game Setup Intake** (`classic-scangame-core`)
+intentionally do not filter by **Local Ignore YAML Data**: FormIDs keep full
+plugin-prefix attribution (matching `Crashlog_Plugins_Exclude`), crash
+signatures and main-error DLL involvement remain visible, Crashgen settings
+continue to validate against the actual loaded DLLs, and Game Setup Intake
+validates installation files rather than Crash Log load orders.
+
+`ProceedWithoutIgnore` uses an empty ignore list for the resumed run without
+modifying the malformed file on disk; `ResetToDefault` refreshes the prepared
+run's ignore list from the selected Main defaults before constructing the
+per-run analyzers, so the reset defaults take effect immediately in the resumed
+run's Autoscan Reports.
+
 Cancellation already observed before Reset To Default begins performs no
 backup, replacement, or analysis. Once the synchronous reset transaction has
 begun, cancellation is not observed again until publication returns. A
@@ -670,17 +705,22 @@ only a complete Crash Log Scan Run needs to coordinate all six results.
   empty result.
 - `ModGuidanceAnalyzer` validates owned conflict, frequent-crash, solution,
   and important-mod configuration and compiles all literal matcher state during
-  construction. Its immutable, cloneable `Send + Sync` handle accepts one
-  borrowed `ModGuidanceAnalysisInput` referencing the plugin load-order map,
-  optional GPU facts, and XSE module names.
+  construction (`ModGuidanceAnalyzer::new`, or
+  `ModGuidanceAnalyzer::with_ignored_entries` to supply case-insensitive
+  ignored plugin/DLL names such as Local Ignore YAML Data). Its immutable,
+  cloneable `Send + Sync` handle accepts one borrowed
+  `ModGuidanceAnalysisInput` referencing the plugin load-order map, optional
+  GPU facts, and XSE module names.
 - `ModGuidanceAnalysisResult` preserves typed matched, missing, and GPU-mismatch
   state together with authored names, descriptions, optional fixes, links, warnings,
   and matched plugin ids. It carries no headings, group order, icons,
   separators, markdown, or report lines; completed no-match analysis is an
   explicit empty result. A conflict without an authored fix remains `None`, and
   Autoscan Report Assembly omits that remediation line.
-- `PluginEvidenceAnalyzer` validates and normalizes owned game-plugin ignore
-  configuration during construction. Its immutable, cloneable `Send + Sync`
+- `PluginEvidenceAnalyzer` validates and normalizes owned plugin-ignore
+  configuration during construction (in complete Crash Log Scan Runs, combining
+  game YAML `Crashlog_Plugins_Exclude` with non-empty **Local Ignore YAML Data**
+  entries). Its immutable, cloneable `Send + Sync`
   handle accepts one borrowed `PluginEvidenceAnalysisInput` containing a
   call-stack line slice and borrowed plugin identities in caller-provided casing.
 - `PluginEvidenceAnalysisResult` contains normalized `PluginEvidence` identities
