@@ -4,26 +4,20 @@
 //! - Async file operations with Tokio
 //! - Memory-mapped file support for large files
 //! - Parallel directory traversal
-//! - DDS header parsing
 //! - Multi-level caching
 //! - Encoding detection
 
 use dashmap::DashMap;
-use lru::LruCache;
 use memmap2::MmapOptions;
 use quick_cache::sync::Cache; // Optimization 1.3: Lock-free concurrent cache
-use rayon::prelude::*;
 use std::fs::File;
-use std::io::Read;
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::fs;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{RwLock, Semaphore};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::Semaphore;
 use walkdir::WalkDir;
 
-use super::dds::DDSHeader;
 use super::encoding::EncodingDetector;
 use super::error::FileIOError;
 
@@ -66,9 +60,6 @@ impl FileMetadata {
 /// * `metadata_cache` - An `Arc<DashMap<PathBuf, FileMetadata>>` that stores metadata for recently
 ///   accessed files, such as file size and modification times, to facilitate faster metadata access.
 ///
-/// * `dds_cache` - An `Arc<RwLock<LruCache<PathBuf, DDSHeader>>>` that provides a cache for DDS
-///   (DirectDraw Surface) headers, optimizing retrieval of DDS file-specific metadata.
-///
 /// * `read_semaphore` - An `Arc<Semaphore>` for read operations (Optimization 5.2). Allows
 ///   higher concurrency (2x base limit) for read-heavy workloads without overwhelming the system.
 ///
@@ -99,7 +90,6 @@ pub struct FileIOCore {
     read_cache: Arc<Cache<PathBuf, String>>, // Optimization 1.3: Lock-free cache
     path_cache: Arc<DashMap<Arc<str>, Arc<PathBuf>>>, // Optimization 3.2: Arc for cheap cloning
     metadata_cache: Arc<DashMap<PathBuf, FileMetadata>>,
-    dds_cache: Arc<RwLock<LruCache<PathBuf, DDSHeader>>>,
     // Concurrency control (Optimization 5.2: Separate semaphores for reads/writes)
     read_semaphore: Arc<Semaphore>, // For read operations (higher concurrency)
     write_semaphore: Arc<Semaphore>, // For write operations (more exclusivity)
@@ -126,9 +116,8 @@ impl FileIOCore {
     ///
     /// Returns an instance of `Self` initialized with:
     /// * An encoding detector for inferring text encodings.
-    /// * An LRU cache for read operations with the specified `cache_size`.
+    /// * A cache for read operations with the specified `cache_size`.
     /// * Caches for paths and metadata stored in concurrent, thread-safe structures.
-    /// * An LRU cache for DDS (with a hardcoded size of 1000 items).
     /// * A semaphore to control I/O concurrency based on `max_concurrent_io`.
     /// * The default encoding and error-handling rules passed as arguments.
     ///
@@ -141,10 +130,9 @@ impl FileIOCore {
     /// ```
     ///
     /// This creates an instance with "utf-8" as the default encoding, "strict" error handling,
-    /// an LRU read cache size of 128, and a limit of 10 concurrent I/O operations.
+    /// a read cache size of 128, and a limit of 10 concurrent I/O operations.
     pub fn new(encoding: &str, errors: &str, cache_size: usize, max_concurrent_io: usize) -> Self {
         let cache_size = cache_size.max(1);
-        let dds_cache_size = NonZeroUsize::new(1000).unwrap_or(NonZeroUsize::MIN);
 
         // Optimization 1.3: Use lock-free Cache instead of RwLock<LruCache>
         // Expected impact: 15-25% faster reads, 3-5x better concurrency
@@ -160,7 +148,6 @@ impl FileIOCore {
             read_cache: Arc::new(read_cache),
             path_cache: Arc::new(DashMap::new()),
             metadata_cache: Arc::new(DashMap::new()),
-            dds_cache: Arc::new(RwLock::new(LruCache::new(dds_cache_size))),
             read_semaphore: Arc::new(Semaphore::new(read_limit)),
             write_semaphore: Arc::new(Semaphore::new(write_limit)),
             default_encoding: encoding.to_string(),
@@ -643,8 +630,6 @@ impl FileIOCore {
     pub async fn clear_cache(&self) {
         // Optimization 1.3: Lock-free cache clear
         self.read_cache.clear();
-        let mut dds_guard = self.dds_cache.write().await;
-        dds_guard.clear();
         self.path_cache.clear();
         self.metadata_cache.clear();
     }
@@ -832,134 +817,6 @@ impl FileIOCore {
     /// ```
     pub fn metadata_cache_size(&self) -> usize {
         self.metadata_cache.len()
-    }
-
-    /// Asynchronously reads and parses a DDS (DirectDraw Surface) file header with caching.
-    ///
-    /// This function reads the first 2KB of a DDS texture file to extract header information
-    /// including format, dimensions, and mipmap data. The header is cached for performance,
-    /// making subsequent reads of the same file nearly instant. Returns `None` if the file
-    /// is not a valid DDS file.
-    ///
-    /// # Arguments
-    ///
-    /// * `path` - A reference to a `Path` pointing to a DDS file.
-    ///
-    /// # Returns
-    ///
-    /// Returns a `Result` containing:
-    /// - `Ok(Some(DDSHeader))`: Successfully parsed DDS header.
-    /// - `Ok(None)`: File is not a valid DDS file.
-    /// - `Err(FileIOError)`: I/O error occurred reading the file.
-    ///
-    /// # Errors
-    ///
-    /// This function will return an error if:
-    /// - The file cannot be opened or read.
-    /// - The file permissions are insufficient.
-    ///
-    /// # Example
-    ///
-    /// ```rust,no_run
-    /// use classic_file_io_core::FileIOCore;
-    /// use std::path::Path;
-    ///
-    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let file_io = FileIOCore::default();
-    /// let path = Path::new("texture.dds");
-    ///
-    /// match file_io.read_dds_header(&path).await? {
-    ///     Some(header) => println!("DDS dimensions: {}x{}", header.width, header.height),
-    ///     None => println!("Not a valid DDS file"),
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
-    ///
-    /// # Performance
-    ///
-    /// Only the first 2KB of the file is read, making this operation very fast even for
-    /// large texture files. The result is cached for subsequent calls.
-    pub async fn read_dds_header(&self, path: &Path) -> Result<Option<DDSHeader>, FileIOError> {
-        // Check cache first
-        {
-            let mut cache_guard = self.dds_cache.write().await;
-            if let Some(cached) = cache_guard.get(path) {
-                return Ok(Some(cached.clone()));
-            }
-        }
-
-        // Read first 2KB for header analysis
-        let mut file = tokio::fs::File::open(path).await?;
-        let mut buffer = vec![0u8; 2048];
-        let bytes_read = file.read(&mut buffer).await?;
-        buffer.truncate(bytes_read);
-
-        let header =
-            DDSHeader::from_bytes(&buffer).map_err(|e| FileIOError::DDSError(e.to_string()))?;
-
-        // Cache result if found
-        if let Some(ref h) = header {
-            let mut cache_guard = self.dds_cache.write().await;
-            cache_guard.put(path.to_path_buf(), h.clone());
-        }
-
-        Ok(header)
-    }
-
-    /// Reads DDS headers from multiple files in parallel using Rayon.
-    ///
-    /// This function processes multiple DDS texture files concurrently, extracting their
-    /// headers in parallel for maximum performance. Each file is processed independently,
-    /// and the results are returned in the same order as the input paths. This is ideal
-    /// for batch processing texture directories.
-    ///
-    /// # Arguments
-    ///
-    /// * `paths` - A vector of `PathBuf` entries pointing to DDS files.
-    ///
-    /// # Returns
-    ///
-    /// A vector of tuples where each tuple contains:
-    /// - The original path
-    /// - `Some(DDSHeader)` if the file is a valid DDS, `None` if invalid or error occurred
-    ///
-    /// # Example
-    ///
-    /// ```rust
-    /// use classic_file_io_core::FileIOCore;
-    /// use std::path::PathBuf;
-    ///
-    /// # fn example() {
-    /// let file_io = FileIOCore::default();
-    /// let paths = vec![
-    ///     PathBuf::from("texture1.dds"),
-    ///     PathBuf::from("texture2.dds"),
-    ///     PathBuf::from("texture3.dds"),
-    /// ];
-    ///
-    /// let results = file_io.read_dds_headers_batch(paths);
-    /// for (path, header) in results {
-    ///     if let Some(h) = header {
-    ///         println!("{}: {}x{}", path.display(), h.width, h.height);
-    ///     }
-    /// }
-    /// # }
-    /// ```
-    ///
-    /// # Performance
-    ///
-    /// This function uses Rayon for parallel processing, making it significantly faster
-    /// than sequential processing for large batches of files. The speedup scales with
-    /// the number of CPU cores available.
-    pub fn read_dds_headers_batch(&self, paths: Vec<PathBuf>) -> Vec<(PathBuf, Option<DDSHeader>)> {
-        paths
-            .into_par_iter()
-            .map(|path| {
-                let header = self.read_dds_header_sync(&path).ok().flatten();
-                (path, header)
-            })
-            .collect()
     }
 
     /// Asynchronously reads a file using memory mapping for large files (Optimization 1.7).
@@ -1408,7 +1265,6 @@ impl FileIOCore {
             read_cache: self.read_cache.clone(),
             path_cache: self.path_cache.clone(),
             metadata_cache: self.metadata_cache.clone(),
-            dds_cache: self.dds_cache.clone(),
             read_semaphore: self.read_semaphore.clone(),
             write_semaphore: self.write_semaphore.clone(),
             default_encoding: self.default_encoding.clone(),
@@ -1431,15 +1287,6 @@ impl FileIOCore {
         }
 
         Ok(decoded.to_string())
-    }
-
-    fn read_dds_header_sync(&self, path: &Path) -> Result<Option<DDSHeader>, FileIOError> {
-        let mut file = File::open(path)?;
-        let mut buffer = vec![0u8; 2048];
-        let bytes_read = file.read(&mut buffer)?;
-        buffer.truncate(bytes_read);
-
-        DDSHeader::from_bytes(&buffer).map_err(|e| FileIOError::DDSError(e.to_string()))
     }
 }
 

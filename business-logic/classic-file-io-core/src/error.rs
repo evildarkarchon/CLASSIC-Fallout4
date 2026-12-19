@@ -21,10 +21,6 @@ pub enum FileIOError {
     #[error("Invalid path: {0}")]
     InvalidPath(String),
 
-    /// Error parsing DDS (DirectDraw Surface) texture file
-    #[error("DDS parsing error: {0}")]
-    DDSError(String),
-
     /// Async task join operation failed
     #[error("Task join error: {0}")]
     JoinError(#[from] tokio::task::JoinError),

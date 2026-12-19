@@ -1,4 +1,5 @@
 #include "pathdialog.h"
+#include "core/rust_qt_bridge.h"
 
 #include <QDir>
 #include <QFileDialog>
@@ -8,13 +9,14 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
-#include "classic_cxx_bridge/path.h"
-#include "classic_cxx_bridge/xse.h"
+#include "classic_cxx_bridge/scangame.h"
 
-ManualPathDialog::ManualPathDialog(bool needsGamePath, bool needsDocsPath, QWidget* parent)
+ManualPathDialog::ManualPathDialog(bool needsGamePath, bool needsDocsPath, const QString& managedGame,
+                                   const QString& xseLoaderName, QWidget* parent)
     : QDialog(parent)
     , m_needsGamePath(needsGamePath)
     , m_needsDocsPath(needsDocsPath)
+    , m_managedGame(managedGame.isEmpty() ? QStringLiteral("Fallout4") : managedGame)
 {
     setWindowTitle(QStringLiteral("CLASSIC - Path Setup"));
     setModal(true);
@@ -36,22 +38,16 @@ ManualPathDialog::ManualPathDialog(bool needsGamePath, bool needsDocsPath, QWidg
         label->setProperty("class", QStringLiteral("fieldLabel"));
         mainLayout->addWidget(label);
 
-        // D-11 / CXXS-09 consumer migration — display the expected XSE loader
-        // filename using the new typed classic::xse namespace.
-        try {
-            auto loader_rust = classic::xse::xse_get_loader_name(classic::xse::XseType::F4SE);
-            QString loader_name = QString::fromUtf8(loader_rust.data(), static_cast<int>(loader_rust.size()));
-            auto* xseHint = new QLabel(QStringLiteral("The game folder should contain: %1").arg(loader_name));
+        if (!xseLoaderName.isEmpty()) {
+            auto* xseHint = new QLabel(QStringLiteral("The game folder should contain: %1").arg(xseLoaderName));
             xseHint->setProperty("class", QStringLiteral("hintLabel"));
             mainLayout->addWidget(xseHint);
-        } catch (...) {
-            // Non-fatal: XSE hint is informational only.
         }
 
         auto* rowLayout = new QHBoxLayout();
         m_editGamePath = new QLineEdit();
         m_editGamePath->setPlaceholderText(
-            QStringLiteral("e.g. C:/Program Files (x86)/Steam/steamapps/common/Fallout 4"));
+            QStringLiteral("e.g. C:/Games/Steam/steamapps/common/Fallout 4"));
         rowLayout->addWidget(m_editGamePath);
 
         auto* btnBrowse = new QPushButton(QStringLiteral("Browse"));
@@ -101,12 +97,12 @@ ManualPathDialog::ManualPathDialog(bool needsGamePath, bool needsDocsPath, QWidg
 
 QString ManualPathDialog::gamePath() const
 {
-    return m_editGamePath ? m_editGamePath->text() : QString();
+    return m_editGamePath ? m_editGamePath->text().trimmed() : QString();
 }
 
 QString ManualPathDialog::docsPath() const
 {
-    return m_editDocsPath ? m_editDocsPath->text() : QString();
+    return m_editDocsPath ? m_editDocsPath->text().trimmed() : QString();
 }
 
 void ManualPathDialog::onBrowseGamePath()
@@ -128,34 +124,23 @@ void ManualPathDialog::onBrowseDocsPath()
 
 void ManualPathDialog::validateAndAccept()
 {
-    if (m_needsGamePath) {
-        const QString gamePath = m_editGamePath ? m_editGamePath->text().trimmed() : QString();
-        if (gamePath.isEmpty() || !QDir(gamePath).exists()) {
-            QMessageBox::warning(this, QStringLiteral("Invalid Game Folder"),
-                                 QStringLiteral("Please select a valid existing game folder path."));
-            return;
-        }
+    const QString gameInput = m_needsGamePath && m_editGamePath ? m_editGamePath->text().trimmed() : QString();
+    const QString docsInput = m_needsDocsPath && m_editDocsPath ? m_editDocsPath->text().trimmed() : QString();
 
-        try {
-            if (classic::path::check_restricted_path(std::string(gamePath.toUtf8().constData()))) {
-                QMessageBox::warning(
-                    this, QStringLiteral("Invalid Game Folder"),
-                    QStringLiteral("The selected game folder is in a restricted Windows system location."
-                                   "\n\nPlease choose your actual game install folder."));
-                return;
-            }
-        } catch (...) {
-            // Non-fatal bridge failure: continue validation using directory existence checks.
-        }
+    const auto validation = classic::scangame::validate_game_setup_paths(
+        classic::toRustString(m_managedGame), m_needsGamePath, classic::toRustString(gameInput), m_needsDocsPath,
+        classic::toRustString(docsInput));
+
+    if (!validation.game_root_error.empty()) {
+        QMessageBox::warning(this, QStringLiteral("Invalid Game Folder"),
+                             classic::toQString(validation.game_root_error));
+        return;
     }
 
-    if (m_needsDocsPath) {
-        const QString docsPath = m_editDocsPath ? m_editDocsPath->text().trimmed() : QString();
-        if (docsPath.isEmpty() || !QDir(docsPath).exists()) {
-            QMessageBox::warning(this, QStringLiteral("Invalid Documents / INI Folder"),
-                                 QStringLiteral("Please select a valid existing Documents / INI folder path."));
-            return;
-        }
+    if (!validation.docs_root_error.empty()) {
+        QMessageBox::warning(this, QStringLiteral("Invalid Documents / INI Folder"),
+                             classic::toQString(validation.docs_root_error));
+        return;
     }
 
     accept();

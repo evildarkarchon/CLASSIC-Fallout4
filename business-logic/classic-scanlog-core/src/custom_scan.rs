@@ -107,27 +107,7 @@ pub fn validate_custom_scan_folder(
 /// assert!(is_restricted_path(&restricted));
 /// ```
 pub fn is_restricted_path(path: &Path) -> bool {
-    let path_str = path.to_string_lossy().to_lowercase();
-
-    // Check for system directories
-    let restricted_patterns = [
-        "windows",
-        "program files",
-        "program files (x86)",
-        "programdata",
-        "system32",
-        "syswow64",
-        "appdata",
-    ];
-
-    for pattern in &restricted_patterns {
-        if path_str.contains(pattern) {
-            return true;
-        }
-    }
-
-    // Check if it's a root directory (e.g., C:\, D:\, /)
-    path.parent().is_none() || path.components().count() <= 2
+    classic_path_core::is_restricted_system_path(path)
 }
 
 /// Validate a custom scan path.

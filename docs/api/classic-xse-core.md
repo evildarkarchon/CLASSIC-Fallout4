@@ -211,7 +211,7 @@ This crate owns the XSE Folder derivation (`resolve_xse_folder_from_game_local_f
 - `Ok(Some(path))` is an existing log file. `Ok(None)` means no XSE Folder resolved, the version has no XSE metadata (for example an explicit folder for an unknown game), or the folder or log is missing; a directory named like the log is not a log.
 - `Err(XseLogError::Inspect { path, source })` means the candidate log could not be inspected for a reason other than absence (for example access denied, or a path that is not a valid file name). Its message starts with `cannot inspect XSE log `.
 
-Callers that start from `CLASSIC Data` use [`classic_scangame_core::resolve_xse_log_for_scan`](classic-scangame-core.md#xse-folder-from-the-game-local-document), which is what CXX exposes as `classic::xse::resolve_xse_log_for_scan` (the GUI's setup-detection hint calls it). Unit tests in `classic-xse-core`, `classic-scangame-core`, and `classic-cpp-bridge` cover this behavior.
+Callers that start from `CLASSIC Data` use [`classic_scangame_core::resolve_xse_log_for_scan`](classic-scangame-core.md#4-xse-folder-resolution-xse_folder) (consumed internally by `classic-scangame-core::game_setup_workflow` and `classic-scan-launch`; the former `classic::xse` CXX bridge module retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md)). Unit tests in `classic-xse-core` and `classic-scangame-core` cover this behavior.
 
 ## Version helpers
 

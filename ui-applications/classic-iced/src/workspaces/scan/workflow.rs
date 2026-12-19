@@ -443,10 +443,11 @@ pub fn execute(
             };
             settle_pending_recovery_task(pending, decision, Message::CrashLogScanStream)
         }
-        Effect::RunGameFilesScan { classic_root } => {
-            let intake = game_files::build_game_setup_intake(&classic_root, settings);
-            game_files::game_files_scan_task(classic_root, intake, Message::GameFilesScanFinished)
-        }
+        Effect::RunGameFilesScan { classic_root } => game_files::game_files_scan_task(
+            classic_root,
+            settings.game_setup_settings().clone(),
+            Message::GameFilesScanFinished,
+        ),
         Effect::PickLocationFolder {
             field,
             title,

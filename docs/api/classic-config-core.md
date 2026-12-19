@@ -160,7 +160,7 @@ Changing a token is breaking for consumers; rewording a label is not. Labels nev
 - crashgen rule-model and Crashgen Expectation Parser types/functions from `crashgen_rules` and `crashgen_expectation_parser`
 - Installed YAML Data request/result/snapshot/provenance/diagnostic/error types and loading/inspection functions from `installed_yaml_data`
 - `yaml_cache_dir`, `yaml_cache_dir_with_env`, `ensure_yaml_cache_dir`, `ensure_yaml_cache_dir_with_env` from `yaml_cache`
-- `GameLocalFacts`, `read_game_local_facts`, `game_local_yaml_path`, `persist_game_local_paths` from `game_local`
+- `GameLocalFacts`, `read_game_local_facts`, `game_local_yaml_path` from `game_local` (`persist_game_local_paths` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md))
 - `locate_installation_root` from `installation_root`
 - `install_atomic`, `rollback`, `InstallOutcome`, `RollbackOutcome` from `atomic_install`
 
@@ -206,15 +206,9 @@ The Game Local document (`CLASSIC Data/CLASSIC {game} Local.yaml`) records per-i
 
 Each value is trimmed; an absent, non-string, or blank value is `None`. The reader is fail-soft: a missing, unreadable, or malformed document returns `GameLocalFacts::default()`, because these facts only refine path discovery. It reads through the process-global path/mtime YAML-file cache (`YamlOperations::new()`). `GameLocalFacts::from_yaml(&Yaml)` extracts the same facts from an already-loaded document.
 
-`GameLocalFacts` carries no YAML and no policy, so crates that must not depend on config consume its plain paths. The XSE Folder resolver takes them as `classic_xse_core::XseGameLocalFacts` through `resolve_xse_folder_from_game_local_facts`; [`classic_scangame_core::resolve_xse_folder_for_scan`](classic-scangame-core.md#xse-folder-from-the-game-local-document) is the composing caller: it reads the facts here and copies `docs_folder_xse` and `root_folder_docs` across, and every setup, scan, and C++ bridge caller resolves through it (#252). There is no XSE-to-config Cargo edge, and XSE no longer reads Local.yaml itself.
+`GameLocalFacts` carries no YAML and no policy, so crates that must not depend on config consume its plain paths. The XSE Folder resolver takes them as `classic_xse_core::XseGameLocalFacts` through `resolve_xse_folder_from_game_local_facts`; [`classic_scangame_core::resolve_xse_folder_for_scan`](classic-scangame-core.md#4-xse-folder-resolution-xse_folder) is the composing caller: it reads the facts here and copies `docs_folder_xse` and `root_folder_docs` across (#252). There is no XSE-to-config Cargo edge, and XSE no longer reads Local.yaml itself.
 
-## Game Local Path Persistence
-
-`classic_config_core::persist_game_local_paths(path, game_root, docs_root)` writes runtime-discovered paths to an explicit Game Local YAML path. `game_root` and `docs_root` are independent `Option<&Path>` updates: `None` leaves the corresponding key unchanged, and supplying neither path is a no-op that does not create a file.
-
-The writer creates parent directories when needed, merges an existing multi-document YAML stream, updates only `Game_Info.Root_Folder_Game` and `Game_Info.Root_Folder_Docs`, and preserves unrelated content. It serializes the updated document with `YamlOperations::dump_yaml`, publishes it inside blocking work through [`classic-durable-publication`](classic-durable-publication.md)'s `publish(..., &LockPolicy::none())` (keeping user-editable `CLASSIC Data` free of permanent lock files, logging a warning and explicitly consuming `into_durability()` if namespace durability is `Durability::Unknown`), and calls `classic_shared_core::yaml::invalidate_yaml_cache_entry(path)` immediately after publication so same-tick `read_game_local_facts()` calls observe fresh facts. It never reads or writes `CLASSIC Settings.yaml`.
-
-The C++ bridge exposes the same operation as CXX `save_local_yaml_paths(...)`. It only converts optional path values and delegates document behavior to the Rust writer.
+**Game Local Facts** are strictly read-only optional overrides under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md): `persist_game_local_paths` and CXX `classic::config::save_local_yaml_paths` were retired so **User Settings** is the sole persisted path store.
 
 ## Installation Root Location
 
@@ -480,14 +474,6 @@ Building a `YamlDataCore` backfills crashgen name, latest crashgen version, XSE 
 6. Build one `YamlDataCore` from the validated documents using the registered data key and caller-supplied game-version mode.
 7. Return an immutable snapshot that owns the parsed model, registered role, retained bytes, and their identities.
 
-## Game Local persistence flow
-
-1. A caller supplies an explicit Game Local YAML path and either or both runtime path updates.
-2. `persist_game_local_paths()` returns without I/O when neither update is supplied; otherwise it creates the parent directory and merges only the Game Local document when it already exists.
-3. The supplied path keys are updated and unrelated Game Local keys are preserved, serialized via `YamlOperations::dump_yaml`, published via `classic_durable_publication::publish(..., &LockPolicy::none())` (warning on `Durability::Unknown`), and evicted from the YAML-file cache with `invalidate_yaml_cache_entry()`.
-
-This flow is independent from User Settings and never opens or saves that document.
-
 ## `YamlDataCore` flow
 
 1. The caller provides either the 2-dir or legacy 3-dir layout plus `game` and `selected_game_version`.
@@ -536,7 +522,7 @@ Malformed optional substructures inside `Crashgen_Registry` are usually not fata
 
 This crate performs async file I/O and assumes the shared CLASSIC Tokio runtime model.
 
-- The crate exposes async APIs such as `load_explicit_yaml_data()` and `persist_game_local_paths()`. Installed selection (`load_installed_yaml_data`, `inspect_installed_yaml_data`, `load_installed_help_popup_main`) is synchronous by design so its Local Ignore critical section cannot be interleaved and interactive frontends can run help reads via `spawn_blocking`.
+- The crate exposes async APIs such as `load_explicit_yaml_data()`. Installed selection (`load_installed_yaml_data`, `inspect_installed_yaml_data`, `load_installed_help_popup_main`) is synchronous by design so its Local Ignore critical section cannot be interleaved and interactive frontends can run help reads via `spawn_blocking`.
 - `lib.rs` re-exports `get_runtime` from [`classic-shared-core`](../../foundation/classic-shared-core).
 - The crate-level docs explicitly say it should use the shared global runtime rather than creating its own runtime.
 - The CXX bridge calls these async APIs via `get_runtime().block_on(...)` rather than constructing separate runtimes.
@@ -549,13 +535,13 @@ That shared-runtime rule matters for contributors: if you extend this crate, kee
 
 - [`classic-shared-core`](../../foundation/classic-shared-core) - shared Tokio runtime via `get_runtime`
 - [`classic-shared-core`](classic-shared-core.md#generic-yaml-yaml) - generic YAML loaders, document merging, the mtime-aware YAML-file cache, and `schema_version` compatibility used by YAML Data loading (the former `classic-settings-core` re-export facade over these items was retired in issue #257; import them from `classic_shared_core::yaml`)
-- [`classic-durable-publication`](classic-durable-publication.md) - staging, verified backup, cross-process locking (`LockPolicy`), and atomic publish sequence for the Local Ignore reset critical section (backup location, conflict policy, and lock path stay in this crate), no-clobber `publish_if_absent` for missing Local Ignore creation, lock-free Durable Publication for `persist_game_local_paths`, plus `install_verified`, `rollback_installed`, the `.prev` rollback generation, and the shared install lock underneath `install_atomic` and `rollback`
+- [`classic-durable-publication`](classic-durable-publication.md) - staging, verified backup, cross-process locking (`LockPolicy`), and atomic publish sequence for the Local Ignore reset critical section (backup location, conflict policy, and lock path stay in this crate), no-clobber `publish_if_absent` for missing Local Ignore creation, plus `install_verified`, `rollback_installed`, the `.prev` rollback generation, and the shared install lock underneath `install_atomic` and `rollback`
 - [`classic-vocabulary`](classic-vocabulary.md) - the Vocabulary Token contract this crate implements for its Installed YAML Data and Local Ignore enums
 - [`classic-version-registry-core`](../../business-logic/classic-version-registry-core) - version metadata and fallback resolution
 - [`classic-file-io-core`](classic-file-io-core.md) - supplies `FileIOError`, the typed error of the install and rollback operations owned here
 - [`classic-update-core`](classic-update-core.md) - YAML Data Update Channel; drives `install_atomic` and `rollback` against the YAML cache location owned here
 - [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - converts `YamlDataCore` and `CrashgenEntryRaw` into analysis configuration, and evaluates the crashgen rule model through `CrashgenSettingsAnalyzer`
-- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - bridges `locate_installation_root` (`classic::config::locate_installation_root`), `load_installed_help_popup_main` (`classic::config::load_help_popup_main`), and `persist_game_local_paths` (`classic::config::save_local_yaml_paths`) to C++ frontends (`locate_installation_root` and `load_installed_help_popup_main` run synchronously, while `persist_game_local_paths` uses the shared runtime)
+- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - bridges `locate_installation_root` (`classic::config::locate_installation_root`) and `load_installed_help_popup_main` (`classic::config::load_help_popup_main`) synchronously to C++ frontends (`save_local_yaml_paths` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md))
 
 In practice, `classic-config-core` is the data-loading layer between raw YAML files and higher-level analysis, frontend, and CXX bridge code.
 

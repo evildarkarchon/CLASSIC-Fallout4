@@ -15,17 +15,6 @@ fn test_backup_manager_new() {
 }
 
 #[test]
-fn test_file_read_write_round_trip() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("test.txt");
-    let path_str = path.to_str().unwrap();
-
-    write_file_string(path_str, "test content").unwrap();
-    let content = read_report_file(path_str).unwrap();
-    assert_eq!(content.trim(), "test content");
-}
-
-#[test]
 fn test_discover_report_files_empty_dir() {
     let dir = tempfile::tempdir().unwrap();
     let reports = discover_report_files(dir.path().to_str().unwrap());

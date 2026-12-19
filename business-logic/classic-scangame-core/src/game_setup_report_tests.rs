@@ -134,7 +134,7 @@ fn assemble_markdown_includes_header_date_checks_status_and_rendered_body() {
 }
 
 #[test]
-fn write_game_setup_report_creates_crash_logs_dir_and_writes_markdown_via_file_io_core() {
+fn write_game_setup_report_creates_crash_logs_dir_and_writes_markdown_via_durable_publication() {
     let root = TempDir::new().unwrap();
     let ts = fixed_local_timestamp();
     let result = sample_result(
@@ -167,4 +167,11 @@ fn write_game_setup_report_creates_crash_logs_dir_and_writes_markdown_via_file_i
         std::fs::read_to_string(&expected_path).unwrap(),
         written.content
     );
+    // Durable Publication with LockPolicy::none leaves no lock or temp siblings behind.
+    let mut entries: Vec<_> = std::fs::read_dir(root.path().join("Crash Logs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    assert_eq!(entries, vec!["GameFiles-2026-04-15-09-30-45-AUTOSCAN.md"]);
 }

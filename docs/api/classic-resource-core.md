@@ -33,7 +33,7 @@ Use this crate when you need to:
 
 Do not use this crate for:
 
-- parsing plugin, BA2, NIF, DDS, or INI contents (neutral DDS header parsing is `classic-file-io-core`'s `DDSHeader`)
+- parsing plugin, BA2, NIF, DDS, or INI contents (unwired `DDSAnalyzer` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md); texture compliance is tracked in issue `#420`)
 - resolving game-install or documents paths
 - validating archive internals or mod compatibility rules
 - general async file I/O, shared runtime ownership, or UI/CXX-bridge-specific behavior
@@ -236,40 +236,9 @@ Behavior worth knowing:
 - `ArchiveError` is part of the public API surface, but the current `src/lib.rs` implementation does not construct it anywhere
 - `PathError` conversion wraps `classic_shared_core::path_core::PathError`, but current root-level functions do not call the shared-core path validators directly
 
-## Game-Target DDS Rules (`dds`)
-
-`classic_resource_core::dds` owns the game-specific decisions applied to DDS textures (#249). It moved here from `classic-file-io-core`, which keeps neutral header parsing (`DDSHeader`, `FileIOCore::read_dds_header()`); this module consumes those parsed headers. File I/O never depends back on resource core, so the old `classic_file_io_core::{DDSAnalyzer, DDSIssue, GameTarget}` paths ended without a forwarding re-export.
-
-Types:
-
-- `GameTarget` - `Fallout4` or `SkyrimSE`
-- `DDSIssue` - one human-readable issue (`message`); `Display` writes the message
-- `DDSAnalyzer` - validator bound to one `GameTarget`; `Default` is `Fallout4`
-
-`DDSAnalyzer` methods:
-
-- `DDSAnalyzer::new(game)`
-- `validate_file(path) -> Vec<DDSIssue>`
-- `validate_header(&DDSHeader) -> Vec<DDSIssue>`
-- `DDSAnalyzer::validate_dimensions(width, height) -> Vec<DDSIssue>` (associated; even-dimension and >4096 fallback checks)
-- `validate_batch(paths) -> Vec<(PathBuf, Vec<DDSIssue>)>` (Rayon-parallel)
-
-Rules applied by `validate_header()`:
-
-- universal: unusual size (outside 1..=16384), BC-compressed with dimensions not a multiple of 4, non-power-of-2 dimensions with mipmaps, and no mipmaps
-- `Fallout4`: larger than 4096 on either side, and uncompressed textures over 1024x1024 pixels
-- `SkyrimSE`: larger than 4096 on either side
-
-Valid, missing, and malformed resources:
-
-- a readable, well-formed texture returns only the rule issues above (an empty list means valid)
-- a missing or unreadable file returns exactly `Unable to read DDS file`
-- a readable file that is not a parseable DDS (too small, wrong magic, or rejected by `ddsfile`) returns exactly `Unable to read DDS header`
-- `validate_batch()` omits files with zero issues and never fails the whole batch
-
-Consumers: `classic-scangame-core` validates loose `.dds` files from unpacked mod scans with `DDSAnalyzer::new(config.game_target)`. The CXX bridge does not export the DDS analyzer.
-
 ## Game-Target Backup And Game-File Operations
+
+*(Historical note: the former unwired `dds` module (`DDSAnalyzer`, `DDSIssue`, `GameTarget`) retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md); cross-platform multiple-of-4 texture compliance is tracked in issue `#420`.)*
 
 These two file-group operations moved here from `classic-file-io-core` in #250. The old `classic_file_io_core::backup` and `classic_file_io_core::game_files` modules and their root re-exports are gone, with no forwarding re-export: resource depends on file I/O, so a re-export would close a dependency cycle. Rust callers import the same names from `classic_resource_core`. Both operations still report failures as [`classic_file_io_core::FileIOError`](classic-file-io-core.md#fileioerror), not `ResourceError`, so the CXX error projection is unchanged. Neither uses Durable Publication.
 

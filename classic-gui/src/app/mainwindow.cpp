@@ -52,11 +52,9 @@
 #include "workers/updateworker.h"
 
 #include "classic_cxx_bridge/config.h"
-#include "classic_cxx_bridge/files.h"
 #include "classic_cxx_bridge/message.h"
 #include "classic_cxx_bridge/path.h"
 #include "classic_cxx_bridge/scangame.h"
-#include "classic_cxx_bridge/xse.h"
 #include "rust/cxx.h"
 
 #include <QDateTime>
@@ -107,26 +105,6 @@ void showScanRunMessage(QWidget* parent, QMessageBox::Icon icon, const QString& 
     box.exec();
 }
 
-/// Resolve an existing script-extender log to use as a setup detection hint.
-///
-/// Rust owns the XSE log location (XSE Folder precedence plus the selected version's Version
-/// Registry XSE log name, so Fallout 4 VR has its own log); an empty result means no log exists.
-/// The log is only a hint, so an operational failure is logged and the caller continues without it
-/// rather than blocking setup or a scan.
-QString resolveExistingXseLogPath(const QString& yamlData, const QString& game, const QString& selectedGameVersion,
-                                  const QString& configuredDocsRoot)
-{
-    try {
-        const auto resolvedLog = classic::xse::resolve_xse_log_for_scan(
-            classic::toRustString(yamlData), classic::toRustString(game), classic::toRustString(selectedGameVersion),
-            classic::toRustString(configuredDocsRoot));
-        return resolvedLog.empty() ? QString{} : QDir::cleanPath(classic::toQString(resolvedLog));
-    } catch (const rust::Error& error) {
-        classic::message::log_warning(std::string("XSE log lookup failed: ") + error.what());
-        return {};
-    }
-}
-
 void logUpdateCheckFailure(const QString& headline)
 {
     const QString text = headline.isEmpty() ? QStringLiteral("Update check failed") : headline;
@@ -145,40 +123,6 @@ QString formatAppUpdateBody(const AppUpdateDisplayResult& result)
         }
     }
     return blocks.join(QStringLiteral("\n\n"));
-}
-
-QString localYamlFilePath(const QString& dataDir, const QString& game)
-{
-    return dataDir + QStringLiteral("/CLASSIC %1 Local.yaml").arg(game);
-}
-
-bool saveLocalYamlPaths(const QString& dataDir, const QString& game, const QString& gamePath, const QString& docsPath,
-                        QString* errorOut)
-{
-    if (dataDir.isEmpty()) {
-        if (errorOut) {
-            *errorOut = QStringLiteral("CLASSIC Data directory path is empty.");
-        }
-        return false;
-    }
-
-    if (gamePath.isEmpty() && docsPath.isEmpty()) {
-        return true;
-    }
-
-    const QString localYamlPath = localYamlFilePath(dataDir, game);
-
-    try {
-        classic::config::save_local_yaml_paths(std::string(localYamlPath.toUtf8().constData()),
-                                               std::string(gamePath.toUtf8().constData()),
-                                               std::string(docsPath.toUtf8().constData()));
-        return true;
-    } catch (const rust::Error& e) {
-        if (errorOut) {
-            *errorOut = QStringLiteral("Failed to update local YAML: ") + QString::fromUtf8(e.what());
-        }
-        return false;
-    }
 }
 
 /// Formats the structured diagnostics retained by the cohesive GUI User Settings snapshot.
@@ -918,13 +862,7 @@ void MainWindow::checkFirstRunPaths()
 
     try {
         auto snapshot = classic::gui::GuiUserSettings::open(m_dataRoot);
-        const QString configuredDocs = snapshot.gameSetup.documentsRoot.value_or(QString{});
-        const QString xseLogPath = resolveExistingXseLogPath(m_dataDir, snapshot.gameSetup.managedGame,
-                                                             snapshot.scan.gameVersion, configuredDocs);
-        const auto intake = classic::scangame::run_game_setup_intake_from_user_settings(
-            classic::toRustString(m_dataRoot), classic::toRustString(xseLogPath));
-        classic::gui::GuiUserSettingsChanges changes;
-        bool hasAcceptedChanges = false;
+        const auto intake = classic::scangame::run_game_setup_intake(classic::toRustString(m_dataRoot));
 
         const auto commitChanges = [this, &snapshot](const classic::gui::GuiUserSettingsChanges& changes) {
             const auto outcome = classic::gui::GuiUserSettings::commit(m_dataRoot, snapshot.revision, changes);
@@ -947,6 +885,8 @@ void MainWindow::checkFirstRunPaths()
             return false;
         };
 
+        QString acceptedGameRoot;
+        QString acceptedDocsRoot;
         const QString intakeGameExecutable = classic::toQString(intake.game_executable);
         if (!intake.path_updates.empty()) {
             QStringList proposals;
@@ -955,12 +895,9 @@ void MainWindow::checkFirstRunPaths()
                 const QString path = classic::toQString(proposal.path);
                 proposals.append(QStringLiteral("%1: %2").arg(kind, path));
                 if (kind == QStringLiteral("game_root")) {
-                    changes.gameRoot = {true, path};
-                    if (!intakeGameExecutable.isEmpty()) {
-                        changes.gameExecutable = {true, intakeGameExecutable};
-                    }
+                    acceptedGameRoot = path;
                 } else if (kind == QStringLiteral("docs_root")) {
-                    changes.documentsRoot = {true, path};
+                    acceptedDocsRoot = path;
                 }
             }
 
@@ -973,7 +910,6 @@ void MainWindow::checkFirstRunPaths()
             if (choice != QMessageBox::Yes) {
                 return;
             }
-            hasAcceptedChanges = true;
         }
 
         QString gamePath = classic::toQString(intake.game_root);
@@ -981,26 +917,41 @@ void MainWindow::checkFirstRunPaths()
         const bool needsGame = gamePath.isEmpty() || !QDir(gamePath).exists();
         const bool needsDocs = docsPath.isEmpty() || !QDir(docsPath).exists();
         if (needsGame || needsDocs) {
-            ManualPathDialog dialog(needsGame, needsDocs, this);
+            ManualPathDialog dialog(needsGame, needsDocs, snapshot.gameSetup.managedGame,
+                                    classic::toQString(intake.xse_loader_name), this);
             if (dialog.exec() != QDialog::Accepted) {
                 return;
             }
 
             if (needsGame) {
                 gamePath = dialog.gamePath();
-                changes.gameRoot = {true, gamePath};
-                const auto exeName = classic::path::resolve_fallout4_exe_name(
-                    std::string(snapshot.scan.gameVersion.toUtf8().constData()));
-                changes.gameExecutable = {true, QDir(gamePath).filePath(classic::toQString(exeName))};
+                acceptedGameRoot = gamePath;
             }
             if (needsDocs) {
                 docsPath = dialog.docsPath();
-                changes.documentsRoot = {true, docsPath};
+                acceptedDocsRoot = docsPath;
             }
-            hasAcceptedChanges = true;
         }
 
-        if (hasAcceptedChanges) {
+        if (!acceptedGameRoot.isEmpty() || !acceptedDocsRoot.isEmpty()) {
+            const auto normalized = classic::scangame::normalize_accepted_game_setup_paths(
+                classic::toRustString(snapshot.gameSetup.managedGame),
+                classic::toRustString(snapshot.scan.gameVersion), classic::toRustString(acceptedGameRoot),
+                classic::toRustString(acceptedDocsRoot), classic::toRustString(intakeGameExecutable));
+            classic::gui::GuiUserSettingsChanges changes;
+            if (!normalized.game_root.empty()) {
+                changes.gameRoot = {true, classic::toQString(normalized.game_root)};
+            }
+            if (!normalized.game_executable.empty()) {
+                changes.gameExecutable = {true, classic::toQString(normalized.game_executable)};
+            }
+            if (!normalized.documents_root.empty()) {
+                changes.documentsRoot = {true, classic::toQString(normalized.documents_root)};
+            }
+            if (!normalized.ini_folder.empty()) {
+                changes.iniFolder = {true, classic::toQString(normalized.ini_folder)};
+            }
+
             if (!commitChanges(changes)) {
                 return;
             }
@@ -1009,10 +960,6 @@ void MainWindow::checkFirstRunPaths()
             m_guiSettings = classic::gui::GuiUserSettings::open(m_dataRoot);
         }
 
-        QString localYamlError;
-        if (!saveLocalYamlPaths(m_dataDir, QStringLiteral("Fallout4"), gamePath, docsPath, &localYamlError)) {
-            setStatusMessage(QStringLiteral("Local YAML sync failed: ") + localYamlError);
-        }
         if (m_backupController && !gamePath.isEmpty()) {
             m_backupController->setGameRoot(gamePath);
         }
@@ -1133,36 +1080,6 @@ QString MainWindow::readCrashLogsDir() const
         return {};
     }
     return QDir::cleanPath(QDir(m_dataRoot).filePath(QStringLiteral("Crash Logs")));
-}
-
-bool MainWindow::loadValidatedGameAndDocsPaths(QString* gamePathOut, QString* docsPathOut) const
-{
-    if (gamePathOut) {
-        gamePathOut->clear();
-    }
-    if (docsPathOut) {
-        docsPathOut->clear();
-    }
-
-    if (m_dataRoot.isEmpty()) {
-        return false;
-    }
-
-    const QString rawGamePath = m_guiSettings.gameSetup.gameRoot.value_or(QString{}).trimmed();
-    const QString rawDocsPath = m_guiSettings.gameSetup.documentsRoot.value_or(QString{}).trimmed();
-    const QString gamePath = rawGamePath.isEmpty() ? QString() : QDir::cleanPath(rawGamePath);
-    const QString docsPath = rawDocsPath.isEmpty() ? QString() : QDir::cleanPath(rawDocsPath);
-
-    const bool gameValid = !gamePath.isEmpty() && QDir(gamePath).exists();
-    const bool docsValid = !docsPath.isEmpty() && QDir(docsPath).exists();
-
-    if (gamePathOut) {
-        *gamePathOut = gamePath;
-    }
-    if (docsPathOut) {
-        *docsPathOut = docsPath;
-    }
-    return gameValid && docsValid;
 }
 
 // ── Slot implementations ───────────────────────────────────────────
@@ -1308,28 +1225,18 @@ void MainWindow::onScanGameFiles()
         return;
     }
 
-    QString gameRoot;
-    QString docsPath;
-    if (!loadValidatedGameAndDocsPaths(&gameRoot, &docsPath)) {
-        QMessageBox::warning(
-            this, QStringLiteral("Missing Paths"),
-            QStringLiteral("Game folder and INI folder paths are required before running Scan Game Files.\n\n"
-                           "Open Settings and configure both paths."));
-        return;
-    }
-
-    const auto setup = classic::gui::GuiUserSettings::open(m_dataRoot);
-    const QString xseLogPath =
-        resolveExistingXseLogPath(m_dataDir, setup.gameSetup.managedGame, setup.scan.gameVersion, docsPath);
-
     m_btnScanGameFiles->setEnabled(false);
     m_btnScanGameFiles->setText(QStringLiteral("SCANNING..."));
     setStatusMessage(QStringLiteral("Scanning game files..."));
 
-    // Update backup controller with the game root (may have changed)
-    m_backupController->setGameRoot(gameRoot);
+    // Keep the backup controller synchronized when a game root is configured,
+    // without blocking Game Setup Intake from reporting missing paths.
+    const QString savedGameRoot = m_guiSettings.gameSetup.gameRoot.value_or(QString{}).trimmed();
+    if (m_backupController && !savedGameRoot.isEmpty()) {
+        m_backupController->setGameRoot(QDir::cleanPath(savedGameRoot));
+    }
 
-    m_gameFilesController->startScan(m_dataRoot, xseLogPath);
+    m_gameFilesController->startScan(m_dataRoot);
 }
 
 void MainWindow::onExit()
@@ -1528,7 +1435,8 @@ void MainWindow::onShowSettings()
 
 // ── Game Files Scan slots ──────────────────────────────────────────
 
-void MainWindow::onGameFilesScanFinished(const QString& output, bool hasErrors, uint32_t totalChecks)
+void MainWindow::onGameFilesScanFinished(const QString& output, bool requiresAttention, uint32_t totalChecks,
+                                         bool reportWritten, const QString& reportFilename, const QString& writeError)
 {
     m_btnScanGameFiles->setEnabled(true);
     m_btnScanGameFiles->setText(QStringLiteral("SCAN GAME FILES"));
@@ -1536,53 +1444,24 @@ void MainWindow::onGameFilesScanFinished(const QString& output, bool hasErrors, 
     m_progressBar->setValue(0);
 
     QString statusMsg = QStringLiteral("Game files scan completed: %1 checks").arg(totalChecks);
-    if (hasErrors) {
-        statusMsg += QStringLiteral(" (errors found)");
+    if (requiresAttention) {
+        statusMsg += QStringLiteral(" (issues found)");
+    }
+    if (reportWritten && !reportFilename.isEmpty()) {
+        statusMsg += QStringLiteral(" - %1").arg(reportFilename);
     }
     setStatusMessage(statusMsg);
 
-    if (output.isEmpty()) {
+    if (reportWritten || output.isEmpty()) {
         return;
     }
 
-    // Write results as a report file in the crash logs directory
-    // so the Results tab picks it up via file watching.
-    QString crashDir = readCrashLogsDir();
-    if (crashDir.isEmpty()) {
-        // Fall back to message box if crash logs dir is not configured
-        QMessageBox::information(this, QStringLiteral("Game Files Scan Results"), output);
-        return;
+    // Preserve fallback UX when Durable Publication could not write the Game Setup Report.
+    QString body = output;
+    if (!writeError.isEmpty()) {
+        body = QStringLiteral("Could not save report: %1\n\n%2").arg(writeError, output);
     }
-
-    // Ensure directory exists
-    QDir().mkpath(crashDir);
-
-    // Generate timestamped report filename
-    QString timestamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss"));
-    QString filename = QStringLiteral("GameFiles-%1-AUTOSCAN.md").arg(timestamp);
-    QString filePath = crashDir + QStringLiteral("/") + filename;
-
-    // Build markdown report
-    QString statusLabel = hasErrors ? QStringLiteral("Issues Found") : QStringLiteral("All Clear");
-    QString report = QStringLiteral("# Game Files Scan Report\n\n"
-                                    "**Date**: %1\n"
-                                    "**Checks**: %2\n"
-                                    "**Status**: %3\n\n"
-                                    "---\n\n"
-                                    "%4\n")
-                         .arg(QDateTime::currentDateTime().toString(Qt::ISODate))
-                         .arg(totalChecks)
-                         .arg(statusLabel)
-                         .arg(output);
-
-    // Write the report file via CXX bridge
-    try {
-        classic::files::write_file_string(std::string(filePath.toUtf8().constData()),
-                                          std::string(report.toUtf8().constData()));
-    } catch (...) {
-        // Fall back to message box if file write fails
-        QMessageBox::information(this, QStringLiteral("Game Files Scan Results"), output);
-    }
+    QMessageBox::information(this, QStringLiteral("Game Files Scan Results"), body);
 }
 
 void MainWindow::onGameFilesScanError(const QString& message)

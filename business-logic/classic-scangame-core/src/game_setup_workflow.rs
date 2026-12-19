@@ -1,0 +1,395 @@
+//! Unified Game Setup orchestration for interactive frontends (ADR-0020).
+//!
+//! Keeps [`crate::game_setup_intake`] strictly read-only while providing one
+//! deep workflow surface that every interactive frontend (`classic-gui` via
+//! `classic-cpp-bridge`, `classic-iced`, and `classic-tui`) shares for:
+//! - settings-backed **Game Setup Intake** with internal **XSE Folder** log resolution
+//! - canonical **Game Setup Report** persistence via **Durable Publication**
+//! - active-game XSE loader metadata and restricted-path validation for both
+//!   `game_root` and `documents_root`
+//! - caller-consented accepted-path **User Settings Update** assembly
+//!   (normalizing `game_executable` and syncing `ini_folder` with `documents_root`)
+
+use crate::game_setup_intake::{
+    GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult,
+};
+use crate::game_setup_report::{
+    GameSetupReportError, WrittenGameSetupReport, write_game_setup_report,
+    write_game_setup_report_sync,
+};
+use crate::xse_folder::resolve_xse_log_for_scan;
+use classic_config_core::resolve_game_executable_name;
+use classic_path_core::{is_restricted_system_path, normalize_game_executable_path};
+use classic_shared_core::GameId;
+use classic_user_settings_core::{GameSetupSettings, UserSettings, UserSettingsUpdate};
+use classic_xse_core::{XseLogError, XseType, is_xse_installed};
+use std::path::{Path, PathBuf};
+
+/// Combined outcome of running **Game Setup Intake** and attempting to write
+/// the canonical **Game Setup Report**.
+///
+/// Even when persisting the report fails, `intake` is preserved so callers
+/// (such as `classic-gui`'s fallback dialog) still have the rendered report,
+/// check counts, and attention status.
+#[derive(Debug)]
+pub struct GameSetupScanOutcome {
+    /// Completed **Game Setup Intake** result.
+    pub intake: GameSetupIntakeResult,
+    /// Outcome of publishing the canonical **Game Setup Report** via
+    /// **Durable Publication**.
+    pub report: Result<WrittenGameSetupReport, GameSetupReportError>,
+}
+
+/// Validation failure kind for one manually selected Game Setup folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameSetupPathFieldError {
+    /// Path input is empty or whitespace-only.
+    Missing,
+    /// Path does not exist or is not a directory.
+    NotDirectory,
+    /// Path sits inside a restricted Windows system location or filesystem root.
+    RestrictedLocation,
+}
+
+impl GameSetupPathFieldError {
+    /// Human-readable validation message for the Game folder field.
+    #[must_use]
+    pub const fn game_root_message(self) -> &'static str {
+        match self {
+            Self::Missing => "Select an existing game installation folder.",
+            Self::NotDirectory => "Game folder does not exist or is not a directory.",
+            Self::RestrictedLocation => {
+                "Selected game folder is in a restricted system location. Choose your actual game install folder."
+            }
+        }
+    }
+
+    /// Human-readable validation message for the Documents / INI folder field.
+    #[must_use]
+    pub const fn docs_root_message(self) -> &'static str {
+        match self {
+            Self::Missing => "Select an existing Documents / INI folder for this game.",
+            Self::NotDirectory => "Documents folder does not exist or is not a directory.",
+            Self::RestrictedLocation => {
+                "Selected Documents folder is in a restricted system location."
+            }
+        }
+    }
+}
+
+/// Structured validation result for Game Setup manual path entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameSetupPathsValidation {
+    /// Canonical XSE loader executable name for the active game (e.g. `f4se_loader.exe`, `f4sevr_loader.exe`).
+    pub xse_loader_name: &'static str,
+    /// Whether the active game's XSE loader was found under the supplied `game_root`.
+    pub xse_loader_found: bool,
+    /// Validation failure for `game_root`, when validated and invalid.
+    pub game_root_error: Option<GameSetupPathFieldError>,
+    /// Validation failure for `docs_root`, when validated and invalid.
+    pub docs_root_error: Option<GameSetupPathFieldError>,
+}
+
+impl GameSetupPathsValidation {
+    /// Returns `true` when every validated field passed without errors.
+    #[must_use]
+    pub const fn is_valid(&self) -> bool {
+        self.game_root_error.is_none() && self.docs_root_error.is_none()
+    }
+}
+
+/// Normalized accepted Game Setup paths ready to commit into **User Settings**.
+///
+/// Only the groups supplied by the caller are populated:
+/// - Supplying `game_root` populates both `game_root` and a normalized
+///   `game_executable` for the active game.
+/// - Supplying `docs_root` populates both `documents_root` and `ini_folder`
+///   to keep the `INI Folder Path` compatibility alias synchronized.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AcceptedGameSetupPaths {
+    /// Normalized game installation folder, when accepted.
+    pub game_root: Option<String>,
+    /// Normalized game executable path under `game_root`, when `game_root` is accepted.
+    pub game_executable: Option<String>,
+    /// Normalized Documents folder, when accepted.
+    pub documents_root: Option<String>,
+    /// Synchronized INI folder alias matching `documents_root`, when `docs_root` is accepted.
+    pub ini_folder: Option<String>,
+}
+
+impl AcceptedGameSetupPaths {
+    /// Returns `true` when no accepted path values are present.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.game_root.is_none()
+            && self.game_executable.is_none()
+            && self.documents_root.is_none()
+            && self.ini_folder.is_none()
+    }
+}
+
+/// Returns the canonical XSE loader executable name for `game`
+/// (for example `f4se_loader.exe` for Fallout 4 or `f4sevr_loader.exe` for Fallout 4 VR).
+#[must_use]
+pub fn game_setup_xse_loader_name(game: GameId) -> &'static str {
+    XseType::from_game_id(game).loader_name()
+}
+
+/// Runs **Game Setup Intake** from an already-opened [`GameSetupSettings`]
+/// group, resolving the **XSE Folder** log hint internally from
+/// `<installation_root>/CLASSIC Data`.
+///
+/// Never mutates **User Settings** or writes files. If inspecting the XSE log
+/// hint fails with [`XseLogError::Inspect`], the remaining checks still run
+/// and a `Warning` [`GameSetupCheck`] is appended to `XseVersion` and reflected
+/// in `rendered_report`.
+#[must_use]
+pub fn run_game_setup_intake_from_settings(
+    installation_root: &Path,
+    settings: &GameSetupSettings,
+) -> GameSetupIntakeResult {
+    let yaml_dir_data = installation_root.join("CLASSIC Data");
+    let mut intake = GameSetupIntake::from_user_settings(settings);
+    let mut inspect_warning: Option<String> = None;
+
+    match resolve_xse_log_for_scan(
+        &yaml_dir_data,
+        settings.managed_game().as_str(),
+        settings.game_version_selection().as_str(),
+        settings.documents_root().map(Path::new),
+    ) {
+        Ok(Some(xse_log)) => {
+            intake = intake.with_xse_log_path(xse_log);
+        }
+        Ok(None) => {}
+        Err(XseLogError::Inspect { path, source }) => {
+            inspect_warning = Some(format!(
+                "Could not inspect XSE log hint at {}: {source}",
+                path.display()
+            ));
+        }
+    }
+
+    let mut result = intake.run();
+    if let Some(message) = inspect_warning {
+        result.checks.push(GameSetupCheck::new(
+            GameSetupCheckKind::XseVersion,
+            GameSetupCheckState::Warning,
+            message,
+        ));
+        result.rendered_report = result.render_report();
+    }
+    result
+}
+
+/// Opens **User Settings** read-only at `installation_root` and runs
+/// [`run_game_setup_intake_from_settings`].
+///
+/// Never mutates **User Settings** or writes any files.
+#[must_use]
+pub fn run_game_setup_intake_for_installation(installation_root: &Path) -> GameSetupIntakeResult {
+    let settings = UserSettings::open(installation_root);
+    run_game_setup_intake_from_settings(installation_root, settings.game_setup_settings())
+}
+
+/// Runs **Game Setup Intake** from `settings` (on a blocking worker) and writes
+/// the canonical **Game Setup Report** via **Durable Publication**.
+pub async fn run_game_setup_scan_and_write_report(
+    installation_root: &Path,
+    settings: GameSetupSettings,
+) -> GameSetupScanOutcome {
+    let root = installation_root.to_path_buf();
+    let intake =
+        tokio::task::spawn_blocking(move || run_game_setup_intake_from_settings(&root, &settings))
+            .await
+            .unwrap_or_else(|err| {
+                let mut fallback = GameSetupIntake::new(GameId::Fallout4, "auto").run();
+                fallback
+                    .fatal_errors
+                    .push(format!("Game Setup scan task panicked: {err}"));
+                fallback.rendered_report = fallback.render_report();
+                fallback
+            });
+
+    let report = write_game_setup_report(installation_root, &intake).await;
+    GameSetupScanOutcome { intake, report }
+}
+
+/// Opens **User Settings** read-only at `installation_root`, runs **Game Setup
+/// Intake**, and writes the canonical **Game Setup Report** via **Durable
+/// Publication**.
+pub async fn run_game_setup_scan_and_write_report_for_installation(
+    installation_root: &Path,
+) -> GameSetupScanOutcome {
+    let root = installation_root.to_path_buf();
+    let settings = tokio::task::spawn_blocking(move || {
+        UserSettings::open(&root).game_setup_settings().clone()
+    })
+    .await
+    .unwrap_or_else(|_| {
+        UserSettings::open(installation_root)
+            .game_setup_settings()
+            .clone()
+    });
+    run_game_setup_scan_and_write_report(installation_root, settings).await
+}
+
+/// Synchronous variant of
+/// [`run_game_setup_scan_and_write_report_for_installation`] for worker threads
+/// (such as the C++ GUI `GameFilesWorker`) that already run off the UI thread.
+#[must_use]
+pub fn run_game_setup_scan_and_write_report_for_installation_sync(
+    installation_root: &Path,
+) -> GameSetupScanOutcome {
+    let intake = run_game_setup_intake_for_installation(installation_root);
+    let report = write_game_setup_report_sync(installation_root, &intake);
+    GameSetupScanOutcome { intake, report }
+}
+
+/// Validates manually entered `game_root` and/or `docs_root` values for `game`.
+///
+/// Passing `Some(raw)` validates that field (empty/whitespace -> `Missing`,
+/// non-existent or non-directory -> `NotDirectory`, restricted Windows system
+/// or root path -> `RestrictedLocation`). Passing `None` skips validation for
+/// that field.
+#[must_use]
+pub fn validate_game_setup_paths(
+    game: GameId,
+    game_root: Option<&str>,
+    docs_root: Option<&str>,
+) -> GameSetupPathsValidation {
+    let xse_type = XseType::from_game_id(game);
+    let xse_loader_name = xse_type.loader_name();
+    let mut xse_loader_found = false;
+
+    let game_root_error = game_root.and_then(|raw| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Some(GameSetupPathFieldError::Missing);
+        }
+        let path = Path::new(trimmed);
+        if !path.is_dir() {
+            return Some(GameSetupPathFieldError::NotDirectory);
+        }
+        xse_loader_found = is_xse_installed(path, xse_type);
+        if is_restricted_system_path(path) {
+            return Some(GameSetupPathFieldError::RestrictedLocation);
+        }
+        None
+    });
+
+    let docs_root_error = docs_root.and_then(|raw| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Some(GameSetupPathFieldError::Missing);
+        }
+        let path = Path::new(trimmed);
+        if !path.is_dir() {
+            return Some(GameSetupPathFieldError::NotDirectory);
+        }
+        if is_restricted_system_path(path) {
+            return Some(GameSetupPathFieldError::RestrictedLocation);
+        }
+        None
+    });
+
+    GameSetupPathsValidation {
+        xse_loader_name,
+        xse_loader_found,
+        game_root_error,
+        docs_root_error,
+    }
+}
+
+/// Normalizes accepted Game Setup paths for `game`.
+///
+/// - When `game_root` is non-empty, computes `game_executable` using
+///   `resolve_game_executable_name(game)` + `normalize_game_executable_path`
+///   (preserving `existing_game_executable` only if it is an existing file
+///   inside `game_root`, otherwise `<game_root>/<default_exe>`).
+/// - When `docs_root` is non-empty, sets both `documents_root` and `ini_folder`
+///   to the trimmed `docs_root` so `INI Folder Path` never drifts into a
+///   canonical alias conflict.
+#[must_use]
+pub fn normalize_accepted_game_setup_paths(
+    game: GameId,
+    selected_version: &str,
+    game_root: Option<&Path>,
+    docs_root: Option<&Path>,
+    existing_game_executable: Option<&Path>,
+) -> AcceptedGameSetupPaths {
+    let trimmed_game_root = game_root.and_then(trim_non_empty_path);
+    let trimmed_docs_root = docs_root.and_then(trim_non_empty_path);
+
+    let (game_root_str, game_executable_str) = match trimmed_game_root {
+        Some(root) => {
+            let fallback_exe = resolve_game_executable_name(game, selected_version);
+            let normalized_exe = normalize_game_executable_path(
+                existing_game_executable,
+                Some(&root),
+                &fallback_exe,
+            )
+            .map(|p| p.to_string_lossy().into_owned());
+            (Some(root.to_string_lossy().into_owned()), normalized_exe)
+        }
+        None => (None, None),
+    };
+
+    let (documents_root_str, ini_folder_str) = match trimmed_docs_root {
+        Some(docs) => {
+            let docs_str = docs.to_string_lossy().into_owned();
+            (Some(docs_str.clone()), Some(docs_str))
+        }
+        None => (None, None),
+    };
+
+    AcceptedGameSetupPaths {
+        game_root: game_root_str,
+        game_executable: game_executable_str,
+        documents_root: documents_root_str,
+        ini_folder: ini_folder_str,
+    }
+}
+
+/// Builds a caller-consented [`UserSettingsUpdate`] for accepted Game Setup
+/// paths without opening or persisting **User Settings** (ADR-0004).
+#[must_use]
+pub fn build_accepted_game_setup_paths_update(
+    game: GameId,
+    selected_version: &str,
+    game_root: Option<&Path>,
+    docs_root: Option<&Path>,
+    existing_game_executable: Option<&Path>,
+) -> UserSettingsUpdate {
+    let accepted = normalize_accepted_game_setup_paths(
+        game,
+        selected_version,
+        game_root,
+        docs_root,
+        existing_game_executable,
+    );
+    let mut update = UserSettingsUpdate::new();
+    if let Some(root) = accepted.game_root {
+        update = update.with_game_root(Some(root));
+    }
+    if let Some(exe) = accepted.game_executable {
+        update = update.with_game_executable(Some(exe));
+    }
+    if let Some(docs) = accepted.documents_root {
+        update = update.with_documents_root(Some(docs));
+    }
+    if let Some(ini) = accepted.ini_folder {
+        update = update.with_ini_folder(Some(ini));
+    }
+    update
+}
+
+fn trim_non_empty_path(path: &Path) -> Option<PathBuf> {
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+}
+
+#[cfg(test)]
+#[path = "game_setup_workflow_tests.rs"]
+mod tests;

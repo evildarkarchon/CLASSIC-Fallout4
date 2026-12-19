@@ -1,42 +1,139 @@
-//! Game file scanning bridge for CXX FFI.
+//! Game Setup bridge for CXX FFI (ADR-0020).
 //!
-//! Bridges `classic_scangame_core` for Game Setup Intake, the only scangame
-//! capability the CLI and GUI call. The per-checker sub-domains (BA2, INI, ENB,
-//! TOML, Wrye, Integrity, Crashgen) stay Rust-only behind that intake.
+//! Bridges `classic_scangame_core` for the four operations `classic-gui`
+//! consumes:
+//! - read-only **Game Setup Intake** with internal **XSE Folder** resolution
+//! - canonical **Game Setup Report** scan-and-write via **Durable Publication**
+//! - manual Game/Documents path validation (including restricted-path checks on
+//!   both folders and active-game XSE loader lookup)
+//! - accepted-path normalization (`game_executable` normalization + `ini_folder`
+//!   sync) prior to an explicit caller-consented **User Settings Update** commit
 
-use classic_scangame_core::{GameSetupIntake, GameSetupIntakeResult};
-use classic_user_settings_core::UserSettings;
+use classic_scangame_core::{
+    GameSetupIntakeResult, game_setup_xse_loader_name,
+    normalize_accepted_game_setup_paths as core_normalize_accepted_game_setup_paths,
+    requires_attention, run_game_setup_intake_for_installation,
+    run_game_setup_scan_and_write_report_for_installation_sync,
+    validate_game_setup_paths as core_validate_game_setup_paths,
+};
+use classic_shared_core::GameId;
 use classic_vocabulary::Vocabulary;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Game Setup Intake entry points
-// ─────────────────────────────────────────────────────────────────────────────
+fn parse_game_id_or_default(game_id: &str) -> GameId {
+    game_id.trim().parse::<GameId>().unwrap_or(GameId::Fallout4)
+}
 
-/// Opens typed User Settings and runs Game Setup Intake without mutating the snapshot or disk.
-///
-/// The optional XSE log remains an explicit caller fact because it is not persisted as part of
-/// the Game Setup settings group. Blank input means that no detection hint was supplied.
-fn run_game_setup_intake_from_user_settings(
-    classic_root: &str,
-    xse_log_path: &str,
-) -> ffi::GameSetupIntakeDto {
-    let settings = UserSettings::open(Path::new(classic_root));
-    let mut intake = GameSetupIntake::from_user_settings(settings.game_setup_settings());
-    if !xse_log_path.trim().is_empty() {
-        intake = intake.with_xse_log_path(PathBuf::from(xse_log_path));
+/// Opens typed User Settings read-only at `installation_root`, resolves the
+/// **XSE Folder** log hint internally, and runs **Game Setup Intake** without
+/// mutating settings or disk.
+fn run_game_setup_intake(installation_root: &str) -> ffi::GameSetupIntakeDto {
+    game_setup_result_to_dto(run_game_setup_intake_for_installation(Path::new(
+        installation_root,
+    )))
+}
+
+/// Opens typed User Settings read-only at `installation_root`, runs **Game
+/// Setup Intake** with internal **XSE Folder** log resolution, and writes the
+/// canonical **Game Setup Report** via **Durable Publication**.
+fn run_game_setup_scan_and_write_report(installation_root: &str) -> ffi::GameSetupScanReportDto {
+    let outcome =
+        run_game_setup_scan_and_write_report_for_installation_sync(Path::new(installation_root));
+    let attention = requires_attention(&outcome.intake);
+    let total_checks = outcome.intake.total_checks() as u32;
+    let rendered_report = outcome.intake.rendered_report;
+
+    match outcome.report {
+        Ok(written) => ffi::GameSetupScanReportDto {
+            rendered_report,
+            requires_attention: attention,
+            total_checks,
+            report_written: true,
+            report_path: written.path.to_string_lossy().into_owned(),
+            report_filename: written.filename,
+            write_error: String::new(),
+        },
+        Err(error) => ffi::GameSetupScanReportDto {
+            rendered_report,
+            requires_attention: attention,
+            total_checks,
+            report_written: false,
+            report_path: String::new(),
+            report_filename: String::new(),
+            write_error: error.to_string(),
+        },
     }
-    game_setup_result_to_dto(intake.run())
+}
+
+/// Validates manually selected `game_root` and/or `docs_root` values for
+/// `game_id`, enforcing directory existence and restricted-location checks on
+/// both folders.
+fn validate_game_setup_paths(
+    game_id: &str,
+    check_game_root: bool,
+    game_root: &str,
+    check_docs_root: bool,
+    docs_root: &str,
+) -> ffi::GameSetupPathsValidationDto {
+    let validation = core_validate_game_setup_paths(
+        parse_game_id_or_default(game_id),
+        check_game_root.then_some(game_root),
+        check_docs_root.then_some(docs_root),
+    );
+
+    ffi::GameSetupPathsValidationDto {
+        is_valid: validation.is_valid(),
+        xse_loader_name: validation.xse_loader_name.to_string(),
+        xse_loader_found: validation.xse_loader_found,
+        game_root_error: validation
+            .game_root_error
+            .map(|err| err.game_root_message().to_string())
+            .unwrap_or_default(),
+        docs_root_error: validation
+            .docs_root_error
+            .map(|err| err.docs_root_message().to_string())
+            .unwrap_or_default(),
+    }
+}
+
+/// Normalizes accepted Game Setup paths for `game_id` and `selected_version`:
+/// resolves `game_executable` under `game_root` when `game_root` is non-empty,
+/// and mirrors `documents_root` to `ini_folder` when `docs_root` is non-empty.
+fn normalize_accepted_game_setup_paths(
+    game_id: &str,
+    selected_version: &str,
+    game_root: &str,
+    docs_root: &str,
+    existing_game_executable: &str,
+) -> ffi::AcceptedGameSetupPathsDto {
+    let game_root_opt = (!game_root.trim().is_empty()).then(|| Path::new(game_root));
+    let docs_root_opt = (!docs_root.trim().is_empty()).then(|| Path::new(docs_root));
+    let existing_exe_opt =
+        (!existing_game_executable.trim().is_empty()).then(|| Path::new(existing_game_executable));
+
+    let accepted = core_normalize_accepted_game_setup_paths(
+        parse_game_id_or_default(game_id),
+        selected_version,
+        game_root_opt,
+        docs_root_opt,
+        existing_exe_opt,
+    );
+
+    ffi::AcceptedGameSetupPathsDto {
+        game_root: accepted.game_root.unwrap_or_default(),
+        game_executable: accepted.game_executable.unwrap_or_default(),
+        documents_root: accepted.documents_root.unwrap_or_default(),
+        ini_folder: accepted.ini_folder.unwrap_or_default(),
+    }
 }
 
 /// Converts a core intake result into the CXX DTO without changing proposal order.
-///
-/// `path_update_count` is derived from the emitted proposal vector. Paths cross the
-/// string-only CXX boundary with the bridge's existing lossy non-UTF-8 convention.
 fn game_setup_result_to_dto(result: GameSetupIntakeResult) -> ffi::GameSetupIntakeDto {
     let has_errors = result.has_errors();
+    let attention = requires_attention(&result);
     let total_checks = result.total_checks() as u32;
     let failed_checks = result.failed_checks() as u32;
+    let xse_loader_name = game_setup_xse_loader_name(result.game_id).to_string();
     let path_updates = result
         .path_updates
         .iter()
@@ -49,6 +146,7 @@ fn game_setup_result_to_dto(result: GameSetupIntakeResult) -> ffi::GameSetupInta
         rendered_report: result.rendered_report,
         status: result.status.as_str().to_string(),
         has_errors,
+        requires_attention: attention,
         total_checks,
         failed_checks,
         action_count: result.actions.len() as u32,
@@ -69,6 +167,7 @@ fn game_setup_result_to_dto(result: GameSetupIntakeResult) -> ffi::GameSetupInta
             .game_exe_path
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default(),
+        xse_loader_name,
     }
 }
 
@@ -78,22 +177,19 @@ fn game_setup_result_to_dto(result: GameSetupIntakeResult) -> ffi::GameSetupInta
 
 #[cxx::bridge(namespace = "classic::scangame")]
 mod ffi {
-    // ── Game Setup Intake DTOs ───────────────────────────────────────────────
     /// One caller-consent-gated path proposal discovered by Game Setup Intake.
     struct GameSetupPathUpdateDto {
         kind: String,
         path: String,
     }
 
-    /// Flattened Game Setup result with ordered consent-gated path proposals.
-    ///
-    /// `path_update_count` remains as a compatibility summary and always equals
-    /// `path_updates.len()`. UTF-8-representable paths are exact; other native path
-    /// values follow the bridge's established lossy string conversion.
+    /// Flattened Game Setup Intake result with ordered consent-gated path
+    /// proposals and the active game's XSE loader name.
     struct GameSetupIntakeDto {
         rendered_report: String,
         status: String,
         has_errors: bool,
+        requires_attention: bool,
         total_checks: u32,
         failed_checks: u32,
         action_count: u32,
@@ -102,15 +198,66 @@ mod ffi {
         game_root: String,
         docs_root: String,
         game_executable: String,
+        xse_loader_name: String,
+    }
+
+    /// Result of running Game Setup Intake and publishing the canonical
+    /// Game Setup Report via Durable Publication.
+    struct GameSetupScanReportDto {
+        rendered_report: String,
+        requires_attention: bool,
+        total_checks: u32,
+        report_written: bool,
+        report_path: String,
+        report_filename: String,
+        write_error: String,
+    }
+
+    /// Structured validation outcome for manually selected Game Setup paths.
+    struct GameSetupPathsValidationDto {
+        is_valid: bool,
+        xse_loader_name: String,
+        xse_loader_found: bool,
+        game_root_error: String,
+        docs_root_error: String,
+    }
+
+    /// Normalized accepted Game Setup paths ready for a User Settings commit.
+    struct AcceptedGameSetupPathsDto {
+        game_root: String,
+        game_executable: String,
+        documents_root: String,
+        ini_folder: String,
     }
 
     extern "Rust" {
-        // ── Game Setup Intake ───────────────────────────────────────────────
-        /// Open typed User Settings and run setup intake without writing any settings.
-        fn run_game_setup_intake_from_user_settings(
-            classic_root: &str,
-            xse_log_path: &str,
-        ) -> GameSetupIntakeDto;
+        /// Open typed User Settings read-only, resolve the XSE log hint
+        /// internally, and run Game Setup Intake without writing anything.
+        fn run_game_setup_intake(installation_root: &str) -> GameSetupIntakeDto;
+
+        /// Run settings-backed Game Setup Intake and write the canonical
+        /// Game Setup Report via Durable Publication.
+        fn run_game_setup_scan_and_write_report(installation_root: &str) -> GameSetupScanReportDto;
+
+        /// Validate manually selected game and/or documents folders for the
+        /// active game (existence, directory kind, and restricted locations).
+        fn validate_game_setup_paths(
+            game_id: &str,
+            check_game_root: bool,
+            game_root: &str,
+            check_docs_root: bool,
+            docs_root: &str,
+        ) -> GameSetupPathsValidationDto;
+
+        /// Normalize accepted Game Setup paths (game executable normalization
+        /// and INI folder synchronization) prior to committing User Settings.
+        fn normalize_accepted_game_setup_paths(
+            game_id: &str,
+            selected_version: &str,
+            game_root: &str,
+            docs_root: &str,
+            existing_game_executable: &str,
+        ) -> AcceptedGameSetupPathsDto;
     }
 }
 

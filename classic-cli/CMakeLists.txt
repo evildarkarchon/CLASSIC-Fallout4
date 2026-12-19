@@ -52,7 +52,6 @@ corrosion_add_cxxbridge(classic_cxx_bridge
         files.rs
         path.rs
         scangame.rs
-        xse.rs
         update.rs
         message.rs
         markdown.rs

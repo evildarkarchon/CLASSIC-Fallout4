@@ -4,88 +4,46 @@ version = "9.2.0"
 edition = "2024"
 rust-version = "1.96.0"
 authors = ["CLASSIC Development Team"]
-description = "Pure Rust business logic for game scanning and validation"
+description = "Pure Rust business logic for Game Setup Intake, Game Setup Reports, and FCX Mode configuration checks"
 repository = "https://github.com/evildarkarchon/CLASSIC-Fallout4"
 
 [lib]
-crate-type = ["rlib"] # Pure Rust library ONLY - NO Python bindings
+crate-type = ["rlib"] # Pure Rust library ONLY
 
 [dependencies]
 # CLASSIC core dependencies (pure Rust)
 classic-shared-core = { path = "../../foundation/classic-shared-core" }
 classic-vocabulary = { path = "../../foundation/classic-vocabulary" }
+classic-durable-publication = { path = "../classic-durable-publication" }
 classic-config-core = { path = "../classic-config-core" }
 classic-user-settings-core = { path = "../classic-user-settings-core" }
 classic-file-io-core = { path = "../classic-file-io-core" }
 classic-path-core = { path = "../classic-path-core" }
 classic-version-registry-core = { path = "../classic-version-registry-core" }
 classic-xse-core = { path = "../classic-xse-core" }
-# Game-target DDS rules for unpacked texture checks (#249)
-classic-resource-core = { path = "../classic-resource-core" }
 
-# Async runtime
-tokio = { workspace = true, features = ["full"] }
-futures = { workspace = true }
+# Async runtime (spawn_blocking for Durable Publication report writes)
+tokio = { workspace = true, features = ["fs", "rt", "macros"] }
 
-# File operations
+# File operations & timestamps
 walkdir = { workspace = true }
-ddsfile = { workspace = true }
 chrono = "0.4"
 
-# Configuration file processing
-sha2 = { workspace = true }
-strsim = { workspace = true }
+# FCX Mode mod INI parsing and encoding detection
 configparser = { workspace = true }
-toml = "0.8"
-
-# Encoding detection
-encoding_rs = { workspace = true }
 chardetng = { workspace = true }
 
-# HTML parsing
-scraper = { workspace = true }
-
-# Parsing and pattern matching
-regex = { workspace = true }
 # XSE loader / runtime DLL version comparison in Game Setup Intake
 semver = { workspace = true }
-memchr = { workspace = true }
-aho-corasick = { workspace = true }
 
-# Parallel processing
-rayon = { workspace = true }
-crossbeam = { workspace = true }
-num_cpus = { workspace = true }
-
-# Caching and concurrency
-dashmap = { workspace = true }
-parking_lot = { workspace = true }
-lru = { workspace = true }
-rustc-hash = { workspace = true }
-xxhash-rust = { workspace = true }
-
-# String optimization
-string_cache = { workspace = true }
-smartstring = { workspace = true }
-
-# Error handling
-anyhow = { workspace = true }
+# Error handling & logging
 thiserror = { workspace = true }
-
-# Logging
 log = { workspace = true }
-
-# Serialization
-serde = { workspace = true }
-serde_json = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
 # Synthesizes version-stamped loader executables for XSE version tests.
 classic-shared-core = { path = "../../foundation/classic-shared-core", features = ["test-support"] }
-
-[target.'cfg(windows)'.dependencies]
-ba2 = { workspace = true }
 
 [lints.rust]
 deprecated = "deny"
@@ -93,3 +51,6 @@ rust_2024_compatibility = "deny"
 unsafe_code = "deny"             # We don't use unsafe in CLASSIC
 missing_docs = "warn"            # Encourage documentation
 unused = "deny"
+
+[lints.cargo]
+unused_dependencies = "deny"

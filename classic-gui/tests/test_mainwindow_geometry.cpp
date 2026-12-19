@@ -222,24 +222,25 @@ void MainWindowGeometryTests::first_run_bootstraps_and_updates_local_yaml()
         return sourceText.mid(start, end - start);
     };
 
-    QVERIFY2(sourceText.contains(QStringLiteral("classic::config::save_local_yaml_paths")),
-             "Local YAML sync should delegate file creation and persistence to the Rust config bridge");
+    QVERIFY2(!sourceText.contains(QStringLiteral("classic::config::save_local_yaml_paths")),
+             "First-run setup must not write Game Local Facts (ADR-0020); User Settings is the sole persisted path store");
 
     const QString firstRunBody = extractFunctionBody(QStringLiteral("checkFirstRunPaths()"));
     QVERIFY2(!firstRunBody.isEmpty(), "Could not locate MainWindow::checkFirstRunPaths()");
 
-    const qsizetype intakeRun = firstRunBody.indexOf(QStringLiteral("run_game_setup_intake_from_user_settings"));
+    const qsizetype intakeRun = firstRunBody.indexOf(QStringLiteral("run_game_setup_intake("));
+    const qsizetype normalizePaths = firstRunBody.indexOf(QStringLiteral("normalize_accepted_game_setup_paths("));
     const qsizetype acceptedCommit = firstRunBody.indexOf(QStringLiteral("GuiUserSettings::commit"));
-    const qsizetype firstLocalYamlSync = firstRunBody.indexOf(QStringLiteral("saveLocalYamlPaths"));
 
-    QVERIFY2(firstLocalYamlSync >= 0,
-             "First-run path detection should persist the Fallout 4 Local YAML after successful path resolution");
-    QVERIFY2(intakeRun >= 0 && acceptedCommit > intakeRun && firstLocalYamlSync > acceptedCommit,
-             "First-run setup should run typed intake and commit accepted paths before syncing Local YAML");
+    QVERIFY2(intakeRun >= 0 && normalizePaths > intakeRun && acceptedCommit >= 0,
+             "First-run setup should run unified Rust intake, normalize accepted paths, and commit User Settings");
+    QVERIFY2(!firstRunBody.contains(QStringLiteral("saveLocalYamlPaths")),
+             "First-run setup must not write Local.yaml");
+    QVERIFY2(firstRunBody.contains(QStringLiteral("changes.iniFolder")),
+             "Accepted setup paths should keep iniFolder synchronized with documentsRoot");
     QVERIFY2(firstRunBody.contains(QStringLiteral("if (choice != QMessageBox::Yes)")),
-             "Rejecting detected paths should return before either User Settings or Local YAML is written");
-    QVERIFY2(firstRunBody.contains(QStringLiteral("if (hasAcceptedChanges)")) &&
-                 firstRunBody.contains(QStringLiteral("if (!commitChanges(changes))")),
+             "Rejecting detected paths should return before User Settings is written");
+    QVERIFY2(firstRunBody.contains(QStringLiteral("if (!commitChanges(changes))")),
              "Accepted detected and manual paths should enter one final atomic commit");
     QVERIFY2(firstRunBody.contains(QStringLiteral("m_guiSettings = classic::gui::GuiUserSettings::open(m_dataRoot)")),
              "A successful startup-path commit should refresh the same-session GUI snapshot");
@@ -257,8 +258,10 @@ void MainWindowGeometryTests::manual_path_dialog_validates_before_accepting()
     const QString sourceText = QString::fromUtf8(sourceFile.readAll());
     QVERIFY2(sourceText.contains(QStringLiteral("validateAndAccept")),
              "ManualPathDialog should route OK through validation before accepting");
-    QVERIFY2(sourceText.contains(QStringLiteral("check_restricted_path")),
-             "ManualPathDialog should reject restricted game paths");
+    QVERIFY2(sourceText.contains(QStringLiteral("classic::scangame::validate_game_setup_paths")),
+             "ManualPathDialog should validate both game and documents paths through Rust");
+    QVERIFY2(!sourceText.contains(QStringLiteral("classic::xse::")),
+             "ManualPathDialog must not hardcode F4SE via the retired classic::xse bridge");
     QVERIFY2(sourceText.contains(QStringLiteral("QMessageBox::warning")),
              "ManualPathDialog should show validation feedback when path checks fail");
 }

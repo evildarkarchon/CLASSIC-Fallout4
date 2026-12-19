@@ -1,200 +1,84 @@
 use super::*;
-use std::fs;
 use tempfile::TempDir;
 
-/// Helper: create a game root with some INI files
-fn setup_game_root(files: &[(&str, &str)]) -> TempDir {
+#[test]
+fn new_errors_when_game_root_is_missing_or_not_a_directory() {
     let temp = TempDir::new().unwrap();
-    for (name, content) in files {
-        fs::write(temp.path().join(name), content).unwrap();
-    }
-    temp
+    let missing = temp.path().join("does-not-exist");
+    let err = ConfigFileCache::new(&missing)
+        .err()
+        .expect("missing root should fail");
+    assert!(matches!(err, FcxConfigError::GameRootNotFound(path) if path == missing));
+
+    let file_path = temp.path().join("not-a-dir.txt");
+    std::fs::write(&file_path, "plain file").unwrap();
+    let err = ConfigFileCache::new(&file_path)
+        .err()
+        .expect("file root should fail");
+    assert!(matches!(err, FcxConfigError::GameRootAccess { path, .. } if path == file_path));
 }
 
 #[test]
-fn test_cache_creation_and_contains() {
-    let root = setup_game_root(&[
-        ("enblocal.ini", "[ENGINE]\nForceVSync=true\n"),
-        ("epo.ini", "[Particles]\niMaxDesired=10000\n"),
-    ]);
+fn get_str_preserves_inline_semicolon_values_and_decodes_latin1() {
+    let temp = TempDir::new().unwrap();
+    let ini_path = temp.path().join("ESPExplorer.ini");
+    std::fs::write(&ini_path, "[General]\nHotKey = ; F10\n").unwrap();
 
-    let cache = ConfigFileCache::new(root.path(), &[]).unwrap();
-    assert!(cache.contains("enblocal.ini"));
-    assert!(cache.contains("epo.ini"));
-    assert!(!cache.contains("nonexistent.ini"));
-}
+    // Non-UTF-8 (Windows-1252) INI file.
+    let latin_path = temp.path().join("f4ee.ini");
+    let mut bytes = b"[CharGen]\nbUnlockHeadParts=0\n; caf".to_vec();
+    bytes.push(0xE9);
+    bytes.push(b'\n');
+    std::fs::write(&latin_path, bytes).unwrap();
 
-#[test]
-fn test_get_str() {
-    let root = setup_game_root(&[("epo.ini", "[Particles]\niMaxDesired=10000\n")]);
-    let mut cache = ConfigFileCache::new(root.path(), &[]).unwrap();
-
-    let val = cache.get_str("epo.ini", "Particles", "iMaxDesired");
-    assert_eq!(val.as_deref(), Some("10000"));
-}
-
-#[test]
-fn test_get_bool() {
-    let root = setup_game_root(&[("enblocal.ini", "[ENGINE]\nForceVSync=true\n")]);
-    let mut cache = ConfigFileCache::new(root.path(), &[]).unwrap();
-
+    let mut cache = ConfigFileCache::new(temp.path()).unwrap();
+    assert!(cache.contains("espexplorer.ini"));
     assert_eq!(
-        cache.get_bool("enblocal.ini", "ENGINE", "ForceVSync"),
-        Some(true)
+        cache
+            .get_str("espexplorer.ini", "General", "HotKey")
+            .unwrap()
+            .as_deref(),
+        Some("; F10")
     );
-}
-
-#[test]
-fn test_get_int() {
-    let root = setup_game_root(&[("epo.ini", "[Particles]\niMaxDesired=5000\n")]);
-    let mut cache = ConfigFileCache::new(root.path(), &[]).unwrap();
-
     assert_eq!(
-        cache.get_int("epo.ini", "Particles", "iMaxDesired"),
-        Some(5000)
+        cache
+            .get_str("f4ee.ini", "CharGen", "bUnlockHeadParts")
+            .unwrap()
+            .as_deref(),
+        Some("0")
     );
-}
-
-#[test]
-fn test_get_float() {
-    let root = setup_game_root(&[(
-        "highfpsphysicsfix.ini",
-        "[Limiter]\nLoadingScreenFPS=600.0\n",
-    )]);
-    let mut cache = ConfigFileCache::new(root.path(), &[]).unwrap();
-
     assert_eq!(
-        cache.get_float("highfpsphysicsfix.ini", "Limiter", "LoadingScreenFPS"),
-        Some(600.0)
+        cache.get_str("missing.ini", "General", "HotKey").unwrap(),
+        None
     );
 }
 
 #[test]
-fn test_get_nonexistent_file() {
-    let root = setup_game_root(&[]);
-    let mut cache = ConfigFileCache::new(root.path(), &[]).unwrap();
+fn get_str_propagates_read_error_instead_of_swallowing_it() {
+    let temp = TempDir::new().unwrap();
+    let ini_path = temp.path().join("f4ee.ini");
+    std::fs::write(&ini_path, "[CharGen]\nbUnlockHeadParts=0\n").unwrap();
 
-    assert!(cache.get_str("nope.ini", "S", "K").is_none());
+    let mut cache = ConfigFileCache::new(temp.path()).unwrap();
+    // Remove the file after discovery so lazy read fails with NotFound.
+    std::fs::remove_file(&ini_path).unwrap();
+
+    let err = cache
+        .get_str("f4ee.ini", "CharGen", "bUnlockHeadParts")
+        .unwrap_err();
+    assert!(matches!(err, FcxConfigError::ReadFile { path, .. } if path == ini_path));
 }
 
 #[test]
-fn test_get_nonexistent_section() {
-    let root = setup_game_root(&[("epo.ini", "[Particles]\niMaxDesired=10000\n")]);
-    let mut cache = ConfigFileCache::new(root.path(), &[]).unwrap();
+fn get_str_propagates_parse_error_instead_of_swallowing_it() {
+    let temp = TempDir::new().unwrap();
+    let ini_path = temp.path().join("f4ee.ini");
+    // Unclosed section header triggers configparser parse failure.
+    std::fs::write(&ini_path, "[CharGen\nbUnlockHeadParts=0\n").unwrap();
 
-    assert!(cache.get_str("epo.ini", "NoSection", "K").is_none());
-}
-
-#[test]
-fn test_has_setting() {
-    let root = setup_game_root(&[("epo.ini", "[Particles]\niMaxDesired=10000\n")]);
-    let mut cache = ConfigFileCache::new(root.path(), &[]).unwrap();
-
-    assert!(cache.has_setting("epo.ini", "Particles", "iMaxDesired"));
-    assert!(!cache.has_setting("epo.ini", "Particles", "nope"));
-    assert!(!cache.has_setting("nope.ini", "S", "K"));
-}
-
-#[test]
-fn test_detect_issue_triggered() {
-    let root = setup_game_root(&[("epo.ini", "[Particles]\niMaxDesired=10000\n")]);
-    let mut cache = ConfigFileCache::new(root.path(), &[]).unwrap();
-
-    let issue = cache.detect_issue(
-        "epo.ini",
-        "Particles",
-        "iMaxDesired",
-        "5000",
-        "Particle count too high",
-        |val| val.trim().parse::<i64>().is_ok_and(|v| v > 5000),
-        IssueSeverity::Warning,
-    );
-
-    assert!(issue.is_some());
-    let issue = issue.unwrap();
-    assert_eq!(issue.setting, "iMaxDesired");
-    assert_eq!(issue.current_value, "10000");
-    assert_eq!(issue.recommended_value, "5000");
-}
-
-#[test]
-fn test_detect_issue_not_triggered() {
-    let root = setup_game_root(&[("epo.ini", "[Particles]\niMaxDesired=3000\n")]);
-    let mut cache = ConfigFileCache::new(root.path(), &[]).unwrap();
-
-    let issue = cache.detect_issue(
-        "epo.ini",
-        "Particles",
-        "iMaxDesired",
-        "5000",
-        "Particle count too high",
-        |val| val.trim().parse::<i64>().is_ok_and(|v| v > 5000),
-        IssueSeverity::Warning,
-    );
-
-    assert!(issue.is_none());
-}
-
-#[test]
-fn test_duplicate_detection() {
-    let root = TempDir::new().unwrap();
-    let sub1 = root.path().join("dir1");
-    let sub2 = root.path().join("dir2");
-    fs::create_dir(&sub1).unwrap();
-    fs::create_dir(&sub2).unwrap();
-
-    // Write identical content to detect as duplicate
-    let content = "[Section]\nkey=value\n";
-    fs::write(sub1.join("test.ini"), content).unwrap();
-    fs::write(sub2.join("test.ini"), content).unwrap();
-
-    let cache = ConfigFileCache::new(root.path(), &[]).unwrap();
-    assert!(cache.duplicate_files.contains_key("test.ini"));
-}
-
-#[test]
-fn test_game_root_not_found() {
-    let result = ConfigFileCache::new(Path::new("/nonexistent/game/root"), &[]);
-    assert!(result.is_err());
-}
-
-#[test]
-fn test_iter() {
-    let root = setup_game_root(&[("one.ini", "[S]\nk=v\n"), ("two.ini", "[S]\nk=v\n")]);
-    let cache = ConfigFileCache::new(root.path(), &[]).unwrap();
-
-    let names: Vec<&str> = cache.iter().map(|(name, _)| name).collect();
-    assert_eq!(names.len(), 2);
-    assert!(names.contains(&"one.ini"));
-    assert!(names.contains(&"two.ini"));
-}
-
-#[test]
-fn test_read_toml_value() {
-    let root = TempDir::new().unwrap();
-    let toml_path = root.path().join("config.toml");
-    fs::write(
-        &toml_path,
-        "[Patches]\nAchievements = true\nMaxStdIO = 2048\n",
-    )
-    .unwrap();
-
-    let val = read_toml_value(&toml_path, "Patches", "Achievements").unwrap();
-    assert_eq!(val, Some(toml::Value::Boolean(true)));
-
-    let val = read_toml_value(&toml_path, "Patches", "MaxStdIO").unwrap();
-    assert_eq!(val, Some(toml::Value::Integer(2048)));
-
-    let val = read_toml_value(&toml_path, "Patches", "Nonexistent").unwrap();
-    assert!(val.is_none());
-
-    let val = read_toml_value(&toml_path, "NoSection", "Key").unwrap();
-    assert!(val.is_none());
-}
-
-#[test]
-fn test_decode_with_detection_utf8() {
-    let text = "Hello, world!";
-    let (decoded, _encoding) = decode_with_detection(text.as_bytes());
-    assert_eq!(decoded, "Hello, world!");
+    let mut cache = ConfigFileCache::new(temp.path()).unwrap();
+    let err = cache
+        .get_str("f4ee.ini", "CharGen", "bUnlockHeadParts")
+        .unwrap_err();
+    assert!(matches!(err, FcxConfigError::ParseIni { path, .. } if path == ini_path));
 }

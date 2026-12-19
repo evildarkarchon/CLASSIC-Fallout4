@@ -74,9 +74,6 @@ private:
     void restoreTabGeometry(int tabIndex);
     bool validateCustomScanFolder(const QString& path);
     QString readCrashLogsDir() const;
-
-    /// Loads and validates the typed saved game and documents roots without interpreting raw settings keys.
-    bool loadValidatedGameAndDocsPaths(QString* gamePathOut, QString* docsPathOut) const;
     void checkForUpdates(bool explicitCheck);
     void updateTargetedInputUi();
     void installTargetedDropForwarding();
@@ -99,7 +96,7 @@ private slots:
     void onCustomFolderEdited();
     void onScanCrashLogs();
 
-    /// Runs background Game Setup Intake from the typed User Settings projection and an XSE hint.
+    /// Runs background Game Setup Intake and writes the canonical Game Setup Report via Rust.
     void onScanGameFiles();
     void onExit();
     void onCrashScanProgress(float percent, const QString& status, int completed, int total);
@@ -117,7 +114,8 @@ private slots:
     /// Retains the worker-owned run snapshot after the worker thread terminates.
     void onScanInstalledYamlDataResolved(const classic::gui::ScanRunInstalledYamlDataPresentation& installedYamlData);
     void onShowSettings();
-    void onGameFilesScanFinished(const QString& output, bool hasErrors, uint32_t totalChecks);
+    void onGameFilesScanFinished(const QString& output, bool requiresAttention, uint32_t totalChecks,
+                                 bool reportWritten, const QString& reportFilename, const QString& writeError);
     void onGameFilesScanError(const QString& message);
     void onBackupCompleted(const QString& message);
     void onBackupError(const QString& error);

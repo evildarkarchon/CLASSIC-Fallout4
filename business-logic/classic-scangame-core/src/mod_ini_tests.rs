@@ -1,173 +1,113 @@
 use super::*;
-use std::fs;
 use tempfile::TempDir;
 
-/// Helper: create a game root with files
-fn setup_game_root(files: &[(&str, &str)]) -> TempDir {
+#[test]
+fn check_fcx_config_issues_detects_all_four_fallout4_mod_issues() {
     let temp = TempDir::new().unwrap();
-    for (name, content) in files {
-        fs::write(temp.path().join(name), content).unwrap();
-    }
-    temp
-}
+    let plugins = temp.path().join("Data").join("F4SE").join("Plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
 
-#[test]
-fn test_scan_empty_directory() {
-    let root = setup_game_root(&[]);
-    let result = ModIniScanner::scan(root.path(), "Fallout4").unwrap();
+    std::fs::write(
+        plugins.join("ESPExplorer.ini"),
+        "[General]\nHotKey = ; F10\n",
+    )
+    .unwrap();
+    std::fs::write(plugins.join("EPO.ini"), "[Particles]\niMaxDesired = 8000\n").unwrap();
+    std::fs::write(
+        plugins.join("F4EE.ini"),
+        "[CharGen]\nbUnlockHeadParts = 0\nbUnlockTints = 0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        plugins.join("HighFPSPhysicsFix.ini"),
+        "[Limiter]\nLoadingScreenFPS = 350.0\n",
+    )
+    .unwrap();
 
-    assert!(result.message.is_empty());
-    assert!(result.issues.is_empty());
-    assert!(result.vsync_files.is_empty());
-    assert!(result.duplicates.is_empty());
-}
-
-#[test]
-fn test_console_command_detection() {
-    let root = setup_game_root(&[(
-        "fallout4.ini",
-        "[General]\nsStartingConsoleCommand=bat autoexec\n",
-    )]);
-
-    let result = ModIniScanner::scan(root.path(), "Fallout4").unwrap();
-    assert!(result.message.contains("sStartingConsoleCommand"));
-}
-
-#[test]
-fn test_vsync_detection() {
-    let root = setup_game_root(&[("enblocal.ini", "[ENGINE]\nForceVSync=true\n")]);
-
-    let result = ModIniScanner::scan(root.path(), "Fallout4").unwrap();
-    assert_eq!(result.vsync_files.len(), 1);
-    assert_eq!(result.vsync_files[0].setting, "ForceVSync");
-    assert!(result.message.contains("VSYNC"));
-}
-
-#[test]
-fn test_vsync_highfps_separate() {
-    let root = setup_game_root(&[(
-        "highfpsphysicsfix.ini",
-        "[Main]\nEnableVSync=true\n[Limiter]\nLoadingScreenFPS=600.0\n",
-    )]);
-
-    let result = ModIniScanner::scan(root.path(), "Fallout4").unwrap();
-    assert_eq!(result.vsync_files.len(), 1);
-    assert_eq!(result.vsync_files[0].setting, "EnableVSync");
-}
-
-#[test]
-fn test_epo_particle_issue() {
-    let root = setup_game_root(&[("epo.ini", "[Particles]\niMaxDesired=10000\n")]);
-
-    let result = ModIniScanner::scan(root.path(), "Fallout4").unwrap();
-    assert_eq!(result.issues.len(), 1);
-    assert_eq!(result.issues[0].setting, "iMaxDesired");
-    assert_eq!(result.issues[0].recommended_value, "5000");
-}
-
-#[test]
-fn test_epo_particle_ok() {
-    let root = setup_game_root(&[("epo.ini", "[Particles]\niMaxDesired=3000\n")]);
-
-    let result = ModIniScanner::scan(root.path(), "Fallout4").unwrap();
-    assert!(result.issues.is_empty());
-}
-
-#[test]
-fn test_f4ee_issues() {
-    let root = setup_game_root(&[(
-        "f4ee.ini",
-        "[CharGen]\nbUnlockHeadParts=0\nbUnlockTints=0\n",
-    )]);
-
-    let result = ModIniScanner::scan(root.path(), "Fallout4").unwrap();
-    assert_eq!(result.issues.len(), 2);
+    let issues = check_fcx_config_issues(temp.path(), GameId::Fallout4).unwrap();
+    assert_eq!(issues.len(), 5);
     assert!(
-        result
-            .issues
+        issues
             .iter()
-            .any(|i| i.setting == "bUnlockHeadParts")
+            .any(|i| i.setting == "HotKey" && i.recommended_value == "0x79")
     );
-    assert!(result.issues.iter().any(|i| i.setting == "bUnlockTints"));
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.setting == "iMaxDesired" && i.recommended_value == "5000")
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.setting == "bUnlockHeadParts" && i.recommended_value == "1")
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.setting == "bUnlockTints" && i.recommended_value == "1")
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.setting == "LoadingScreenFPS" && i.recommended_value == "600.0")
+    );
+
+    // Fallout 4 VR shares the Fallout 4 mod INI checks.
+    let vr_issues = check_fcx_config_issues(temp.path(), GameId::Fallout4VR).unwrap();
+    assert_eq!(vr_issues.len(), 5);
 }
 
 #[test]
-fn test_f4ee_no_issues_when_unlocked() {
-    let root = setup_game_root(&[(
-        "f4ee.ini",
-        "[CharGen]\nbUnlockHeadParts=1\nbUnlockTints=1\n",
-    )]);
+fn check_fcx_config_issues_ignores_compliant_settings_and_empty_roots() {
+    let temp = TempDir::new().unwrap();
+    assert!(
+        check_fcx_config_issues(temp.path(), GameId::Fallout4)
+            .unwrap()
+            .is_empty()
+    );
 
-    let result = ModIniScanner::scan(root.path(), "Fallout4").unwrap();
-    assert!(result.issues.is_empty());
+    let plugins = temp.path().join("Data").join("F4SE").join("Plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    std::fs::write(
+        plugins.join("ESPExplorer.ini"),
+        "[General]\nHotKey = 0x79\n",
+    )
+    .unwrap();
+    std::fs::write(plugins.join("EPO.ini"), "[Particles]\niMaxDesired = 5000\n").unwrap();
+    std::fs::write(
+        plugins.join("F4EE.ini"),
+        "[CharGen]\nbUnlockHeadParts = 1\nbUnlockTints = 1\n",
+    )
+    .unwrap();
+    std::fs::write(
+        plugins.join("HighFPSPhysicsFix.ini"),
+        "[Limiter]\nLoadingScreenFPS = 600.0\n",
+    )
+    .unwrap();
+
+    let issues = check_fcx_config_issues(temp.path(), GameId::Fallout4).unwrap();
+    assert!(issues.is_empty());
 }
 
 #[test]
-fn test_highfps_loading_fps_issue() {
-    let root = setup_game_root(&[(
-        "highfpsphysicsfix.ini",
-        "[Limiter]\nLoadingScreenFPS=120.0\n",
-    )]);
+fn check_fcx_config_issues_propagates_missing_root_and_malformed_targeted_ini() {
+    let temp = TempDir::new().unwrap();
+    let missing = temp.path().join("missing-root");
+    let err = check_fcx_config_issues(&missing, GameId::Fallout4).unwrap_err();
+    assert!(matches!(err, FcxConfigError::GameRootNotFound(path) if path == missing));
 
-    let result = ModIniScanner::scan(root.path(), "Fallout4").unwrap();
-    assert_eq!(result.issues.len(), 1);
-    assert_eq!(result.issues[0].setting, "LoadingScreenFPS");
+    // Malformed targeted INI must fail rather than silently returning Ok(vec![]).
+    let bad_ini = temp.path().join("f4ee.ini");
+    std::fs::write(&bad_ini, "[CharGen\nbUnlockHeadParts = 0\n").unwrap();
+    let err = check_fcx_config_issues(temp.path(), GameId::Fallout4).unwrap_err();
+    assert!(matches!(err, FcxConfigError::ParseIni { path, .. } if path == bad_ini));
 }
 
 #[test]
-fn test_espexplorer_hotkey_issue() {
-    let root = setup_game_root(&[("espexplorer.ini", "[General]\nHotKey=; F10\n")]);
+fn check_fcx_config_issues_ignores_malformed_unrelated_ini_files() {
+    let temp = TempDir::new().unwrap();
+    std::fs::write(temp.path().join("unrelated.ini"), "[Broken\nkey = val\n").unwrap();
 
-    let result = ModIniScanner::scan(root.path(), "Fallout4").unwrap();
-    assert_eq!(result.issues.len(), 1);
-    assert_eq!(result.issues[0].setting, "HotKey");
-    assert_eq!(result.issues[0].recommended_value, "0x79");
-}
-
-#[test]
-fn test_multiple_issues_combined() {
-    let root = setup_game_root(&[
-        ("epo.ini", "[Particles]\niMaxDesired=10000\n"),
-        ("f4ee.ini", "[CharGen]\nbUnlockHeadParts=0\n"),
-        ("enblocal.ini", "[ENGINE]\nForceVSync=true\n"),
-        (
-            "fallout4.ini",
-            "[General]\nsStartingConsoleCommand=bat autoexec\n",
-        ),
-    ]);
-
-    let result = ModIniScanner::scan(root.path(), "Fallout4").unwrap();
-
-    // 2 issues: EPO particle + F4EE head parts
-    assert_eq!(result.issues.len(), 2);
-    // 1 VSync entry
-    assert_eq!(result.vsync_files.len(), 1);
-    // Console command in message
-    assert!(result.message.contains("sStartingConsoleCommand"));
-    assert!(result.message.contains("VSYNC"));
-}
-
-#[test]
-fn test_nonexistent_game_root() {
-    let result = ModIniScanner::scan(Path::new("/nonexistent"), "Fallout4");
-    assert!(result.is_err());
-}
-
-#[test]
-fn test_duplicate_files() {
-    // The ModIniScanner uses "F4EE" whitelist for duplicate detection,
-    // so we need directories/files that match this pattern
-    let root = TempDir::new().unwrap();
-    let sub1 = root.path().join("F4EE");
-    let sub2 = root.path().join("other_F4EE");
-    fs::create_dir(&sub1).unwrap();
-    fs::create_dir(&sub2).unwrap();
-
-    let content = "[Section]\nkey=value\n";
-    fs::write(sub1.join("test.ini"), content).unwrap();
-    fs::write(sub2.join("test.ini"), content).unwrap();
-
-    let result = ModIniScanner::scan(root.path(), "Fallout4").unwrap();
-    assert!(!result.duplicates.is_empty());
-    assert!(result.message.contains("DUPLICATES"));
+    let issues = check_fcx_config_issues(temp.path(), GameId::Fallout4).unwrap();
+    assert!(issues.is_empty());
 }

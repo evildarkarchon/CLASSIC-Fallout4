@@ -2,14 +2,13 @@
 //! thin `App::execute` delegating to workspace/shell workflows, subscriptions, and multi-window
 //! view dispatch.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use classic_scan_presentation::PendingRecoveryWithPrompt;
 use classic_scanlog_core::scan_run::contract::Cancellation;
 use classic_user_settings_core::{
     CommitEligibility, IcedMainWindowTransition, IcedStateTransition, Revision, UserSettings,
-    UserSettingsUpdate,
 };
 use iced::keyboard::{
     self, Key,
@@ -163,9 +162,9 @@ impl App {
 
         let startup_intake_task =
             if settings.commit_eligibility() != CommitEligibility::BlockedUntrusted {
-                let intake = scan::game_files::build_game_setup_intake(&classic_root, &settings);
                 scan::game_files::startup_game_setup_intake_task(
-                    intake,
+                    classic_root.clone(),
+                    settings.game_setup_settings().clone(),
                     Message::StartupGameSetupIntakeFinished,
                 )
             } else {
@@ -873,9 +872,14 @@ impl App {
                 game_root,
                 docs_root,
             } => {
-                let update = UserSettingsUpdate::new()
-                    .with_game_root(Some(game_root))
-                    .with_documents_root(Some(docs_root));
+                let setup = base_settings.game_setup_settings();
+                let update = classic_scangame_core::build_accepted_game_setup_paths_update(
+                    setup.managed_game(),
+                    setup.game_version_selection().as_str(),
+                    Some(Path::new(&game_root)),
+                    Some(Path::new(&docs_root)),
+                    setup.game_executable().map(Path::new),
+                );
                 shell_workflow::commit_user_settings_update_task(
                     classic_root,
                     *base_settings,
