@@ -21,7 +21,7 @@ CLI integration test wrapper:
 pwsh -ExecutionPolicy Bypass -File classic-cli/test_cli.ps1
 ```
 
-> Policy: run C++ tests via wrapper scripts/CTest path, not by invoking test binaries directly.
+> Policy: run C++ tests via wrapper scripts/CTest path, not by invoking test binaries directly. For the full `build_cli.ps1` / `build_gui.ps1` parameter matrix (`-CTestName`, `-IntegrationTestName`, `-TestOnly`, `-Clean`, `-Install`, `-Package`) and platform notes, see [Build, Test, And CI Guide](../development/build-and-ci-guide.md).
 
 ### Rust workspace tests and quality gates
 

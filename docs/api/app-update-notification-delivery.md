@@ -146,13 +146,19 @@ The workflow reads its inputs from [`CLASSIC Data/app-notification.yaml`](../../
 8. **Pages smoke-test** — `cargo xtask app-notification smoke-pages --pages-path app-notification/manifest-latest.json` (also the default `--pages-path`); compares the live Pages response body against the staged `manifest.json` so notification-only republishes cannot pass against an older payload.
 9. **Clear prerelease flag** — `gh release edit --prerelease=false --latest=false` runs LAST, only after Pages has been proven to serve the new tag. Only now does the release become visible to `fetch_via_releases_fallback`. Running this step last keeps the Pages-first and Releases-API fallback channels on the same tag at every instant: a failure of step 7 or 8 leaves the release as a prerelease (invisible to fallback) while Pages-first clients still read the previous `manifest-latest.json`.
 
-### Local dry run
+### Local preflight and dry run
 
-Maintainers can exercise the publish ordering without pushing an `app-notification-v*` tag:
+Run these checks locally when modifying `CLASSIC Data/app-notification.yaml`, notification manifest semantics, or app-notification publish tooling (without pushing an `app-notification-v*` tag):
 
 ```powershell
-cargo xtask app-notification dry-run --workflow-tag app-notification-v9.2.0
+cargo xtask app-notification validate --source "CLASSIC Data/app-notification.yaml"
+$publishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+cargo xtask app-notification manifest --source "CLASSIC Data/app-notification.yaml" --output "$env:TEMP\classic-app-notification-manifest.json" --published-at $publishedAt
+cargo xtask app-notification dry-run --workflow-tag app-notification-v<VERSION> --published-at $publishedAt
+cargo test -p xtask --test app_notification
 ```
+
+Do not commit generated manifest previews or local `gh-pages` output. In `CLASSIC Data/app-notification.yaml`, `release_tag` is the advertised binary `v*` release, not the `app-notification-v*` workflow tag, and every `gh release` operation must preserve `--latest=false` so GitHub's latest release pointer stays on binary releases.
 
 The dry run validates the workflow tag before reading the source artifact, validates [`CLASSIC Data/app-notification.yaml`](../../CLASSIC%20Data/app-notification.yaml), resolves `published_at` the way the workflow does (`--published-at`, else the local tag's tagger or commit date, else the current UTC time unless `--require-existing-tag` is set), generates the same `manifest.json` bytes as the workflow, stages a local `releases/download/<tag>/manifest.json`, and stages `gh-pages/app-notification/manifest-latest.json` plus `manifest-<tag>.json` under the reported output directory (`--work-dir`, or a preserved temp directory). It then serves those files from localhost and runs the `verify-asset` and `smoke-pages` checks in-process against the staged bytes.
 

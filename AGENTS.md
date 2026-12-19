@@ -2,16 +2,13 @@
 
 This file provides always-on guidance for GitHub Copilot and other AI coding agents working in this repository.
 
-## Project Skills
+## Reference Documentation
 
-For CLASSIC-specific guidance that does not need to be injected on every prompt, use the project skill at `.agents/skills/classic-project-guide/`.
+For detailed command recipes, workflows, and contracts that do not need to stay inline here, read the targeted reference docs:
 
-- Skill entrypoint: `.agents/skills/classic-project-guide/SKILL.md`
-- Detailed reference: `references/repo-guide.md` relative to that `SKILL.md`
-
-`.agents/skills/` is the source of truth for every project skill. Other tool directories may carry mirrors — `.opencode/skills/` and `.claude/skills/` mirror `classic-project-guide`. When you change a skill under `.agents/skills/`, refresh its mirrors in the same change or they silently rot.
-
-If your environment does not support project skills, read the reference file next to the skill entrypoint before doing repo-specific build, test, bridge, or architecture work.
+- `docs/development/build-and-ci-guide.md` — validation command picker, `build_cli.ps1` / `build_gui.ps1` parameter matrix and recipes, Rust workspace commands, CI workflow map, and Windows/Linux platform notes.
+- `docs/development/repository-gates.md` — direct blocking CI repository gates (`cargo xtask` gates and crate/frontend audits).
+- `docs/api/README.md` — public Rust, CXX bridge (`docs/api/cxx-bridge-policy.md`), and update/publish delivery contracts (`docs/api/yaml-update-delivery.md`, `docs/api/app-update-notification-delivery.md`).
 
 ## Agent skills
 
@@ -59,4 +56,4 @@ For old-to-new path and command translations, see `docs/workspace-migration-matr
 - When running Rust or C++ MSVC-targeted commands from Git Bash, source `tools/use_msvc_from_git_bash.sh` first, or run commands through it, so Git's `usr/bin/link.exe` does not override the MSVC-compatible linker.
 - Belt-and-suspenders for the above: `cmake/ClassicLinkerCheck.cmake` is included by both `classic-gui/CMakeLists.txt` and `classic-cli/CMakeLists.txt` and validates the linker CMake resolved for the active MSVC/MSVC-ABI configure (falling back to PATH only when CMake has not resolved one yet). The guard still fails fast with `FATAL_ERROR` when it detects Git for Windows' `link.exe` or any other non-MSVC-compatible linker, but it no longer rejects a valid VS Code/CMake Tools configure just because Git's `usr/bin` appears earlier on PATH.
 - Repository tooling is `cargo xtask <command>` (the repo-root `xtask/` crate, which links no product crate; `cargo xtask --help` lists the commands, exit codes, and output format). The repository gates CI runs directly are in `docs/development/repository-gates.md`. The repository tracks no Python; there is no Python environment to set up.
-- The repo owns three disjoint tag namespaces: `v*` for binary releases, `yaml-data-v*` for YAML-data publishes, and `app-notification-v*` for app-update notifications. Never let a data or notification publish move GitHub's "latest release" pointer off a binary release — that is what `--latest=false` guards at every `gh release edit` step. Commands, preflights, and the full contract live in the project skill and `docs/api/app-update-notification-delivery.md`.
+- The repo owns three disjoint tag namespaces: `v*` for binary releases, `yaml-data-v*` for YAML-data publishes, and `app-notification-v*` for app-update notifications. Never let a data or notification publish move GitHub's "latest release" pointer off a binary release — that is what `--latest=false` guards at every `gh release edit` step. Commands, preflights, and the full contracts live in `docs/api/yaml-update-delivery.md` and `docs/api/app-update-notification-delivery.md`.

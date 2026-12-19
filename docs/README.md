@@ -22,6 +22,8 @@ For old-to-new workspace translations, see the [Workspace Migration Matrix](work
 - [`api/README.md`](api/README.md) - contributor-facing Rust API docs index
 - [`api/QUICK_START.md`](api/QUICK_START.md) — contributor quick start for current C++ + Rust workflows
 - [`architecture/ARCHITECTURE_OVERVIEW.md`](architecture/ARCHITECTURE_OVERVIEW.md) — architecture map and runtime boundaries
+- [`development/build-and-ci-guide.md`](development/build-and-ci-guide.md) — validation command picker, native C++ wrapper parameters/recipes, CI workflow map, and platform notes
+- [`development/repository-gates.md`](development/repository-gates.md) — direct blocking CI repository gates
 - [`development/RUST_INTEGRATION_GUIDE.md`](development/RUST_INTEGRATION_GUIDE.md) — Rust integration surfaces (the C++ bridge)
 - [`testing/TESTING_GUIDE_INDEX.md`](testing/TESTING_GUIDE_INDEX.md) — local/CI testing matrix and commands
 - [`RUST_DOCUMENTATION_INDEX.md`](RUST_DOCUMENTATION_INDEX.md) — Rust-focused index for active workspace docs

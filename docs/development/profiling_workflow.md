@@ -258,4 +258,4 @@ Pull requests automatically run benchmarks and compare against the `main` baseli
 ## Related Documentation
 
 - [Cache Patterns](./cache_patterns.md) - Caching strategies in CLASSIC
-- CI and platform notes - see the `CI And Platform Notes` section of `.agents/skills/classic-project-guide/references/repo-guide.md` (the former `ci_cd_guide.md` is archived at [`docs/archive/ci_cd_guide.md`](../archive/ci_cd_guide.md) and describes a retired single-workflow pipeline)
+- CI and platform notes - see [Build, Test, And CI Guide](./build-and-ci-guide.md#ci-workflows-and-platform-notes) (the former `ci_cd_guide.md` is archived at [`docs/archive/ci_cd_guide.md`](../archive/ci_cd_guide.md) and describes a retired single-workflow pipeline)

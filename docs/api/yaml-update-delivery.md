@@ -236,6 +236,18 @@ A YAML-data release is triggered by pushing a tag matching `yaml-data-v<YYYY>.<M
 7. **Deploys the manifest to GitHub Pages** — checks out (or initializes) the `gh-pages` branch, writes `yaml-data/manifest-latest.json` and `yaml-data/manifest-<tag>.json`, commits, pushes. The YAML-data and app-notification publishers share the `publish-gh-pages-${{ github.repository }}` concurrency group so only one maintainer job mutates the branch at a time. If the push or smoke test fails, the workflow exits non-zero for maintainer follow-up, but the matching release is already visible to fallback clients before any Pages pointer can advance.
 8. **Smoke-tests** `https://<owner>.github.io/<repo>/yaml-data/manifest-latest.json` via `cargo xtask yaml-data smoke-pages --expected-body-path …`, comparing the live Pages response bytes against the staged manifest (SHA-256). Same-tag republishes can keep the same `release_tag`, so tag-only smoke tests can pass before gh-pages propagates; strict-body mode retries for up to 180s to absorb Pages propagation lag.
 
+### Local preflight validation
+
+Run these checks locally when modifying shippable YAML databases under `CLASSIC Data/databases/`, `client-schema-ranges.yaml`, schema-version rules, or YAML publish tooling:
+
+```powershell
+cargo test -p classic-config-core --lib client_schema
+cargo xtask yaml-data validate --databases-dir "CLASSIC Data/databases" --schema-ranges "CLASSIC Data/databases/client-schema-ranges.yaml"
+cargo test -p xtask
+```
+
+Do not commit generated staging directories, manifest previews, or local `gh-pages` output. The blocking `xtask-linux` job in `ci-rust.yml` runs `cargo xtask yaml-data validate` on every pull request; `.github/workflows/publish-yaml-data.yml` runs only on pushed `yaml-data-v*` tags.
+
 ### One-time Pages setup (per repository)
 
 GitHub Pages must be enabled for the repo with source = `gh-pages` branch, `/ (root)` folder. This is a manual setting in **Settings → Pages** that cannot be applied by the workflow itself. Once enabled it persists; document this in the repo's maintainer notes so a fresh fork doesn't silently break the smoke-test step on first publish.
