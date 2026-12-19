@@ -177,8 +177,105 @@ TEST_CASE("CXX run_game_setup_intake reports checks, XSE loader name, and read-o
         REQUIRE(filename.rfind("GameFiles-", 0) == 0);
         REQUIRE(filename.find('_') == std::string::npos);
         REQUIRE(fs::is_regular_file(fs::path(std::string(result.report_path))));
-        REQUIRE(result.total_checks == 12u);
+        REQUIRE(result.total_checks == 13u);
         REQUIRE(result.requires_attention);
+    }
+
+    SECTION("scan-and-write reports non-compliant unpacked DDS and BA2 DX10 texture dimensions") {
+        TemporaryDirectory temp("classic-bridge-texture-compliance");
+        seed_starfield_tree(temp.path(), true);
+
+        auto append_u16_le = [](std::string& out, uint16_t v) {
+            out.push_back(static_cast<char>(v & 0xFFu));
+            out.push_back(static_cast<char>((v >> 8u) & 0xFFu));
+        };
+        auto append_u32_le = [](std::string& out, uint32_t v) {
+            out.push_back(static_cast<char>(v & 0xFFu));
+            out.push_back(static_cast<char>((v >> 8u) & 0xFFu));
+            out.push_back(static_cast<char>((v >> 16u) & 0xFFu));
+            out.push_back(static_cast<char>((v >> 24u) & 0xFFu));
+        };
+        auto append_u64_le = [&](std::string& out, uint64_t v) {
+            append_u32_le(out, static_cast<uint32_t>(v & 0xFFFF'FFFFu));
+            append_u32_le(out, static_cast<uint32_t>((v >> 32u) & 0xFFFF'FFFFu));
+        };
+        auto make_dds = [](uint32_t width, uint32_t height) {
+            std::string bytes(128, '\0');
+            bytes[0] = 'D';
+            bytes[1] = 'D';
+            bytes[2] = 'S';
+            bytes[3] = ' ';
+            auto put_u32 = [&](size_t off, uint32_t v) {
+                bytes[off] = static_cast<char>(v & 0xFFu);
+                bytes[off + 1] = static_cast<char>((v >> 8u) & 0xFFu);
+                bytes[off + 2] = static_cast<char>((v >> 16u) & 0xFFu);
+                bytes[off + 3] = static_cast<char>((v >> 24u) & 0xFFu);
+            };
+            put_u32(4, 124u);
+            put_u32(8, 0x1007u);
+            put_u32(12, height);
+            put_u32(16, width);
+            put_u32(76, 32u);
+            put_u32(80, 0x4u);
+            bytes[84] = 'D';
+            bytes[85] = 'X';
+            bytes[86] = 'T';
+            bytes[87] = '5';
+            return bytes;
+        };
+
+        const auto textures_dir = temp.path() / "Game" / "Data" / "Textures" / "armor";
+        write_bytes(textures_dir / "valid_rect.dds", make_dds(1024u, 512u));
+        write_bytes(textures_dir / "bad_odd.dds", make_dds(1023u, 511u));
+        write_bytes(textures_dir / "bad_mod2.dds", make_dds(1022u, 512u));
+
+        // Build a minimal 2-entry BA2 v7 DX10 archive (one valid 1024x1024, one invalid 1023x512).
+        std::string ba2;
+        const uint64_t string_table_offset = 24u + 2u * 24u;
+        ba2.append("BTDX", 4);
+        append_u32_le(ba2, 7u);
+        ba2.append("DX10", 4);
+        append_u32_le(ba2, 2u);
+        append_u64_le(ba2, string_table_offset);
+        auto append_dx10_entry = [&](uint32_t hash, uint16_t width, uint16_t height) {
+            append_u32_le(ba2, hash);
+            ba2.append("dds\0", 4);
+            append_u32_le(ba2, 0x11223344u);
+            ba2.push_back('\0');
+            ba2.push_back('\0'); // chunk_count = 0
+            append_u16_le(ba2, 24u);
+            append_u16_le(ba2, height);
+            append_u16_le(ba2, width);
+            ba2.push_back(1);
+            ba2.push_back(71);
+            ba2.push_back(0);
+            ba2.push_back(8);
+        };
+        append_dx10_entry(1u, 1024u, 1024u);
+        append_dx10_entry(2u, 1023u, 512u);
+        const std::string ok_name = "textures\\mod\\ok_square.dds";
+        const std::string bad_name = "textures\\mod\\bad_width.dds";
+        append_u16_le(ba2, static_cast<uint16_t>(ok_name.size()));
+        ba2.append(ok_name);
+        append_u16_le(ba2, static_cast<uint16_t>(bad_name.size()));
+        ba2.append(bad_name);
+        write_bytes(temp.path() / "Game" / "Data" / "Mod - Textures.ba2", ba2);
+
+        const auto result = classic::scangame::run_game_setup_scan_and_write_report(temp.path().string());
+        const std::string rendered(result.rendered_report);
+        const std::string on_disk = read_bytes(fs::path(std::string(result.report_path)));
+
+        REQUIRE(result.report_written);
+        REQUIRE(result.requires_attention);
+        REQUIRE(result.total_checks == 13u);
+        REQUIRE(rendered.find("[failed] texture_dimensions:") != std::string::npos);
+        REQUIRE(rendered.find("Data/Textures/armor/bad_odd.dds (1023x511") != std::string::npos);
+        REQUIRE(rendered.find("Data/Textures/armor/bad_mod2.dds (1022x512") != std::string::npos);
+        REQUIRE(rendered.find("Data/Mod - Textures.ba2 :: textures/mod/bad_width.dds (1023x512") != std::string::npos);
+        REQUIRE(rendered.find("valid_rect.dds") == std::string::npos);
+        REQUIRE(rendered.find("ok_square.dds") == std::string::npos);
+        REQUIRE(on_disk.find("Data/Textures/armor/bad_odd.dds (1023x511") != std::string::npos);
+        REQUIRE(on_disk.find("Data/Mod - Textures.ba2 :: textures/mod/bad_width.dds (1023x512") != std::string::npos);
     }
 
     SECTION("validate and normalize accepted paths enforce restricted docs and sync ini_folder") {

@@ -64,6 +64,110 @@ fn test_run_game_setup_scan_and_write_report_writes_canonical_hyphenated_report(
 }
 
 #[test]
+fn test_run_game_setup_scan_and_write_report_reports_non_compliant_dds_and_ba2_textures() {
+    use classic_scangame_core::texture_compliance::test_support::{
+        SyntheticBa2Entry, build_ba2_dx10, build_dds_header,
+    };
+
+    let root = TempDir::new().expect("temp dir");
+    let game_root = root.path().join("Starfield");
+    let docs_root = root.path().join("Docs");
+    let textures_dir = game_root.join("Data").join("Textures").join("armor");
+    fs::create_dir_all(&textures_dir).expect("textures dir");
+    fs::create_dir_all(&docs_root).expect("docs dir");
+    fs::write(game_root.join("Starfield.exe"), b"stub").expect("exe");
+    fs::write(docs_root.join("Starfield.ini"), "[General]\n").expect("ini");
+
+    fs::write(
+        textures_dir.join("valid_rect.dds"),
+        build_dds_header(1024, 512, false),
+    )
+    .expect("valid dds");
+    fs::write(
+        textures_dir.join("invalid_odd.dds"),
+        build_dds_header(1023, 511, false),
+    )
+    .expect("invalid odd dds");
+    fs::write(
+        textures_dir.join("invalid_mod2.dds"),
+        build_dds_header(1022, 512, false),
+    )
+    .expect("invalid mod2 dds");
+    fs::write(
+        game_root.join("Data").join("Mod - Textures.ba2"),
+        build_ba2_dx10(
+            7,
+            &[
+                SyntheticBa2Entry {
+                    name: r"textures\mod\valid_square.dds",
+                    width: 1024,
+                    height: 1024,
+                    chunk_count: 1,
+                },
+                SyntheticBa2Entry {
+                    name: r"textures\mod\invalid_width.dds",
+                    width: 1023,
+                    height: 512,
+                    chunk_count: 1,
+                },
+            ],
+            true,
+        ),
+    )
+    .expect("ba2");
+
+    let settings = format!(
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "CLASSIC_Settings:\n",
+            "  Managed Game: Starfield\n",
+            "  Game Version: Original\n",
+            "  Game Folder Path: '{}'\n",
+            "  Game EXE Path: '{}'\n",
+            "  Documents Folder Path: '{}'\n",
+        ),
+        game_root.display(),
+        game_root.join("Starfield.exe").display(),
+        docs_root.display(),
+    );
+    fs::write(root.path().join("CLASSIC Settings.yaml"), settings).expect("settings");
+
+    let result = run_game_setup_scan_and_write_report(&root.path().display().to_string());
+
+    assert!(result.report_written, "error: {}", result.write_error);
+    assert!(result.requires_attention);
+    assert_eq!(result.total_checks, 13);
+    assert!(
+        result
+            .rendered_report
+            .contains("[failed] texture_dimensions:")
+    );
+    assert!(
+        result
+            .rendered_report
+            .contains("Data/Textures/armor/invalid_odd.dds (1023x511")
+    );
+    assert!(
+        result
+            .rendered_report
+            .contains("Data/Textures/armor/invalid_mod2.dds (1022x512")
+    );
+    assert!(
+        result
+            .rendered_report
+            .contains("Data/Mod - Textures.ba2 :: textures/mod/invalid_width.dds (1023x512")
+    );
+    assert!(!result.rendered_report.contains("valid_rect.dds"));
+    assert!(!result.rendered_report.contains("valid_square.dds"));
+
+    let written = fs::read_to_string(&result.report_path).expect("read report");
+    assert!(written.contains("Data/Textures/armor/invalid_odd.dds (1023x511"));
+    assert!(
+        written.contains("Data/Mod - Textures.ba2 :: textures/mod/invalid_width.dds (1023x512")
+    );
+}
+
+#[test]
 fn test_validate_and_normalize_game_setup_paths_enforce_restricted_docs_and_sync_ini_folder() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")

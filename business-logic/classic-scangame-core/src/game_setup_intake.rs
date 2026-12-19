@@ -141,6 +141,8 @@ pub enum GameSetupCheckKind {
     AddressLibrary,
     /// XSE script file hashes.
     XseScriptHashes,
+    /// Unpacked DDS and BA2 DX10 texture dimension compliance.
+    TextureDimensions,
 }
 
 impl Vocabulary for GameSetupCheckKind {
@@ -157,6 +159,7 @@ impl Vocabulary for GameSetupCheckKind {
         Self::XseLoaderVersion,
         Self::AddressLibrary,
         Self::XseScriptHashes,
+        Self::TextureDimensions,
     ];
 
     /// These tokens are frozen and are the exact strings the inherent `as_str`
@@ -175,6 +178,7 @@ impl Vocabulary for GameSetupCheckKind {
             Self::XseLoaderVersion => "xse_loader_version",
             Self::AddressLibrary => "address_library",
             Self::XseScriptHashes => "xse_script_hashes",
+            Self::TextureDimensions => "texture_dimensions",
         }
     }
 
@@ -197,6 +201,7 @@ impl Vocabulary for GameSetupCheckKind {
             Self::XseLoaderVersion => "XSE loader version",
             Self::AddressLibrary => "Address Library",
             Self::XseScriptHashes => "XSE script hashes",
+            Self::TextureDimensions => "texture dimensions",
         }
     }
 }

@@ -584,6 +584,82 @@ fn game_files_scan_writes_autoscan_report_and_atomic_setup_path_commit_persists(
 }
 
 #[test]
+fn game_files_scan_reports_non_compliant_unpacked_dds_and_ba2_dx10_textures() {
+    use classic_scangame_core::texture_compliance::test_support::{
+        SyntheticBa2Entry, build_ba2_dx10, build_dds_header,
+    };
+
+    let temp = TempDir::new().expect("temp dir");
+    let game_dir = temp.path().join("FakeGame");
+    let docs_dir = temp.path().join("FakeDocs");
+    let textures_dir = game_dir.join("Data").join("Textures").join("props");
+    std::fs::create_dir_all(&textures_dir).unwrap();
+    std::fs::create_dir_all(&docs_dir).unwrap();
+    std::fs::write(game_dir.join("Fallout4.exe"), b"stub").unwrap();
+    std::fs::write(
+        textures_dir.join("valid_rect.dds"),
+        build_dds_header(1024, 512, false),
+    )
+    .unwrap();
+    std::fs::write(
+        textures_dir.join("bad_mod2.dds"),
+        build_dds_header(1022, 512, false),
+    )
+    .unwrap();
+    std::fs::write(
+        game_dir.join("Data").join("Mod - Textures.ba2"),
+        build_ba2_dx10(
+            7,
+            &[
+                SyntheticBa2Entry {
+                    name: r"textures\mod\ok_square.dds",
+                    width: 1024,
+                    height: 1024,
+                    chunk_count: 1,
+                },
+                SyntheticBa2Entry {
+                    name: r"textures\mod\bad_both.dds",
+                    width: 1023,
+                    height: 511,
+                    chunk_count: 1,
+                },
+            ],
+            true,
+        ),
+    )
+    .unwrap();
+
+    let initial = prepare_interactive_startup(temp.path()).settings;
+    let setup = initial.game_setup_settings();
+    let update = classic_scangame_core::build_accepted_game_setup_paths_update(
+        setup.managed_game(),
+        setup.game_version_selection().as_str(),
+        Some(&game_dir),
+        Some(&docs_dir),
+        None,
+    );
+    let committed = commit_user_settings_update_blocking(temp.path(), &initial, update)
+        .into_simple_result()
+        .expect("commit should succeed");
+
+    let outcome = get_runtime()
+        .block_on(run_game_files_scan_and_write_report(
+            temp.path().to_path_buf(),
+            committed.game_setup_settings().clone(),
+        ))
+        .expect("Game Files scan should write report");
+
+    assert!(outcome.failed_checks >= 1);
+    assert!(outcome.report.requires_attention);
+    let on_disk = std::fs::read_to_string(&outcome.report.path).unwrap();
+    assert!(on_disk.contains("[failed] texture_dimensions:"));
+    assert!(on_disk.contains("Data/Textures/props/bad_mod2.dds (1022x512"));
+    assert!(on_disk.contains("Data/Mod - Textures.ba2 :: textures/mod/bad_both.dds (1023x511"));
+    assert!(!on_disk.contains("valid_rect.dds"));
+    assert!(!on_disk.contains("ok_square.dds"));
+}
+
+#[test]
 fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_workflow() {
     let temp = TempDir::new().expect("temp dir");
     let settings = prepare_interactive_startup(temp.path()).settings;

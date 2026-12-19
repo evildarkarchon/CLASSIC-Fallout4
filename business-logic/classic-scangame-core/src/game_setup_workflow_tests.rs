@@ -198,3 +198,187 @@ fn run_game_setup_scan_and_write_report_for_installation_sync_publishes_report()
         outcome.intake.requires_attention()
     );
 }
+
+#[test]
+fn game_setup_scan_and_write_report_includes_texture_compliance_while_startup_intake_stays_fast() {
+    use crate::texture_compliance::test_support::{
+        SyntheticBa2Entry, build_ba2_dx10, build_dds_header,
+    };
+
+    let root = TempDir::new().unwrap();
+    let game_dir = root.path().join("StarfieldGame");
+    let docs_dir = root.path().join("StarfieldDocs");
+    let textures_dir = game_dir.join("Data").join("Textures").join("props");
+    std::fs::create_dir_all(&textures_dir).unwrap();
+    std::fs::create_dir_all(&docs_dir).unwrap();
+    std::fs::write(game_dir.join("Starfield.exe"), b"stub").unwrap();
+    std::fs::write(docs_dir.join("Starfield.ini"), "[General]\n").unwrap();
+    std::fs::write(docs_dir.join("StarfieldPrefs.ini"), "[General]\n").unwrap();
+    std::fs::write(
+        docs_dir.join("StarfieldCustom.ini"),
+        "[Archive]\nbInvalidateOlderFiles=1\nsResourceDataDirsFinal=\n",
+    )
+    .unwrap();
+
+    // Seed compliant + non-compliant unpacked DDS textures and a BA2 DX10 archive.
+    std::fs::write(
+        textures_dir.join("valid_rect.dds"),
+        build_dds_header(1024, 512, false),
+    )
+    .unwrap();
+    std::fs::write(
+        textures_dir.join("invalid_odd.dds"),
+        build_dds_header(1023, 511, false),
+    )
+    .unwrap();
+    std::fs::write(
+        textures_dir.join("invalid_mod2.dds"),
+        build_dds_header(1022, 512, false),
+    )
+    .unwrap();
+    std::fs::write(
+        game_dir.join("Data").join("CustomMod - Textures.ba2"),
+        build_ba2_dx10(
+            7,
+            &[
+                SyntheticBa2Entry {
+                    name: r"textures\custom\ok.dds",
+                    width: 1024,
+                    height: 1024,
+                    chunk_count: 1,
+                },
+                SyntheticBa2Entry {
+                    name: r"textures\custom\bad_width.dds",
+                    width: 1023,
+                    height: 512,
+                    chunk_count: 1,
+                },
+            ],
+            true,
+        ),
+    )
+    .unwrap();
+
+    let settings_yaml = format!(
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "CLASSIC_Settings:\n",
+            "  Managed Game: Starfield\n",
+            "  Game Version: Original\n",
+            "  Game Folder Path: '{}'\n",
+            "  Game EXE Path: '{}'\n",
+            "  Documents Folder Path: '{}'\n",
+        ),
+        game_dir.display(),
+        game_dir.join("Starfield.exe").display(),
+        docs_dir.display(),
+    );
+    std::fs::write(root.path().join("CLASSIC Settings.yaml"), settings_yaml).unwrap();
+
+    // Fast startup intake must NOT run the full texture scan.
+    let startup_intake = run_game_setup_intake_for_installation(root.path());
+    assert!(
+        !startup_intake
+            .checks
+            .iter()
+            .any(|check| check.kind == GameSetupCheckKind::TextureDimensions),
+        "startup intake should stay fast and omit full texture dimension scan"
+    );
+
+    // Full Game Files scan-and-write MUST scan unpacked DDS + BA2 DX10 and list every violation.
+    let outcome = run_game_setup_scan_and_write_report_for_installation_sync(root.path());
+    let textures = outcome
+        .textures
+        .as_ref()
+        .expect("resolved game root should produce a texture compliance report");
+    assert_eq!(textures.unpacked_scanned, 3);
+    assert_eq!(textures.ba2_archives_scanned, 1);
+    assert_eq!(textures.ba2_entries_scanned, 2);
+    assert_eq!(textures.findings.len(), 3);
+
+    let texture_check = outcome
+        .intake
+        .checks
+        .iter()
+        .find(|check| check.kind == GameSetupCheckKind::TextureDimensions)
+        .expect("scan outcome should include texture_dimensions check");
+    assert_eq!(texture_check.state, GameSetupCheckState::Failed);
+    assert_eq!(texture_check.details.len(), 3);
+
+    let written = outcome.report.expect("report write should succeed");
+    let markdown = std::fs::read_to_string(&written.path).unwrap();
+    assert!(markdown.contains("[failed] texture_dimensions:"));
+    assert!(markdown.contains("Data/Textures/props/invalid_odd.dds (1023x511"));
+    assert!(markdown.contains("Data/Textures/props/invalid_mod2.dds (1022x512"));
+    assert!(
+        markdown
+            .contains("Data/CustomMod - Textures.ba2 :: textures/custom/bad_width.dds (1023x512")
+    );
+    assert!(!markdown.contains("valid_rect.dds"));
+    assert!(!markdown.contains("textures/custom/ok.dds"));
+}
+
+#[test]
+fn game_setup_scan_and_write_report_passes_texture_check_when_all_textures_compliant() {
+    use crate::texture_compliance::test_support::{
+        SyntheticBa2Entry, build_ba2_dx10, build_dds_header,
+    };
+
+    let root = TempDir::new().unwrap();
+    let game_dir = root.path().join("StarfieldGame");
+    let docs_dir = root.path().join("StarfieldDocs");
+    let textures_dir = game_dir.join("Data").join("Textures");
+    std::fs::create_dir_all(&textures_dir).unwrap();
+    std::fs::create_dir_all(&docs_dir).unwrap();
+    std::fs::write(game_dir.join("Starfield.exe"), b"stub").unwrap();
+    std::fs::write(
+        textures_dir.join("ok_rect.dds"),
+        build_dds_header(1024, 512, false),
+    )
+    .unwrap();
+    std::fs::write(
+        game_dir.join("Data").join("Clean - Textures.ba2"),
+        build_ba2_dx10(
+            8,
+            &[SyntheticBa2Entry {
+                name: r"textures\ok_square.dds",
+                width: 1024,
+                height: 1024,
+                chunk_count: 1,
+            }],
+            true,
+        ),
+    )
+    .unwrap();
+
+    let settings_yaml = format!(
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "CLASSIC_Settings:\n",
+            "  Managed Game: Starfield\n",
+            "  Game Version: Original\n",
+            "  Game Folder Path: '{}'\n",
+            "  Game EXE Path: '{}'\n",
+            "  Documents Folder Path: '{}'\n",
+        ),
+        game_dir.display(),
+        game_dir.join("Starfield.exe").display(),
+        docs_dir.display(),
+    );
+    std::fs::write(root.path().join("CLASSIC Settings.yaml"), settings_yaml).unwrap();
+
+    let outcome = classic_shared_core::get_runtime().block_on(
+        run_game_setup_scan_and_write_report_for_installation(root.path()),
+    );
+    let texture_check = outcome
+        .intake
+        .checks
+        .iter()
+        .find(|check| check.kind == GameSetupCheckKind::TextureDimensions)
+        .expect("scan outcome should include texture_dimensions check");
+    assert_eq!(texture_check.state, GameSetupCheckState::Passed);
+    assert!(texture_check.details.is_empty());
+
+    let written = outcome.report.expect("report write should succeed");
+    assert!(written.content.contains("[passed] texture_dimensions:"));
+}

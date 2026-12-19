@@ -2039,3 +2039,94 @@ fn start_game_files_scan_writes_report_and_discovers_it_in_results() {
             .starts_with("# Game Files Scan Report\n\n")
     );
 }
+
+#[test]
+fn start_game_files_scan_lists_non_compliant_unpacked_dds_and_ba2_dx10_textures_in_report() {
+    use classic_scangame_core::texture_compliance::test_support::{
+        SyntheticBa2Entry, build_ba2_dx10, build_dds_header,
+    };
+
+    let root = tempfile::tempdir().expect("temp dir");
+    let game_dir = root.path().join("StarfieldGame");
+    let docs_dir = root.path().join("StarfieldDocs");
+    let textures_dir = game_dir.join("Data").join("Textures").join("armor");
+    std::fs::create_dir_all(&textures_dir).unwrap();
+    std::fs::create_dir_all(&docs_dir).unwrap();
+    std::fs::write(game_dir.join("Starfield.exe"), b"stub").unwrap();
+    std::fs::write(
+        textures_dir.join("valid_rect.dds"),
+        build_dds_header(1024, 512, false),
+    )
+    .unwrap();
+    std::fs::write(
+        textures_dir.join("bad_width.dds"),
+        build_dds_header(1023, 512, false),
+    )
+    .unwrap();
+    std::fs::write(
+        game_dir.join("Data").join("Pack - Textures.ba2"),
+        build_ba2_dx10(
+            1,
+            &[
+                SyntheticBa2Entry {
+                    name: r"textures\pack\ok_square.dds",
+                    width: 1024,
+                    height: 1024,
+                    chunk_count: 1,
+                },
+                SyntheticBa2Entry {
+                    name: r"textures\pack\bad_mod2.dds",
+                    width: 1022,
+                    height: 512,
+                    chunk_count: 1,
+                },
+            ],
+            true,
+        ),
+    )
+    .unwrap();
+
+    let settings_yaml = format!(
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "CLASSIC_Settings:\n",
+            "  Managed Game: Starfield\n",
+            "  Game Version: Original\n",
+            "  Game Folder Path: '{}'\n",
+            "  Game EXE Path: '{}'\n",
+            "  Documents Folder Path: '{}'\n",
+            "UI:\n",
+            "  preferences:\n",
+            "    auto_switch_after_scan: false\n",
+        ),
+        game_dir.display(),
+        game_dir.join("Starfield.exe").display(),
+        docs_dir.display(),
+    );
+    std::fs::write(root.path().join("CLASSIC Settings.yaml"), settings_yaml).unwrap();
+
+    let mut app = App::new_with_settings_root(root.path(), None);
+    app.start_game_files_scan();
+
+    let message = get_runtime()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), app.async_rx.recv()).await
+        })
+        .expect("game files scan should finish promptly")
+        .expect("game files scan channel should deliver a result");
+    app.handle_async_message(message);
+
+    assert!(!app.scan_in_progress);
+    assert!(
+        app.scan_status.contains("(issues found)"),
+        "expected issues-found status, got: {}",
+        app.scan_status
+    );
+    assert_eq!(app.results.reports.len(), 1);
+    let content = &app.results.selected_report_content;
+    assert!(content.contains("[failed] texture_dimensions:"));
+    assert!(content.contains("Data/Textures/armor/bad_width.dds (1023x512"));
+    assert!(content.contains("Data/Pack - Textures.ba2 :: textures/pack/bad_mod2.dds (1022x512"));
+    assert!(!content.contains("valid_rect.dds"));
+    assert!(!content.contains("ok_square.dds"));
+}

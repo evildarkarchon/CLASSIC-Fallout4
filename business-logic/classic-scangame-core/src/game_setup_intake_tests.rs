@@ -760,7 +760,7 @@ fn game_setup_check_state_satisfies_the_vocabulary_contract() {
 #[test]
 fn game_setup_check_kind_satisfies_the_vocabulary_contract() {
     assert_vocabulary_conformance::<GameSetupCheckKind>();
-    assert_eq!(GameSetupCheckKind::VARIANTS.len(), 12);
+    assert_eq!(GameSetupCheckKind::VARIANTS.len(), 13);
 
     assert_eq!(GameSetupCheckKind::GamePath.as_str(), "game_path");
     assert_eq!(GameSetupCheckKind::DocumentsPath.as_str(), "documents_path");
@@ -798,6 +798,10 @@ fn game_setup_check_kind_satisfies_the_vocabulary_contract() {
         GameSetupCheckKind::XseScriptHashes.as_str(),
         "xse_script_hashes"
     );
+    assert_eq!(
+        GameSetupCheckKind::TextureDimensions.as_str(),
+        "texture_dimensions"
+    );
 
     assert_eq!(GameSetupCheckKind::GamePath.label(), "game path");
     assert_eq!(GameSetupCheckKind::DocumentsPath.label(), "documents path");
@@ -834,6 +838,10 @@ fn game_setup_check_kind_satisfies_the_vocabulary_contract() {
     assert_eq!(
         GameSetupCheckKind::XseScriptHashes.label(),
         "XSE script hashes"
+    );
+    assert_eq!(
+        GameSetupCheckKind::TextureDimensions.label(),
+        "texture dimensions"
     );
 }
 

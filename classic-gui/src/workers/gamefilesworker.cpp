@@ -11,8 +11,8 @@ GameFilesWorker::GameFilesWorker(QObject* parent)
 
 void GameFilesWorker::doScan(const QString& classicRoot)
 {
-    // Emit indeterminate progress -- Game Setup Intake runs as a single Rust workflow call.
-    emit progress(-1.0f, QStringLiteral("Running game setup intake..."));
+    // Emit indeterminate progress -- Game Setup Intake + texture scan runs as one Rust workflow call.
+    emit progress(-1.0f, QStringLiteral("Scanning game setup and textures..."));
 
     try {
         const auto result =

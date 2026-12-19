@@ -1716,6 +1716,7 @@ fn setup_result_pins_all_check_states_kinds_and_details() {
         (GameSetupCheckKind::XseLoaderVersion, "XSE loader version"),
         (GameSetupCheckKind::AddressLibrary, "Address Library"),
         (GameSetupCheckKind::XseScriptHashes, "XSE script hashes"),
+        (GameSetupCheckKind::TextureDimensions, "texture dimensions"),
     ];
     assert_eq!(kind_cases.len(), GameSetupCheckKind::VARIANTS.len());
 

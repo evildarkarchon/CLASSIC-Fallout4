@@ -52,6 +52,7 @@ color-eyre = "0.6"
 rfd = { workspace = true }
 
 [dev-dependencies]
+classic-scangame-core = { path = "../../business-logic/classic-scangame-core", features = ["test-support"] }
 classic-vocabulary = { path = "../../foundation/classic-vocabulary" }
 tempfile = { workspace = true }
 

@@ -34,7 +34,8 @@ fn run_game_setup_intake(installation_root: &str) -> ffi::GameSetupIntakeDto {
 }
 
 /// Opens typed User Settings read-only at `installation_root`, runs **Game
-/// Setup Intake** with internal **XSE Folder** log resolution, and writes the
+/// Setup Intake** with internal **XSE Folder** log resolution plus unpacked
+/// DDS and BA2 `DX10` texture dimension compliance scanning, and writes the
 /// canonical **Game Setup Report** via **Durable Publication**.
 fn run_game_setup_scan_and_write_report(installation_root: &str) -> ffi::GameSetupScanReportDto {
     let outcome =

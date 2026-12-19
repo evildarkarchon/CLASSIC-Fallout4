@@ -8175,8 +8175,3 @@ checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core 0.5.3",
 ]
-
-[[patch.unused]]
-name = "directxtex"
-version = "1.3.0"
-source = "git+https://github.com/evildarkarchon/directxtex-rs?rev=d949c4eb74096960a7c77df3e26dc69674314ac7#d949c4eb74096960a7c77df3e26dc69674314ac7"

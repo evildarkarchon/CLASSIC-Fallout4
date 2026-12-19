@@ -29,7 +29,7 @@ Use this directory in this order:
 19. [`classic-resource-core.md`](classic-resource-core.md) - lightweight resource classification, enumeration, and per-file validation helpers, plus game-target backup, game-file operations, and the version-labelled backup (`VersionBackupManager`) (unwired `DDSAnalyzer` retired under ADR-0020)
 20. [`classic-database-core.md`](classic-database-core.md) - strict FormID Value Lookup facade over internal async SQLite pools
 21. [`formid-sqlite-conventions.md`](formid-sqlite-conventions.md) - practical fixture/schema/path rules for contributor FormID DB work
-22. [`classic-scangame-core.md`](classic-scangame-core.md) - deep Game Setup Intake, unified frontend Game Setup workflow, Durable Publication Game Setup Report persistence, XSE Folder composition, and fallible FCX Mode config-issue checks (ADR-0020)
+22. [`classic-scangame-core.md`](classic-scangame-core.md) - deep Game Setup Intake, unified frontend Game Setup workflow, cross-platform unpacked DDS and BA2 `DX10` texture dimension compliance scanning, Durable Publication Game Setup Report persistence, XSE Folder composition, and fallible FCX Mode config-issue checks (ADR-0020, `#420`)
 23. [`classic-cpp-bridge-game-entrypoints.md`](classic-cpp-bridge-game-entrypoints.md) - active C++ bridge entry points for path and scangame workflows (`classic::xse` retired under ADR-0020)
 24. [`classic-cpp-bridge-data-entrypoints.md`](classic-cpp-bridge-data-entrypoints.md) - active C++ bridge entry points for settings, config, file I/O, markdown, update, and scanlog workflows
 25. [`classic-cpp-bridge-scan-progress-callback.md`](classic-cpp-bridge-scan-progress-callback.md) - final serialized Crash Log Scan Run observer contract for `classic::scanner`
@@ -68,7 +68,7 @@ That order matches the current repo-root layering across `foundation/`, `busines
 - `classic-resource-core` provides lightweight resource classification and enumeration helpers used alongside broader file and scan workflows, and owns the game-target backup and game-file operations (built on `classic-file-io-core`, never the reverse), plus the version-labelled backup (`VersionBackupManager`) that left `classic-path-core` in #251 (unwired `DDSAnalyzer` retired under ADR-0020)
 - `classic-database-core` exposes the strict `FormIdValueLookup` facade over internal async SQLite pools for analysis consumers
 - `formid-sqlite-conventions.md` captures the current source-backed fixture/schema/path assumptions around FormID databases
-- `classic-scangame-core` owns read-only Game Setup Intake, the unified frontend Game Setup workflow, Durable Publication Game Setup Report persistence, XSE Folder composition, and fallible FCX Mode mod-INI checks (ADR-0020)
+- `classic-scangame-core` owns read-only Game Setup Intake, the unified frontend Game Setup workflow, pure-Rust cross-platform unpacked DDS and BA2 `DX10` texture dimension compliance (`#420`), Durable Publication Game Setup Report persistence, XSE Folder composition, and fallible FCX Mode mod-INI checks (ADR-0020)
 - `classic-cpp-bridge-game-entrypoints.md` documents how the active C++ bridge narrows and forwards path/scangame Rust APIs (`classic::xse` retired under ADR-0020)
 - `classic-cpp-bridge-data-entrypoints.md` documents how the active C++ bridge narrows and forwards settings/config/file/markdown/update/scanner Rust APIs plus bridge-local helper behavior
 - `classic-cpp-bridge-scan-progress-callback.md` documents the final serialized `ScanRunObserver` contract

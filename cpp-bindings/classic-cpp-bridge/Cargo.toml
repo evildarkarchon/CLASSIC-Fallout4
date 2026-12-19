@@ -63,6 +63,7 @@ classic-path-core = { path = "../../business-logic/classic-path-core" }
 classic-update-core = { path = "../../business-logic/classic-update-core" }
 
 [dev-dependencies]
+classic-scangame-core = { path = "../../business-logic/classic-scangame-core", features = ["test-support"] }
 tempfile = { workspace = true }
 serial_test = "3.2"
 # Parse the crate's own #[cxx::bridge] modules in tests/opaque_map_read_only.rs.

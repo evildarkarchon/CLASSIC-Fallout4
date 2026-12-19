@@ -10,6 +10,12 @@ repository = "https://github.com/evildarkarchon/CLASSIC-Fallout4"
 [lib]
 crate-type = ["rlib"] # Pure Rust library ONLY
 
+[features]
+default = []
+# Test-only helpers for other crates' tests (enable from [dev-dependencies] only).
+# Exposes `texture_compliance::test_support` for synthetic DDS and BA2 DX10 fixtures.
+test-support = []
+
 [dependencies]
 # CLASSIC core dependencies (pure Rust)
 classic-shared-core = { path = "../../foundation/classic-shared-core" }

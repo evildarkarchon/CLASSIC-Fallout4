@@ -3,13 +3,15 @@
 #include <QObject>
 #include <QString>
 
-/// Worker object for Game Setup Intake + Game Setup Report publishing on a background QThread.
+/// Worker object for Game Setup Intake, texture dimension compliance scanning,
+/// and Game Setup Report publishing on a background QThread.
 ///
 /// Follows the same moveToThread() pattern as ScanWorker: the controller
 /// creates the worker, moves it to a QThread, and connects signals/slots.
 /// The worker calls `classic::scangame::run_game_setup_scan_and_write_report`,
-/// which runs settings-backed intake, resolves the XSE log hint internally, and
-/// publishes the canonical Game Setup Report via Durable Publication.
+/// which runs settings-backed intake, resolves the XSE log hint internally,
+/// scans unpacked DDS and BA2 DX10 textures for multiple-of-4 dimension
+/// compliance, and publishes the canonical Game Setup Report via Durable Publication.
 class GameFilesWorker : public QObject {
     Q_OBJECT
 

@@ -69,6 +69,7 @@ notify-debouncer-mini = "0.8"
 winresource = "0.1"
 
 [dev-dependencies]
+classic-scangame-core = { path = "../../business-logic/classic-scangame-core", features = ["test-support"] }
 iced_test = "0.14.0"
 tempfile = { workspace = true }
 
