@@ -1,6 +1,5 @@
 use super::*;
 use crate::autoscan_report_contribution_collector::AutoscanReportContributions;
-use crate::version::CrashgenVersionStatus;
 use crate::{
     CrashSuspectAnalysisResult, CrashSuspectFinding, CrashgenExpectationOutcome,
     CrashgenSettingsAnalysisResult, DisabledSettingNotice, FormIDFinding,
@@ -8,6 +7,7 @@ use crate::{
     NamedRecordFindingAnalysisResult, PluginEvidence, PluginEvidenceAnalysisResult,
 };
 use classic_config_core::{AutoscanReportPlacement, OutcomeKind, RuleSeverity};
+use classic_version_registry_core::CrashgenVersionStatus;
 
 fn base_facts() -> AutoscanReportFacts {
     AutoscanReportFacts {

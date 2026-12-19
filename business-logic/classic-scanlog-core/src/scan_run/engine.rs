@@ -21,17 +21,21 @@ use crate::log_collection::{LogCollector, resolve_targeted_inputs_excluding_simp
 use crate::simplified_logs::{is_inside_simplified_logs, simplified_logs_directory};
 use crate::{ConfigIssue, ScanProgressPhase};
 #[cfg(test)]
-use classic_config_core::{InstalledYamlDataLoadError, load_installed_yaml_data_with_env};
+use classic_config_core::{
+    InstalledYamlDataLoadError, load_installed_version_registry_with_env,
+    load_installed_yaml_data_with_env,
+};
 use classic_config_core::{
     InstalledYamlDataLoadOutcome, InstalledYamlDataLoadRequest, LocalIgnoreRecoveryPlan,
-    LocalIgnoreResetOutcome, load_installed_yaml_data,
+    LocalIgnoreResetOutcome, load_installed_version_registry, load_installed_yaml_data,
 };
 use classic_database_core::FormIdValueLookup;
-use classic_scangame_core::resolve_xse_folder_for_scan;
+use classic_scangame_core::resolve_xse_folder_for_scan_with_registry;
 use classic_scangame_core::{
     GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult, check_fcx_config_issues,
 };
 use classic_shared_core::GameId;
+use classic_version_registry_core::VersionRegistry;
 use std::collections::VecDeque;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -330,7 +334,13 @@ async fn execute_validated(
         return Ok((cancelled_before_discovery(), None));
     }
 
-    let Some(discovery) = discover_scan_source(&request, cancellation)
+    let installed_version_registry = load_installed_version_registry_for_run(
+        &request.configuration().installation_root,
+        #[cfg(test)]
+        &test_hooks,
+    );
+
+    let Some(discovery) = discover_scan_source(&request, &installed_version_registry, cancellation)
         .await
         .map_err(|error| {
             InfrastructureError::new(
@@ -376,14 +386,18 @@ async fn execute_validated(
         ));
     }
 
-    let (setup, setup_failed) = evaluate_setup_for_scan(&configuration, setup_context.as_ref())
-        .map_err(|error| {
-            InfrastructureError::new(
-                InfrastructureErrorStage::Intake,
-                intake_path.clone(),
-                error.to_string(),
-            )
-        })?;
+    let (setup, setup_failed) = evaluate_setup_for_scan(
+        &configuration,
+        setup_context.as_ref(),
+        installed_version_registry,
+    )
+    .map_err(|error| {
+        InfrastructureError::new(
+            InfrastructureErrorStage::Intake,
+            intake_path.clone(),
+            error.to_string(),
+        )
+    })?;
     if setup_failed {
         let message = setup
             .as_ref()
@@ -591,6 +605,47 @@ async fn execute_prepared_scan_run(
     ))
 }
 
+/// Builds an isolated per-user YAML cache environment lookup for deterministic tests.
+#[cfg(test)]
+fn yaml_cache_env(cache_root: &Path) -> impl Fn(&str) -> Option<String> + use<> {
+    let cache_root = cache_root.to_string_lossy().into_owned();
+    move |name| match name {
+        #[cfg(target_os = "windows")]
+        "LOCALAPPDATA" => Some(cache_root.clone()),
+        #[cfg(not(target_os = "windows"))]
+        "XDG_CACHE_HOME" => Some(cache_root.clone()),
+        _ => None,
+    }
+}
+
+/// Loads the installation's `VersionRegistry` once per run for discovery and FCX setup,
+/// falling back fail-soft to compile-time embedded defaults when no usable Main YAML exists.
+fn load_installed_version_registry_for_run(
+    installation_root: &Path,
+    #[cfg(test)] hooks: &ScanRunTestHooks,
+) -> Arc<VersionRegistry> {
+    #[cfg(test)]
+    let loaded = match hooks.yaml_cache_root() {
+        Some(cache_root) => {
+            load_installed_version_registry_with_env(installation_root, yaml_cache_env(cache_root))
+        }
+        None => load_installed_version_registry(installation_root),
+    };
+    #[cfg(not(test))]
+    let loaded = load_installed_version_registry(installation_root);
+
+    match loaded {
+        Ok(installed) => installed.into_registry(),
+        Err(error) => {
+            log::warn!(
+                "Falling back to embedded Version Registry defaults for installation root {}: {error}",
+                installation_root.display()
+            );
+            VersionRegistry::embedded_arc()
+        }
+    }
+}
+
 /// Loads Installed YAML Data with a request-scoped cache environment for deterministic tests.
 #[cfg(test)]
 fn load_installed_yaml_data_for_run(
@@ -600,14 +655,7 @@ fn load_installed_yaml_data_for_run(
     let Some(cache_root) = hooks.yaml_cache_root() else {
         return load_installed_yaml_data(request);
     };
-    let cache_root = cache_root.to_string_lossy().into_owned();
-    load_installed_yaml_data_with_env(request, move |name| match name {
-        #[cfg(target_os = "windows")]
-        "LOCALAPPDATA" => Some(cache_root.clone()),
-        #[cfg(not(target_os = "windows"))]
-        "XDG_CACHE_HOME" => Some(cache_root.clone()),
-        _ => None,
-    })
+    load_installed_yaml_data_with_env(request, yaml_cache_env(cache_root))
 }
 
 /// Returns the most useful path for a failure while discovering the requested source.
@@ -1073,17 +1121,19 @@ fn resolve_batch_concurrency(total_logs: usize, max_concurrent: Option<usize>) -
 /// cancellation wins before the discovery result is committed.
 async fn discover_scan_source(
     request: &Request,
+    version_registry: &VersionRegistry,
     cancellation: &Cancellation,
 ) -> Result<Option<CrashLogScanDiscoveryResult>> {
     match request {
         Request::Standard(standard) => {
             let configuration = &standard.configuration;
             let source = &standard.source;
-            let xse_folder = resolve_xse_folder_for_scan(
+            let xse_folder = resolve_xse_folder_for_scan_with_registry(
                 &configuration.installation_root,
                 configuration.game.as_str(),
                 &configuration.game_version,
                 source.configured_documents_root.as_deref(),
+                version_registry,
             );
             // Simplified Logs holds `-simple` copies whose names still match `crash-*.log`.
             // Scanning that folder would analyze each copy as a new Crash Log and
@@ -1162,12 +1212,14 @@ async fn discover_scan_source(
 fn evaluate_setup_for_scan(
     configuration: &Configuration,
     setup_context: Option<&CrashLogScanSetupContext>,
+    version_registry: Arc<VersionRegistry>,
 ) -> Result<(Option<CrashLogScanSetupResult>, bool)> {
     let Some(context) = setup_context else {
         return Ok((None, false));
     };
 
-    let mut intake = GameSetupIntake::new(configuration.game, &configuration.game_version);
+    let mut intake = GameSetupIntake::new(configuration.game, &configuration.game_version)
+        .with_version_registry(version_registry);
     if let Some(path) = &context.game_root {
         intake = intake.with_game_root(path);
     }

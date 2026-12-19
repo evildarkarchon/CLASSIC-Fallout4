@@ -24,7 +24,6 @@ use crate::analyzer::AnalyzerError;
 use crate::autoscan_report_contribution_collector::AutoscanReportContributionCollector;
 use crate::crash_log_document::{
     self, ParseOptions, ParsedCrashLog, PluginLimitStatus, has_real_buffout_module,
-    normalize_registry_game_id,
 };
 use crate::crash_suspect_analyzer::CrashSuspectAnalyzer;
 use crate::crashgen_settings_analyzer::CrashgenSettingsAnalyzer;
@@ -36,13 +35,10 @@ use crate::plugin_evidence_analyzer::PluginEvidenceAnalyzer;
 use crate::report::{
     AutoscanReportAssembler, AutoscanReportFacts, autoscan_report_path, write_autoscan_report,
 };
-use crate::version::{
-    self, CrashgenVersion, CrashgenVersionStatus, check_crashgen_version_status_with_exceptions,
-};
 use classic_database_core::FormIdValueLookup;
 use classic_file_io_core::FileIOCore;
 use classic_version_registry_core::{
-    CrashgenConfig, GameVersion as RegistryGameVersion, VersionInfo, get_version_registry,
+    CrashgenVersion, CrashgenVersionStatus, GameVersion as RegistryGameVersion,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -571,68 +567,6 @@ impl ScanRunExecutor {
         self.config.crashgen_name.clone()
     }
 
-    fn crashgen_config_matches_name(config: &CrashgenConfig, crashgen_name: &str) -> bool {
-        config.name.eq_ignore_ascii_case(crashgen_name)
-            || (!config.acronym.is_empty() && config.acronym.eq_ignore_ascii_case(crashgen_name))
-    }
-
-    /// Returns a non-empty crashgen name after trimming caller-provided whitespace.
-    fn trimmed_crashgen_name(crashgen_name: &str) -> Option<&str> {
-        let crashgen_name = crashgen_name.trim();
-        if crashgen_name.is_empty() {
-            None
-        } else {
-            Some(crashgen_name)
-        }
-    }
-
-    /// Reports whether a registry product label appears in a normalized crashgen header.
-    fn crashgen_label_matches_version_string(label: &str, crashgen_version_str: &str) -> bool {
-        let label = label.trim();
-        !label.is_empty() && crashgen_version_str.contains(&label.to_ascii_lowercase())
-    }
-
-    /// Infers the crashgen product name from the detected crashgen version header.
-    fn crashgen_name_from_version_string<'a>(
-        version_info: &'a VersionInfo,
-        crashgen_version_str: &str,
-    ) -> Option<&'a str> {
-        let crashgen_version_str = crashgen_version_str.to_ascii_lowercase();
-        version_info
-            .crashgen_versions
-            .iter()
-            .find(|config| {
-                Self::crashgen_label_matches_version_string(&config.name, &crashgen_version_str)
-                    || Self::crashgen_label_matches_version_string(
-                        &config.acronym,
-                        &crashgen_version_str,
-                    )
-            })
-            .map(|config| config.name.as_str())
-    }
-
-    fn crashgen_configs_for_name<'a>(
-        version_info: &'a VersionInfo,
-        crashgen_name: &str,
-    ) -> Vec<&'a CrashgenConfig> {
-        let crashgen_name = crashgen_name.trim();
-        if crashgen_name.is_empty() {
-            return version_info.crashgen_versions.iter().collect();
-        }
-
-        let matching_configs: Vec<&CrashgenConfig> = version_info
-            .crashgen_versions
-            .iter()
-            .filter(|config| Self::crashgen_config_matches_name(config, crashgen_name))
-            .collect();
-
-        if matching_configs.is_empty() {
-            version_info.crashgen_versions.iter().collect()
-        } else {
-            matching_configs
-        }
-    }
-
     async fn prepare_parsed_document(&self, log_path: &Path) -> Result<ParsedCrashLog> {
         let log_content = self.file_io.read_file(log_path).await?;
         Ok(crash_log_document::parse(
@@ -640,7 +574,8 @@ impl ScanRunExecutor {
             ParseOptions {
                 simplify_logs: self.config.simplify_logs,
                 remove_list: &self.config.remove_list,
-                registry_game_id: normalize_registry_game_id(&self.config.game),
+                registry_game_id: &self.config.game,
+                version_registry: &self.config.version_registry,
                 fallback_game_version: &self.config.game_version,
                 fallback_game_version_vr: &self.config.game_version_vr,
                 fallback_crashgen_version: &self.config.crashgen_latest,
@@ -696,57 +631,19 @@ impl ScanRunExecutor {
         detected_game_version: Option<RegistryGameVersion>,
         crashgen_name: Option<&str>,
     ) -> (CrashgenVersion, CrashgenVersionStatus) {
-        let current = version::parse_or_default(crashgen_version_str);
-
-        let Some(detected_game_version) = detected_game_version else {
-            return (current, CrashgenVersionStatus::NoSupportedVersion);
-        };
-
-        let registry = get_version_registry();
-        let registry_game_id = normalize_registry_game_id(&self.config.game);
         let is_vr = self
             .config
             .selected_version
             .as_ref()
-            .is_some_and(|info| info.is_vr)
-            || self.config.game.eq_ignore_ascii_case("Fallout4VR");
-        let match_result = registry.match_version(&detected_game_version, registry_game_id, is_vr);
-
-        let (floor_versions, exception_versions) = match match_result.version_info {
-            Some(ref version_info) => {
-                let effective_crashgen_name = crashgen_name
-                    .and_then(Self::trimmed_crashgen_name)
-                    .or_else(|| {
-                        Self::crashgen_name_from_version_string(version_info, crashgen_version_str)
-                    })
-                    .or_else(|| Self::trimmed_crashgen_name(&self.config.crashgen_name));
-
-                let matching_configs = effective_crashgen_name.map_or_else(
-                    || version_info.crashgen_versions.iter().collect::<Vec<_>>(),
-                    |name| Self::crashgen_configs_for_name(version_info, name),
-                );
-
-                let mut floor_versions = Vec::new();
-                let mut exception_versions = Vec::new();
-                for config in matching_configs {
-                    if config.exact_match {
-                        exception_versions.push(config.version.as_str());
-                    } else {
-                        floor_versions.push(config.version.as_str());
-                    }
-                }
-
-                (floor_versions, exception_versions)
-            }
-            None => (Vec::new(), Vec::new()),
-        };
-
-        let status = check_crashgen_version_status_with_exceptions(
+            .is_some_and(|info| info.is_vr);
+        self.config.version_registry.check_crashgen_version(
+            &self.config.game,
+            is_vr,
+            detected_game_version.as_ref(),
             crashgen_version_str,
-            &floor_versions,
-            &exception_versions,
-        );
-        (current, status)
+            crashgen_name,
+            Some(&self.config.crashgen_name),
+        )
     }
 }
 

@@ -338,6 +338,7 @@ fn build_analysis_config_does_not_double_prefix_classic_version() {
 
     let config = build_analysis_config_from_yaml(
         &yaml,
+        VersionRegistry::embedded_arc(),
         "Fallout4",
         "auto",
         &CrashLogScanOptions::default(),
@@ -377,6 +378,7 @@ fn build_analysis_config_uses_registry_metadata_when_yaml_game_info_is_missing()
 
     let config = build_analysis_config_from_yaml(
         &yaml,
+        VersionRegistry::embedded_arc(),
         "Fallout4",
         "auto",
         &CrashLogScanOptions::default(),
@@ -408,6 +410,7 @@ fn build_analysis_config_resolves_registry_metadata_for_spaced_game_and_root_nam
 
     let config = build_analysis_config_from_yaml(
         &yaml,
+        VersionRegistry::embedded_arc(),
         "Fallout 4",
         "auto",
         &CrashLogScanOptions::default(),
@@ -432,6 +435,7 @@ fn build_analysis_config_resolves_identical_metadata_for_spaced_and_compact_name
 
     let compact_config = build_analysis_config_from_yaml(
         &compact_yaml,
+        VersionRegistry::embedded_arc(),
         "Fallout4",
         "auto",
         &CrashLogScanOptions::default(),
@@ -439,6 +443,7 @@ fn build_analysis_config_resolves_identical_metadata_for_spaced_and_compact_name
     );
     let spaced_config = build_analysis_config_from_yaml(
         &spaced_yaml,
+        VersionRegistry::embedded_arc(),
         "Fallout 4",
         "auto",
         &CrashLogScanOptions::default(),
@@ -455,4 +460,195 @@ fn build_analysis_config_resolves_identical_metadata_for_spaced_and_compact_name
         spaced_config.game_version_vr,
         compact_config.game_version_vr
     );
+}
+
+#[test]
+fn installed_snapshot_anchors_analysis_config_to_snapshot_version_registry() {
+    let temp = tempdir().expect("tempdir should be created");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(&data);
+    std::fs::write(
+        data.join("databases").join("CLASSIC Main.yaml"),
+        concat!(
+            "schema_version: \"2.0\"\n",
+            "CLASSIC_Info:\n",
+            "  version: \"v9.2.0\"\n",
+            "  version_date: \"2026-07-01\"\n",
+            "  default_ignorefile: |\n",
+            "    CLASSIC_Ignore_Fallout4:\n",
+            "      - DefaultIgnored.esp\n",
+            "CLASSIC_Interface:\n",
+            "  autoscan_text_Fallout4: \"Autoscan Fallout 4\"\n",
+            "catch_log_records:\n",
+            "  - TESObjectREFR\n",
+            "exclude_log_records:\n",
+            "  - '(void*)'\n",
+            "Version_Registry:\n",
+            "  schema_version: \"1.0\"\n",
+            "  versions:\n",
+            "    - id: \"FO4_CUSTOM\"\n",
+            "      game: \"Fallout4\"\n",
+            "      is_vr: false\n",
+            "      version: \"1.12.500.2\"\n",
+            "      display_name: \"Fallout 4 Custom\"\n",
+            "      short_name: \"AE\"\n",
+            "      docs_name: \"Fallout4\"\n",
+            "      steam_id: 377160\n",
+            "      priority: 300\n",
+            "      crashgen_versions:\n",
+            "        - version: \"2.5.0\"\n",
+            "          name: \"Custom Crashgen\"\n",
+            "          acronym: \"CCG\"\n",
+            "    - id: \"FO4_VR_CUSTOM\"\n",
+            "      game: \"Fallout4\"\n",
+            "      is_vr: true\n",
+            "      version: \"1.3.80.0\"\n",
+            "      display_name: \"Fallout 4 VR Custom\"\n",
+            "      short_name: \"VR\"\n",
+            "      docs_name: \"Fallout4VR\"\n",
+            "      steam_id: 611660\n",
+            "      priority: 100\n",
+            "  unknown_version_handling:\n",
+            "    strategy: \"nearest_match\"\n",
+            "    defaults:\n",
+            "      Fallout4: \"FO4_CUSTOM\"\n",
+            "      Fallout4VR: \"FO4_VR_CUSTOM\"\n",
+        ),
+    )
+    .expect("custom main YAML should be written");
+
+    let snapshot = installed_snapshot(root, "auto");
+    let ready = CrashLogScanIntake::from_installed_yaml_data(
+        Arc::clone(&snapshot),
+        root,
+        "auto",
+        CrashLogScanOptions::default(),
+    )
+    .prepare()
+    .expect("intake should prepare with snapshot VersionRegistry");
+
+    assert!(Arc::ptr_eq(
+        &ready.analysis_config().version_registry,
+        snapshot.version_registry(),
+    ));
+    assert_eq!(ready.analysis_config().game_version, "1.12.500.2");
+    assert_eq!(ready.analysis_config().game_version_vr, "1.3.80");
+    assert_eq!(ready.analysis_config().crashgen_name, "Custom Crashgen");
+    assert_eq!(ready.analysis_config().crashgen_latest, "2.5.0");
+}
+
+#[test]
+fn recovery_continuation_retains_same_snapshot_version_registry() {
+    let temp = tempdir().expect("tempdir should be created");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(&data);
+    std::fs::write(
+        data.join("databases").join("CLASSIC Main.yaml"),
+        concat!(
+            "schema_version: \"2.0\"\n",
+            "CLASSIC_Info:\n",
+            "  version: \"v9.2.0\"\n",
+            "  version_date: \"2026-07-01\"\n",
+            "  default_ignorefile: |\n",
+            "    CLASSIC_Ignore_Fallout4:\n",
+            "      - DefaultIgnored.esp\n",
+            "CLASSIC_Interface:\n",
+            "  autoscan_text_Fallout4: \"Autoscan Fallout 4\"\n",
+            "Version_Registry:\n",
+            "  schema_version: \"1.0\"\n",
+            "  versions:\n",
+            "    - id: \"FO4_CUSTOM\"\n",
+            "      game: \"Fallout4\"\n",
+            "      is_vr: false\n",
+            "      version: \"1.12.500.0\"\n",
+            "      display_name: \"Fallout 4 Custom\"\n",
+            "      short_name: \"AE\"\n",
+            "      docs_name: \"Fallout4\"\n",
+            "      steam_id: 377160\n",
+            "      priority: 300\n",
+            "      crashgen_versions:\n",
+            "        - version: \"2.5.0\"\n",
+            "          name: \"Buffout 4\"\n",
+            "          acronym: \"BO4\"\n",
+            "  unknown_version_handling:\n",
+            "    strategy: \"nearest_match\"\n",
+            "    defaults:\n",
+            "      Fallout4: \"FO4_CUSTOM\"\n",
+        ),
+    )
+    .expect("custom main YAML should be written");
+    std::fs::write(data.join("CLASSIC Ignore.yaml"), ":\n  - [unterminated\n")
+        .expect("malformed ignore YAML should be written");
+
+    let cache_root = root.join("isolated-yaml-cache");
+    let load_plan = || {
+        let outcome = load_installed_yaml_data_with_env(
+            InstalledYamlDataLoadRequest {
+                installation_root: root.to_path_buf(),
+                game: GameId::Fallout4,
+                selected_game_version: "auto".to_string(),
+            },
+            isolated_cache_env(&cache_root),
+        )
+        .expect("malformed Local Ignore should produce recovery plan");
+        match outcome {
+            InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(plan) => plan,
+            InstalledYamlDataLoadOutcome::Ready(_) => {
+                panic!("malformed Local Ignore must require recovery")
+            }
+        }
+    };
+
+    // Proceed Without Ignore keeps the exact same Arc<VersionRegistry>
+    let plan_proceed = load_plan();
+    let mut ready_proceed = CrashLogScanIntake::from_recovery_snapshot(
+        plan_proceed.snapshot_for_scan_preparation(),
+        root,
+        "auto",
+        CrashLogScanOptions::default(),
+    )
+    .prepare()
+    .expect("recovery preparation should succeed");
+    let initial_registry_proceed = Arc::clone(&ready_proceed.analysis_config().version_registry);
+    let proceed_snapshot = Arc::new(plan_proceed.proceed_without_ignore());
+    ready_proceed.apply_recovered_installed_yaml_data_snapshot(Arc::clone(&proceed_snapshot));
+    assert!(Arc::ptr_eq(
+        &ready_proceed.analysis_config().version_registry,
+        &initial_registry_proceed,
+    ));
+    assert!(Arc::ptr_eq(
+        &ready_proceed.analysis_config().version_registry,
+        proceed_snapshot.version_registry(),
+    ));
+
+    // Reset To Default keeps the exact same Arc<VersionRegistry>
+    let plan_reset = load_plan();
+    let mut ready_reset = CrashLogScanIntake::from_recovery_snapshot(
+        plan_reset.snapshot_for_scan_preparation(),
+        root,
+        "auto",
+        CrashLogScanOptions::default(),
+    )
+    .prepare()
+    .expect("recovery preparation should succeed");
+    let initial_registry_reset = Arc::clone(&ready_reset.analysis_config().version_registry);
+    let reset_snapshot = match plan_reset.reset_to_default().expect("reset should succeed") {
+        classic_config_core::LocalIgnoreResetOutcome::Reset(reset) => {
+            Arc::new(reset.into_snapshot())
+        }
+        classic_config_core::LocalIgnoreResetOutcome::Conflict(_) => {
+            panic!("reset should not conflict")
+        }
+    };
+    ready_reset.apply_recovered_installed_yaml_data_snapshot(Arc::clone(&reset_snapshot));
+    assert!(Arc::ptr_eq(
+        &ready_reset.analysis_config().version_registry,
+        &initial_registry_reset,
+    ));
+    assert!(Arc::ptr_eq(
+        &ready_reset.analysis_config().version_registry,
+        reset_snapshot.version_registry(),
+    ));
 }
