@@ -20,9 +20,7 @@ use classic_iced::workspaces::backups::{
     self, BackupOperationKind,
     workflow::{execute_backup_operation, open_backups_dir_blocking, query_all_backup_infos},
 };
-use classic_iced::workspaces::papyrus::{
-    self, PapyrusMonitorStatus, PapyrusWindowSize, workflow::PapyrusMonitorPoller,
-};
+use classic_iced::workspaces::papyrus::{self, PapyrusMonitorStatus, PapyrusWindowSize};
 use classic_iced::workspaces::results::{
     self,
     workflow::{
@@ -36,6 +34,7 @@ use classic_iced::workspaces::scan::{
 };
 use classic_resource_core::{BackupType, OpenBackupsDir, resolve_open_backups_dir};
 use classic_scan_launch::{CrashLogScanIntent, CrashLogScanLaunchOverrides};
+use classic_scanlog_core::PapyrusMonitor;
 use classic_scanlog_core::scan_run::contract::{
     Cancellation, CrashLogScanRunStatus, LocalIgnoreRecoveryDecision,
 };
@@ -967,9 +966,9 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
         .expect("Papyrus poll path should resolve from documents_root");
     assert_eq!(poll_path, papyrus_log);
 
-    // Drive real PapyrusMonitorPoller against filesystem
-    let mut poller = PapyrusMonitorPoller::new(poll_path);
-    if let Some(ev) = poller.poll_once() {
+    // Drive real PapyrusMonitor against filesystem
+    let mut monitor = PapyrusMonitor::new(poll_path);
+    if let Some(ev) = monitor.poll_once() {
         app.reduce(Message::Papyrus(papyrus::Message::PollEvent(ev)));
     }
     assert!(matches!(
@@ -984,7 +983,7 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
          [12/12/2026 - 08:00:01PM] warning: script lag\n",
     )
     .unwrap();
-    let ev = poller.poll_once().expect("should emit Attached");
+    let ev = monitor.poll_once().expect("should emit Attached");
     app.reduce(Message::Papyrus(papyrus::Message::PollEvent(ev)));
     assert_eq!(app.papyrus.stats.dumps, 1);
     assert_eq!(app.papyrus.stats.warnings, 1);
@@ -1005,7 +1004,7 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
         writeln!(f, "[12/12/2026 - 08:00:02PM] Dumping Stack").unwrap();
         writeln!(f, "[12/12/2026 - 08:00:03PM] error: broken quest").unwrap();
     }
-    let ev2 = poller.poll_once().expect("should emit Updated");
+    let ev2 = monitor.poll_once().expect("should emit Updated");
     app.reduce(Message::Papyrus(papyrus::Message::PollEvent(ev2)));
     assert_eq!(app.papyrus.stats.stacks, 1);
     assert_eq!(app.papyrus.stats.errors, 1);
@@ -1013,7 +1012,7 @@ fn papyrus_monitor_end_to_end_waiting_attach_rotation_and_ui_iced_persistence() 
 
     // Truncate / rotate -> Rotated with reset counters
     std::fs::write(&papyrus_log, "[12/12/2026 - 08:05:00PM] error: restart\n").unwrap();
-    let ev3 = poller.poll_once().expect("should emit Rotated");
+    let ev3 = monitor.poll_once().expect("should emit Rotated");
     app.reduce(Message::Papyrus(papyrus::Message::PollEvent(ev3)));
     assert_eq!(app.papyrus.stats.dumps, 0);
     assert_eq!(app.papyrus.stats.errors, 1);

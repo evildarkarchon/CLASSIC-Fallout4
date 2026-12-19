@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crate::default_settings::{
     DOCUMENTS_FOLDER_PATH, GAME_EXE_PATH, GAME_FOLDER_PATH, INI_FOLDER_PATH, MANAGED_GAME,
     MODS_FOLDER_PATH, PAPYRUS_LOG_PATH, SCAN_CUSTOM_PATH, SettingMetadata,
@@ -117,6 +119,33 @@ impl GameSetupSettings {
     /// Returns the source of the Papyrus log path.
     pub fn papyrus_log_origin(&self) -> PreferenceOrigin {
         self.papyrus_log.origin
+    }
+
+    /// Resolves the effective `Papyrus.0.log` path from these User Settings.
+    ///
+    /// Prefers a trimmed non-empty explicit `Papyrus Log Path` override when configured;
+    /// otherwise derives `<documents_root>/Logs/Script/Papyrus.0.log` from a trimmed
+    /// non-empty Documents folder. Returns `None` when both are absent or whitespace-only.
+    #[must_use]
+    pub fn resolved_papyrus_log_path(&self) -> Option<PathBuf> {
+        if let Some(explicit) = self
+            .papyrus_log()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            return Some(PathBuf::from(explicit));
+        }
+
+        let documents_root = self
+            .documents_root()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())?;
+        Some(
+            PathBuf::from(documents_root)
+                .join("Logs")
+                .join("Script")
+                .join("Papyrus.0.log"),
+        )
     }
 
     /// Builds the group from Rust-owned published defaults.
@@ -352,3 +381,7 @@ pub(crate) fn parse_managed_game(value: &str) -> Option<GameId> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "game_setup_settings_tests.rs"]
+mod tests;
