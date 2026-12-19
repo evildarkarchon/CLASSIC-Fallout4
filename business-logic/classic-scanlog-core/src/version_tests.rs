@@ -43,35 +43,33 @@ fn test_version_comparison() {
     assert!(v1 < v3);
 }
 
-// Replacement tests for deprecated is_outdated method -- now exercise check_version_status directly
-
 #[test]
 fn test_check_version_status_non_vr_outdated_scenario() {
-    // Replaces test_is_outdated_non_vr: version 1.26.0 is outdated against valid [1.28.0]
+    // Version 1.26.0 is outdated against valid floor [1.28.0]
     let current = CrashgenVersion::new(1, 26, 0);
     let valid = vec![CrashgenVersion::new(1, 28, 0)];
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::Outdated);
 }
 
 #[test]
 fn test_check_version_status_vr_outdated_scenario() {
-    // Replaces test_is_outdated_vr: version 1.26.0 is outdated against VR valid [1.27.0]
+    // Version 1.26.0 is outdated against VR valid floor [1.27.0]
     let current = CrashgenVersion::new(1, 26, 0);
     let valid = vec![CrashgenVersion::new(1, 27, 0)];
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::Outdated);
 }
 
 #[test]
 fn test_check_version_status_vr_matches_valid() {
-    // Replaces test_not_outdated_when_matches_latest: version 1.28.0 matches a VR valid entry
+    // Version 1.28.0 matches a VR valid entry
     let current = CrashgenVersion::new(1, 28, 0);
     let valid = vec![
         CrashgenVersion::new(1, 27, 0),
         CrashgenVersion::new(1, 28, 0),
     ];
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::Valid);
 }
 
@@ -83,7 +81,7 @@ fn test_check_version_status_vr_newer_than_floor_is_valid() {
         CrashgenVersion::new(1, 27, 0),
         CrashgenVersion::new(1, 28, 0),
     ];
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::Valid);
 }
 
@@ -92,7 +90,7 @@ fn test_check_version_status_vr_empty_valid_list() {
     // Any version checked against empty VR valid list returns NoSupportedVersion
     let current = CrashgenVersion::new(1, 27, 0);
     let valid: Vec<CrashgenVersion> = vec![];
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::NoSupportedVersion);
 }
 
@@ -101,7 +99,7 @@ fn test_check_version_status_vr_single_valid() {
     // VR version exactly matching the single valid entry returns Valid
     let current = CrashgenVersion::new(1, 27, 0);
     let valid = vec![CrashgenVersion::new(1, 27, 0)];
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::Valid);
 }
 
@@ -113,18 +111,18 @@ fn test_check_version_status_vr_between_entries() {
         CrashgenVersion::new(1, 27, 0),
         CrashgenVersion::new(1, 28, 0),
     ];
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::Valid);
 }
 
 #[test]
-fn test_crashgen_version_gen() {
-    let v = crashgen_version_gen("v1.28.0");
+fn test_parse_or_default() {
+    let v = parse_or_default("v1.28.0");
     assert_eq!(v.major, 1);
     assert_eq!(v.minor, 28);
 
     // Invalid version defaults to 0.0.0
-    let v_invalid = crashgen_version_gen("invalid");
+    let v_invalid = parse_or_default("invalid");
     assert_eq!(v_invalid.major, 0);
 }
 
@@ -138,7 +136,7 @@ fn test_check_version_status_valid() {
         CrashgenVersion::new(1, 37, 0),
     ];
 
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::Valid);
 }
 
@@ -150,7 +148,7 @@ fn test_check_version_status_valid_second_option() {
         CrashgenVersion::new(1, 37, 0),
     ];
 
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::Valid);
 }
 
@@ -162,7 +160,7 @@ fn test_check_version_status_outdated() {
         CrashgenVersion::new(1, 37, 0),
     ];
 
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::Outdated);
 }
 
@@ -174,7 +172,7 @@ fn test_check_version_status_newer_than_floor_is_valid() {
         CrashgenVersion::new(1, 37, 0),
     ];
 
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::Valid);
 }
 
@@ -183,7 +181,7 @@ fn test_check_version_status_addictol_patch_above_floor_is_valid() {
     let current = CrashgenVersion::parse("Addictol v1.3.1 Feb 16 2026 08:02:06").unwrap();
     let valid = vec![CrashgenVersion::parse("1.3.0").unwrap()];
 
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
 
     assert_eq!(status, CrashgenVersionStatus::Valid);
 }
@@ -193,26 +191,29 @@ fn test_check_version_status_no_supported_version() {
     let current = CrashgenVersion::new(1, 28, 6);
     let valid: Vec<CrashgenVersion> = vec![];
 
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::NoSupportedVersion);
 }
 
 #[test]
 fn test_check_crashgen_version_status_convenience() {
     // Valid version
-    let status = check_crashgen_version_status("1.28.6", &["1.28.6", "1.37.0"]);
+    let status =
+        check_crashgen_version_status_with_exceptions("1.28.6", &["1.28.6", "1.37.0"], &[]);
     assert_eq!(status, CrashgenVersionStatus::Valid);
 
     // Outdated version
-    let status = check_crashgen_version_status("1.26.0", &["1.28.6", "1.37.0"]);
+    let status =
+        check_crashgen_version_status_with_exceptions("1.26.0", &["1.28.6", "1.37.0"], &[]);
     assert_eq!(status, CrashgenVersionStatus::Outdated);
 
     // Newer than the data-file floor
-    let status = check_crashgen_version_status("1.40.0", &["1.28.6", "1.37.0"]);
+    let status =
+        check_crashgen_version_status_with_exceptions("1.40.0", &["1.28.6", "1.37.0"], &[]);
     assert_eq!(status, CrashgenVersionStatus::Valid);
 
     // No supported version
-    let status = check_crashgen_version_status("1.28.6", &[]);
+    let status = check_crashgen_version_status_with_exceptions("1.28.6", &[], &[]);
     assert_eq!(status, CrashgenVersionStatus::NoSupportedVersion);
 }
 
@@ -225,29 +226,25 @@ fn test_check_version_status_between_valid_versions() {
         CrashgenVersion::new(1, 37, 0),
     ];
 
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::Valid);
 }
 
 #[test]
-fn test_version_equality_ignores_original_string() {
+fn test_version_equality_ignores_prefix_formatting() {
     // Parse from different string formats that yield the same version
     let v1 = CrashgenVersion::parse("Buffout 4 v1.28.6").unwrap();
     let v2 = CrashgenVersion::parse("1.28.6").unwrap();
     let v3 = CrashgenVersion::parse("v1.28.6").unwrap();
 
-    // Verify they have different original strings
-    assert_ne!(v1.original, v2.original);
-    assert_ne!(v1.original, v3.original);
-
-    // But they should be equal because major/minor/patch are the same
+    // They should be equal because major/minor/patch are the same
     assert_eq!(v1, v2);
     assert_eq!(v1, v3);
     assert_eq!(v2, v3);
 }
 
 #[test]
-fn test_check_version_status_with_different_original_strings() {
+fn test_check_version_status_with_different_prefix_formatting() {
     // This is the real-world scenario: crash log contains "Buffout 4 v1.28.6"
     // but valid versions list contains "1.28.6"
     let current = CrashgenVersion::parse("Buffout 4 v1.28.6").unwrap();
@@ -256,8 +253,7 @@ fn test_check_version_status_with_different_original_strings() {
         CrashgenVersion::parse("1.37.0").unwrap(),
     ];
 
-    // Should be Valid because version numbers match, regardless of original string
-    let status = current.check_version_status(&valid);
+    let status = current.check_version_status_with_exceptions(&valid, &[]);
     assert_eq!(status, CrashgenVersionStatus::Valid);
 }
 
@@ -326,16 +322,32 @@ fn test_check_crashgen_version_status_with_exceptions_convenience() {
 #[test]
 fn test_check_crashgen_version_status_with_crashgen_prefix() {
     // Test the convenience function with real-world inputs
-    let status = check_crashgen_version_status("Buffout 4 v1.28.6", &["1.28.6", "1.37.0"]);
+    let status = check_crashgen_version_status_with_exceptions(
+        "Buffout 4 v1.28.6",
+        &["1.28.6", "1.37.0"],
+        &[],
+    );
     assert_eq!(status, CrashgenVersionStatus::Valid);
 
-    let status = check_crashgen_version_status("Buffout 4 v1.37.0", &["1.28.6", "1.37.0"]);
+    let status = check_crashgen_version_status_with_exceptions(
+        "Buffout 4 v1.37.0",
+        &["1.28.6", "1.37.0"],
+        &[],
+    );
     assert_eq!(status, CrashgenVersionStatus::Valid);
 
-    let status = check_crashgen_version_status("Buffout 4 v1.30.0", &["1.28.6", "1.37.0"]);
+    let status = check_crashgen_version_status_with_exceptions(
+        "Buffout 4 v1.30.0",
+        &["1.28.6", "1.37.0"],
+        &[],
+    );
     assert_eq!(status, CrashgenVersionStatus::Valid);
 
-    let status = check_crashgen_version_status("Buffout 4 v1.26.0", &["1.28.6", "1.37.0"]);
+    let status = check_crashgen_version_status_with_exceptions(
+        "Buffout 4 v1.26.0",
+        &["1.28.6", "1.37.0"],
+        &[],
+    );
     assert_eq!(status, CrashgenVersionStatus::Outdated);
 }
 

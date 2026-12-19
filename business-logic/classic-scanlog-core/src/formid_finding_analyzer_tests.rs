@@ -268,3 +268,116 @@ fn analyze_rejects_invalid_plugin_prefix_as_typed_configuration_error() {
     assert_eq!(error.analyzer(), AnalyzerKind::FormIdFinding);
     assert_eq!(error.code(), AnalyzerErrorCode::InvalidConfiguration);
 }
+
+#[test]
+fn analyze_excludes_ff_dynamic_formids_and_retains_null_formid() {
+    let analyzer = FormIDFindingAnalyzer::new(FormIdValueLookup::disabled());
+    let result = classic_shared_core::get_runtime()
+        .block_on(analyzer.analyze(FormIDFindingAnalysisInput {
+            crash_lines: &[
+                "Form ID: 0xFF001234".to_string(),
+                "Form ID: 0xffabcdef".to_string(),
+                "Form ID: 0x00000000".to_string(),
+                "Form ID: 0x0A001234".to_string(),
+            ],
+            plugins: vec![plugin("Fallout4.esm", "00"), plugin("ModA.esp", "0A")],
+        }))
+        .expect("FF exclusion and null FormID retention should succeed");
+
+    assert_eq!(
+        result.findings,
+        vec![
+            FormIDFinding {
+                identifier: "00000000".to_string(),
+                occurrences: 1,
+                plugin: Some("Fallout4.esm".to_string()),
+                value_lookup_status: FormIDValueLookupStatus::Disabled,
+                value: None,
+            },
+            FormIDFinding {
+                identifier: "0A001234".to_string(),
+                occurrences: 1,
+                plugin: Some("ModA.esp".to_string()),
+                value_lookup_status: FormIDValueLookupStatus::Disabled,
+                value: None,
+            },
+        ]
+    );
+}
+
+#[test]
+fn analyze_extracts_case_insensitive_formid_syntax_variants_and_normalizes_hex() {
+    let analyzer = FormIDFindingAnalyzer::new(FormIdValueLookup::disabled());
+    let result = classic_shared_core::get_runtime()
+        .block_on(analyzer.analyze(FormIDFindingAnalysisInput {
+            crash_lines: &[
+                "  form id: 0x0a001234 - trailing context".to_string(),
+                "FORM ID: 0x0A001234".to_string(),
+                "Form Id: 0x0b002345".to_string(),
+                "FormID: 0x0C003456".to_string(),
+                "Form ID 0x0D004567".to_string(),
+                "Form ID: 0X0e005678".to_string(),
+            ],
+            plugins: vec![plugin("ModA.esp", "0a")],
+        }))
+        .expect("case-insensitive and spacing/colon syntax variants should extract");
+
+    let summary: Vec<(&str, u32, Option<&str>)> = result
+        .findings
+        .iter()
+        .map(|finding| {
+            (
+                finding.identifier.as_str(),
+                finding.occurrences,
+                finding.plugin.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("0A001234", 2, Some("ModA.esp")),
+            ("0B002345", 1, None),
+            ("0C003456", 1, None),
+            ("0D004567", 1, None),
+            ("0E005678", 1, None),
+        ]
+    );
+}
+
+#[test]
+fn analyze_handles_empty_input_non_matching_syntax_and_single_match_per_line() {
+    let analyzer = FormIDFindingAnalyzer::new(FormIdValueLookup::disabled());
+
+    let empty = classic_shared_core::get_runtime()
+        .block_on(analyzer.analyze(FormIDFindingAnalysisInput {
+            crash_lines: &[],
+            plugins: Vec::new(),
+        }))
+        .expect("empty crash_lines should return explicit empty success");
+    assert_eq!(empty, FormIDFindingAnalysisResult::default());
+
+    let result = classic_shared_core::get_runtime()
+        .block_on(analyzer.analyze(FormIDFindingAnalysisInput {
+            crash_lines: &[
+                "Form ID: 0x1234".to_string(),
+                "Form ID: 0x123456789".to_string(),
+                "Form ID: 01123456".to_string(),
+                "Form ID: 0x0112345G".to_string(),
+                "Form ID: 0x01111111 Form ID: 0x02222222".to_string(),
+            ],
+            plugins: Vec::new(),
+        }))
+        .expect("non-matching lines should be ignored while keeping first match per line");
+
+    assert_eq!(
+        result.findings,
+        vec![FormIDFinding {
+            identifier: "01111111".to_string(),
+            occurrences: 1,
+            plugin: None,
+            value_lookup_status: FormIDValueLookupStatus::NotApplicable,
+            value: None,
+        }]
+    );
+}

@@ -1,4 +1,4 @@
-use crate::ScanLogError;
+use crate::error::ScanLogError;
 use classic_database_core::FormIdValueLookup;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

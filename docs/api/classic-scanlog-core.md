@@ -4,7 +4,7 @@ Contributor-facing API documentation for [`business-logic/classic-scanlog-core/`
 
 `classic-scanlog-core` owns two distinct kinds of behavior:
 
-- independently useful Crash Log parsing, inspection, and semantic-analysis utilities
+- independently useful Crash Log discovery, custom-scan policy, report discovery, Simplified Logs, Papyrus, and Focused Semantic Analyzer utilities
 - the single complete Crash Log Scan Run use-case boundary in `scan_run::contract`
 
 A new run always enters through `scan_run::contract::execute`. A run paused for
@@ -96,7 +96,12 @@ observer, and aliased upstream re-exports) and `scan_run/intake.rs`
 resolution, and `Unsolved Logs Destination` validation) are private leaf
 modules; `scan_run/executor.rs` depends one-way on `types` and `intake` and
 defines one immutable per-run `ScanRunExecutor` owning Focused Semantic
-Analyzer construction, per-log parsing, Unsolved Logs detection, private
+Analyzer construction, per-log parsing via the crate-private
+`crash_log_document` module (including Simplify Logs reformatting, Unsolved
+Logs stack-trace detection, normalized header facts, game-aware `[FF]`
+plugin-limit classification via `get_version_registry()`, and ASCII
+case-insensitive GPU vendor extraction; see
+[ADR-0021](../adr/0021-consolidate-crash-log-document-parsing.md)), private
 Autoscan Report Contribution collection, Autoscan Report Assembly and
 persistence, Simplify Logs copy writing, and Standard-run Unsolved Logs
 relocation directly into terminal `LogResult` values; `scan_run/engine.rs`
@@ -105,7 +110,8 @@ setup, FormID lookup open/close lifecycle, scheduling, and Local Ignore
 recovery continuation); and `scan_run/contract.rs` (`pub mod contract`)
 re-exports `types` and exposes `PendingRecovery`, `RunResult`,
 `SettledRunResult`, and the `execute*` entry points by delegating one-way to
-`engine`.
+`engine`. Crashgen version comparison (`version`) and internal scan-run errors
+(`error::ScanLogError`) are crate-private implementation details.
 
 ### Request contract
 
@@ -618,29 +624,12 @@ The complete-run boundary does not absorb tools whose use-case is independent
 of scan execution. These utilities do not discover logs, persist Autoscan
 Reports, move failed logs, or select run concurrency.
 
-### Parsing
-
-- `LogParser` parses Bethesda-style Crash Logs into named sections, header
-  facts, addresses, FormIDs, plugins, and error markers.
-- `StreamingLogParser` and `StreamingIteratorParser` support bounded-memory
-  parsing of large inputs.
-- `PatternMatcher` provides reusable pattern matching without starting a scan.
-- `detect_crash_pattern(content)` classifies the first 30 lines using
-  ASCII-case-insensitive symbolic exception names and hexadecimal aliases. It
-  returns a stable token (`ACCESS_VIOLATION`, `STACK_OVERFLOW`,
-  `INT_DIVIDE_BY_ZERO`, `BREAKPOINT`, `ILLEGAL_INSTRUCTION`,
-  `STACK_BUFFER_OVERRUN`, or `HEAP_CORRUPTION`), or `None`. Earlier lines win;
-  the shared source table determines priority when one line has multiple known
-  patterns. This operation classifies a known error, rather than returning the
-  complete main-error text.
-
-The CXX bridge does not expose that classifier today; the consumer-driven bridge
-trim removed the CXX `classify_crash_pattern` and `detect_crash_pattern` exports
-because no frontend called them. All token classification is implemented in the
-Rust core.
-
-Deprecated parsing aliases are not an alternate run seam; new code should use
-the canonical parser methods documented in source.
+Under [ADR-0021](../adr/0021-consolidate-crash-log-document-parsing.md),
+standalone legacy parsing, segment-key, plugin-analyzer, FormID-utility,
+pattern-matcher, crash-pattern, VR-log, record-scanner, GPU-detector, and
+Rayon batch helpers were retired and locked out under `forbiddenExports` in
+`tests/fixtures/crash_log_scan_run/manifest.json`; Crash Log document parsing,
+`version`, and `ScanLogError` are crate-private.
 
 ### Focused analyzers
 
@@ -700,45 +689,25 @@ only a complete Crash Log Scan Run needs to coordinate all six results.
   explicit empty result.
 - `NamedRecordFindingAnalyzer` validates owned target/ignore patterns and compiles
   both Aho-Corasick matchers during construction. Its immutable, cloneable
-  `Send + Sync` handle borrows a slice of Crash Log lines and returns distinct exact
+  `Send + Sync` handle borrows a slice of Crash Log lines, privately extracts
+  `[RSP+` record tails and trimmed non-RSP lines, and returns distinct exact
   extracted records with checked occurrence counts in first-observed order.
 - `NamedRecordFindingAnalysisResult` carries no report text or sorting policy;
   completed no-match analysis is an explicit empty result. Autoscan Report
   Assembly alone sorts findings and renders the legacy named-record prose.
 - `FormIDFindingAnalyzer` borrows Crash Log lines and plugin/prefix facts
-  (`FormIDPlugin<'a>`),
-  aggregates distinct canonical FormIDs with checked occurrence counts, resolves
-  plugins (when a load order wrapped past the plugin limit gives one prefix to
-  several plugins, the first claimant owns it; only an empty name or malformed
-  prefix is `InvalidConfiguration`), and optionally enriches resolved findings through the opaque strict
-  `FormIdValueLookup` facade. Its result retains unresolved identifiers and
-  distinguishes lookup disabled, miss, and hit states without carrying report
-  prose. Lookup misses are data; malformed replies and operational failures use
-  the shared typed analyzer error. Public free batch extraction and validation
-  helpers remain available for independent utility use.
-- `PluginAnalyzer` retains independently useful load-order parsing, plugin-limit,
-  filtering, and batch detection utilities; its former report-producing match
-  methods are removed. Plugin-limit checks classify the detected game version
-  from the process-global Version Registry snapshot (`get_version_registry()`).
-  A complete run feeds the check the game and crashgen versions from each log's
-  own header (the configured versions only when the header lacks one), and when
-  the limit is hit renders the authored `Mods_Warn.Mods_Plugin_Limit` text at
-  the head of the report's plugin section. A disabled check (NG with a pre-1.37
-  crashgen) renders nothing.
-- `RecordScanner` remains a utility-only raw record extractor and lazily caches
-  its per-instance Aho-Corasick matchers with `std::sync::OnceLock`. Its former
-  report-producing `scan_named_records` family is removed; `contains_record`
-  and the record batch utilities remain public.
-- `CrashgenSettingsAnalyzer` is the public settings-analysis boundary. It
-  returns typed expectation outcomes and disabled-setting notices without
-  exposing report fragments or rendering helpers.
-- `GpuDetector` extracts GPU information.
-- crashgen version/registry helpers operate on supplied data without owning a
-  run lifecycle.
-
-Batch-shaped helpers on these focused value operations remain ordinary utility
-APIs. They are not Crash Log admission, scheduling, cancellation, persistence,
-or batch-run interfaces.
+  (`FormIDPlugin<'a>`), privately extracts canonical FormIDs (excluding `FF*`
+  dynamic IDs while retaining `00000000`), aggregates distinct canonical
+  FormIDs with checked occurrence counts, resolves plugins (when a load order
+  wrapped past the plugin limit gives one prefix to several plugins, the first
+  claimant owns it; only an empty name or malformed prefix is
+  `InvalidConfiguration`), and optionally enriches resolved findings through
+  the opaque strict `FormIdValueLookup` facade. Its result retains unresolved
+  identifiers and distinguishes lookup disabled, miss, and hit states without
+  carrying report prose. Lookup misses are data; malformed replies and
+  operational failures use the shared typed analyzer error.
+- `CrashgenRegistry` (`CrashgenEntry`) inspects crashgen registry metadata
+  without owning a run lifecycle.
 
 ### Report assembly
 
@@ -771,16 +740,11 @@ compares persisted bytes against the immutable
 corpus without calling private collector or formatting helpers. See
 [ADR-0005](../adr/0005-semantic-autoscan-report-contributions.md).
 
-### Papyrus and small detection helpers
+### Papyrus
 
-Papyrus inspection and small pure helpers such as VR-log and crash-pattern
-detection remain independent utilities. They do not start or partially execute
-a Crash Log Scan Run.
-
-`detect_vr_log` recognizes `Fallout4VR.exe`, `Fallout4VR.esm`, `SkyrimVR.exe`
-and `SkyrimVR.esm` case-insensitively. The CXX bridge does not expose it today;
-the consumer-driven bridge trim removed the CXX `detect_vr_log` export because
-no frontend called it.
+`PapyrusAnalyzer` (`PapyrusError`, `PapyrusStats`) remains an independent
+utility for monitoring and inspecting Papyrus script logs. It does not start or
+partially execute a Crash Log Scan Run.
 
 ---
 
@@ -791,9 +755,9 @@ and must run on the shared Tokio runtime provided by
 [`classic-shared-core`](../../foundation/classic-shared-core).
 
 Scheduling, admission, observer serialization, and effective-concurrency
-selection are private implementation details of the final run operation.
-CPU-bound parsing may use Rayon internally, but frontends and the CXX bridge do
-not own either runtime or reconstruct the scheduling policy.
+selection are private implementation details of the final run operation;
+frontends and the CXX bridge do not own the runtime or reconstruct the
+scheduling policy.
 
 ---
 

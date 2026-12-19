@@ -21,8 +21,10 @@ use super::types::{
     ScanProgressPhase,
 };
 use crate::analyzer::AnalyzerError;
-use crate::autoscan_report_contribution_collector::{
-    AutoscanReportCollectionInput, AutoscanReportContributionCollector,
+use crate::autoscan_report_contribution_collector::AutoscanReportContributionCollector;
+use crate::crash_log_document::{
+    self, ParseOptions, ParsedCrashLog, PluginLimitStatus, has_real_buffout_module,
+    normalize_registry_game_id,
 };
 use crate::crash_suspect_analyzer::CrashSuspectAnalyzer;
 use crate::crashgen_settings_analyzer::CrashgenSettingsAnalyzer;
@@ -30,28 +32,21 @@ use crate::error::{Result, ScanLogError};
 use crate::formid_finding_analyzer::FormIDFindingAnalyzer;
 use crate::mod_guidance_analyzer::ModGuidanceAnalyzer;
 use crate::named_record_finding_analyzer::NamedRecordFindingAnalyzer;
-use crate::parser::LogParser;
-use crate::plugin_analyzer::PluginAnalyzer;
 use crate::plugin_evidence_analyzer::PluginEvidenceAnalyzer;
 use crate::report::{
     AutoscanReportAssembler, AutoscanReportFacts, autoscan_report_path, write_autoscan_report,
 };
-use crate::segment_key;
 use crate::version::{
-    CrashgenVersion, CrashgenVersionStatus, check_crashgen_version_status_with_exceptions,
-    crashgen_version_gen, is_fake_bot_compatible_buffout_version,
+    self, CrashgenVersion, CrashgenVersionStatus, check_crashgen_version_status_with_exceptions,
 };
-use classic_config_core::{ConfigLayout, CrashgenSettingsSnapshot};
 use classic_database_core::FormIdValueLookup;
 use classic_file_io_core::FileIOCore;
 use classic_version_registry_core::{
     CrashgenConfig, GameVersion as RegistryGameVersion, VersionInfo, get_version_registry,
 };
-use indexmap::IndexMap;
-use regex::Regex;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 #[cfg(test)]
 use super::test_support::ScanRunTestHooks;
@@ -63,215 +58,15 @@ use super::test_support::ScanRunTestHooks;
 pub(super) const UNSOLVED_NO_STACK_TRACE_MESSAGE: &str = "Unsolved Crash Log: it has no stack trace \
      (no PROBABLE CALL STACK or STACK section), so CLASSIC cannot analyze it";
 
-struct ScanAnalysisContext {
-    processed_lines: Vec<String>,
-    /// Whether the log carries a stack trace of any form; a log without one is Unsolved.
-    has_stack_trace: bool,
-    combined_crash_lines: Vec<String>,
-    combined_crash_text: String,
-    plugin_lines: Vec<String>,
-    xse_modules_for_settings: HashSet<String>,
-    crashgen_settings: CrashgenSettingsSnapshot,
-    system_segment_lines: Vec<String>,
-}
-
 struct CrashgenScanContext {
     crashlog_filename: String,
-    crashgen_version_str: String,
-    /// Raw game-version header line from this log, empty when the header lacks one.
-    detected_game_version_str: String,
-    main_error: String,
-    fake_bot_compatible_mode: bool,
     effective_crashgen_name: String,
     crashgen_status: Option<CrashgenVersionStatus>,
-    crashgen_version: Option<(u32, u32, u32)>,
-    config_layout: ConfigLayout,
-}
-
-/// Plugin facts parsed from one Crash Log's plugin list.
-#[derive(Default)]
-struct PluginCollection {
-    /// Plugins in load order, or `None` when the list was absent or failed to parse.
-    plugins: Option<IndexMap<String, String>>,
-    plugin_count: usize,
-    /// Whether the list shows the `[FF]` index on a game version where it means the limit.
-    plugin_limit_reached: bool,
-}
-
-/// Returns whether parsed segments carry a stack trace of any form.
-///
-/// Either crashgen trace counts: the `PROBABLE CALL STACK:` frames or the raw
-/// `STACK:` dump. Registers alone are not a trace, and a header with nothing but
-/// blank lines under it is treated as missing.
-fn segments_have_stack_trace<L: AsRef<str>>(segments: &HashMap<String, Vec<L>>) -> bool {
-    [segment_key::CALLSTACK, segment_key::STACK_DUMP]
-        .into_iter()
-        .filter_map(|key| segments.get(key))
-        .flatten()
-        .any(|line| !line.as_ref().trim().is_empty())
-}
-
-/// Returns `value` unless it is blank, otherwise `fallback`.
-fn non_empty_or<'a>(value: &'a str, fallback: &'a str) -> &'a str {
-    if value.trim().is_empty() {
-        fallback
-    } else {
-        value
-    }
 }
 
 /// Converts a focused analyzer configuration error into a `ScanLogError::ConfigError`.
 fn analyzer_config_error(error: AnalyzerError) -> ScanLogError {
     ScanLogError::ConfigError(error.formatted_message())
-}
-
-impl ScanAnalysisContext {
-    /// Segments `processed_lines` and derives every per-log analysis fact from it.
-    ///
-    /// Segmentation borrows the lines, so the only text copied here is the
-    /// segments the context keeps (crash evidence, plugins, system) plus their
-    /// joined crash text. `processed_lines` itself moves in unchanged.
-    fn from_processed_lines(parser: &LogParser, processed_lines: Vec<String>) -> Self {
-        let mut context = {
-            let line_views: Vec<&str> = processed_lines.iter().map(String::as_str).collect();
-            let segments = parser.parse_all_sections_borrowed(&line_views);
-            Self::from_sections(&segments)
-        };
-        // The segment borrows have ended, so the lines can move into the context.
-        context.processed_lines = processed_lines;
-        context
-    }
-
-    /// Derives analysis facts from named segments, leaving `processed_lines` empty.
-    ///
-    /// Generic over the segment line carrier so tests can pass `parse_all_sections_arc`
-    /// output while the scan path passes borrowed segments.
-    fn from_sections<L: AsRef<str>>(segments: &HashMap<String, Vec<L>>) -> Self {
-        let combined_crash_lines: Vec<String> = [
-            segment_key::CALLSTACK,
-            segment_key::REGISTERS,
-            segment_key::STACK_DUMP,
-        ]
-        .into_iter()
-        .filter_map(|key| segments.get(key))
-        .flat_map(|segment_lines| segment_lines.iter().map(|line| line.as_ref().to_string()))
-        .collect();
-        let combined_crash_text = combined_crash_lines.join("\n");
-        let has_stack_trace = segments_have_stack_trace(segments);
-
-        let plugin_lines = segments
-            .get(segment_key::PLUGINS)
-            .map(|segment_lines| {
-                segment_lines
-                    .iter()
-                    .map(|line| line.as_ref().to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let xse_modules_for_settings = {
-            let mods = segments
-                .get(segment_key::MODULES)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let xse = segments
-                .get(segment_key::XSE_MODULES)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            extract_module_names(mods.iter().chain(xse.iter()))
-        };
-
-        let crashgen_settings = parse_crashgen_settings_snapshot(
-            segments
-                .get(segment_key::SETTINGS)
-                .map(Vec::as_slice)
-                .unwrap_or_default(),
-        );
-
-        let system_segment_lines = segments
-            .get(segment_key::SYSTEM)
-            .map(|segment_lines| {
-                segment_lines
-                    .iter()
-                    .map(|line| line.as_ref().to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        Self {
-            processed_lines: Vec::new(),
-            has_stack_trace,
-            combined_crash_lines,
-            combined_crash_text,
-            plugin_lines,
-            xse_modules_for_settings,
-            crashgen_settings,
-            system_segment_lines,
-        }
-    }
-}
-
-/// Parse crashgen setting lines into a section-aware snapshot for rule evaluation.
-fn parse_crashgen_settings_snapshot<L: AsRef<str>>(lines: &[L]) -> CrashgenSettingsSnapshot {
-    let mut snapshot = CrashgenSettingsSnapshot::new();
-    let mut current_section: Option<String> = None;
-
-    for line in lines {
-        let line = line.as_ref().trim();
-        if line.starts_with('[') {
-            current_section = Some(line.to_string());
-            continue;
-        }
-
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-
-        match current_section.as_deref() {
-            Some(section) => snapshot.insert(section, key, value.trim().to_string()),
-            None => snapshot.insert_unscoped(key, value.trim().to_string()),
-        }
-    }
-
-    snapshot
-}
-
-/// Extract module names (DLL filenames) from module segment lines.
-///
-/// Extracts just the module filename (e.g., "f4se_loader.dll") from module lines
-/// that may include version info (e.g., "f4se_loader.dll v0.6.20").
-fn extract_module_names<'a, T, I>(module_lines: I) -> HashSet<String>
-where
-    T: AsRef<str> + 'a,
-    I: IntoIterator<Item = &'a T>,
-{
-    // Pre-compiled regex pattern to extract module name (everything up to .dll)
-    // Pattern: (.*?\.dll)\s*v?.* - captures filename.dll, ignoring version info
-    static MODULE_PATTERN: LazyLock<Regex> =
-        LazyLock::new(|| match Regex::new(r"(?i)(.*?\.dll)\s*v?.*") {
-            Ok(regex) => regex,
-            Err(error) => panic!("invalid static regex MODULE_PATTERN: {error}"),
-        });
-
-    let mut result = HashSet::new();
-
-    for line in module_lines {
-        let text = (*line).as_ref().trim();
-        if text.is_empty() {
-            continue;
-        }
-
-        if let Some(captures) = MODULE_PATTERN.captures(text) {
-            if let Some(module_name) = captures.get(1) {
-                result.insert(module_name.as_str().to_lowercase());
-            }
-        } else {
-            // If no pattern match, add the whole line
-            result.insert(text.to_lowercase());
-        }
-    }
-
-    result
 }
 
 /// Builds the ordered per-log failure list from independently captured stage errors.
@@ -308,8 +103,6 @@ pub(super) struct ScanRunExecutor {
     /// Immutable setup snapshot owned by the enclosing Crash Log Scan Run.
     scan_run_setup: Option<Arc<CrashLogScanSetupResult>>,
     file_io: FileIOCore,
-    parser: LogParser,
-    plugin_analyzer: PluginAnalyzer,
     plugin_evidence_analyzer: PluginEvidenceAnalyzer,
     formid_finding_analyzer: FormIDFindingAnalyzer,
     suspect_analyzer: CrashSuspectAnalyzer,
@@ -342,13 +135,6 @@ impl ScanRunExecutor {
         simplified_logs_directory: Option<PathBuf>,
         #[cfg(test)] test_hooks: ScanRunTestHooks,
     ) -> Result<Self> {
-        let plugin_analyzer = PluginAnalyzer::new(
-            config.ignore_plugins.clone(),
-            config.ignore_list.clone(),
-            config.crashgen_name.clone(),
-            config.game_version.clone(),
-            config.game_version_vr.clone(),
-        )?;
         let plugin_evidence_analyzer = PluginEvidenceAnalyzer::new(config.ignore_plugins.clone())
             .map_err(analyzer_config_error)?;
 
@@ -402,8 +188,6 @@ impl ScanRunExecutor {
             config,
             scan_run_setup,
             file_io: FileIOCore::new("utf-8", "ignore", 100, 50),
-            parser: LogParser::new(None)?,
-            plugin_analyzer,
             plugin_evidence_analyzer,
             formid_finding_analyzer: FormIDFindingAnalyzer::new(effective_lookup),
             suspect_analyzer,
@@ -485,8 +269,8 @@ impl ScanRunExecutor {
         };
 
         enter_phase(ScanProgressPhase::Setup);
-        let context = match self.prepare_scan_context(&crash_log).await {
-            Ok(context) => context,
+        let doc = match self.prepare_parsed_document(&crash_log).await {
+            Ok(doc) => doc,
             Err(error) => {
                 let text = error.to_string();
                 return self
@@ -500,7 +284,7 @@ impl ScanRunExecutor {
                     .await;
             }
         };
-        if !context.has_stack_trace {
+        if !doc.has_stack_trace {
             // Unsolved is decided before any analyzer runs, so the log gets no Autoscan
             // Report. A Standard run then moves it to Unsolved Logs, so later runs do not
             // scan it again.
@@ -516,11 +300,9 @@ impl ScanRunExecutor {
         }
 
         enter_phase(ScanProgressPhase::Parse);
-        let crashgen = self.resolve_crashgen_context(&crash_log, &context);
+        let crashgen = self.resolve_crashgen_context(&crash_log, &doc);
 
         enter_phase(ScanProgressPhase::Analyze);
-        // Preserve plugin load order for semantic guidance and downstream report sorting.
-        let plugin_collection = self.collect_plugins(&context, &crashgen);
         let collector = AutoscanReportContributionCollector::new(
             self.crashgen_settings_analyzer(&crashgen.effective_crashgen_name),
             &self.suspect_analyzer,
@@ -529,21 +311,7 @@ impl ScanRunExecutor {
             &self.formid_finding_analyzer,
             self.named_record_finding_analyzer.as_ref(),
         );
-        let contributions = match collector
-            .collect(AutoscanReportCollectionInput {
-                crashgen_settings: &context.crashgen_settings,
-                xse_modules: &context.xse_modules_for_settings,
-                crashgen_version: crashgen.crashgen_version,
-                config_layout: crashgen.config_layout,
-                fake_bot_compatible_mode: crashgen.fake_bot_compatible_mode,
-                main_error: &crashgen.main_error,
-                combined_crash_text: &context.combined_crash_text,
-                combined_crash_lines: &context.combined_crash_lines,
-                system_segment_lines: &context.system_segment_lines,
-                plugins: plugin_collection.plugins.as_ref(),
-            })
-            .await
-        {
+        let contributions = match collector.collect(doc.as_collection_input()).await {
             Ok(contributions) => contributions,
             Err(error) => {
                 let text = error.to_string();
@@ -560,7 +328,7 @@ impl ScanRunExecutor {
         };
         let suspect_count = contributions.suspect_count();
         let formid_count = contributions.formid_count();
-        let plugin_count = plugin_collection.plugin_count;
+        let plugin_count = doc.plugins.as_ref().map_or(0, |plugins| plugins.len());
 
         enter_phase(ScanProgressPhase::Finalize);
 
@@ -568,13 +336,13 @@ impl ScanRunExecutor {
             &AutoscanReportFacts {
                 classic_version: self.config.classic_version.clone(),
                 crashlog_filename: crashgen.crashlog_filename.clone(),
-                main_error: crashgen.main_error.clone(),
+                main_error: doc.header.main_error.clone(),
                 crashgen_name: crashgen.effective_crashgen_name.clone(),
-                crashgen_version: crashgen.crashgen_version_str.clone(),
+                crashgen_version: doc.header.crashgen_version.clone(),
                 crashgen_status: crashgen.crashgen_status,
-                fake_bot_compatible_mode: crashgen.fake_bot_compatible_mode,
+                fake_bot_compatible_mode: doc.fake_bot_compatible_mode,
                 fcx_setup: self.scan_run_setup.clone(),
-                plugin_limit_notice: self.plugin_limit_notice(&plugin_collection),
+                plugin_limit_notice: self.plugin_limit_notice(doc.plugin_limit),
             },
             contributions,
         );
@@ -636,7 +404,7 @@ impl ScanRunExecutor {
                 &self.file_io,
                 directory,
                 &crash_log,
-                &context.processed_lines,
+                &doc.processed_lines,
             )
             .await
         {
@@ -736,21 +504,6 @@ impl ScanRunExecutor {
         (finalization.moved_any, Some(move_error))
     }
 
-    fn has_real_buffout_module(xse_modules: &HashSet<String>) -> bool {
-        xse_modules.contains("buffout4.dll") || xse_modules.contains("buffout4ae.dll")
-    }
-
-    fn is_fake_bot_compatible_mode(
-        crashgen_version_str: &str,
-        xse_modules: &HashSet<String>,
-    ) -> bool {
-        is_fake_bot_compatible_buffout_version(crashgen_version_str)
-            || (crashgen_version_str
-                .to_ascii_lowercase()
-                .contains("buffout")
-                && !Self::has_real_buffout_module(xse_modules))
-    }
-
     /// Builds and validates one immutable Crashgen Settings analyzer before log work begins.
     fn crashgen_settings_analyzer_for_name(
         config: &AnalysisConfig,
@@ -796,7 +549,7 @@ impl ScanRunExecutor {
         }
 
         let has_addictol = xse_modules.contains("addictol.dll");
-        let has_buffout = Self::has_real_buffout_module(xse_modules);
+        let has_buffout = has_real_buffout_module(xse_modules);
         if has_addictol && !has_buffout {
             return "Addictol".to_string();
         }
@@ -866,205 +619,84 @@ impl ScanRunExecutor {
         }
     }
 
-    /// Reformats crash data inline as part of the processing pipeline:
-    /// 1. Locates the PLUGINS section (everything after the last `PLUGINS:` header)
-    /// 2. Removes entire lines containing strings from `remove_list` if `simplify_logs` is enabled
-    /// 3. Pads brackets (replaces spaces with zeros) within the PLUGINS section
-    fn reformat_crash_data_inline<S: AsRef<str>>(&self, lines: &[S]) -> Vec<String> {
-        let plugins_start = lines
-            .iter()
-            .rposition(|line| line.as_ref().starts_with("PLUGINS:"))
-            .map_or(0, |header| header + 1);
-
-        let should_simplify = self.config.simplify_logs && !self.config.remove_list.is_empty();
-
-        let mut processed_lines = Vec::with_capacity(lines.len());
-        for (index, line) in lines.iter().enumerate() {
-            let line = line.as_ref();
-
-            if should_simplify
-                && self
-                    .config
-                    .remove_list
-                    .iter()
-                    .any(|remove_str| line.contains(remove_str.as_str()))
-            {
-                continue;
-            }
-
-            if index >= plugins_start
-                && let Some((indent, rest)) = line.split_once('[')
-                && let Some((fid, name)) = rest.split_once(']')
-                && fid.contains(' ')
-            {
-                processed_lines.push(format!("{}[{}]{}", indent, fid.replace(' ', "0"), name));
-            } else {
-                processed_lines.push(line.to_string());
-            }
-        }
-
-        processed_lines
-    }
-
-    async fn prepare_scan_context(&self, log_path: &Path) -> Result<ScanAnalysisContext> {
+    async fn prepare_parsed_document(&self, log_path: &Path) -> Result<ParsedCrashLog> {
         let log_content = self.file_io.read_file(log_path).await?;
-        // Borrow the lines from the file buffer; reformatting makes the one owned copy.
-        let raw_lines: Vec<&str> = log_content.lines().collect();
-        let processed_lines = self.reformat_crash_data_inline(&raw_lines);
-        let mut context = ScanAnalysisContext::from_processed_lines(&self.parser, processed_lines);
-        if self.config.simplify_logs && !self.config.remove_list.is_empty() {
-            // Unsolved describes the log on disk, not CLASSIC's filtered view of it. A
-            // Simplify Logs rule that strips stack lines must not get an intact log moved to
-            // Unsolved Logs, so the check re-reads the unfiltered segments. Without Simplify
-            // Logs the only rewrite is plugin-index padding, which never touches a trace.
-            context.has_stack_trace =
-                segments_have_stack_trace(&self.parser.parse_all_sections_borrowed(&raw_lines));
-        }
-        Ok(context)
+        Ok(crash_log_document::parse(
+            &log_content,
+            ParseOptions {
+                simplify_logs: self.config.simplify_logs,
+                remove_list: &self.config.remove_list,
+                registry_game_id: normalize_registry_game_id(&self.config.game),
+                fallback_game_version: &self.config.game_version,
+                fallback_game_version_vr: &self.config.game_version_vr,
+                fallback_crashgen_version: &self.config.crashgen_latest,
+            },
+        ))
     }
 
     fn resolve_crashgen_context(
         &self,
         log_path: &Path,
-        context: &ScanAnalysisContext,
+        doc: &ParsedCrashLog,
     ) -> CrashgenScanContext {
         let crashlog_filename = log_path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| log_path.to_string_lossy().into_owned());
 
-        let header_info = self
-            .parser
-            .parse_crash_header(&context.processed_lines)
-            .unwrap_or_default();
-        let crashgen_version_str = header_info
-            .get("crashgen_version")
-            .cloned()
-            .unwrap_or_default();
-        let fake_bot_compatible_mode = Self::is_fake_bot_compatible_mode(
-            &crashgen_version_str,
-            &context.xse_modules_for_settings,
-        );
-        let effective_crashgen_name = if fake_bot_compatible_mode {
+        let effective_crashgen_name = if doc.fake_bot_compatible_mode {
             self.config.crashgen_name.clone()
         } else {
-            self.resolve_effective_crashgen_name(
-                &crashgen_version_str,
-                &context.xse_modules_for_settings,
-            )
+            self.resolve_effective_crashgen_name(&doc.header.crashgen_version, &doc.loaded_modules)
         };
-        let detected_game_version_str =
-            header_info.get("game_version").cloned().unwrap_or_default();
-        let main_error = header_info.get("main_error").cloned().unwrap_or_else(|| {
-            context
-                .processed_lines
-                .iter()
-                .find(|line| line.starts_with("Unhandled exception"))
-                .cloned()
-                .unwrap_or_default()
-        });
-        let crashgen_status = if crashgen_version_str.trim().is_empty() || fake_bot_compatible_mode
-        {
-            None
-        } else {
-            let (_parsed, status) = self.check_crashgen_version_for_detected_game_with_name(
-                &crashgen_version_str,
-                &detected_game_version_str,
-                Some(&effective_crashgen_name),
-            );
-            Some(status)
-        };
-        let crashgen_version = {
-            let parsed = crashgen_version_gen(&crashgen_version_str);
-            if parsed.major == 0 && parsed.minor == 0 && parsed.patch == 0 {
+        let crashgen_status =
+            if doc.header.crashgen_version.trim().is_empty() || doc.fake_bot_compatible_mode {
                 None
             } else {
-                Some(parsed.to_tuple())
-            }
-        };
-        let config_layout = self.derive_scanlog_config_layout(&detected_game_version_str);
+                let (_parsed, status) = self.check_crashgen_version_for_detected_game_with_name(
+                    &doc.header.crashgen_version,
+                    doc.header.parsed_game_version,
+                    Some(&effective_crashgen_name),
+                );
+                Some(status)
+            };
 
         CrashgenScanContext {
             crashlog_filename,
-            crashgen_version_str,
-            detected_game_version_str,
-            main_error,
-            fake_bot_compatible_mode,
             effective_crashgen_name,
             crashgen_status,
-            crashgen_version,
-            config_layout,
         }
-    }
-
-    /// Parses this log's plugin list and classifies its `[FF]` plugin-limit marker.
-    ///
-    /// The limit check reads the game and crashgen versions from this log's own header,
-    /// because what `[FF]` means depends on the game and crashgen that wrote the log, not
-    /// on the configured game. The configured versions are used only when the header
-    /// lacks one. A parse failure yields no plugins and no limit, as before.
-    fn collect_plugins(
-        &self,
-        context: &ScanAnalysisContext,
-        crashgen: &CrashgenScanContext,
-    ) -> PluginCollection {
-        if context.plugin_lines.is_empty() {
-            return PluginCollection::default();
-        }
-        let game_version = non_empty_or(
-            &crashgen.detected_game_version_str,
-            &self.config.game_version,
-        );
-        let crashgen_version =
-            non_empty_or(&crashgen.crashgen_version_str, &self.config.crashgen_latest);
-        self.plugin_analyzer
-            .loadorder_scan_log(
-                &context.plugin_lines,
-                Some(game_version),
-                Some(crashgen_version),
-            )
-            .map_or_else(
-                |_| PluginCollection::default(),
-                // A disabled check (NG with a pre-1.37 crashgen, whose [FF] is not the
-                // limit) never reports the limit as triggered, so it needs no notice.
-                |(plugins, limit_triggered, _limit_check_disabled)| PluginCollection {
-                    plugin_count: plugins.len(),
-                    plugins: Some(plugins),
-                    plugin_limit_reached: limit_triggered,
-                },
-            )
     }
 
     /// Returns the authored plugin-limit notice when this log hit the limit and the
     /// installed YAML Data supplies notice text.
-    fn plugin_limit_notice(&self, plugins: &PluginCollection) -> Option<String> {
+    fn plugin_limit_notice(&self, plugin_limit: PluginLimitStatus) -> Option<String> {
         let notice = &self.config.plugin_limit_notice;
-        (plugins.plugin_limit_reached && !notice.trim().is_empty()).then(|| notice.clone())
+        (plugin_limit == PluginLimitStatus::Triggered && !notice.trim().is_empty())
+            .then(|| notice.clone())
     }
 
     fn check_crashgen_version_for_detected_game_with_name(
         &self,
         crashgen_version_str: &str,
-        detected_game_version_str: &str,
+        detected_game_version: Option<RegistryGameVersion>,
         crashgen_name: Option<&str>,
     ) -> (CrashgenVersion, CrashgenVersionStatus) {
-        let current = crashgen_version_gen(crashgen_version_str);
+        let current = version::parse_or_default(crashgen_version_str);
 
-        let Some(detected_game_version) =
-            self.parse_detected_game_version(detected_game_version_str)
-        else {
+        let Some(detected_game_version) = detected_game_version else {
             return (current, CrashgenVersionStatus::NoSupportedVersion);
         };
 
         let registry = get_version_registry();
-        let match_result = registry.match_version(
-            &detected_game_version,
-            &self.config.game,
-            self.config
-                .selected_version
-                .as_ref()
-                .is_some_and(|info| info.is_vr),
-        );
+        let registry_game_id = normalize_registry_game_id(&self.config.game);
+        let is_vr = self
+            .config
+            .selected_version
+            .as_ref()
+            .is_some_and(|info| info.is_vr)
+            || self.config.game.eq_ignore_ascii_case("Fallout4VR");
+        let match_result = registry.match_version(&detected_game_version, registry_game_id, is_vr);
 
         let (floor_versions, exception_versions) = match match_result.version_info {
             Some(ref version_info) => {
@@ -1101,33 +733,6 @@ impl ScanRunExecutor {
             &exception_versions,
         );
         (current, status)
-    }
-
-    /// Parse the detected game version header into a registry-compatible version object.
-    fn parse_detected_game_version(
-        &self,
-        detected_game_version_str: &str,
-    ) -> Option<RegistryGameVersion> {
-        let parsed = crashgen_version_gen(detected_game_version_str);
-        if parsed.major == 0 && parsed.minor == 0 && parsed.patch == 0 {
-            return None;
-        }
-
-        let major = u32::try_from(parsed.major).ok()?;
-        let minor = u32::try_from(parsed.minor).ok()?;
-        let patch = u32::try_from(parsed.patch).ok()?;
-        Some(RegistryGameVersion::new(major, minor, patch, 0))
-    }
-
-    fn derive_scanlog_config_layout(&self, detected_game_version_str: &str) -> ConfigLayout {
-        if self
-            .parse_detected_game_version(detected_game_version_str)
-            .is_some()
-        {
-            ConfigLayout::Og
-        } else {
-            ConfigLayout::Unknown
-        }
     }
 }
 

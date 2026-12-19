@@ -66,7 +66,7 @@ Current matching behavior:
 - internal cache keys normalize `plugin` to lowercase, so `Fallout4.esm` and `FALLOUT4.ESM` share cache entries
 - `FormIdValueLookup::lookup_batch()` returns a positional `Vec<FormIdValueLookupOutcome>` with one outcome (`Disabled`, `Missing`, or `Found(String)`) per input pair
 
-Important downstream detail from [`business-logic/classic-scanlog-core/src/formid_analyzer.rs`](../../business-logic/classic-scanlog-core/src/formid_analyzer.rs): scanlog does not query the full raw crash-log FormID. It strips the load-order prefix first.
+Important downstream detail from [`business-logic/classic-scanlog-core/src/formid_finding_analyzer.rs`](../../business-logic/classic-scanlog-core/src/formid_finding_analyzer.rs): scanlog does not query the full raw crash-log FormID. It strips the load-order prefix first.
 
 - regular plugins: first 2 hex characters are treated as the plugin prefix
 - light plugins: first 5 hex characters (`FE` plus 3-digit light index) are treated as the plugin prefix

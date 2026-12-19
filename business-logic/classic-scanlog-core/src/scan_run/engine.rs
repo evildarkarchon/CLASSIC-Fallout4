@@ -632,13 +632,8 @@ fn execution_error(error: ScanLogError, database_path: Option<PathBuf>) -> Infra
         ScanLogError::IoError(_)
         | ScanLogError::FileIOError(_)
         | ScanLogError::ConfigError(_)
-        | ScanLogError::ParseError(_)
-        | ScanLogError::InvalidFormID(_)
         | ScanLogError::AnalysisError(_)
-        | ScanLogError::RegexError(_)
-        | ScanLogError::PatternError(_)
-        | ScanLogError::ReportError(_)
-        | ScanLogError::GpuError(_) => (InfrastructureErrorStage::Initialization, None),
+        | ScanLogError::ReportError(_) => (InfrastructureErrorStage::Initialization, None),
     };
     InfrastructureError::new(stage, path, error.to_string())
 }
