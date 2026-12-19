@@ -165,6 +165,8 @@ Paths are validated lexically without existence checks. Native, Windows drive, U
 
 The published `Documents Folder Path`, `MODS Folder Path`, and `SCAN Custom Path` labels take precedence over their `INI Folder Path`, `Staging Mods Folder`, and `Custom Scan Folder` compatibility aliases. Two valid conflicting document paths report `canonical_alias_conflict_ini_folder`; mods and custom-scan conflicts report their corresponding codes. An invalid canonical value may fall back to a valid alias while retaining the canonical-field diagnostic; alias nodes are never rewritten by open or ordinary update preview.
 
+`GameSetupSettings::resolved_papyrus_log_path(&self) -> Option<PathBuf>` owns the single canonical **Papyrus Monitor** path-resolution rule ([ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md)). It prefers a trimmed non-empty explicit `Papyrus Log Path` override (`papyrus_log()`), otherwise derives `<documents_root>/Logs/Script/Papyrus.0.log` from a trimmed non-empty effective `documents_root()`, and returns `None` when both are absent or whitespace-only. Keeping this method on `GameSetupSettings` shares one rule across `classic-iced`, `classic-tui`, and `classic-cpp-bridge` (which projects it on `GameSetupSettingsDto` as `has_resolved_papyrus_log` / `resolved_papyrus_log`) without reopening User Settings from disk and preserves ADR-0009's boundary keeping `classic-scanlog-core` free of a normal `classic-user-settings-core` dependency.
+
 ## Frontend state
 
 `FrontendState` is a widget-independent projection of remembered presentation state. Rust owns the persisted value shapes, defaults, validation, provenance, and diagnostics; Qt and Ratatui keep control of widget sizing, rendering, and interaction behavior.

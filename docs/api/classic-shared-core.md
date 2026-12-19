@@ -883,7 +883,7 @@ This crate does not replace the more specific error enums in higher layers such 
 - `ConfigError` in [`classic-config-core`](../../docs/api/classic-config-core.md)
 - `FileIOError` in [`classic-file-io-core`](../../docs/api/classic-file-io-core.md)
 - `FormIdValueLookupError` in [`classic-database-core`](../../docs/api/classic-database-core.md)
-- `AnalyzerError`, `CustomScanFolderError`, `PapyrusError`, and `scan_run::contract::{InfrastructureError, ResumeError}` in [`classic-scanlog-core`](../../docs/api/classic-scanlog-core.md) (`ScanLogError` was internalized to `pub(crate)` per [ADR-0021](../adr/0021-consolidate-crash-log-document-parsing.md))
+- `AnalyzerError`, `CustomScanFolderError`, and `scan_run::contract::{InfrastructureError, ResumeError}` in [`classic-scanlog-core`](../../docs/api/classic-scanlog-core.md) (`ScanLogError` was internalized to `pub(crate)` per [ADR-0021](../adr/0021-consolidate-crash-log-document-parsing.md); `PapyrusError` was retired per [ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md))
 
 In practice, `classic-shared-core` gives the repo a common foundation error vocabulary, but higher-level crates still define richer domain-specific errors where needed.
 
