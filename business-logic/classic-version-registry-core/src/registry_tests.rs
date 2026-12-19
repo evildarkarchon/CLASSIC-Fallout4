@@ -631,7 +631,6 @@ fn embedded_and_embedded_arc_share_one_compile_time_snapshot_and_implement_debug
 
     assert!(Arc::ptr_eq(&shared, &shared_again));
     assert!(std::ptr::eq(borrowed, Arc::as_ptr(&shared)));
-    assert!(std::ptr::eq(get_version_registry(), borrowed));
     assert!(format!("{borrowed:?}").contains("VersionRegistry"));
 }
 

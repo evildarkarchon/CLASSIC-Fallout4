@@ -928,15 +928,6 @@ fn main_root_matches_registry_info(
             && (info_game == normalized_root || info_docs == normalized_root))
 }
 
-/// Temporary forwarding shim returning [`VersionRegistry::embedded`].
-///
-/// Retained until downstream crates finish migrating to snapshot-owned registries
-/// and explicit [`VersionRegistry::embedded`] calls.
-#[must_use]
-pub fn get_version_registry() -> &'static VersionRegistry {
-    VersionRegistry::embedded()
-}
-
 fn yaml_map_get<'a>(map: &'a yaml_rust2::yaml::Hash, key: &str) -> Option<&'a yaml_rust2::Yaml> {
     map.iter()
         .find_map(|(k, v)| (k.as_str() == Some(key)).then_some(v))

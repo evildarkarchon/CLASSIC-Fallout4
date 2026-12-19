@@ -20,7 +20,7 @@ Reference: [`AGENTS.md`](../../AGENTS.md).
 
 Exposes the two path helpers still called outside Game Setup (by `SettingsDialog` and `MainWindow` custom-scan folder validation):
 
-- `resolve_fallout4_exe_name(selected_game_version) -> String`: delegates to `classic_config_core::resolve_game_executable_name(GameId::Fallout4, selected_game_version)`
+- `resolve_fallout4_exe_name(selected_game_version) -> String`: delegates directly to `classic_version_registry_core::VersionRegistry::embedded().resolve_executable_name(GameId::Fallout4, selected_game_version)` (stateless embedded defaults with no Installation Root; [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md))
 - `check_restricted_path(path) -> bool`: forwards to `classic_scanlog_core::is_restricted_path()` (backed by `classic_path_core::is_restricted_system_path`)
 
 ### `src/scangame.rs` -> `classic::scangame`

@@ -39,7 +39,6 @@
 
 mod crashgen;
 mod error;
-mod fallout4_version;
 mod matching;
 mod models;
 mod registry;
@@ -48,13 +47,12 @@ mod version;
 // Re-export public API
 pub use crashgen::{CrashgenVersion, CrashgenVersionStatus};
 pub use error::VersionRegistryError;
-pub use fallout4_version::*;
 pub use matching::{MatchConfidence, MatchResult, VersionMatcher};
 pub use models::{
     AddressLibFormat, AddressLibraryConfig, CompatibleRange, CrashgenConfig, LogLevel,
     UnknownVersionHandling, UnknownVersionStrategy, VersionInfo, XseConfig,
 };
-pub use registry::{VersionRegistry, get_version_registry};
+pub use registry::VersionRegistry;
 pub use version::GameVersion;
 
 /// Result type for version registry operations.

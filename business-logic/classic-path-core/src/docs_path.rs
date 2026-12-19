@@ -117,11 +117,9 @@ impl DocsPathFinder {
     /// # Arguments
     ///
     /// * `app_id` - The Steam application ID for the game whose Proton
-    ///   documents prefix should be searched (for Fallout 4 this is
-    ///   `377160`; use
-    ///   `classic_version_registry_core::Fallout4Version::Original.steam_app_id()`
-    ///   in callers that already depend on `classic-version-registry-core` to
-    ///   avoid duplicating the literal).
+    ///   documents prefix should be searched (for Fallout 4 this is `377160`,
+    ///   or `steam_id` from a resolved `VersionInfo` in
+    ///   `classic-version-registry-core`).
     ///
     /// # Returns
     ///

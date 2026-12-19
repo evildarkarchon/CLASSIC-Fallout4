@@ -3,12 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
-use classic_config_core::resolve_game_executable_name;
 use classic_path_core::normalize_game_executable_path;
 use classic_shared_core::GameId;
 use classic_user_settings_core::{
     GameVersionSelection, UpdateSource, UserSettings, UserSettingsUpdate,
 };
+use classic_version_registry_core::VersionRegistry;
 
 /// Maximum supported concurrency value accepted by `UserSettingsUpdate::with_max_concurrent_scans`.
 pub const MAX_CONCURRENT_SCANS_LIMIT: u32 = 32;
@@ -247,13 +247,13 @@ impl SettingsDraft {
 
     /// Builds a scoped [`UserSettingsUpdate`] covering only editable behavioral settings plus
     /// `UI.preferences.auto_switch_after_scan`, normalizing the game executable path through
-    /// `classic-path-core` + `classic-config-core`.
+    /// `classic-path-core` + `classic-version-registry-core`.
     #[must_use]
     pub fn to_user_settings_update(&self) -> UserSettingsUpdate {
         let game_root = trimmed_non_empty(&self.game_root);
         let raw_exe = trimmed_non_empty(&self.game_executable);
-        let fallback_exe_name =
-            resolve_game_executable_name(self.managed_game, self.game_version_selection.as_str());
+        let fallback_exe_name = VersionRegistry::embedded()
+            .resolve_executable_name(self.managed_game, self.game_version_selection.as_str());
         let normalized_exe = normalize_game_executable_path(
             raw_exe.as_deref().map(Path::new),
             game_root.as_deref().map(Path::new),

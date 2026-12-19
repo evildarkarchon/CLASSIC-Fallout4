@@ -434,7 +434,10 @@
       {
         "path": "business-logic/classic-config-core/src/yamldata.rs",
         "symbols": [
-          "load_from_yaml_files"
+          "load_from_yaml_files",
+          "resolve_registry_version_info",
+          "format_registry_game_version",
+          "resolve_game_executable_name"
         ]
       },
       {
@@ -450,7 +453,10 @@
           "load_help_popup_main_with_bundled_dir",
           "YamlLoadError",
           "FileGenerator",
-          "self_heal"
+          "self_heal",
+          "resolve_registry_version_info",
+          "format_registry_game_version",
+          "resolve_game_executable_name"
         ]
       },
       {
@@ -507,6 +513,45 @@
         "symbols": [
           "publish_with_verified_backup",
           "VerifiedBackupPublication"
+        ]
+      },
+      {
+        "path": "business-logic/classic-version-registry-core/src/lib.rs",
+        "symbols": [
+          "get_version_registry",
+          "get_default_versions",
+          "get_default_unknown_handling",
+          "Fallout4Version",
+          "fallout4_version",
+          "mod defaults"
+        ]
+      },
+      {
+        "path": "business-logic/classic-version-registry-core/src/registry.rs",
+        "symbols": [
+          "get_version_registry",
+          "try_load_from_yaml"
+        ]
+      },
+      {
+        "path": "business-logic/classic-version-registry-core/src/fallout4_version.rs",
+        "symbols": [
+          "Fallout4Version"
+        ],
+        "optional": true
+      },
+      {
+        "path": "business-logic/classic-version-registry-core/src/defaults.rs",
+        "symbols": [
+          "get_default_versions",
+          "get_default_unknown_handling"
+        ],
+        "optional": true
+      },
+      {
+        "path": "business-logic/classic-scanlog-core/src/log_collection.rs",
+        "symbols": [
+          "new_for_scan"
         ]
       }
     ],

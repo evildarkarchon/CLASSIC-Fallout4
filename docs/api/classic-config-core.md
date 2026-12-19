@@ -80,9 +80,8 @@ Bulk YAML dataset loader for scanlog/business logic.
 - `YamlDataCore` - combined view of Main/Game/Ignore YAML data
 - `CrashgenEntryRaw` - raw per-crashgen registry entry extracted from merged game YAML
 - `ConfigError` - typed errors for bulk YAML loading/parsing
-- `resolve_registry_version_info()` - version-registry lookup helper against the process-global Version Registry snapshot
-- `resolve_game_executable_name()` - resolves the expected executable filename for `(GameId, selected_version)`, mapping `(GameId::Fallout4VR, "auto")` to `Fallout4VR.exe` and falling back to `GameId::exe_name()`
-- `format_registry_game_version()` - formatting helper for registry versions
+
+*(The former registry-forwarding helpers `resolve_registry_version_info`, `resolve_game_executable_name`, and `format_registry_game_version` retired under [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md); callers use `VersionRegistry` and `GameVersion::to_compact_string` in [`classic-version-registry-core`](classic-version-registry-core.md) directly.)*
 
 ### `explicit_yaml_data`
 
@@ -117,6 +116,9 @@ Config-owned selection and immutable loading of Installed YAML Data.
 - `InstalledHelpPopupMain` / `InstalledHelpPopupMainError` - trimmed `CLASSIC_Interface.help_popup_main` prose, provenance, and diagnostics
 - `load_installed_help_popup_main()` - synchronous Installation Root-anchored help-text loader used by interactive frontends
 - `load_installed_help_popup_main_with_env()` - deterministic Rust test/tooling seam for cache-environment injection
+- `InstalledVersionRegistry` / `InstalledVersionRegistryError` - Main-only selected `Arc<VersionRegistry>` snapshot, provenance, and diagnostics ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md))
+- `load_installed_version_registry()` - synchronous Installation Root-anchored Main-only **Version Registry** loader used by Game Setup Intake, Scan Launch, and XSE Folder resolution
+- `load_installed_version_registry_with_env()` - deterministic Rust test/tooling seam for cache-environment injection
 
 ### Vocabulary Tokens and Display Labels
 
@@ -278,6 +280,7 @@ The current registered `GameDataRole` is `Fallout4`. Both `GameId::Fallout4` and
 - `game() -> GameId` - the caller's typed game identity
 - `game_data_role() -> GameDataRole` - the registered role used for keyed parsing and validation
 - `main_identity()`, `game_identity()`, and `ignore_identity()` - identities of the retained role bytes
+- `version_registry() -> &Arc<VersionRegistry>` - immutable **Version Registry** built from the retained Main YAML document (or `VersionRegistry::embedded_arc()` when minimal fixtures omit `Version_Registry`; [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md))
 
 Each `YamlDataContentIdentity` reports `sha256_hex()` and `byte_len()`; `from_bytes()` calculates the same canonical identity for already-owned exact bytes, including recovery-receipt projection. The loader reads each requested path once, then derives UTF-8 decoding, merged YAML, role validation, model construction, SHA-256, and byte length from the resulting owned bytes. Replacing or deleting a source path after loading therefore cannot change either the snapshot's parsed data or its identities.
 
@@ -289,7 +292,7 @@ All three files must be valid UTF-8 YAML streams that satisfy the repository's m
 
 After schema compatibility succeeds, the implemented semantic checks are:
 
-- Main requires a `CLASSIC_Info` mapping whose non-empty string `version` satisfies the schema-2 release-SemVer shape: optional leading `v`/`V`, no `CLASSIC ` display prefix, prerelease suffix, or build metadata. Present `version_date`, Fallout 4 autoscan text, and `catch_log_records` values must retain the scalar or string-list shapes consumed by the typed model.
+- Main requires a `CLASSIC_Info` mapping whose non-empty string `version` satisfies the schema-2 release-SemVer shape: optional leading `v`/`V`, no `CLASSIC ` display prefix, prerelease suffix, or build metadata. Present `version_date`, Fallout 4 autoscan text, and `catch_log_records` values must retain the scalar or string-list shapes consumed by the typed model. Whenever a top-level `Version_Registry` key is present, it is validated strictly through `VersionRegistry::from_parsed_yaml()` (rejecting malformed sections with `InvalidRoleData` so broken **YAML Data Update Channel** releases fall back cleanly from `Updated` to `Bundled`); omitting `Version_Registry` stays valid for minimal scan/golden fixtures and resolves to `VersionRegistry::embedded_arc()` inside the snapshot ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md)).
 - Game requires a `Game_Info` mapping with a non-empty string `Main_Root_Name`; after normalization to lowercase ASCII alphanumeric characters, that value must equal `fallout4` and identify the registered Fallout 4 data role. Every consumed scalar, string-list, `Mods_CONF`, `Mods_CORE`, `Mods_FREQ`, `Mods_SOLU`, `Crashlog_Error_Check`, `Crashlog_Stack_Check`, and `Crashgen_Registry` value is validated before model construction, including nested criteria, count rules, registry metadata, and settings-rule diagnostics, so malformed entries cannot be silently discarded or defaulted by the general production parser. `Mods_CONF[].fix` is optional; omission becomes `None`, while a present value must be a non-empty string.
 - Local Ignore requires `CLASSIC_Ignore_Fallout4` to be a sequence containing only strings. An empty sequence is valid; a missing key, scalar, mapping, null, or sequence containing a non-string is malformed.
 
@@ -343,6 +346,7 @@ The successful publisher returns `LocalIgnoreYamlDataState::Generated` and appen
 A valid installation returns `InstalledYamlDataLoadOutcome::Ready(InstalledYamlDataSnapshot)`. The snapshot exposes:
 
 - the parsed `YamlDataCore` and requested typed game;
+- the immutable `Arc<VersionRegistry>` built from the retained selected Main YAML document (or `VersionRegistry::embedded_arc()` when omitted) via `version_registry() -> &Arc<VersionRegistry>` ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md));
 - the registered shared game-data role;
 - Main and game provenance, schema versions, SHA-256 identities, and byte lengths through `main()` and `game_file()`;
 - simplify-log removal entries parsed from the retained selected Main bytes through `simplify_remove_list()`, with empty and whitespace-only entries dropped;
@@ -386,6 +390,17 @@ Aliasing rather than redeclaring does widen what this type offers by the shared 
 - `InstalledHelpPopupMain` exposes `text() -> &str`, `provenance() -> InstalledYamlDataProvenance`, and `diagnostics() -> &[InstalledYamlDataDiagnostic]`.
 
 `classic-tui` and `classic-iced` call `load_installed_help_popup_main` directly via `spawn_blocking`, and `classic-gui` reaches it through `classic::config::load_help_popup_main(installation_root)`.
+
+## Installed Version Registry (Main-Only Selector)
+
+`load_installed_version_registry(installation_root: &Path) -> Result<InstalledVersionRegistry, InstalledVersionRegistryError>` (and its environment-injectable test twin `load_installed_version_registry_with_env`) loads an Installation Root's `Version_Registry` synchronously through the same Main-only selector pattern as `load_installed_help_popup_main*` ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md)):
+
+- Candidate precedence is identical: `Updated` → absent-only read-only `Previous` (`.prev`, never promoted) → `Bundled` (`<installation_root>/CLASSIC Data/databases/CLASSIC Main.yaml`), with zero current-working-directory fallback.
+- Every candidate passes `client_schemas::MAIN_YAML` compatibility and full `validate_main` semantic checks, plus a requirement that `Version_Registry` is **present** (omitting `Version_Registry` records an `InstalledYamlDataDiagnosticKind::InvalidRoleData` diagnostic and falls back to the next candidate).
+- An empty `installation_root` or failure across every allowed candidate returns `InstalledVersionRegistryError::NoUsableSource { diagnostics }`.
+- `InstalledVersionRegistry` exposes `registry() -> &Arc<VersionRegistry>`, `into_registry(self) -> Arc<VersionRegistry>`, `provenance() -> InstalledYamlDataProvenance`, and `diagnostics() -> &[InstalledYamlDataDiagnostic]`.
+
+Consumed by `classic-scangame-core` (`game_setup_workflow`, `xse_folder`), `classic-scan-launch`, and `classic-scanlog-core` (FCX Mode setup), each falling back fail-soft to `VersionRegistry::embedded()` / `embedded_arc()` when no usable Main YAML Data exists on disk.
 
 ## `YamlDataCore`
 
@@ -451,14 +466,11 @@ Variants:
 - `ParseError { context, message }`
 - `EmptyDocument(String)`
 
-## Registry Helpers
+## Snapshot-Scoped Version Registry Backfill
 
-- `resolve_registry_version_info(main_root_name, selected_game_version) -> Option<VersionInfo>`
-- `format_registry_game_version(version: &RegistryGameVersion) -> String`
+Building a `YamlDataCore` (inside `load_installed_yaml_data`, `load_explicit_yaml_data`, or `YamlDataCore::from_yaml_content`) backfills crashgen name, latest crashgen version, XSE acronym, and game version from the snapshot's `VersionRegistry` (parsed from the same Main YAML document, or `VersionRegistry::embedded()` when `Version_Registry` is omitted), only when the game YAML sets `Game_Info.Main_Root_Name`.
 
-These helpers bridge the config layer to [`classic-version-registry-core`](../../business-logic/classic-version-registry-core). They are used both inside this crate and by downstream analysis code.
-
-Building a `YamlDataCore` backfills crashgen name, latest crashgen version, XSE acronym, and game version from the process-global Version Registry snapshot, but only when the game YAML sets `Game_Info.Main_Root_Name` (so a document without `Main_Root_Name` never forces lazy initialization).
+The former crate-root registry-forwarding helpers (`resolve_registry_version_info`, `format_registry_game_version`, and `resolve_game_executable_name`) were deleted outright under [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md) and locked out in `tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`). Callers now use `VersionRegistry::resolve_version_info`, `VersionRegistry::resolve_executable_name`, and `GameVersion::to_compact_string` in [`classic-version-registry-core`](classic-version-registry-core.md) directly against either an Installation Root snapshot or `VersionRegistry::embedded()`.
 
 ---
 
@@ -996,20 +1008,6 @@ Under [ADR-0017](../adr/0017-single-installed-yaml-data-selector.md) (tightening
 - `client_schemas::shippable_schema_entries()` declares canonical first-party filenames directly without `ShippableFile`.
 - `cargo xtask scan-run-contract`'s `forbiddenExports` audit locks out the retired `shippable`, `generation`, and `self_heal` symbols (`pub mod shippable`, `load_shippable_yaml`, `load_shippable_yaml_with_env`, `ShippableFile`, `LoadedShippable`, `LoadSource`, `load_main_yaml_version`, `load_help_popup_main_with_bundled_dir`, `YamlLoadError`, `FileGenerator`, and `self_heal`) so they cannot reappear on `classic-config-core`.
 
-## Version-aware game executable name resolution
+### Retirement of legacy registry-forwarding helpers (ADR-0023)
 
-`resolve_game_executable_name(game_id: GameId, selected_version: &str) -> String`
-lives next to `resolve_registry_version_info` in `yamldata` and is re-exported at
-the crate root:
-
-- For `GameId::Fallout4VR` with an automatic or unspecified selection (such as
-  `"auto"` or blank input), resolves against the VR Version Registry entry so
-  `Fallout4VR.exe` is returned rather than falling back to `Fallout4.exe`.
-- For explicit Fallout 4 modes (`"Original"`, `"NextGen"`, `"AnniversaryEdition"`,
-  `"VR"` and aliases), resolves `<docs_name>.exe` from the Version Registry.
-- When no Version Registry entry matches (e.g., `GameId::Skyrim` or
-  `GameId::Starfield`), falls back to `game_id.exe_name()`.
-
-Shared by `classic-scan-launch`, `classic-scangame-core`, and `classic-cpp-bridge`
-(`classic::path::resolve_fallout4_exe_name` delegates internally with no CXX
-signature change).
+Under [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md), `resolve_registry_version_info`, `format_registry_game_version`, and `resolve_game_executable_name` were deleted from `yamldata` and `classic-config-core`'s crate root and locked out in `tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`). All canonical game-key normalization, version lookup, compact formatting, and executable-name resolution now live directly on `VersionRegistry` and `GameVersion` in [`classic-version-registry-core`](classic-version-registry-core.md).

@@ -28,6 +28,7 @@ classic-scan-presentation = { path = "../../business-logic/classic-scan-presenta
 classic-scanlog-core = { path = "../../business-logic/classic-scanlog-core" }
 classic-scangame-core = { path = "../../business-logic/classic-scangame-core" }
 classic-update-core = { path = "../../business-logic/classic-update-core" }
+classic-version-registry-core = { path = "../../business-logic/classic-version-registry-core" }
 classic-web-core = { path = "../../business-logic/classic-web-core" }
 classic-xse-core = { path = "../../business-logic/classic-xse-core" }
 

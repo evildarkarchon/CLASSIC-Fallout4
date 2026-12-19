@@ -297,7 +297,7 @@ The main source-visible flows are:
 ## Documents-path flow
 
 1. Construct `DocsPathFinder` with a game-relative documents suffix such as `My Games\\Fallout4`.
-2. Optionally call `.with_steam_app_id(app_id)` to opt in to a Steam/Proton documents path lookup on Linux (for Fallout 4, pass `377160` or use `Fallout4Version::Original.steam_app_id()` from `classic-version-registry-core`).
+2. Optionally call `.with_steam_app_id(app_id)` to opt in to a Steam/Proton documents path lookup on Linux (for Fallout 4, pass `377160` or `steam_id` from a resolved `VersionInfo` in `classic-version-registry-core`).
 3. Call `find_docs_path(cached_path)`.
 4. The crate tries the cached path first.
 5. It then falls back to:
@@ -446,7 +446,7 @@ If the caller only needs the raw XSE-derived path, use `parse_xse_log()` directl
 ## Contributor Notes And Known Limits
 
 - `src/lib.rs` re-exports the public surface; internal modules are private
-- `DocsPathFinder`'s Linux Proton lookup is opt-in via `with_steam_app_id(app_id)`; the default is `home/.local/share/...` only. Game-specific callers such as the TUI's `resolve_xse_folder_for_scan` and `GameSetupIntake` opt in with `Fallout4Version::Original.steam_app_id()` (377160).
+- `DocsPathFinder`'s Linux Proton lookup is opt-in via `with_steam_app_id(app_id)`; the default is `home/.local/share/...` only. Game-specific callers such as `resolve_xse_folder_from_game_local_facts` and `GameSetupIntake` opt in with the resolved `VersionInfo::steam_id` (`377160` for Fallout 4).
 - `parse_xse_log()` assumes a fixed `.../Data/XSE/Plugins`-style suffix and pops exactly three path components
 - `DocumentsChecker::run_all_check_results()` ignores per-file `Err` results internally and only appends messages from successful `validate_ini_file()` calls; `run_all_checks()` preserves the historical string-only wrapper
 - `GamePathError` includes `ExecutableNotFound` and `XseFileNotFound`, but the current `GamePathFinder` implementation does not construct those variants during its normal validation path
