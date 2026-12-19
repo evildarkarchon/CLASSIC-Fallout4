@@ -17,7 +17,7 @@ use classic_shared_core::GameId;
 use classic_shared_core::yaml::YamlOperations;
 use classic_shared_core::yaml::{SettingsError, merge_yaml_documents, parse_yaml_content};
 use classic_version_registry_core::{
-    GameVersion as RegistryGameVersion, VersionInfo, get_version_registry,
+    GameVersion as RegistryGameVersion, VersionInfo, VersionRegistry,
 };
 use std::collections::{HashMap, HashSet};
 use yaml_rust2::Yaml;
@@ -482,29 +482,6 @@ fn parse_mods_solu(game_data: &Yaml) -> Result<Vec<ModSolutionEntry>, ConfigErro
     parse_mod_check_entries(game_data, "Mods_SOLU")
 }
 
-fn normalize_registry_key(value: &str) -> String {
-    value
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
-        .map(|ch| ch.to_ascii_lowercase())
-        .collect()
-}
-
-fn selected_short_name(selected_game_version: &str) -> Option<&'static str> {
-    let normalized: String = selected_game_version
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
-        .map(|ch| ch.to_ascii_lowercase())
-        .collect();
-    match normalized.as_str() {
-        "original" | "og" => Some("OG"),
-        "nextgen" | "ng" => Some("NG"),
-        "anniversaryedition" | "anniversary" | "ae" => Some("AE"),
-        "vr" => Some("VR"),
-        _ => None,
-    }
-}
-
 fn yaml_map_get<'a>(map: &'a yaml_rust2::yaml::Hash, key: &str) -> Option<&'a Yaml> {
     map.iter()
         .find_map(|(k, v)| (k.as_str() == Some(key)).then_some(v))
@@ -716,110 +693,33 @@ fn parse_suspect_stack_rules(game_data: &Yaml) -> Result<Vec<SuspectStackRule>, 
     Ok(result)
 }
 
-fn main_root_matches_registry_info(main_root_name: &str, info: &VersionInfo) -> bool {
-    let normalized_root = normalize_registry_key(main_root_name);
-    !normalized_root.is_empty()
-        && (normalize_registry_key(&info.game) == normalized_root
-            || normalize_registry_key(&info.docs_name) == normalized_root)
-}
-
 /// Resolve registry-backed static metadata for a Main_Root_Name / mode pair.
 ///
-/// This prefers explicit defaults from `unknown_version_handling.defaults` and
-/// falls back to the highest-priority registry entry that matches `Main_Root_Name`.
+/// Temporary forwarding helper delegating through [`VersionRegistry::embedded`] until
+/// downstream crates migrate to snapshot-owned registries.
 pub fn resolve_registry_version_info(
     main_root_name: &str,
     selected_game_version: &str,
 ) -> Option<VersionInfo> {
-    if main_root_name.trim().is_empty() {
-        return None;
-    }
-
-    let registry = get_version_registry();
-
-    let selected_short_name = selected_short_name(selected_game_version);
-    let selected_version_is_vr = selected_short_name.is_some_and(|short_name| short_name == "VR");
-
-    // Explicit non-VR mode selection should prefer matching short_name first.
-    if let Some(short_name) = selected_short_name
-        && short_name != "VR"
-        && let Some(info) = registry.get_all().into_iter().find(|info| {
-            !info.is_vr
-                && info.short_name.eq_ignore_ascii_case(short_name)
-                && main_root_matches_registry_info(main_root_name, info)
-        })
-    {
-        return Some((*info).clone());
-    }
-
-    // Prefer explicit defaults from registry config (accepting both compact and spaced names).
-    let mut default_keys = Vec::new();
-    let compact_name: String = main_root_name
-        .chars()
-        .filter(|ch| !ch.is_whitespace())
-        .collect();
-    for key_base in [main_root_name.trim(), compact_name.as_str()] {
-        if key_base.is_empty() {
-            continue;
-        }
-        default_keys.push(key_base.to_string());
-    }
-
-    for key in &default_keys {
-        if let Some(default_id) = registry.unknown_version_handling().get_default(key)
-            && let Some(info) = registry.get_by_id(default_id)
-            && info.is_vr == selected_version_is_vr
-            && main_root_matches_registry_info(main_root_name, info)
-        {
-            return Some(info.clone());
-        }
-    }
-
-    // Fallback: highest-priority registry entry that matches this root name/mode.
-    registry
-        .get_all()
-        .into_iter()
-        .find(|info| {
-            info.is_vr == selected_version_is_vr
-                && main_root_matches_registry_info(main_root_name, info)
-        })
-        .map(|info| (*info).clone())
+    VersionRegistry::embedded()
+        .resolve_version_info(main_root_name, selected_game_version)
+        .cloned()
 }
 
 /// Resolve the expected executable file name for a `(game_id, selected_version)` pair.
 ///
-/// Queries [`resolve_registry_version_info`] when the Version Registry carries a matching
-/// entry (returning `<docs_name>.exe`), and falls back to [`GameId::exe_name`] otherwise.
-///
-/// For [`GameId::Fallout4VR`] with an automatic or unspecified selection (such as `"auto"`
-/// or blank input), selects the VR registry entry so `Fallout4VR.exe` is returned instead
-/// of falling back to `Fallout4.exe`.
+/// Temporary forwarding helper delegating through [`VersionRegistry::embedded`] until
+/// downstream crates migrate to installation-anchored or explicit embedded registries.
 #[must_use]
 pub fn resolve_game_executable_name(game_id: GameId, selected_version: &str) -> String {
-    let registry_root = match game_id {
-        GameId::Fallout4 | GameId::Fallout4VR => "Fallout4",
-        other => other.as_str(),
-    };
-    let effective_version =
-        if game_id == GameId::Fallout4VR && selected_short_name(selected_version).is_none() {
-            "VR"
-        } else {
-            selected_version
-        };
-
-    resolve_registry_version_info(registry_root, effective_version)
-        .filter(|info| !info.docs_name.trim().is_empty())
-        .map(|info| format!("{}.exe", info.docs_name.trim()))
-        .unwrap_or_else(|| game_id.exe_name().to_string())
+    VersionRegistry::embedded().resolve_executable_name(game_id, selected_version)
 }
 
 /// Format registry `GameVersion` using legacy 3-part style when build is 0.
+///
+/// Temporary forwarding helper delegating to [`RegistryGameVersion::to_compact_string`].
 pub fn format_registry_game_version(version: &RegistryGameVersion) -> String {
-    if version.build == 0 {
-        format!("{}.{}.{}", version.major, version.minor, version.patch)
-    } else {
-        version.to_string()
-    }
+    version.to_compact_string()
 }
 
 fn get_crashgen_registry_entry<'a>(
@@ -1070,14 +970,15 @@ impl YamlDataCore {
         &self.game_root_name
     }
 
-    /// Build from already-parsed documents; metadata fallbacks read the
-    /// Version Registry only when `Game_Info.Main_Root_Name` is set.
+    /// Build from already-parsed documents; metadata fallbacks read the supplied
+    /// `version_registry` only when `Game_Info.Main_Root_Name` is set.
     pub(crate) fn build_from_yaml_documents(
         main_data: &Yaml,
         game_data: &Yaml,
         ignore_data: &Yaml,
         game: &str,
         selected_game_version: &str,
+        version_registry: &VersionRegistry,
     ) -> Result<Self, ConfigError> {
         let yaml_ops = YamlOperations::new();
         let data_game = canonical_game_data_name(game);
@@ -1148,7 +1049,11 @@ impl YamlDataCore {
             crashgen_registry: parse_crashgen_registry(game_data),
         };
 
-        data.apply_metadata_fallbacks(selected_game_version, crashgen_ignore_is_configured);
+        data.apply_metadata_fallbacks(
+            selected_game_version,
+            crashgen_ignore_is_configured,
+            version_registry,
+        );
         Ok(data)
     }
 
@@ -1156,13 +1061,12 @@ impl YamlDataCore {
         &mut self,
         selected_game_version: &str,
         crashgen_ignore_is_configured: bool,
+        version_registry: &VersionRegistry,
     ) {
         if !self.game_root_name.trim().is_empty() {
             let registry_info =
-                resolve_registry_version_info(&self.game_root_name, selected_game_version);
-            let registry_crashgen = registry_info
-                .as_ref()
-                .and_then(|info| info.crashgen_versions.first());
+                version_registry.resolve_version_info(&self.game_root_name, selected_game_version);
+            let registry_crashgen = registry_info.and_then(|info| info.crashgen_versions.first());
 
             if self.crashgen_name.trim().is_empty()
                 && let Some(name) = registry_crashgen
@@ -1182,7 +1086,6 @@ impl YamlDataCore {
 
             if self.xse_acronym.trim().is_empty()
                 && let Some(acronym) = registry_info
-                    .as_ref()
                     .and_then(|info| info.xse.as_ref())
                     .map(|xse| xse.acronym.as_str())
                     .filter(|acronym| !acronym.is_empty())
@@ -1191,9 +1094,7 @@ impl YamlDataCore {
             }
 
             if self.game_version.trim().is_empty()
-                && let Some(version) = registry_info
-                    .as_ref()
-                    .map(|info| format_registry_game_version(&info.version))
+                && let Some(version) = registry_info.map(|info| info.version.to_compact_string())
             {
                 self.game_version = version;
             }
@@ -1267,12 +1168,23 @@ impl YamlDataCore {
         let ignore_data =
             parse_and_merge_yaml_content("ignore YAML", "Ignore YAML", ignore_content)?;
 
+        let parsed_registry = VersionRegistry::from_parsed_yaml(&main_data).map_err(|source| {
+            ConfigError::ParseError {
+                context: "Failed to parse Version_Registry in main YAML".to_string(),
+                message: source.to_string(),
+            }
+        })?;
+        let version_registry = parsed_registry
+            .as_ref()
+            .unwrap_or_else(|| VersionRegistry::embedded());
+
         Self::build_from_yaml_documents(
             &main_data,
             &game_data,
             &ignore_data,
             &game,
             &selected_game_version,
+            version_registry,
         )
     }
 }
@@ -1308,7 +1220,6 @@ pub enum ConfigError {
     EmptyDocument(String),
 }
 
-#[cfg(test)]
 #[cfg(test)]
 #[path = "yamldata_tests.rs"]
 mod tests;

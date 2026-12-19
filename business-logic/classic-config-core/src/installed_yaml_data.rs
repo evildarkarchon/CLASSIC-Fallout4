@@ -13,10 +13,12 @@ use classic_shared_core::yaml::YamlOperations;
 use classic_shared_core::yaml::{
     Compatibility, SchemaCompat, SchemaVersion, extract_schema_version, schema_compat_check,
 };
+use classic_version_registry_core::VersionRegistry;
 use classic_vocabulary::Vocabulary;
 #[cfg(unix)]
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
@@ -380,6 +382,7 @@ struct OwnedInstalledYamlDataFile {
     bytes: Box<[u8]>,
     yaml: Yaml,
     inspected: InspectedYamlDataFile,
+    version_registry: Option<Arc<VersionRegistry>>,
 }
 
 #[derive(Debug, Clone)]
@@ -483,6 +486,7 @@ fn project_publication_error(
 /// Immutable parsed Installed YAML Data backed by the exact selected file bytes.
 pub struct InstalledYamlDataSnapshot {
     yaml_data: YamlDataCore,
+    version_registry: Arc<VersionRegistry>,
     simplify_remove_list: Vec<String>,
     requested_game: GameId,
     game_data_role: GameDataRole,
@@ -745,6 +749,13 @@ impl InstalledYamlDataSnapshot {
     #[must_use]
     pub const fn yaml_data(&self) -> &YamlDataCore {
         &self.yaml_data
+    }
+
+    /// Return the immutable Version Registry derived from the retained selected Main bytes
+    /// (or compile-time embedded defaults when the Main YAML omitted `Version_Registry`).
+    #[must_use]
+    pub const fn version_registry(&self) -> &Arc<VersionRegistry> {
+        &self.version_registry
     }
 
     /// Return simplify-log removal entries parsed from the retained selected Main bytes.
@@ -1322,6 +1333,63 @@ pub enum InstalledHelpPopupMainError {
     },
 }
 
+/// Selected `Version_Registry` snapshot plus provenance and diagnostics.
+#[derive(Debug, Clone)]
+pub struct InstalledVersionRegistry {
+    registry: Arc<VersionRegistry>,
+    provenance: InstalledYamlDataProvenance,
+    diagnostics: Vec<InstalledYamlDataDiagnostic>,
+}
+
+impl InstalledVersionRegistry {
+    /// Return the selected immutable Version Registry snapshot.
+    #[must_use]
+    pub const fn registry(&self) -> &Arc<VersionRegistry> {
+        &self.registry
+    }
+
+    /// Consume this result and return the selected Version Registry `Arc`.
+    #[must_use]
+    pub fn into_registry(self) -> Arc<VersionRegistry> {
+        self.registry
+    }
+
+    /// Return which installed candidate supplied the selected Version Registry.
+    #[must_use]
+    pub const fn provenance(&self) -> InstalledYamlDataProvenance {
+        self.provenance
+    }
+
+    /// Return structured fallback and cache-resolution diagnostics observed during selection.
+    #[must_use]
+    pub fn diagnostics(&self) -> &[InstalledYamlDataDiagnostic] {
+        &self.diagnostics
+    }
+}
+
+/// Failures that prevent loading a usable `Version_Registry` section from Installed YAML Data.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum InstalledVersionRegistryError {
+    /// Neither updated nor bundled Main YAML Data supplied a usable `Version_Registry` section.
+    #[error("{}", format_no_usable_version_registry(diagnostics))]
+    NoUsableSource {
+        /// Every actionable diagnostic observed before selection failed.
+        diagnostics: Vec<InstalledYamlDataDiagnostic>,
+    },
+}
+
+fn format_no_usable_version_registry(diagnostics: &[InstalledYamlDataDiagnostic]) -> String {
+    if diagnostics.is_empty() {
+        return "no usable Installed YAML Data source for Version Registry".to_string();
+    }
+    let details = diagnostics
+        .iter()
+        .map(format_installed_yaml_data_diagnostic_summary)
+        .collect::<Vec<_>>()
+        .join("; ");
+    format!("no usable Installed YAML Data source for Version Registry: {details}")
+}
+
 fn format_no_usable_help_popup_main(diagnostics: &[InstalledYamlDataDiagnostic]) -> String {
     if diagnostics.is_empty() {
         return "no usable Installed YAML Data source for Main help text".to_string();
@@ -1486,6 +1554,75 @@ where
 
     Ok(InstalledHelpPopupMain {
         text,
+        provenance,
+        diagnostics,
+    })
+}
+
+/// Load the immutable `Version_Registry` snapshot from Installed YAML Data.
+///
+/// Selects `CLASSIC Main.yaml` using the same `Updated -> absent-only read-only Previous ->
+/// Bundled` precedence and full Main semantic validation as scans and update inspection, plus
+/// requiring a present `Version_Registry` section on the selected candidate. Rejected candidates
+/// are never mutated or deleted, and `.prev` is never promoted.
+///
+/// There is no current-working-directory fallback: callers must provide an explicit
+/// Installation Root.
+pub fn load_installed_version_registry(
+    installation_root: &Path,
+) -> Result<InstalledVersionRegistry, InstalledVersionRegistryError> {
+    load_installed_version_registry_with_env(installation_root, system_env)
+}
+
+/// Testable form of [`load_installed_version_registry`] with injected cache environment lookup.
+///
+/// The environment callback controls only per-user cache resolution. Bundled candidates are
+/// always resolved from the explicit Installation Root, with no current-working-directory
+/// fallback.
+pub fn load_installed_version_registry_with_env<F>(
+    installation_root: &Path,
+    env: F,
+) -> Result<InstalledVersionRegistry, InstalledVersionRegistryError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    if installation_root.as_os_str().is_empty() {
+        return Err(InstalledVersionRegistryError::NoUsableSource {
+            diagnostics: vec![InstalledYamlDataDiagnostic {
+                role: Some(InstalledYamlDataRole::Main),
+                candidate: None,
+                path: None,
+                kind: InstalledYamlDataDiagnosticKind::Missing,
+                message: "Installation Root is empty; no Installed YAML Data can be selected"
+                    .to_string(),
+            }],
+        });
+    }
+
+    let bundled_dir = installation_root.join("CLASSIC Data").join("databases");
+    let mut diagnostics = Vec::new();
+    let cache_dir = resolve_cache_dir_with_diagnostics(env, &mut diagnostics);
+
+    let (provenance, registry) = select_file_with(
+        InstalledYamlDataRole::Main,
+        "CLASSIC Main.yaml",
+        client_schemas::MAIN_YAML,
+        cache_dir.as_deref(),
+        &bundled_dir,
+        &mut diagnostics,
+        |owned| {
+            let registry = owned
+                .version_registry
+                .ok_or_else(|| "required `Version_Registry` section is missing".to_string())?;
+            Ok((owned.inspected.provenance(), registry))
+        },
+    )
+    .map_err(|()| InstalledVersionRegistryError::NoUsableSource {
+        diagnostics: diagnostics.clone(),
+    })?;
+
+    Ok(InstalledVersionRegistry {
+        registry,
         provenance,
         diagnostics,
     })
@@ -1733,12 +1870,18 @@ fn build_installed_yaml_data_snapshot(
     // whitespace entry in nearly every line, so one would strip the whole Crash Log when
     // Simplify Logs is on (audit S7).
     simplify_remove_list.retain(|entry| !entry.trim().is_empty());
+    let version_registry = selected
+        .main
+        .version_registry
+        .clone()
+        .unwrap_or_else(VersionRegistry::embedded_arc);
     let yaml_data = YamlDataCore::build_from_yaml_documents(
         &selected.main.yaml,
         &selected.game_file.yaml,
         ignore_yaml,
         game_data_key(selected.game_data_role),
         selected_game_version,
+        &version_registry,
     )
     .map_err(|source| InstalledYamlDataLoadError::InvalidSelectedData {
         message: source.to_string(),
@@ -1746,6 +1889,7 @@ fn build_installed_yaml_data_snapshot(
 
     Ok(InstalledYamlDataSnapshot {
         yaml_data,
+        version_registry,
         simplify_remove_list,
         requested_game: selected.requested_game,
         game_data_role: selected.game_data_role,
@@ -2207,15 +2351,18 @@ where
             format!("candidate schema version {schema_version} is incompatible: {incompatible:?}"),
         ));
     }
-    if let Err(source) = validate_candidate_role(role, &yaml, path) {
-        return CandidateAttempt::Rejected(candidate_diagnostic(
-            role,
-            provenance,
-            path,
-            InstalledYamlDataDiagnosticKind::InvalidRoleData,
-            source,
-        ));
-    }
+    let version_registry = match validate_candidate_role(role, &yaml, path) {
+        Ok(registry) => registry,
+        Err(source) => {
+            return CandidateAttempt::Rejected(candidate_diagnostic(
+                role,
+                provenance,
+                path,
+                InstalledYamlDataDiagnosticKind::InvalidRoleData,
+                source,
+            ));
+        }
+    };
 
     let owned = OwnedInstalledYamlDataFile {
         inspected: InspectedYamlDataFile {
@@ -2226,6 +2373,7 @@ where
         },
         bytes: bytes.into_boxed_slice(),
         yaml,
+        version_registry,
     };
 
     match extra_validate(owned) {
@@ -2303,12 +2451,15 @@ fn validate_candidate_role(
     role: InstalledYamlDataRole,
     yaml: &Yaml,
     path: &Path,
-) -> Result<(), String> {
-    let result = match role {
-        InstalledYamlDataRole::Main => validate_main(yaml, path),
-        InstalledYamlDataRole::Game => validate_game(yaml, path),
-    };
-    result.map_err(explicit_validation_reason)
+) -> Result<Option<Arc<VersionRegistry>>, String> {
+    match role {
+        InstalledYamlDataRole::Main => validate_main(yaml, path)
+            .map(|registry| registry.map(Arc::new))
+            .map_err(explicit_validation_reason),
+        InstalledYamlDataRole::Game => validate_game(yaml, path)
+            .map(|()| None)
+            .map_err(explicit_validation_reason),
+    }
 }
 
 fn explicit_validation_reason(source: ExplicitYamlDataLoadError) -> String {

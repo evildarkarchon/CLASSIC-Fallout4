@@ -43,16 +43,17 @@ pub use game_local::{GameLocalFacts, game_local_yaml_path, read_game_local_facts
 pub use installation_root::locate_installation_root;
 pub use installed_yaml_data::{
     InspectedYamlDataFile, InstalledHelpPopupMain, InstalledHelpPopupMainError,
-    InstalledYamlDataDiagnostic, InstalledYamlDataDiagnosticKind, InstalledYamlDataInspection,
-    InstalledYamlDataInspectionError, InstalledYamlDataInspectionRequest,
-    InstalledYamlDataLoadError, InstalledYamlDataLoadOutcome, InstalledYamlDataLoadRequest,
-    InstalledYamlDataProvenance, InstalledYamlDataRole, InstalledYamlDataSnapshot,
-    LocalIgnoreRecoveryPlan, LocalIgnoreResetConflict, LocalIgnoreResetDurabilityReceipt,
-    LocalIgnoreResetError, LocalIgnoreResetOutcome, LocalIgnoreResetPublicationStage,
-    LocalIgnoreResetResult, LocalIgnoreYamlDataState, inspect_installed_yaml_data,
-    inspect_installed_yaml_data_with_env, load_installed_help_popup_main,
-    load_installed_help_popup_main_with_env, load_installed_yaml_data,
-    load_installed_yaml_data_with_env,
+    InstalledVersionRegistry, InstalledVersionRegistryError, InstalledYamlDataDiagnostic,
+    InstalledYamlDataDiagnosticKind, InstalledYamlDataInspection, InstalledYamlDataInspectionError,
+    InstalledYamlDataInspectionRequest, InstalledYamlDataLoadError, InstalledYamlDataLoadOutcome,
+    InstalledYamlDataLoadRequest, InstalledYamlDataProvenance, InstalledYamlDataRole,
+    InstalledYamlDataSnapshot, LocalIgnoreRecoveryPlan, LocalIgnoreResetConflict,
+    LocalIgnoreResetDurabilityReceipt, LocalIgnoreResetError, LocalIgnoreResetOutcome,
+    LocalIgnoreResetPublicationStage, LocalIgnoreResetResult, LocalIgnoreYamlDataState,
+    inspect_installed_yaml_data, inspect_installed_yaml_data_with_env,
+    load_installed_help_popup_main, load_installed_help_popup_main_with_env,
+    load_installed_version_registry, load_installed_version_registry_with_env,
+    load_installed_yaml_data, load_installed_yaml_data_with_env,
 };
 // Per-user YAML cache location: where YAML Data updates are installed and
 // where Installed YAML Data selection looks for update candidates.
