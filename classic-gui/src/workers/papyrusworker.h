@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QMetaType>
 #include <QObject>
 #include <QString>
 
@@ -7,6 +8,18 @@
 #include <memory>
 
 class QTimer;
+
+/// Snapshot of live Papyrus log counters transferred between PapyrusWorker and the GUI.
+struct PapyrusMonitorStats {
+    uint32_t dumps = 0;
+    uint32_t stacks = 0;
+    uint32_t warnings = 0;
+    uint32_t errors = 0;
+    uint32_t linesProcessed = 0;
+    double dumpsStacksRatio = 0.0;
+};
+
+Q_DECLARE_METATYPE(PapyrusMonitorStats)
 
 /// Background worker for live Papyrus Monitor polling.
 ///
@@ -21,13 +34,13 @@ class PapyrusWorker : public QObject {
 public:
     static constexpr int kDefaultPollIntervalMs = 1000;
 
+    /// Constructs a worker polling at `pollIntervalMs` (defaults to 1000 ms; non-positive values
+    /// fall back to `kDefaultPollIntervalMs`).
     explicit PapyrusWorker(QObject* parent = nullptr, int pollIntervalMs = kDefaultPollIntervalMs);
     ~PapyrusWorker() override;
 
     PapyrusWorker(const PapyrusWorker&) = delete;
     PapyrusWorker& operator=(const PapyrusWorker&) = delete;
-
-    int pollIntervalMs() const;
 
 public slots:
     /// Begin (or re-key) monitoring the Papyrus log at the given path.
@@ -45,8 +58,7 @@ signals:
     void monitoringActive(QString logPath);
 
     /// Emitted with current counters on Attached, Updated, and Rotated poll steps.
-    void statsUpdated(uint32_t dumps, uint32_t stacks, uint32_t warnings, uint32_t errors, uint32_t linesProcessed,
-                      double dumpsStacksRatio);
+    void statsUpdated(const PapyrusMonitorStats& stats);
 
     /// Emitted when Papyrus.0.log shrank (rotated/truncated) and counters were reset.
     void logRotated(QString logPath);

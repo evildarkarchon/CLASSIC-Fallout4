@@ -812,7 +812,7 @@ the crate root). It tails a managed game's `Papyrus.0.log` independently of any
 `Papyrus.0.log` path resolution stays on
 `classic_user_settings_core::GameSetupSettings::resolved_papyrus_log_path()` so
 `classic-scanlog-core` keeps no normal dependency on `classic-user-settings-core`
-([ADR-0009](../adr/0009-single-scan-launch-and-pending-recovery.md)). The legacy
+([ADR-0009](../adr/0009-rust-owns-crash-log-scan-launch-and-settled-recovery.md)). The legacy
 `PapyrusAnalyzer` type (including `analyze_to_string()` and raw-cursor helpers)
 and `PapyrusError` were retired under
 [ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md)

@@ -59,7 +59,7 @@ pub(crate) fn papyrus_monitor_poll(monitor: &mut CxxPapyrusMonitor) -> ffi::Papy
         },
         Some(PapyrusPollEvent::ReadError(error_message)) => ffi::PapyrusPollStepDto {
             kind: ffi::PapyrusPollEventKind::ReadError,
-            stats: zero_stats_dto(),
+            stats: papyrus_stats_to_dto(monitor.inner.stats()),
             error_message,
         },
     }

@@ -74,25 +74,19 @@ void PapyrusDialog::setupUi()
     });
 }
 
-void PapyrusDialog::updateStats(uint32_t dumps, uint32_t stacks, uint32_t warnings, uint32_t errors,
-                                uint32_t linesProcessed, double dumpsStacksRatio)
+void PapyrusDialog::updateStats(const PapyrusMonitorStats& stats)
 {
-    m_lblDumps->setText(QString::number(dumps));
-    m_lblStacks->setText(QString::number(stacks));
-    m_lblWarnings->setText(QString::number(warnings));
-    m_lblErrors->setText(QString::number(errors));
-    m_lblLinesProcessed->setText(QString::number(linesProcessed));
-    m_lblDumpsStacksRatio->setText(QString::number(dumpsStacksRatio, 'f', 2));
+    m_lblDumps->setText(QString::number(stats.dumps));
+    m_lblStacks->setText(QString::number(stats.stacks));
+    m_lblWarnings->setText(QString::number(stats.warnings));
+    m_lblErrors->setText(QString::number(stats.errors));
+    m_lblLinesProcessed->setText(QString::number(stats.linesProcessed));
+    m_lblDumpsStacksRatio->setText(QString::number(stats.dumpsStacksRatio, 'f', 2));
 }
 
 void PapyrusDialog::setMonitoringStatus(const QString& status)
 {
     m_lblStatus->setText(status);
-}
-
-QString PapyrusDialog::monitoringStatus() const
-{
-    return m_lblStatus ? m_lblStatus->text() : QString();
 }
 
 void PapyrusDialog::closeEvent(QCloseEvent* event)

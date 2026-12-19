@@ -66,6 +66,11 @@ QString labelText(QWidget* parent, const QString& objectName)
     return label ? label->text() : QString();
 }
 
+QString statusText(QWidget* dialog)
+{
+    return labelText(dialog, QStringLiteral("lblPapyrusStatus"));
+}
+
 } // namespace
 
 class PapyrusMonitorTests : public QObject {
@@ -81,15 +86,20 @@ private slots:
 
 void PapyrusMonitorTests::worker_runs_immediate_initial_poll_and_tracks_lifecycle_and_rekey()
 {
-    {
-        PapyrusWorker defaultWorker;
-        QCOMPARE(defaultWorker.pollIntervalMs(), 1000);
-    }
-
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
     const QString logPath = temp.filePath(QStringLiteral("Papyrus.0.log"));
     const QString secondLogPath = temp.filePath(QStringLiteral("Other/Papyrus.0.log"));
+
+    {
+        QCOMPARE(PapyrusWorker::kDefaultPollIntervalMs, 1000);
+        PapyrusWorker defaultWorker;
+        defaultWorker.start(logPath);
+        auto* defaultTimer = defaultWorker.findChild<QTimer*>();
+        QVERIFY(defaultTimer != nullptr);
+        QCOMPARE(defaultTimer->interval(), 1000);
+        defaultWorker.stop();
+    }
 
     PapyrusWorker worker(nullptr, 35);
     QSignalSpy waitingSpy(&worker, &PapyrusWorker::waitingForLog);
@@ -110,9 +120,12 @@ void PapyrusMonitorTests::worker_runs_immediate_initial_poll_and_tracks_lifecycl
                                      "[01/01/2026] warning: script lag\n"));
     QTRY_COMPARE_WITH_TIMEOUT(activeSpy.count(), 1, 2000);
     QCOMPARE(statsSpy.count(), 1);
-    QCOMPARE(statsSpy.last().at(0).toUInt(), 1u); // dumps
-    QCOMPARE(statsSpy.last().at(2).toUInt(), 1u); // warnings
-    QCOMPARE(statsSpy.last().at(4).toUInt(), 2u); // lines
+    {
+        const auto stats = statsSpy.last().at(0).value<PapyrusMonitorStats>();
+        QCOMPARE(stats.dumps, 1u);
+        QCOMPARE(stats.warnings, 1u);
+        QCOMPARE(stats.linesProcessed, 2u);
+    }
 
     // Appending complete lines emits Updated.
     appendFileBytes(logPath,
@@ -120,21 +133,27 @@ void PapyrusMonitorTests::worker_runs_immediate_initial_poll_and_tracks_lifecycl
                                       "[01/01/2026] error: stack overflow\n"));
     QTRY_COMPARE_WITH_TIMEOUT(statsSpy.count(), 2, 2000);
     QCOMPARE(activeSpy.count(), 2);
-    QCOMPARE(statsSpy.last().at(0).toUInt(), 1u);
-    QCOMPARE(statsSpy.last().at(1).toUInt(), 1u);
-    QCOMPARE(statsSpy.last().at(2).toUInt(), 1u);
-    QCOMPARE(statsSpy.last().at(3).toUInt(), 1u);
-    QCOMPARE(statsSpy.last().at(4).toUInt(), 4u);
-    QCOMPARE(statsSpy.last().at(5).toDouble(), 1.0);
+    {
+        const auto stats = statsSpy.last().at(0).value<PapyrusMonitorStats>();
+        QCOMPARE(stats.dumps, 1u);
+        QCOMPARE(stats.stacks, 1u);
+        QCOMPARE(stats.warnings, 1u);
+        QCOMPARE(stats.errors, 1u);
+        QCOMPARE(stats.linesProcessed, 4u);
+        QCOMPARE(stats.dumpsStacksRatio, 1.0);
+    }
 
     // Shrinking the log emits Rotated with reset counters.
     writeFileBytes(logPath, QByteArrayLiteral("[01/01/2026] error: rotated\n"));
     QTRY_COMPARE_WITH_TIMEOUT(rotatedSpy.count(), 1, 2000);
-    QCOMPARE(statsSpy.last().at(0).toUInt(), 0u);
-    QCOMPARE(statsSpy.last().at(1).toUInt(), 0u);
-    QCOMPARE(statsSpy.last().at(2).toUInt(), 0u);
-    QCOMPARE(statsSpy.last().at(3).toUInt(), 1u);
-    QCOMPARE(statsSpy.last().at(4).toUInt(), 1u);
+    {
+        const auto stats = statsSpy.last().at(0).value<PapyrusMonitorStats>();
+        QCOMPARE(stats.dumps, 0u);
+        QCOMPARE(stats.stacks, 0u);
+        QCOMPARE(stats.warnings, 0u);
+        QCOMPARE(stats.errors, 1u);
+        QCOMPARE(stats.linesProcessed, 1u);
+    }
 
     // Deleting the file transitions back to Waiting.
     QVERIFY(QFile::remove(logPath));
@@ -148,8 +167,11 @@ void PapyrusMonitorTests::worker_runs_immediate_initial_poll_and_tracks_lifecycl
     writeFileBytes(secondLogPath, QByteArrayLiteral("[01/01/2026] warning: second\n"));
     QTRY_COMPARE_WITH_TIMEOUT(activeSpy.count(), 3, 2000);
     QCOMPARE(activeSpy.last().at(0).toString(), secondLogPath);
-    QCOMPARE(statsSpy.last().at(2).toUInt(), 1u);
-    QCOMPARE(statsSpy.last().at(4).toUInt(), 1u);
+    {
+        const auto stats = statsSpy.last().at(0).value<PapyrusMonitorStats>();
+        QCOMPARE(stats.warnings, 1u);
+        QCOMPARE(stats.linesProcessed, 1u);
+    }
     QCOMPARE(errorSpy.count(), 0);
     // Deliberately let ~PapyrusWorker() destroy the active RAII monitor handle cleanly.
 }
@@ -183,8 +205,11 @@ void PapyrusMonitorTests::worker_keeps_polling_alive_across_non_fatal_read_error
     // Appending a new line after attach proves continued live tailing after recovery.
     appendFileBytes(targetPath, QByteArrayLiteral("[01/01/2026] warning: post-recovery\n"));
     QTRY_COMPARE_WITH_TIMEOUT(statsSpy.count(), 2, 2000);
-    QCOMPARE(statsSpy.last().at(2).toUInt(), 1u);
-    QCOMPARE(statsSpy.last().at(4).toUInt(), 1u);
+    {
+        const auto stats = statsSpy.last().at(0).value<PapyrusMonitorStats>();
+        QCOMPARE(stats.warnings, 1u);
+        QCOMPARE(stats.linesProcessed, 1u);
+    }
 
     worker.stop();
 }
@@ -247,15 +272,15 @@ void PapyrusMonitorTests::mainwindow_drives_dialog_across_documents_fallback_lif
     QVERIFY(dialog != nullptr);
 
     // Waiting state displays expected fallback path before the file exists.
-    QTRY_VERIFY_WITH_TIMEOUT(dialog->monitoringStatus().contains(QStringLiteral("Waiting for Papyrus.0.log")), 2000);
-    QVERIFY(QDir::fromNativeSeparators(dialog->monitoringStatus())
+    QTRY_VERIFY_WITH_TIMEOUT(statusText(dialog).contains(QStringLiteral("Waiting for Papyrus.0.log")), 2000);
+    QVERIFY(QDir::fromNativeSeparators(statusText(dialog))
                 .contains(QDir::fromNativeSeparators(expectedLogPath)));
 
     // Create the log -> Waiting -> Attached (live Monitoring).
     writeFileBytes(expectedLogPath,
                    QByteArrayLiteral("[01/01/2026] Dumping Stacks\n"
                                      "[01/01/2026] error: first failure\n"));
-    QTRY_VERIFY_WITH_TIMEOUT(dialog->monitoringStatus().contains(QStringLiteral("Monitoring Papyrus.0.log")), 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(statusText(dialog).contains(QStringLiteral("Monitoring Papyrus.0.log")), 2000);
     QCOMPARE(labelText(dialog, QStringLiteral("lblPapyrusDumps")), QStringLiteral("1"));
     QCOMPARE(labelText(dialog, QStringLiteral("lblPapyrusErrors")), QStringLiteral("1"));
     QCOMPARE(labelText(dialog, QStringLiteral("lblPapyrusLinesProcessed")), QStringLiteral("2"));
@@ -268,7 +293,7 @@ void PapyrusMonitorTests::mainwindow_drives_dialog_across_documents_fallback_lif
     // Shrink -> Rotated notice + reset counters.
     writeFileBytes(expectedLogPath, QByteArrayLiteral("[01/01/2026] warning: after rotation\n"));
     QTRY_VERIFY_WITH_TIMEOUT(
-        dialog->monitoringStatus().contains(QStringLiteral("Log rotated \u2014 counters reset")), 2000);
+        statusText(dialog).contains(QStringLiteral("Log rotated \u2014 counters reset")), 2000);
     QCOMPARE(labelText(dialog, QStringLiteral("lblPapyrusDumps")), QStringLiteral("0"));
     QCOMPARE(labelText(dialog, QStringLiteral("lblPapyrusErrors")), QStringLiteral("0"));
     QCOMPARE(labelText(dialog, QStringLiteral("lblPapyrusWarnings")), QStringLiteral("1"));
@@ -276,13 +301,13 @@ void PapyrusMonitorTests::mainwindow_drives_dialog_across_documents_fallback_lif
 
     // Delete file -> Monitoring -> Waiting resets displayed counters to 0.
     QVERIFY(QFile::remove(expectedLogPath));
-    QTRY_VERIFY_WITH_TIMEOUT(dialog->monitoringStatus().contains(QStringLiteral("Waiting for Papyrus.0.log")), 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(statusText(dialog).contains(QStringLiteral("Waiting for Papyrus.0.log")), 2000);
     QCOMPARE(labelText(dialog, QStringLiteral("lblPapyrusWarnings")), QStringLiteral("0"));
     QCOMPARE(labelText(dialog, QStringLiteral("lblPapyrusLinesProcessed")), QStringLiteral("0"));
 
     // Non-fatal ReadError updates status without stopping monitoring or closing the dialog.
     QVERIFY(QDir().mkpath(expectedLogPath));
-    QTRY_VERIFY_WITH_TIMEOUT(dialog->monitoringStatus().contains(QStringLiteral("Monitoring error:")), 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(statusText(dialog).contains(QStringLiteral("Monitoring error:")), 2000);
     QVERIFY(toggleButton->isChecked());
     QVERIFY(dialog->isVisible());
 
@@ -291,7 +316,7 @@ void PapyrusMonitorTests::mainwindow_drives_dialog_across_documents_fallback_lif
     // the recreated file from byte 0 (1 error), then the subsequent append brings errors to 2.
     QVERIFY(QDir(expectedLogPath).removeRecursively());
     writeFileBytes(expectedLogPath, QByteArrayLiteral("[01/01/2026] error: recovered\n"));
-    QTRY_VERIFY_WITH_TIMEOUT(dialog->monitoringStatus().contains(QStringLiteral("Monitoring Papyrus.0.log")), 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(statusText(dialog).contains(QStringLiteral("Monitoring Papyrus.0.log")), 2000);
     QCOMPARE(labelText(dialog, QStringLiteral("lblPapyrusErrors")), QStringLiteral("1"));
     appendFileBytes(expectedLogPath, QByteArrayLiteral("[01/01/2026] error: after-recovery\n"));
     QTRY_COMPARE_WITH_TIMEOUT(labelText(dialog, QStringLiteral("lblPapyrusErrors")), QStringLiteral("2"), 2000);
@@ -328,7 +353,7 @@ void PapyrusMonitorTests::mainwindow_rekeys_and_stops_on_signal_hub_settings_cha
     QVERIFY(dialog != nullptr);
 
     // Establish non-zero counters on path A.
-    QTRY_VERIFY_WITH_TIMEOUT(dialog->monitoringStatus().contains(QStringLiteral("Waiting for Papyrus.0.log")), 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(statusText(dialog).contains(QStringLiteral("Waiting for Papyrus.0.log")), 2000);
     writeFileBytes(logPathA, QByteArrayLiteral("[01/01/2026] Dumping Stacks\n[01/01/2026] error: path-a\n"));
     QTRY_COMPARE_WITH_TIMEOUT(labelText(dialog, QStringLiteral("lblPapyrusDumps")), QStringLiteral("1"), 2000);
     QCOMPARE(labelText(dialog, QStringLiteral("lblPapyrusErrors")), QStringLiteral("1"));
@@ -345,8 +370,8 @@ void PapyrusMonitorTests::mainwindow_rekeys_and_stops_on_signal_hub_settings_cha
     emit SignalHub::instance().settingsChanged();
     emit SignalHub::instance().settingsChanged();
 
-    QTRY_VERIFY_WITH_TIMEOUT(dialog->monitoringStatus().contains(QStringLiteral("Waiting for Papyrus.0.log")), 2000);
-    QVERIFY(QDir::fromNativeSeparators(dialog->monitoringStatus()).contains(QDir::fromNativeSeparators(logPathB)));
+    QTRY_VERIFY_WITH_TIMEOUT(statusText(dialog).contains(QStringLiteral("Waiting for Papyrus.0.log")), 2000);
+    QVERIFY(QDir::fromNativeSeparators(statusText(dialog)).contains(QDir::fromNativeSeparators(logPathB)));
     QCOMPARE(labelText(dialog, QStringLiteral("lblPapyrusDumps")), QStringLiteral("0"));
     QCOMPARE(labelText(dialog, QStringLiteral("lblPapyrusErrors")), QStringLiteral("0"));
 

@@ -108,6 +108,55 @@ fn test_papyrus_monitor_poll_surfaces_read_error_without_swallowing() {
 }
 
 #[test]
+fn test_papyrus_monitor_poll_preserves_last_known_stats_on_read_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let log_path = dir.path().join("Papyrus.0.log");
+    let parked_path = dir.path().join("Papyrus.0.log.parked");
+    let mut monitor = papyrus_monitor_new(&log_path.to_string_lossy());
+
+    assert_eq!(
+        papyrus_monitor_poll(&mut monitor).kind,
+        ffi::PapyrusPollEventKind::Waiting
+    );
+
+    fs::write(
+        &log_path,
+        "[01/01/2026 - 12:00:00AM] Dumping Stacks\n\
+         [01/01/2026 - 12:00:01AM] Dumping Stacks\n\
+         [01/01/2026 - 12:00:02AM] Dumping Stack\n\
+         [01/01/2026 - 12:00:03AM] warning: minor\n\
+         [01/01/2026 - 12:00:04AM] error: script fault\n",
+    )
+    .unwrap();
+
+    let attached = papyrus_monitor_poll(&mut monitor);
+    assert_eq!(attached.kind, ffi::PapyrusPollEventKind::Attached);
+    assert_eq!(attached.stats.dumps, 2);
+    assert_eq!(attached.stats.stacks, 1);
+    assert_eq!(attached.stats.warnings, 1);
+    assert_eq!(attached.stats.errors, 1);
+    assert_eq!(attached.stats.lines_processed, 5);
+    assert_eq!(attached.stats.dumps_stacks_ratio, 2.0);
+
+    // Swap file out for a blocking directory to force a non-fatal ReadError while attached.
+    fs::rename(&log_path, &parked_path).unwrap();
+    fs::create_dir(&log_path).unwrap();
+
+    let err_step = papyrus_monitor_poll(&mut monitor);
+    assert_eq!(err_step.kind, ffi::PapyrusPollEventKind::ReadError);
+    assert!(
+        !err_step.error_message.is_empty(),
+        "ReadError step must carry a non-empty error_message"
+    );
+    assert_eq!(err_step.stats.dumps, 2);
+    assert_eq!(err_step.stats.stacks, 1);
+    assert_eq!(err_step.stats.warnings, 1);
+    assert_eq!(err_step.stats.errors, 1);
+    assert_eq!(err_step.stats.lines_processed, 5);
+    assert_eq!(err_step.stats.dumps_stacks_ratio, 2.0);
+}
+
+#[test]
 fn test_papyrus_stats_dto_no_activity() {
     let stats = PapyrusStats {
         dumps: 0,

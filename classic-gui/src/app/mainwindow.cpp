@@ -1697,7 +1697,7 @@ void MainWindow::startPapyrusWorker(const QString& logPath)
     m_activePapyrusLogPath = logPath;
     m_papyrusWasMonitoring = false;
 
-    m_papyrusDialog->updateStats(0, 0, 0, 0, 0, 0.0);
+    m_papyrusDialog->updateStats(PapyrusMonitorStats{});
     m_papyrusDialog->setMonitoringStatus(QStringLiteral("Waiting for Papyrus.0.log...\n%1").arg(logPath));
     setStatusMessage(QStringLiteral("Waiting for Papyrus.0.log..."));
 
@@ -1709,7 +1709,7 @@ void MainWindow::startPapyrusWorker(const QString& logPath)
             return;
         }
         if (m_papyrusWasMonitoring) {
-            m_papyrusDialog->updateStats(0, 0, 0, 0, 0, 0.0);
+            m_papyrusDialog->updateStats(PapyrusMonitorStats{});
             m_papyrusWasMonitoring = false;
         }
         m_papyrusDialog->setMonitoringStatus(QStringLiteral("Waiting for Papyrus.0.log...\n%1").arg(path));
@@ -1717,12 +1717,11 @@ void MainWindow::startPapyrusWorker(const QString& logPath)
     });
 
     connect(worker, &PapyrusWorker::statsUpdated, this,
-            [this, sessionId](uint32_t dumps, uint32_t stacks, uint32_t warnings, uint32_t errors,
-                              uint32_t linesProcessed, double dumpsStacksRatio) {
+            [this, sessionId](const PapyrusMonitorStats& stats) {
                 if (sessionId != m_papyrusSessionId || !m_papyrusDialog) {
                     return;
                 }
-                m_papyrusDialog->updateStats(dumps, stacks, warnings, errors, linesProcessed, dumpsStacksRatio);
+                m_papyrusDialog->updateStats(stats);
             });
 
     connect(worker, &PapyrusWorker::monitoringActive, this, [this, sessionId](const QString& path) {

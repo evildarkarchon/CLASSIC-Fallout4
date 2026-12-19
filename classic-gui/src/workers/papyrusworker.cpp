@@ -9,6 +9,20 @@
 #include "classic_cxx_bridge/scanner.h"
 #include "rust/cxx.h"
 
+namespace {
+PapyrusMonitorStats toMonitorStats(const classic::scanner::PapyrusStatsDto& dto)
+{
+    return PapyrusMonitorStats{
+        dto.dumps,
+        dto.stacks,
+        dto.warnings,
+        dto.errors,
+        dto.lines_processed,
+        dto.dumps_stacks_ratio,
+    };
+}
+} // namespace
+
 struct PapyrusWorker::Impl {
     std::optional<rust::Box<classic::scanner::CxxPapyrusMonitor>> monitor;
 };
@@ -18,16 +32,12 @@ PapyrusWorker::PapyrusWorker(QObject* parent, int pollIntervalMs)
     , m_impl(std::make_unique<Impl>())
     , m_pollIntervalMs(pollIntervalMs > 0 ? pollIntervalMs : kDefaultPollIntervalMs)
 {
+    qRegisterMetaType<PapyrusMonitorStats>("PapyrusMonitorStats");
 }
 
 PapyrusWorker::~PapyrusWorker()
 {
     stop();
-}
-
-int PapyrusWorker::pollIntervalMs() const
-{
-    return m_pollIntervalMs;
 }
 
 void PapyrusWorker::start(const QString& logPath)
@@ -87,13 +97,11 @@ void PapyrusWorker::onPollTimer()
             break;
         case classic::scanner::PapyrusPollEventKind::Attached:
         case classic::scanner::PapyrusPollEventKind::Updated:
-            emit statsUpdated(step.stats.dumps, step.stats.stacks, step.stats.warnings, step.stats.errors,
-                              step.stats.lines_processed, step.stats.dumps_stacks_ratio);
+            emit statsUpdated(toMonitorStats(step.stats));
             emit monitoringActive(m_logPath);
             break;
         case classic::scanner::PapyrusPollEventKind::Rotated:
-            emit statsUpdated(step.stats.dumps, step.stats.stacks, step.stats.warnings, step.stats.errors,
-                              step.stats.lines_processed, step.stats.dumps_stacks_ratio);
+            emit statsUpdated(toMonitorStats(step.stats));
             emit logRotated(m_logPath);
             break;
         case classic::scanner::PapyrusPollEventKind::ReadError:

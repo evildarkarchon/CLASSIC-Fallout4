@@ -34,12 +34,15 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
+    /// Optional `dataRootOverride` and `runStartup = false` allow deterministic UI testing against
+    /// an isolated installation root without triggering interactive startup workflows.
     explicit MainWindow(QWidget* parent = nullptr, const QString& dataRootOverride = QString(),
                         bool runStartup = true);
     ~MainWindow() override;
 
     void setVersion(const QString& version);
     void setStatusMessage(const QString& message);
+    /// Overrides the Papyrus Monitor worker poll cadence (used by GUI tests for fast polling).
     void setPapyrusPollIntervalMs(int intervalMs);
 
 private:

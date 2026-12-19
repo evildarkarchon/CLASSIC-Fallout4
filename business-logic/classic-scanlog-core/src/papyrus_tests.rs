@@ -424,3 +424,91 @@ fn monitor_handles_truncation_to_zero_bytes_and_resumes_counting() {
     assert_eq!(stats.errors, 1);
     assert_eq!(stats.lines_processed, 1);
 }
+
+#[test]
+fn monitor_waiting_read_error_recovers_to_waiting_on_not_found_and_attaches_from_byte_zero() {
+    let temp = tempfile::TempDir::new().expect("temp dir");
+    let log_path = temp.path().join("Papyrus.0.log");
+    let mut monitor = PapyrusMonitor::new(log_path.clone());
+
+    // Initial missing file emits Waiting once, then deduplicates.
+    assert_eq!(monitor.poll_once(), Some(PapyrusPollEvent::Waiting));
+    assert_eq!(monitor.poll_once(), None);
+
+    // Transient fault (blocking directory) emits ReadError while unattached.
+    std::fs::create_dir(&log_path).expect("create blocking directory at log_path");
+    let Some(PapyrusPollEvent::ReadError(message)) = monitor.poll_once() else {
+        panic!("expected ReadError while blocking directory exists");
+    };
+    assert!(!message.is_empty());
+
+    // Fault disappears (NotFound): must re-emit Waiting so frontends clear Error, then deduplicate.
+    std::fs::remove_dir(&log_path).expect("remove blocking directory");
+    assert_eq!(monitor.poll_once(), Some(PapyrusPollEvent::Waiting));
+    assert_eq!(monitor.poll_once(), None);
+
+    // File appears afterwards: must still attach from byte 0 and count initial lines.
+    std::fs::write(
+        &log_path,
+        b"[01/01/2026] Dumping Stacks\n[01/01/2026] warning: initial after recovery\n",
+    )
+    .expect("create Papyrus.0.log");
+    let Some(PapyrusPollEvent::Attached { stats }) = monitor.poll_once() else {
+        panic!("expected Attached from byte 0 after Waiting -> ReadError -> NotFound");
+    };
+    assert_eq!(stats.dumps, 1);
+    assert_eq!(stats.warnings, 1);
+    assert_eq!(stats.lines_processed, 2);
+}
+
+#[test]
+fn monitor_updates_last_modified_on_partial_trailing_fragment_read() {
+    use std::time::{Duration, SystemTime};
+
+    let temp = tempfile::TempDir::new().expect("temp dir");
+    let log_path = temp.path().join("Papyrus.0.log");
+    let initial_time = SystemTime::now()
+        .checked_sub(Duration::from_secs(60))
+        .expect("subtract 60s");
+    let updated_time = initial_time + Duration::from_secs(30);
+
+    {
+        let mut file = std::fs::File::create(&log_path).expect("create log");
+        file.write_all(b"[01/01/2026] warning: initial\n").unwrap();
+        file.flush().unwrap();
+        file.set_modified(initial_time).expect("set initial mtime");
+    }
+
+    let mut monitor = PapyrusMonitor::new(log_path.clone());
+    assert!(matches!(
+        monitor.poll_once(),
+        Some(PapyrusPollEvent::Attached { .. })
+    ));
+    let attached_mtime = monitor
+        .stats()
+        .last_modified
+        .expect("attached last_modified");
+
+    // Append an incomplete trailing fragment (no newline) with a newer modification timestamp.
+    {
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&log_path)
+            .expect("open for append");
+        file.write_all(b"[01/01/2026] Dumping ").unwrap();
+        file.flush().unwrap();
+        file.set_modified(updated_time).expect("set updated mtime");
+    }
+
+    // No complete line yet -> poll_once returns None, but last_modified advances.
+    assert_eq!(monitor.poll_once(), None);
+    let partial_mtime = monitor
+        .stats()
+        .last_modified
+        .expect("last_modified after partial read");
+    assert!(
+        partial_mtime > attached_mtime,
+        "expected last_modified to advance on partial-line read (attached={attached_mtime:?}, partial={partial_mtime:?})"
+    );
+    assert_eq!(monitor.stats().lines_processed, 0);
+}
