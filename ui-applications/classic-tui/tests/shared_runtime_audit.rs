@@ -55,9 +55,10 @@ use std::path::{Path, PathBuf};
 ///
 /// A strict subset of [`AUDITED_SOURCES`]: dispatching is a property of the workflow modules and
 /// the two entry points, while a naming table can appear anywhere a string reaches the screen.
-const DISPATCHING_SOURCES: [&str; 6] = [
+const DISPATCHING_SOURCES: [&str; 7] = [
     "app.rs",
     "app/backup_workflow.rs",
+    "app/papyrus_workflow.rs",
     "app/results_workflow.rs",
     "app/update_workflow.rs",
     "event.rs",
@@ -70,9 +71,10 @@ const DISPATCHING_SOURCES: [&str; 6] = [
 /// today. A contributor who writes a naming table is unlikely to consult this list first, and the
 /// files that render a scan run are exactly the ones most likely to grow — restricting the set to
 /// the current renderers would leave the next one unaudited from the day it lands.
-const AUDITED_SOURCES: [&str; 19] = [
+const AUDITED_SOURCES: [&str; 20] = [
     "app.rs",
     "app/backup_workflow.rs",
+    "app/papyrus_workflow.rs",
     "app/results_workflow.rs",
     "app/update_workflow.rs",
     "event.rs",
