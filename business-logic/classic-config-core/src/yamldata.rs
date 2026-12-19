@@ -13,12 +13,9 @@
 
 use crate::CrashgenSettingsRules;
 use crate::crashgen_registry_yaml::parse_crashgen_registry;
-use classic_shared_core::GameId;
 use classic_shared_core::yaml::YamlOperations;
 use classic_shared_core::yaml::{SettingsError, merge_yaml_documents, parse_yaml_content};
-use classic_version_registry_core::{
-    GameVersion as RegistryGameVersion, VersionInfo, VersionRegistry,
-};
+use classic_version_registry_core::VersionRegistry;
 use std::collections::{HashMap, HashSet};
 use yaml_rust2::Yaml;
 
@@ -691,35 +688,6 @@ fn parse_suspect_stack_rules(game_data: &Yaml) -> Result<Vec<SuspectStackRule>, 
     }
 
     Ok(result)
-}
-
-/// Resolve registry-backed static metadata for a Main_Root_Name / mode pair.
-///
-/// Temporary forwarding helper delegating through [`VersionRegistry::embedded`] until
-/// downstream crates migrate to snapshot-owned registries.
-pub fn resolve_registry_version_info(
-    main_root_name: &str,
-    selected_game_version: &str,
-) -> Option<VersionInfo> {
-    VersionRegistry::embedded()
-        .resolve_version_info(main_root_name, selected_game_version)
-        .cloned()
-}
-
-/// Resolve the expected executable file name for a `(game_id, selected_version)` pair.
-///
-/// Temporary forwarding helper delegating through [`VersionRegistry::embedded`] until
-/// downstream crates migrate to installation-anchored or explicit embedded registries.
-#[must_use]
-pub fn resolve_game_executable_name(game_id: GameId, selected_version: &str) -> String {
-    VersionRegistry::embedded().resolve_executable_name(game_id, selected_version)
-}
-
-/// Format registry `GameVersion` using legacy 3-part style when build is 0.
-///
-/// Temporary forwarding helper delegating to [`RegistryGameVersion::to_compact_string`].
-pub fn format_registry_game_version(version: &RegistryGameVersion) -> String {
-    version.to_compact_string()
 }
 
 fn get_crashgen_registry_entry<'a>(

@@ -29,7 +29,7 @@ Legacy zero-caller modules (`orchestrator`, `game_report`, `crashgen_orchestrato
 
 - `GameSetupIntake::new(game_id, selected_game_version)`
 - `GameSetupIntake::from_user_settings(&GameSetupSettings)`
-- `.with_game_root(...)`, `.with_game_exe_path(...)`, `.with_docs_root(...)`, `.with_mods_root(...)`, `.with_custom_scan_input(...)`, `.with_papyrus_log_path(...)`, `.with_xse_log_path(...)`
+- `.with_game_root(...)`, `.with_game_exe_path(...)`, `.with_docs_root(...)`, `.with_mods_root(...)`, `.with_custom_scan_input(...)`, `.with_papyrus_log_path(...)`, `.with_xse_log_path(...)`, `.with_version_registry(Arc<VersionRegistry>)` (defaults to `VersionRegistry::embedded()` when unset; [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md))
 - `.run() -> GameSetupIntakeResult`
 - `game_setup_needs_path_detection(game_path, docs_path)`
 - `normalize_game_setup_version_selection(value)`
@@ -58,7 +58,8 @@ Interactive frontends call the workflow surface instead of re-assembling setting
 
 Key contracts:
 
-- **Internal XSE log resolution**: when `resolve_xse_log_for_scan` returns `Err(XseLogError::Inspect { path, source })`, intake stays non-fatal and appends a `Warning` `GameSetupCheck` on `GameSetupCheckKind::XseVersion` (reflected in `rendered_report`) rather than swallowing the failure.
+- **Installed Version Registry anchoring (ADR-0023)**: `run_game_setup_intake_from_settings` (and every workflow entry point that delegates to it) loads the Installation Root's **Version Registry** via `classic_config_core::load_installed_version_registry(installation_root)` (falling back fail-soft to `VersionRegistry::embedded_arc()` when no usable Main YAML Data exists on disk), passes it into `GameSetupIntake::with_version_registry(...)` and `resolve_xse_log_for_scan_with_registry(...)`, so **YAML Data Update Channel** updates to `xse.runtime_versions`, `exe_hash`, `address_library`, and XSE metadata take effect immediately without rebuilding. Stateless helpers without an Installation Root (`normalize_accepted_game_setup_paths`, `build_accepted_game_setup_paths_update`) resolve executable names explicitly through `VersionRegistry::embedded().resolve_executable_name(...)`.
+- **Internal XSE log resolution**: when `resolve_xse_log_for_scan_with_registry` returns `Err(XseLogError::Inspect { path, source })`, intake stays non-fatal and appends a `Warning` `GameSetupCheck` on `GameSetupCheckKind::XseVersion` (reflected in `rendered_report`) rather than swallowing the failure.
 - **Texture dimension compliance on full Game Files scans**: `run_game_setup_scan_and_write_report*` runs `scan_game_textures` on the resolved `game_root` (appending `GameSetupCheckKind::TextureDimensions` with every non-compliant unpacked `.dds` and BA2 `DX10` entry to `intake.checks` and `rendered_report`, or `Skipped` when `game_root` is unresolved). Startup `run_game_setup_intake*` stays fast and omits the filesystem texture scan.
 - **Accepted-path updates**: supplying `game_root` always normalizes `game_executable` for the active game/version; supplying `docs_root` always mirrors `documents_root` to `ini_folder` to prevent `canonical_alias_conflict_ini_folder`. Neither helper opens or persists **User Settings** (ADR-0004).
 - **Restricted-path validation**: `validate_game_setup_paths` delegates to `classic_path_core::is_restricted_system_path` for **both** `game_root` and `docs_root` and reports XSE loader presence for the active game.
@@ -87,11 +88,13 @@ Reports publish through `classic_durable_publication::publish(..., &LockPolicy::
 
 ### 5. XSE Folder Resolution (`xse_folder`)
 
-- `resolve_xse_folder_for_scan(yaml_dir_data, game, selected_game_version, configured_docs_root) -> Option<PathBuf>`
-- `resolve_xse_log_for_scan(yaml_dir_data, game, selected_game_version, configured_docs_root) -> Result<Option<PathBuf>, XseLogError>`
+- `resolve_xse_folder_for_scan(installation_root, game, selected_game_version, configured_docs_root) -> Option<PathBuf>`
+- `resolve_xse_folder_for_scan_with_registry(installation_root, game, selected_game_version, configured_docs_root, version_registry) -> Option<PathBuf>`
+- `resolve_xse_log_for_scan(installation_root, game, selected_game_version, configured_docs_root) -> Result<Option<PathBuf>, XseLogError>`
+- `resolve_xse_log_for_scan_with_registry(installation_root, game, selected_game_version, configured_docs_root, version_registry) -> Result<Option<PathBuf>, XseLogError>`
 - Re-exports `classic_xse_core::XseLogError`.
 
-Reads optional read-only **Game Local Facts** through `classic_config_core::read_game_local_facts` and delegates derivation to `classic-xse-core`.
+Anchored to `installation_root` ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md)): derives `<installation_root>/CLASSIC Data` internally to read optional read-only **Game Local Facts** through `classic_config_core::read_game_local_facts`, loads the Installation Root's **Version Registry** via `classic_config_core::load_installed_version_registry` (falling back fail-soft to `VersionRegistry::embedded()` when no usable Main YAML Data exists on disk; or reuses the caller's `&VersionRegistry` in the `*_with_registry` helpers), and delegates derivation to `classic-xse-core`.
 
 ### 6. Fallible FCX Mode Configuration Checks (`mod_ini`, `ini`)
 

@@ -63,8 +63,7 @@ pub use yaml_cache::{
 pub use yamldata::{
     ConfigError, CoreModEntry, CoreModExclude, CrashgenEntryRaw, ModConflictEntry,
     ModSolutionCriteria, ModSolutionEntry, SuspectErrorRule, SuspectStackCountRule,
-    SuspectStackRule, YamlDataCore, format_registry_game_version, resolve_game_executable_name,
-    resolve_registry_version_info,
+    SuspectStackRule, YamlDataCore,
 };
 
 // Re-export get_runtime from classic-shared-core for convenience

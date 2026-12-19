@@ -7,8 +7,8 @@
 //! Deliberately carries **zero** dependency on `crate::workspaces::updates`: the `Updates` section
 //! body is supplied lazily by the caller as an opaque `Element<'a, M>`.
 
-use classic_config_core::resolve_game_executable_name;
 use classic_user_settings_core::{CommitEligibility, Revision, UserSettings};
+use classic_version_registry_core::VersionRegistry;
 use iced::widget::{
     Column, Row, Space, button, checkbox, column, container, row, rule, scrollable, text,
     text_input,
@@ -585,8 +585,8 @@ fn view_paths_section(workspace: &SettingsWorkspace) -> Element<'_, Message> {
     let locked = workspace.saving || workspace.reloading;
     let draft = &workspace.draft;
 
-    let expected_exe =
-        resolve_game_executable_name(draft.managed_game, draft.game_version_selection.as_str());
+    let expected_exe = VersionRegistry::embedded()
+        .resolve_executable_name(draft.managed_game, draft.game_version_selection.as_str());
     let exe_hint = format!(
         "Optional executable override. Normalized against Game Folder on save (default: {expected_exe})."
     );
