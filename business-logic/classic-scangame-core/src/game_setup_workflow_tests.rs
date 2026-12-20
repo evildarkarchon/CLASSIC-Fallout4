@@ -189,8 +189,13 @@ fn run_game_setup_scan_and_write_report_for_installation_sync_publishes_report()
         .report
         .expect("report write should succeed for writable installation root");
     assert!(written.path.is_file());
+    assert_eq!(
+        written.path.parent(),
+        Some(root.path().join("Game Setup Reports").as_path())
+    );
     assert!(written.filename.starts_with("GameFiles-"));
-    assert!(written.filename.ends_with("-AUTOSCAN.md"));
+    assert!(written.filename.ends_with(".md"));
+    assert!(!written.filename.ends_with("-AUTOSCAN.md"));
     // Canonical hyphenated timestamp (YYYY-MM-DD-HH-MM-SS), never underscore.
     assert!(!written.filename.contains('_'));
     assert_eq!(written.total_checks, outcome.intake.total_checks());

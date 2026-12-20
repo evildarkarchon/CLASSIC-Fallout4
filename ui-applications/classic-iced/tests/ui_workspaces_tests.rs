@@ -8,7 +8,8 @@
 
 mod common;
 
-use std::path::Path;
+use std::fs::FileTimes;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use classic_iced::app::{App, Effect};
@@ -25,7 +26,6 @@ use classic_iced::workspaces::results::{self, LARGE_REPORT_THRESHOLD_BYTES, Repo
 use classic_iced::workspaces::settings;
 use classic_iced::workspaces::updates::{self, YamlCheckResult};
 use classic_resource_core::{BackupType, OpenBackupsDir};
-use classic_scanlog_core::report_discovery::{DiscoveredReport, parse_report_filename_timestamp};
 use classic_scanlog_core::{PapyrusPollEvent, PapyrusStats};
 use classic_update_core::{
     AppNotificationDisplayContent, AppUpdateOutcome, ApprovedYamlFile, Classification,
@@ -52,17 +52,33 @@ fn new_bootstrapped_app() -> (TempDir, App) {
     (temp, app)
 }
 
-fn make_report(dir: &Path, filename: &str, body: &str, secs: u64) -> DiscoveredReport {
+fn write_report(dir: &Path, filename: &str, body: &str, secs: u64) -> PathBuf {
     std::fs::create_dir_all(dir).expect("create report dir");
     let path = dir.join(filename);
     std::fs::write(&path, body).expect("write report");
-    DiscoveredReport {
-        filename: filename.to_string(),
-        path,
-        timestamp: parse_report_filename_timestamp(filename),
-        size_bytes: body.len() as u64,
-        modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
-    }
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .expect("open report")
+        .set_times(
+            FileTimes::new().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
+        )
+        .expect("set mtime");
+    path
+}
+
+fn discover_now(app: &mut App) -> Vec<Effect> {
+    let effects = app.reduce(Message::Results(results::Message::Refresh));
+    let plan = effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Results(results::Effect::DiscoverReports(plan)) => Some(plan),
+            _ => None,
+        })
+        .expect("Refresh should emit DiscoverReports");
+    app.reduce(Message::Results(results::Message::Discovered(
+        plan.execute(),
+    )))
 }
 
 #[test]
@@ -73,7 +89,7 @@ fn results_workspace_renders_list_search_filter_new_badge_mark_as_read_and_markd
     let older_md = "# Older Autoscan Report\n\nEverything looked calm.\n";
     let newer_md = "# Newer Autoscan Report\n\nSuspect plugin: `BrokenMod.esp`\n\n```ini\nbEnableLogging=1\n```\n";
 
-    let older = make_report(
+    let _older = write_report(
         &crash_logs,
         "crash-2026-01-01-10-00-00-AUTOSCAN.md",
         older_md,
@@ -81,27 +97,19 @@ fn results_workspace_renders_list_search_filter_new_badge_mark_as_read_and_markd
     );
 
     // Seed baseline while on Scan -> pre-existing report must NOT be NEW.
-    app.reduce(Message::Results(results::Message::Discovered {
-        generation: 1,
-        scanned_dirs: vec![crash_logs.clone()],
-        reports: vec![older.clone()],
-    }));
+    let _ = discover_now(&mut app);
     assert_eq!(app.session_new_reports_count(), 0);
 
     // A new report appears later in the session -> receives NEW badge and increments rail count.
-    let newer = make_report(
+    let newer_path = write_report(
         &crash_logs,
         "crash-2026-01-02-14-30-00-AUTOSCAN.md",
         newer_md,
         200,
     );
-    app.reduce(Message::Results(results::Message::Discovered {
-        generation: 2,
-        scanned_dirs: vec![crash_logs.clone()],
-        reports: vec![newer.clone(), older.clone()],
-    }));
+    let _ = discover_now(&mut app);
     assert_eq!(app.session_new_reports_count(), 1);
-    assert!(app.results.is_report_new(&newer.path));
+    assert!(app.results.is_report_new(&newer_path));
 
     // Switch to Results via left rail -> automatically selects newest session-new report and marks it read.
     let nav_effects = interact_and_reduce(&mut app, |sim| {
@@ -112,15 +120,15 @@ fn results_workspace_renders_list_search_filter_new_badge_mark_as_read_and_markd
         sim.click("Results").expect("Results rail button");
     });
     assert_eq!(app.shell.active_workspace, Workspace::Results);
-    assert_eq!(app.results.selected_path.as_ref(), Some(&newer.path));
+    assert_eq!(app.results.selected_path.as_ref(), Some(&newer_path));
     assert_eq!(app.session_new_reports_count(), 0);
-    assert!(!app.results.is_report_new(&newer.path));
+    assert!(!app.results.is_report_new(&newer_path));
 
     let load_gen = nav_effects
         .iter()
         .find_map(|e| match e {
             Effect::Results(results::Effect::LoadReport { path, generation })
-                if path == &newer.path =>
+                if path == &newer_path =>
             {
                 Some(*generation)
             }
@@ -130,7 +138,7 @@ fn results_workspace_renders_list_search_filter_new_badge_mark_as_read_and_markd
 
     app.reduce(Message::Results(results::Message::ReportLoaded {
         generation: load_gen,
-        path: newer.path.clone(),
+        path: newer_path,
         result: Ok(newer_md.to_string()),
     }));
 
@@ -181,7 +189,7 @@ fn results_copy_all_copy_path_and_hover_code_block_copy_show_copied_only_on_ok()
     let (temp, mut app) = new_bootstrapped_app();
     let crash_logs = temp.path().join("Crash Logs");
     let raw_md = "# Code Block Test\n\n```text\nEXCEPTION_ACCESS_VIOLATION\n```\n";
-    let report = make_report(
+    let report_path = write_report(
         &crash_logs,
         "crash-2026-02-01-08-00-00-AUTOSCAN.md",
         raw_md,
@@ -189,11 +197,7 @@ fn results_copy_all_copy_path_and_hover_code_block_copy_show_copied_only_on_ok()
     );
 
     app.reduce(Message::NavigateTo(Workspace::Results));
-    let load_effects = app.reduce(Message::Results(results::Message::Discovered {
-        generation: 1,
-        scanned_dirs: vec![crash_logs],
-        reports: vec![report.clone()],
-    }));
+    let load_effects = discover_now(&mut app);
     let load_gen = load_effects
         .iter()
         .find_map(|e| match e {
@@ -203,7 +207,7 @@ fn results_copy_all_copy_path_and_hover_code_block_copy_show_copied_only_on_ok()
         .expect("LoadReport effect");
     app.reduce(Message::Results(results::Message::ReportLoaded {
         generation: load_gen,
-        path: report.path.clone(),
+        path: report_path.clone(),
         result: Ok(raw_md.to_string()),
     }));
 
@@ -214,7 +218,7 @@ fn results_copy_all_copy_path_and_hover_code_block_copy_show_copied_only_on_ok()
     assert!(copy_path_effects.iter().any(|e| matches!(
         e,
         Effect::WriteClipboard { label, text, .. }
-            if label == "Path" && text == &report.path.display().to_string()
+            if label == "Path" && text == &report_path.display().to_string()
     )));
 
     // 2. Copy All emits WriteClipboard with raw normalized Markdown.
@@ -301,13 +305,13 @@ fn results_zoom_controls_open_folder_and_delete_modal_lifecycle() {
     let (temp, mut app) = new_bootstrapped_app();
     let crash_logs = temp.path().join("Crash Logs");
 
-    let r1 = make_report(
+    let r1 = write_report(
         &crash_logs,
         "crash-2026-03-02-12-00-00-AUTOSCAN.md",
         "# Newer Report\n",
         200,
     );
-    let r2 = make_report(
+    let r2 = write_report(
         &crash_logs,
         "crash-2026-03-01-12-00-00-AUTOSCAN.md",
         "# Adjacent Report\n",
@@ -315,14 +319,10 @@ fn results_zoom_controls_open_folder_and_delete_modal_lifecycle() {
     );
 
     app.reduce(Message::NavigateTo(Workspace::Results));
-    app.reduce(Message::Results(results::Message::Discovered {
-        generation: 1,
-        scanned_dirs: vec![crash_logs],
-        reports: vec![r1.clone(), r2.clone()],
-    }));
+    let _ = discover_now(&mut app);
     app.reduce(Message::Results(results::Message::ReportLoaded {
         generation: app.results.load_generation,
-        path: r1.path.clone(),
+        path: r1.clone(),
         result: Ok("# Newer Report\n".to_string()),
     }));
 
@@ -346,7 +346,7 @@ fn results_zoom_controls_open_folder_and_delete_modal_lifecycle() {
     let open_effects = interact_and_reduce(&mut app, |sim| {
         sim.click("Open Folder").expect("Open Folder button");
     });
-    assert_eq!(open_effects, vec![Effect::RevealPath(r1.path.clone())]);
+    assert_eq!(open_effects, vec![Effect::RevealPath(r1.clone())]);
 
     // Delete opens Decision modal (Cancel default, Delete Permanently destructive button)
     interact_and_reduce(&mut app, |sim| {
@@ -357,7 +357,7 @@ fn results_zoom_controls_open_folder_and_delete_modal_lifecycle() {
         Some(ActiveModal::Decision {
             kind: DecisionKind::DeleteReport { path },
             ..
-        }) if path == &r1.path
+        }) if path == &r1
     ));
 
     // Backdrop click does NOT dismiss Delete modal; Escape cancels cleanly.
@@ -378,7 +378,7 @@ fn results_zoom_controls_open_folder_and_delete_modal_lifecycle() {
 
     app.reduce(Message::ModalEscapePressed);
     assert!(app.active_modal.is_none());
-    assert_eq!(app.results.selected_path.as_ref(), Some(&r1.path));
+    assert_eq!(app.results.selected_path.as_ref(), Some(&r1));
 
     // Re-open Delete modal and click Delete Permanently -> emits Effect::DeleteReport.
     interact_and_reduce(&mut app, |sim| {
@@ -391,30 +391,30 @@ fn results_zoom_controls_open_folder_and_delete_modal_lifecycle() {
     assert_eq!(
         confirm_effects,
         vec![Effect::Results(results::Effect::DeleteReport {
-            path: r1.path.clone()
+            path: r1.clone()
         })]
     );
     assert!(app.active_modal.is_none());
 
     // Completing deletion selects adjacent report r2 and triggers LoadReport + DiscoverReports.
     let deleted_effects = app.reduce(Message::Results(results::Message::ReportDeleted {
-        path: r1.path.clone(),
+        path: r1,
         result: Ok(()),
     }));
-    assert_eq!(app.results.selected_path.as_ref(), Some(&r2.path));
+    assert_eq!(app.results.selected_path.as_ref(), Some(&r2));
     assert!(deleted_effects.iter().any(|e| matches!(
         e,
-        Effect::Results(results::Effect::LoadReport { path, .. }) if path == &r2.path
+        Effect::Results(results::Effect::LoadReport { path, .. }) if path == &r2
     )));
     assert!(
         deleted_effects
             .iter()
-            .any(|e| matches!(e, Effect::Results(results::Effect::DiscoverReports { .. })))
+            .any(|e| matches!(e, Effect::Results(results::Effect::DiscoverReports(_))))
     );
 
     // Deleting the final remaining report clears selection to empty state.
     let final_deleted = app.reduce(Message::Results(results::Message::ReportDeleted {
-        path: r2.path.clone(),
+        path: r2,
         result: Ok(()),
     }));
     assert!(app.results.selected_path.is_none());
@@ -437,7 +437,7 @@ fn large_report_displays_rendering_indicator_and_split_pane_drag_clamps_without_
         "Diagnostic entry paragraph with **emphasis** and `0x00000001` details.\n\n".repeat(4500);
     assert!(large_md.len() > LARGE_REPORT_THRESHOLD_BYTES);
 
-    let report = make_report(
+    let report_path = write_report(
         &crash_logs,
         "crash-2026-04-01-12-00-00-AUTOSCAN.md",
         &large_md,
@@ -445,16 +445,12 @@ fn large_report_displays_rendering_indicator_and_split_pane_drag_clamps_without_
     );
 
     app.reduce(Message::NavigateTo(Workspace::Results));
-    app.reduce(Message::Results(results::Message::Discovered {
-        generation: 1,
-        scanned_dirs: vec![crash_logs],
-        reports: vec![report.clone()],
-    }));
+    let _ = discover_now(&mut app);
 
     let load_gen = app.results.load_generation;
     let first_tick = app.reduce(Message::Results(results::Message::ReportLoaded {
         generation: load_gen,
-        path: report.path.clone(),
+        path: report_path,
         result: Ok(large_md),
     }));
     assert_eq!(

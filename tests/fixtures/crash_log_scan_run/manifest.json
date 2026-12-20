@@ -421,14 +421,32 @@
           "check_crashgen_version_status",
           "check_crashgen_version_status_with_exceptions",
           "PapyrusAnalyzer",
-          "PapyrusError"
+          "PapyrusError",
+          "DiscoveredReport",
+          "discover_reports"
+        ]
+      },
+      {
+        "path": "business-logic/classic-scanlog-core/src/report_discovery.rs",
+        "symbols": [
+          "DiscoveredReport",
+          "discover_reports"
         ]
       },
       {
         "path": "business-logic/classic-scanlog-core/src/papyrus.rs",
         "symbols": [
           "PapyrusAnalyzer",
-          "PapyrusError"
+          "PapyrusError",
+          "DiscoveredReport",
+          "discover_reports"
+        ]
+      },
+      {
+        "path": "business-logic/classic-scanlog-core/src/report_discovery.rs",
+        "symbols": [
+          "DiscoveredReport",
+          "discover_reports"
         ]
       },
       {
@@ -676,7 +694,8 @@
         "path": "cpp-bindings/classic-cpp-bridge/src/files.rs",
         "symbols": [
           "write_autoscan_report",
-          "write_file_string"
+          "write_file_string",
+          "discover_report_files"
         ]
       },
       {

@@ -95,6 +95,12 @@ impl App {
                         apply_overlay_scroll(&mut self.scan_summary_scroll, other);
                     }
                 },
+                Overlay::GameSetupReport => match key.code {
+                    KeyCode::Esc | KeyCode::Enter => self.close_overlay(),
+                    other => {
+                        apply_overlay_scroll(&mut self.game_setup_report_scroll, other);
+                    }
+                },
                 Overlay::PapyrusMonitor => match key.code {
                     KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                         self.stop_papyrus_monitor();

@@ -3,7 +3,7 @@
 //! zoom `80..=200%`, `"Rendering…"` status), and custom `iced::widget::markdown::Viewer` with
 //! explicit `Inter` typography, bold headings, and hover `Copy` buttons on fenced code blocks.
 
-use classic_scanlog_core::report_discovery::DiscoveredReport;
+use classic_scanlog_core::report_discovery::CatalogEntry;
 use iced::widget::{
     Column, Id, Space, button, column, container, hover, markdown, rich_text, row, rule,
     scrollable, text, text_input,
@@ -16,8 +16,7 @@ use crate::widgets::split_pane::split_pane;
 
 use super::{
     DEFAULT_RESULTS_ZOOM_PERCENT, MAX_RESULTS_ZOOM_PERCENT, MIN_RESULTS_ZOOM_PERCENT, Message,
-    ReportViewerState, ResultsWorkspace, clamp_zoom_percent, format_file_size,
-    format_report_timestamp, normalized_path_key,
+    ReportViewerState, ResultsWorkspace, clamp_zoom_percent, report_timestamp_display,
 };
 
 /// Stable widget ID for the Results search filter input (focused by `Ctrl+F`).
@@ -165,7 +164,7 @@ pub fn view<'a>(
 /// and newest-first `*-AUTOSCAN.md` list.
 fn view_report_list_pane(results: &ResultsWorkspace) -> Element<'_, Message> {
     let filtered = results.filtered_reports();
-    let total = results.reports.len();
+    let total = results.catalog.entries().len();
     let count_label = if results.search_query.trim().is_empty() {
         format!("{total}")
     } else {
@@ -236,16 +235,16 @@ fn view_report_list_pane(results: &ResultsWorkspace) -> Element<'_, Message> {
     .align_y(Alignment::Center)
     .width(Length::Fill);
 
-    let selected_key = results.selected_path.as_deref().map(normalized_path_key);
+    let selected_path = results.selected_report().map(|entry| entry.path.as_path());
 
-    let list_body: Element<'_, Message> = if results.reports.is_empty() {
+    let list_body: Element<'_, Message> = if results.catalog.entries().is_empty() {
         container(
             column![
                 text("No Autoscan Reports found")
                     .font(theme::INTER_BOLD)
                     .size(13)
                     .color(palette::TEXT_PRIMARY),
-                text("Run a Crash Log Scan Run or Game Files scan to generate reports.")
+                text("Run a Crash Log Scan Run to generate Autoscan Reports.")
                     .font(theme::INTER)
                     .size(12)
                     .color(palette::TEXT_MUTED),
@@ -278,11 +277,8 @@ fn view_report_list_pane(results: &ResultsWorkspace) -> Element<'_, Message> {
     } else {
         let mut items = Column::new().spacing(6).width(Length::Fill);
         for report in filtered {
-            let is_selected = selected_key
-                .as_deref()
-                .is_some_and(|key| key == normalized_path_key(&report.path));
-            let is_new = results.is_report_new(&report.path);
-            items = items.push(view_report_list_row(report, is_selected, is_new));
+            let is_selected = selected_path.is_some_and(|sel| sel == report.path.as_path());
+            items = items.push(view_report_list_row(report, is_selected));
         }
         scrollable(items)
             .width(Length::Fill)
@@ -311,11 +307,7 @@ fn view_report_list_pane(results: &ResultsWorkspace) -> Element<'_, Message> {
 
 /// Renders one newest-first Autoscan Report row with filename, optional `NEW` badge, timestamp,
 /// and formatted file size.
-fn view_report_list_row(
-    report: &DiscoveredReport,
-    selected: bool,
-    is_new: bool,
-) -> Element<'_, Message> {
+fn view_report_list_row(report: &CatalogEntry, selected: bool) -> Element<'_, Message> {
     let mut title_row = row![
         text(&report.filename)
             .font(if selected {
@@ -331,7 +323,7 @@ fn view_report_list_row(
     .align_y(Alignment::Center)
     .width(Length::Fill);
 
-    if is_new {
+    if report.is_new {
         title_row = title_row.push(
             container(
                 text("NEW")
@@ -345,12 +337,12 @@ fn view_report_list_row(
     }
 
     let meta_row = row![
-        text(format_report_timestamp(report))
+        text(report_timestamp_display(report))
             .font(theme::MONOSPACE)
             .size(10)
             .color(palette::TEXT_MUTED),
         text("·").size(10).color(palette::TEXT_MUTED),
-        text(format_file_size(report.size_bytes))
+        text(&report.display_size)
             .font(theme::MONOSPACE)
             .size(10)
             .color(palette::TEXT_SECONDARY),
@@ -411,14 +403,14 @@ fn view_report_viewer_pane<'a>(
         if let Some(report) = selected_report {
             details = details
                 .push(
-                    text(format_report_timestamp(report))
+                    text(report_timestamp_display(report))
                         .font(theme::MONOSPACE)
                         .size(11)
                         .color(palette::TEXT_MUTED),
                 )
                 .push(text("·").size(11).color(palette::TEXT_MUTED))
                 .push(
-                    text(format_file_size(report.size_bytes))
+                    text(&report.display_size)
                         .font(theme::MONOSPACE)
                         .size(11)
                         .color(palette::TEXT_SECONDARY),

@@ -25,6 +25,7 @@ fn informational_modals_dismiss_on_backdrop_and_decision_modals_do_not() {
         lines: Vec::new(),
         has_reports: false,
         report_paths: Vec::new(),
+        open_file_path: None,
     });
     let recovery = ActiveModal::LocalIgnoreRecovery(LocalIgnoreRecoveryModalData {
         prompt: render_local_ignore_recovery(None, Some(2)),

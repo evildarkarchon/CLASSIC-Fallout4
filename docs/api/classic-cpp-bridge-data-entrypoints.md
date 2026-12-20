@@ -17,7 +17,7 @@ Reference: [`AGENTS.md`](../../AGENTS.md).
 |---|---|---|
 | `classic::settings` | `src/settings.rs` | typed User Settings snapshots, single-pass interactive startup, silent migration, unified post-consent and current-document commits, and frontend geometry transitions |
 | `classic::config` | `src/config.rs` | Installation Root discovery, Game Local YAML path persistence, and Installed YAML Data Help popup loading |
-| `classic::files` | `src/files.rs` | game-target backup, file writing, and Autoscan Report discovery/reading (delegating to `classic_scanlog_core::report_discovery`) |
+| `classic::files` | `src/files.rs` | game-target backup (`CxxBackupManager`), stateful **Autoscan Report Catalog** (`CxxReportCatalog`), and encoding-aware report reading (delegating to `classic_scanlog_core::report_discovery`, [ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md)) |
 | `classic::markdown` | `src/markdown.rs` | Qt dark-theme HTML rendering via `pulldown-cmark` (delegating report Markdown normalization to `classic_scan_presentation::normalize_report_content`) |
 | `classic::scanner` | `src/scanner.rs` | final tagged Crash Log Scan Run contract, the Crash Log Scan Launch that builds its requests, and Papyrus Monitor polling |
 | `classic::update` | `src/update.rs` | first-party **App Update Notification** and **YAML Data Update Channel** operations projecting frozen **Vocabulary Tokens**, **Display Content**, and **YAML Data Update Approval** (ADR-0018) |
@@ -125,18 +125,20 @@ The files namespace contains the filesystem operations the GUI calls:
 - encoding-aware `read_report_file(...)` (`write_file_string` retired under
   [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md) once Game
   Setup Report persistence moved into `classic::scangame`)
-- non-recursive Autoscan Report discovery
+- stateful **Autoscan Report Catalog** (`CxxReportCatalog`: `report_catalog_new`, `report_catalog_set_directories`, `report_catalog_refresh`, `report_catalog_mark_read`, `report_catalog_remove_deleted`) delegating to `classic_scanlog_core::AutoscanReportCatalog` ([ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md))
 
 These helpers do not provide a direct Autoscan Report writer for scan results.
 Autoscan Report path derivation and persistence for a complete run belong to
 `classic::scanner::scan_run_contract_execute(...)`. Hash-cache controls,
-game-file groups, Crash Log collection, targeted-input resolution and file
-similarity left the bridge with no frontend caller (#309).
+game-file groups, Crash Log collection, targeted-input resolution, file
+similarity, and the former shallow `discover_report_files(dir) -> Vec<String>`
+export retired with no frontend caller (#309, ADR-0025).
 
-`discover_report_files(...)` delegates to `classic_scanlog_core::discover_reports` (non-recursive,
-case-insensitive `-AUTOSCAN.md` suffix, newest-first by modification time tie-broken by filename
-descending, empty vector for an unreadable or absent directory), and `read_report_file(...)`
-delegates to `classic_scanlog_core::read_report_file`.
+`report_catalog_refresh(catalog, selected_path)` returns `ReportCatalogRefreshDto`
+with canonically sorted **Autoscan Report** entries (`path`, `filename`,
+`display_timestamp`, `display_size`, `is_new` — excluding **Game Setup Reports**),
+existing `watchable_directories`, and `selected_overwritten` / `selected_disappeared`
+flags. `read_report_file(...)` delegates to `classic_scanlog_core::read_report_file`.
 
 ---
 

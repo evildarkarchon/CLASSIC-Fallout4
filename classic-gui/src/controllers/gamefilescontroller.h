@@ -28,12 +28,12 @@ signals:
     void scanStarted();
     void scanProgress(float percent, const QString& status);
     void scanFinished(const QString& output, bool requiresAttention, uint32_t totalChecks, bool reportWritten,
-                      const QString& reportFilename, const QString& writeError);
+                      const QString& reportPath, const QString& reportFilename, const QString& writeError);
     void scanError(const QString& message);
 
 private slots:
     void onWorkerFinished(const QString& output, bool requiresAttention, uint32_t totalChecks, bool reportWritten,
-                          const QString& reportFilename, const QString& writeError);
+                          const QString& reportPath, const QString& reportFilename, const QString& writeError);
     void onWorkerError(const QString& message);
 
 private:

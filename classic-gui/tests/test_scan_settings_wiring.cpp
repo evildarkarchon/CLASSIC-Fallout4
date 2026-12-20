@@ -507,8 +507,8 @@ void ScanSettingsWiringTests::controllers_emit_global_scan_started_signal_on_sca
     QVERIFY2(gameFilesControllerFile.open(QIODevice::ReadOnly | QIODevice::Text),
              qPrintable(QStringLiteral("Unable to read %1").arg(gameFilesControllerPath)));
     const QString gameFilesControllerSource = QString::fromUtf8(gameFilesControllerFile.readAll());
-    QVERIFY2(gameFilesControllerSource.contains(QStringLiteral("emit m_signalHub->scanStarted();")),
-             "GameFilesController should emit SignalHub::scanStarted() when a game-files scan begins");
+    QVERIFY2(!gameFilesControllerSource.contains(QStringLiteral("emit m_signalHub->scanCompleted();")),
+             "GameFilesController must not emit SignalHub::scanCompleted() or route Game Setup Reports to Results");
 }
 
 void ScanSettingsWiringTests::scan_controller_delegates_xse_folder_resolution_to_core()

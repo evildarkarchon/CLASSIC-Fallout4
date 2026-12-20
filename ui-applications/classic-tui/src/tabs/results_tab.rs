@@ -4,7 +4,9 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use crate::app::{ReportEntry, ResultsFocus};
+use classic_scanlog_core::CatalogEntry;
+
+use crate::app::ResultsFocus;
 use crate::results_markdown::MarkdownLink;
 use crate::theme;
 
@@ -30,7 +32,7 @@ pub struct ResultsClickAreas {
 }
 
 pub struct ResultsTabRenderData<'a> {
-    pub reports: &'a [ReportEntry],
+    pub reports: &'a [CatalogEntry],
     pub filtered_indices: &'a [usize],
     pub selected_filtered: Option<usize>,
     pub search_query: &'a str,
@@ -158,12 +160,8 @@ pub fn render_results_tab(
         let metadata = format!(
             "{}\nDate: {}\nSize: {}",
             report.filename,
-            if report.timestamp.is_empty() {
-                "Unknown"
-            } else {
-                &report.timestamp
-            },
-            report.size_label
+            report.display_timestamp.as_deref().unwrap_or("Unknown"),
+            report.display_size
         );
         frame.render_widget(
             Paragraph::new(metadata).style(Style::default().fg(theme::TEXT_PRIMARY)),

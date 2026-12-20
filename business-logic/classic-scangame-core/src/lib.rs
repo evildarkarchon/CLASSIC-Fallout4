@@ -20,9 +20,10 @@ pub use game_setup_intake::{
     game_setup_needs_path_detection, normalize_game_setup_version_selection,
 };
 pub use game_setup_report::{
-    GameSetupReportError, WrittenGameSetupReport, assemble_game_setup_report_markdown,
-    game_setup_report_filename, requires_attention, write_game_setup_report,
-    write_game_setup_report_at, write_game_setup_report_at_sync, write_game_setup_report_sync,
+    GAME_SETUP_REPORTS_DIR_NAME, GameSetupReportError, WrittenGameSetupReport,
+    assemble_game_setup_report_markdown, game_setup_report_filename, game_setup_reports_dir,
+    requires_attention, write_game_setup_report, write_game_setup_report_at,
+    write_game_setup_report_at_sync, write_game_setup_report_sync,
 };
 pub use game_setup_workflow::{
     AcceptedGameSetupPaths, GameSetupPathFieldError, GameSetupPathsValidation,

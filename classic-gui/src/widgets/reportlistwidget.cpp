@@ -1,12 +1,7 @@
 #include "widgets/reportlistwidget.h"
 
-#include <algorithm>
-
-#include "core/reportpathkey.h"
-
 #include <QFileInfo>
 #include <QHBoxLayout>
-#include <QRegularExpression>
 #include <QVBoxLayout>
 
 namespace {
@@ -77,31 +72,39 @@ void ReportListWidget::setupUi()
 
 // ── Public interface ──────────────────────────────────────────────
 
-void ReportListWidget::setReports(const QStringList& reportPaths)
+void ReportListWidget::setReports(const QVector<ReportListEntry>& reports)
 {
-    setReports(reportPaths, {});
+    // Preserve canonical newest-first ordering supplied by the Rust Autoscan Report Catalog.
+    m_reports = reports;
+    rebuildListItems(m_searchBar->text());
 }
 
-void ReportListWidget::setReports(const QStringList& reportPaths, const QSet<QString>& newReportPaths)
+void ReportListWidget::markReportRead(const QString& path)
 {
-    m_reportPaths = reportPaths;
-
-    m_newReportPaths.clear();
-    for (const auto& path : newReportPaths) {
-        m_newReportPaths.insert(classic::gui::reportPathKey(path));
+    for (auto& entry : m_reports) {
+        if (entry.path == path) {
+            entry.isNew = false;
+            break;
+        }
     }
 
-    // Sort newest first by filename (crash-YYYY-MM-DD-HH-MM-SS sorts lexicographically)
-    std::sort(m_reportPaths.begin(), m_reportPaths.end(),
-              [](const QString& a, const QString& b) { return QFileInfo(a).fileName() > QFileInfo(b).fileName(); });
-
-    rebuildListItems(m_searchBar->text());
+    for (int i = 0; i < m_listWidget->count(); ++i) {
+        auto* item = m_listWidget->item(i);
+        if (item->data(Qt::UserRole).toString() == path) {
+            for (const auto& entry : m_reports) {
+                if (entry.path == path) {
+                    applyItemPresentation(item, entry);
+                    break;
+                }
+            }
+            break;
+        }
+    }
 }
 
 void ReportListWidget::clearReports()
 {
-    m_reportPaths.clear();
-    m_newReportPaths.clear();
+    m_reports.clear();
     m_listWidget->clear();
 }
 
@@ -131,49 +134,56 @@ void ReportListWidget::onItemSelectionChanged()
 
 // ── Helpers ───────────────────────────────────────────────────────
 
+void ReportListWidget::applyItemPresentation(QListWidgetItem* item, const ReportListEntry& entry) const
+{
+    const QString filename = entry.filename.isEmpty() ? QFileInfo(entry.path).fileName() : entry.filename;
+
+    QString tooltip;
+    if (!entry.displayTimestamp.isEmpty()) {
+        tooltip = QStringLiteral("Crash: ") + entry.displayTimestamp;
+    }
+
+    QFont font = item->font();
+    if (entry.isNew) {
+        item->setData(NewReportRole, true);
+        font.setBold(true);
+        item->setFont(font);
+        item->setForeground(palette().highlight().color());
+        item->setText(filename + kNewReportMarker);
+
+        const QString newSuffix = QStringLiteral(" ✨ (new this session)");
+        tooltip = tooltip.isEmpty() ? newSuffix.trimmed() : (tooltip + newSuffix);
+    } else {
+        item->setData(NewReportRole, false);
+        font.setBold(false);
+        item->setFont(font);
+        item->setData(Qt::ForegroundRole, QVariant());
+        item->setText(filename);
+    }
+
+    item->setToolTip(tooltip);
+}
+
 void ReportListWidget::rebuildListItems(const QString& filter)
 {
     const QString selectedPath = currentReportPath();
+    const bool blocked = m_listWidget->blockSignals(true);
     m_listWidget->clear();
     QListWidgetItem* selectedItem = nullptr;
 
-    for (const auto& path : m_reportPaths) {
-        QString filename = QFileInfo(path).fileName();
+    for (const auto& entry : m_reports) {
+        const QString filename = entry.filename.isEmpty() ? QFileInfo(entry.path).fileName() : entry.filename;
 
-        // Apply filter
         if (!filter.isEmpty() && !filename.contains(filter, Qt::CaseInsensitive)) {
             continue;
         }
 
-        auto* item = new QListWidgetItem(filename);
-        item->setData(Qt::UserRole, path);
-
-        // Timestamp tooltip
-        QString timestamp = extractTimestamp(filename);
-        if (!timestamp.isEmpty()) {
-            item->setToolTip(QStringLiteral("Crash: ") + timestamp);
-        }
-
-        if (m_newReportPaths.contains(classic::gui::reportPathKey(path))) {
-            item->setData(NewReportRole, true);
-
-            QFont font = item->font();
-            font.setBold(true);
-            item->setFont(font);
-            item->setForeground(palette().highlight().color());
-            item->setText(filename + kNewReportMarker);
-
-            const QString newSuffix = QStringLiteral(" ✨ (new this session)");
-            if (item->toolTip().isEmpty()) {
-                item->setToolTip(newSuffix.trimmed());
-            } else {
-                item->setToolTip(item->toolTip() + newSuffix);
-            }
-        }
-
+        auto* item = new QListWidgetItem();
+        item->setData(Qt::UserRole, entry.path);
+        applyItemPresentation(item, entry);
         m_listWidget->addItem(item);
 
-        if (!selectedPath.isEmpty() && item->data(Qt::UserRole).toString() == selectedPath) {
+        if (!selectedPath.isEmpty() && entry.path == selectedPath) {
             selectedItem = item;
         }
     }
@@ -181,20 +191,5 @@ void ReportListWidget::rebuildListItems(const QString& filter)
     if (selectedItem) {
         m_listWidget->setCurrentItem(selectedItem);
     }
-}
-
-QString ReportListWidget::extractTimestamp(const QString& filename)
-{
-    // Match crash-YYYY-MM-DD-HH-MM-SS pattern
-    static const QRegularExpression re(QStringLiteral(R"((\d{4}-\d{2}-\d{2})-(\d{2}-\d{2}-\d{2}))"));
-
-    auto match = re.match(filename);
-    if (!match.hasMatch()) {
-        return {};
-    }
-
-    // Convert "2024-01-15" + "08-30-45" → "2024-01-15 08:30:45"
-    QString date = match.captured(1);
-    QString time = match.captured(2).replace(QLatin1Char('-'), QLatin1Char(':'));
-    return date + QStringLiteral(" ") + time;
+    m_listWidget->blockSignals(blocked);
 }

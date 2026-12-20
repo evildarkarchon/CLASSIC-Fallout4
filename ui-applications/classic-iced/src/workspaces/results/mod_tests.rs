@@ -1,4 +1,5 @@
-use std::time::Duration;
+use std::fs::FileTimes;
+use std::time::{Duration, SystemTime};
 
 use classic_user_settings_core::{UserSettings, prepare_interactive_startup};
 use tempfile::TempDir;
@@ -9,16 +10,28 @@ use crate::widgets::split_pane::{
 
 use super::*;
 
-fn sample_report(dir: &Path, filename: &str, size_bytes: u64, secs: u64) -> DiscoveredReport {
-    DiscoveredReport {
-        filename: filename.to_string(),
-        path: dir.join(filename),
-        timestamp: classic_scanlog_core::report_discovery::parse_report_filename_timestamp(
-            filename,
-        ),
-        size_bytes,
-        modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
-    }
+fn write_report(dir: &Path, filename: &str, body: &str, secs: u64) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(filename);
+    std::fs::write(&path, body).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(
+            FileTimes::new().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
+        )
+        .unwrap();
+    path
+}
+
+fn discover_now(ws: &mut ResultsWorkspace, ctx: ResultsContext<'_>) -> Outcome {
+    let Effect::DiscoverReports(plan) =
+        ws.begin_discovery(ctx.classic_root, ctx.settings, ctx.custom_scan_folder)
+    else {
+        unreachable!();
+    };
+    ws.reduce(Message::Discovered(plan.execute()), ctx)
 }
 
 fn setup_results() -> (TempDir, UserSettings, ResultsWorkspace) {
@@ -46,84 +59,32 @@ fn ctx<'a>(
 }
 
 #[test]
-fn baseline_seeding_prevents_preexisting_reports_from_starting_new_and_tracks_mark_as_read() {
+fn select_report_marks_catalog_entry_read_and_emits_load_report() {
     let (temp, settings, mut ws) = setup_results();
     let dir_a = temp.path().join("Crash Logs");
-    let dir_b = temp.path().join("Custom Logs");
-    std::fs::create_dir_all(&dir_a).unwrap();
-    std::fs::create_dir_all(&dir_b).unwrap();
+    let old_path = write_report(&dir_a, "crash-2026-01-01-10-00-00-AUTOSCAN.md", "old", 100);
 
     let off_results = ctx(temp.path(), &settings, false, false, false);
-
-    // Initial discovery seeds dir_a baseline: pre-existing reports must NOT be NEW.
-    let old_report = sample_report(&dir_a, "crash-2026-01-01-10-00-00-AUTOSCAN.md", 1024, 100);
-    let _ = ws.reduce(
-        Message::Discovered {
-            generation: 1,
-            scanned_dirs: vec![dir_a.clone()],
-            reports: vec![old_report.clone()],
-        },
-        off_results,
-    );
+    let _ = discover_now(&mut ws, off_results);
     assert_eq!(ws.unread_count(), 0);
-    assert!(!ws.is_report_new(&old_report.path));
+    assert!(!ws.is_report_new(&old_path));
 
-    // Adding a second directory with pre-existing reports seeds dir_b without marking them NEW.
-    let dir_b_old = sample_report(&dir_b, "crash-2026-01-01-09-00-00-AUTOSCAN.md", 2048, 90);
-    let _ = ws.reduce(
-        Message::Discovered {
-            generation: 2,
-            scanned_dirs: vec![dir_a.clone(), dir_b.clone()],
-            reports: vec![old_report.clone(), dir_b_old.clone()],
-        },
-        off_results,
-    );
-    assert_eq!(ws.unread_count(), 0);
-    assert!(!ws.is_report_new(&dir_b_old.path));
-
-    // Newly added reports in already-seeded dirs get NEW badge and increment unread_count.
-    let new_report_1 = sample_report(&dir_a, "crash-2026-01-02-12-00-00-AUTOSCAN.md", 3000, 200);
-    let new_report_2 = sample_report(&dir_b, "crash-2026-01-02-13-00-00-AUTOSCAN.md", 3500, 210);
-    let _ = ws.reduce(
-        Message::Discovered {
-            generation: 3,
-            scanned_dirs: vec![dir_a.clone(), dir_b.clone()],
-            reports: vec![
-                new_report_2.clone(),
-                new_report_1.clone(),
-                old_report.clone(),
-                dir_b_old.clone(),
-            ],
-        },
-        off_results,
-    );
-    assert_eq!(ws.unread_count(), 2);
-    assert!(ws.is_report_new(&new_report_1.path));
-    assert!(ws.is_report_new(&new_report_2.path));
-    assert!(!ws.is_report_new(&old_report.path));
-
-    // Selecting/viewing a NEW report via reduce marks it read and emits LoadReport.
-    let on_results = ctx(temp.path(), &settings, true, false, true);
-    let sel1 = ws.reduce(Message::SelectReport(new_report_2.path.clone()), on_results);
-    assert_eq!(
-        sel1.effects,
-        vec![Effect::LoadReport {
-            path: new_report_2.path.clone(),
-            generation: 1,
-        }]
-    );
-    assert!(!ws.is_report_new(&new_report_2.path));
+    let new_path = write_report(&dir_a, "crash-2026-01-02-12-00-00-AUTOSCAN.md", "new", 200);
+    let _ = discover_now(&mut ws, off_results);
     assert_eq!(ws.unread_count(), 1);
+    assert!(ws.is_report_new(&new_path));
 
-    let sel2 = ws.reduce(Message::SelectReport(new_report_1.path.clone()), on_results);
+    // Selecting a NEW report via reduce marks it read and emits LoadReport.
+    let on_results = ctx(temp.path(), &settings, true, false, true);
+    let sel = ws.reduce(Message::SelectReport(new_path.clone()), on_results);
     assert_eq!(
-        sel2.effects,
+        sel.effects,
         vec![Effect::LoadReport {
-            path: new_report_1.path.clone(),
-            generation: 2,
+            path: new_path.clone(),
+            generation: 1,
         }]
     );
-    assert!(!ws.is_report_new(&new_report_1.path));
+    assert!(!ws.is_report_new(&new_path));
     assert_eq!(ws.unread_count(), 0);
 }
 
@@ -334,22 +295,14 @@ fn zoom_and_split_clamping_and_close_persistence_eligibility() {
 fn delete_request_confirmation_and_adjacent_selection_flow() {
     let (temp, settings, mut ws) = setup_results();
     let dir = temp.path().join("Crash Logs");
-    std::fs::create_dir_all(&dir).unwrap();
     let on_results = ctx(temp.path(), &settings, true, false, true);
 
-    let r1 = sample_report(&dir, "crash-2026-01-03-AUTOSCAN.md", 100, 300);
-    let r2 = sample_report(&dir, "crash-2026-01-02-AUTOSCAN.md", 100, 200);
-    let r3 = sample_report(&dir, "crash-2026-01-01-AUTOSCAN.md", 100, 100);
+    let r1 = write_report(&dir, "crash-2026-01-03-AUTOSCAN.md", "r1", 300);
+    let r2 = write_report(&dir, "crash-2026-01-02-AUTOSCAN.md", "r2", 200);
+    let r3 = write_report(&dir, "crash-2026-01-01-AUTOSCAN.md", "r3", 100);
 
-    let _ = ws.reduce(
-        Message::Discovered {
-            generation: 1,
-            scanned_dirs: vec![dir],
-            reports: vec![r1.clone(), r2.clone(), r3.clone()],
-        },
-        on_results,
-    );
-    assert_eq!(ws.selected_path.as_ref(), Some(&r1.path));
+    let _ = discover_now(&mut ws, on_results);
+    assert_eq!(ws.selected_path.as_ref(), Some(&r1));
 
     // RequestDelete emits DecisionKind::DeleteReport modal signal
     let req = ws.reduce(Message::RequestDelete, on_results);
@@ -358,51 +311,49 @@ fn delete_request_confirmation_and_adjacent_selection_flow() {
         [ShellSignal::OpenModal(ActiveModal::Decision {
             kind: DecisionKind::DeleteReport { path },
             ..
-        })] if path == &r1.path
+        })] if path == &r1
     ));
 
     // ConfirmDelete emits Effect::DeleteReport
     assert_eq!(
-        ws.reduce(Message::ConfirmDelete(r1.path.clone()), on_results),
-        Outcome::effect(Effect::DeleteReport {
-            path: r1.path.clone()
-        })
+        ws.reduce(Message::ConfirmDelete(r1.clone()), on_results),
+        Outcome::effect(Effect::DeleteReport { path: r1.clone() })
     );
 
     // ReportDeleted selects adjacent r2 and triggers discovery
     let del1 = ws.reduce(
         Message::ReportDeleted {
-            path: r1.path,
+            path: r1,
             result: Ok(()),
         },
         on_results,
     );
-    assert_eq!(ws.selected_path.as_ref(), Some(&r2.path));
+    assert_eq!(ws.selected_path.as_ref(), Some(&r2));
     assert!(del1.effects.iter().any(|e| matches!(
         e,
-        Effect::LoadReport { path, .. } if path == &r2.path
+        Effect::LoadReport { path, .. } if path == &r2
     )));
     assert!(
         del1.effects
             .iter()
-            .any(|e| matches!(e, Effect::DiscoverReports { .. }))
+            .any(|e| matches!(e, Effect::DiscoverReports(_)))
     );
 
     // Select last (r3) and delete it -> selects previous (r2)
-    ws.reduce(Message::SelectReport(r3.path.clone()), on_results);
+    ws.reduce(Message::SelectReport(r3.clone()), on_results);
     let _ = ws.reduce(
         Message::ReportDeleted {
-            path: r3.path,
+            path: r3,
             result: Ok(()),
         },
         on_results,
     );
-    assert_eq!(ws.selected_path.as_ref(), Some(&r2.path));
+    assert_eq!(ws.selected_path.as_ref(), Some(&r2));
 
     // Delete final remaining report -> empty state
     let _ = ws.reduce(
         Message::ReportDeleted {
-            path: r2.path,
+            path: r2,
             result: Ok(()),
         },
         on_results,
@@ -427,7 +378,7 @@ fn watcher_pause_shortcuts_links_clipboard_and_open_folder_signals() {
         ws.reduce(Message::DirectoryChanged, active)
             .effects
             .as_slice(),
-        [Effect::DiscoverReports { .. }]
+        [Effect::DiscoverReports(_)]
     ));
 
     // Shortcuts suppressed when shortcuts_enabled == false
@@ -452,7 +403,7 @@ fn watcher_pause_shortcuts_links_clipboard_and_open_folder_signals() {
         ws.reduce(Message::ShortcutRefresh, active)
             .effects
             .as_slice(),
-        [Effect::DiscoverReports { .. }]
+        [Effect::DiscoverReports(_)]
     ));
     ws.reduce(Message::ShortcutZoomIn, active);
     assert_eq!(ws.zoom_percent, 110);
@@ -556,68 +507,48 @@ fn request_open_reports_waits_for_unlisted_newest_report_before_selecting() {
     let dir = temp.path().join("Crash Logs");
     std::fs::create_dir_all(&dir).unwrap();
 
-    let older_new = sample_report(&dir, "crash-2026-01-01-10-00-00-AUTOSCAN.md", 120, 100);
-    let latest_new = sample_report(&dir, "crash-2026-01-02-12-00-00-AUTOSCAN.md", 240, 200);
-
     let off_results = ctx(temp.path(), &settings, false, false, false);
-    ws.reduce(
-        Message::Discovered {
-            generation: 1,
-            scanned_dirs: vec![dir.clone()],
-            reports: Vec::new(),
-        },
-        off_results,
-    );
-    ws.reduce(
-        Message::Discovered {
-            generation: 2,
-            scanned_dirs: vec![dir.clone()],
-            reports: vec![older_new.clone()],
-        },
-        off_results,
-    );
+    // Seed empty Crash Logs baseline first.
+    let _ = discover_now(&mut ws, off_results);
+
+    let older_new = write_report(&dir, "crash-2026-01-01-10-00-00-AUTOSCAN.md", "older", 100);
+    let _ = discover_now(&mut ws, off_results);
     assert_eq!(ws.unread_count(), 1);
 
-    // Record latest_new before discovery arrives
-    ws.record_session_generated_reports(std::slice::from_ref(&latest_new.path));
+    // Write & register latest_new before discovery arrives.
+    let latest_new = write_report(&dir, "crash-2026-01-02-12-00-00-AUTOSCAN.md", "latest", 200);
+    ws.record_session_generated_reports(std::slice::from_ref(&latest_new));
     assert_eq!(ws.unread_count(), 2);
 
     let open_out = ws.request_open_reports(
-        std::slice::from_ref(&latest_new.path),
+        std::slice::from_ref(&latest_new),
         temp.path(),
         &settings,
         "",
     );
-    let disc_gen = open_out
+    let plan = open_out
         .effects
-        .iter()
+        .into_iter()
         .find_map(|e| match e {
-            Effect::DiscoverReports { generation, .. } => Some(*generation),
+            Effect::DiscoverReports(plan) => Some(plan),
             _ => None,
         })
         .expect("request_open_reports should dispatch DiscoverReports");
     assert_ne!(
         ws.selected_path.as_ref(),
-        Some(&older_new.path),
+        Some(&older_new),
         "must not prematurely select older unread report before latest discovery returns"
     );
 
     let on_results = ctx(temp.path(), &settings, true, false, true);
-    let load_out = ws.reduce(
-        Message::Discovered {
-            generation: disc_gen,
-            scanned_dirs: vec![dir],
-            reports: vec![latest_new.clone(), older_new.clone()],
-        },
-        on_results,
-    );
-    assert_eq!(ws.selected_path.as_ref(), Some(&latest_new.path));
-    assert!(!ws.is_report_new(&latest_new.path));
-    assert!(ws.is_report_new(&older_new.path));
+    let load_out = ws.reduce(Message::Discovered(plan.execute()), on_results);
+    assert_eq!(ws.selected_path.as_ref(), Some(&latest_new));
+    assert!(!ws.is_report_new(&latest_new));
+    assert!(ws.is_report_new(&older_new));
     assert_eq!(ws.unread_count(), 1);
     assert!(load_out.effects.iter().any(|e| matches!(
         e,
-        Effect::LoadReport { path, .. } if path == &latest_new.path
+        Effect::LoadReport { path, .. } if path == &latest_new
     )));
 }
 
@@ -625,60 +556,33 @@ fn request_open_reports_waits_for_unlisted_newest_report_before_selecting() {
 fn overwritten_selected_new_report_stays_unread_while_off_results_until_enter() {
     let (temp, settings, mut ws) = setup_results();
     let dir = temp.path().join("Crash Logs");
-    std::fs::create_dir_all(&dir).unwrap();
 
-    let report_v1 = sample_report(&dir, "crash-2026-01-01-10-00-00-AUTOSCAN.md", 100, 100);
+    let report_path = write_report(&dir, "crash-2026-01-01-10-00-00-AUTOSCAN.md", "v1", 100);
     let on_results = ctx(temp.path(), &settings, true, false, true);
     let off_results = ctx(temp.path(), &settings, false, false, false);
 
-    ws.reduce(
-        Message::Discovered {
-            generation: 1,
-            scanned_dirs: vec![dir.clone()],
-            reports: vec![report_v1.clone()],
-        },
-        on_results,
-    );
+    let _ = discover_now(&mut ws, on_results);
     assert_eq!(ws.unread_count(), 0);
 
-    ws.record_session_generated_reports(std::slice::from_ref(&report_v1.path));
+    ws.record_session_generated_reports(std::slice::from_ref(&report_path));
     assert_eq!(ws.unread_count(), 1);
 
-    let report_v2 = sample_report(&dir, "crash-2026-01-01-10-00-00-AUTOSCAN.md", 250, 200);
-    let reload = ws.reduce(
-        Message::Discovered {
-            generation: 2,
-            scanned_dirs: vec![dir],
-            reports: vec![report_v2.clone()],
-        },
-        off_results,
+    let _ = write_report(
+        &dir,
+        "crash-2026-01-01-10-00-00-AUTOSCAN.md",
+        "v2 overwritten content",
+        200,
     );
+    let reload = discover_now(&mut ws, off_results);
     assert!(matches!(
         reload.effects.as_slice(),
         [Effect::LoadReport { .. }]
     ));
-    assert!(ws.is_report_new(&report_v2.path));
+    assert!(ws.is_report_new(&report_path));
     assert_eq!(ws.unread_count(), 1);
 
     // Entering Results marks the currently visible report read.
     let _ = ws.mark_visible_read_on_enter();
-    assert!(!ws.is_report_new(&report_v2.path));
+    assert!(!ws.is_report_new(&report_path));
     assert_eq!(ws.unread_count(), 0);
-}
-
-#[test]
-fn format_report_timestamp_formats_system_time_fallback_when_filename_lacks_date() {
-    let dir = PathBuf::from("Crash Logs");
-    let no_date_report = sample_report(&dir, "custom-AUTOSCAN.md", 512, 1_767_225_600);
-    assert!(no_date_report.timestamp.is_none());
-    assert_eq!(
-        format_report_timestamp(&no_date_report),
-        "2026-01-01 00:00:00 UTC"
-    );
-
-    let dated_report = sample_report(&dir, "crash-2026-03-15-08-30-45-AUTOSCAN.md", 512, 0);
-    assert_eq!(
-        format_report_timestamp(&dated_report),
-        "2026-03-15 08:30:45"
-    );
 }

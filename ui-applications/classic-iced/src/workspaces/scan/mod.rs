@@ -736,6 +736,7 @@ impl ScanWorkspace {
                     }],
                     has_reports: false,
                     report_paths: Vec::new(),
+                    open_file_path: None,
                 };
                 self.state.latest_scan_summary = Some(summary.clone());
 
@@ -824,6 +825,7 @@ impl ScanWorkspace {
                     lines: all_lines,
                     has_reports,
                     report_paths: terminal.report_paths,
+                    open_file_path: None,
                 };
                 self.state.latest_scan_summary = Some(summary.clone());
 
@@ -887,6 +889,7 @@ impl ScanWorkspace {
                     lines: all_lines,
                     has_reports: false,
                     report_paths: Vec::new(),
+                    open_file_path: None,
                 };
                 self.state.latest_scan_summary = Some(summary.clone());
 
@@ -964,8 +967,6 @@ impl ScanWorkspace {
 
         match result {
             Ok(outcome) => {
-                self.state.latest_report_paths = vec![outcome.report.path.clone()];
-
                 let headline = if outcome.report.requires_attention {
                     format!(
                         "Game Files scan finished ({} checks — attention required)",
@@ -1016,36 +1017,20 @@ impl ScanWorkspace {
                     title: "Game Files Scan Summary".to_string(),
                     headline: headline.clone(),
                     lines,
-                    has_reports: true,
-                    report_paths: vec![outcome.report.path.clone()],
+                    has_reports: false,
+                    report_paths: Vec::new(),
+                    open_file_path: Some(outcome.report.path),
                 };
                 self.state.latest_scan_summary = Some(summary.clone());
 
-                let auto_switch = !outcome.report.requires_attention
-                    && ctx
-                        .settings
-                        .frontend_state()
-                        .preferences()
-                        .auto_switch_after_scan();
-
-                let mut signals = vec![
-                    ShellSignal::SetBottomStatus(headline),
-                    ShellSignal::ReportsProduced {
-                        paths: vec![outcome.report.path],
-                        auto_select: auto_switch,
-                    },
-                ];
-
-                if auto_switch {
-                    signals.push(ShellSignal::AutoSwitchAfterScan);
-                } else {
-                    signals.push(ShellSignal::OpenModal(ActiveModal::ScanSummary(summary)));
-                }
-                signals.push(ShellSignal::DiscoverReports);
-
+                // Game Setup Reports are distinct from Autoscan Reports and are presented in
+                // this completion modal rather than routed into the Results workspace (ADR-0025).
                 Outcome {
                     effects: Vec::new(),
-                    signals,
+                    signals: vec![
+                        ShellSignal::SetBottomStatus(headline),
+                        ShellSignal::OpenModal(ActiveModal::ScanSummary(summary)),
+                    ],
                 }
             }
             Err(err) => {
@@ -1058,6 +1043,7 @@ impl ScanWorkspace {
                     }],
                     has_reports: false,
                     report_paths: Vec::new(),
+                    open_file_path: None,
                 };
                 self.state.latest_scan_summary = Some(summary.clone());
 
