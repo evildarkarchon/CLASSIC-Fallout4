@@ -4,8 +4,9 @@ use crate::diagnostic::{CrashLogScanLaunchDiagnostic, SavedGameSpecificValue};
 use crate::error::CrashLogScanLaunchError;
 use crate::overrides::{CrashLogScanLaunchOverrides, MaxConcurrency};
 use classic_config_core::load_installed_version_registry_or_embedded;
-use classic_path_core::normalize_game_executable_path;
-use classic_scangame_core::resolve_xse_log_for_scan_with_registry;
+use classic_scangame_core::{
+    normalize_game_executable_path, resolve_xse_log_for_scan_with_registry,
+};
 use classic_scanlog_core::scan_run::contract::{Configuration, Options, Request};
 use classic_scanlog_core::{
     CrashLogScanFacts, CrashLogScanSetupContext, StandardCrashLogScanSource,

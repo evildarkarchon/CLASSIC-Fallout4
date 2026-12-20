@@ -278,3 +278,24 @@ fn test_path_error_messages_are_stable() {
         format!("I/O error for path {}: gone", path.display())
     );
 }
+
+#[test]
+fn test_is_restricted_system_path() {
+    assert!(is_restricted_system_path(Path::new(r"C:\Windows")));
+    assert!(is_restricted_system_path(Path::new(r"C:\Program Files")));
+    assert!(is_restricted_system_path(Path::new(
+        r"C:\Program Files (x86)\Game"
+    )));
+    assert!(is_restricted_system_path(Path::new(
+        r"C:\Users\Name\AppData\Local"
+    )));
+    assert!(is_restricted_system_path(Path::new(r"C:\")));
+    assert!(is_restricted_system_path(Path::new("/")));
+
+    assert!(!is_restricted_system_path(Path::new(
+        r"C:\Users\Name\Downloads\Mods"
+    )));
+    assert!(!is_restricted_system_path(Path::new(
+        "/home/user/downloads"
+    )));
+}

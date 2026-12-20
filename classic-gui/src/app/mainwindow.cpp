@@ -40,7 +40,6 @@
 #include "controllers/gamefilescontroller.h"
 #include "controllers/resultscontroller.h"
 #include "controllers/scancontroller.h"
-#include "core/gamepathutils.h"
 #include "core/guiusersettings.h"
 #include "core/rust_qt_bridge.h"
 #include "core/signalhub.h"
@@ -55,8 +54,8 @@
 #include "classic_cxx_bridge/config.h"
 #include "classic_cxx_bridge/files.h"
 #include "classic_cxx_bridge/message.h"
-#include "classic_cxx_bridge/path.h"
 #include "classic_cxx_bridge/scangame.h"
+#include "classic_cxx_bridge/scanner.h"
 #include "rust/cxx.h"
 
 #include <QDateTime>
@@ -1134,49 +1133,31 @@ bool MainWindow::validateCustomScanFolder(const QString& path)
         return true; // Empty is valid (clears the setting)
     }
 
-    // Check if path exists and is a directory
-    if (!QDir(path).exists()) {
-        QMessageBox::warning(this, QStringLiteral("Invalid Path"),
-                             QStringLiteral("The path '%1' does not exist or is not a directory.\n\n"
+    try {
+        const auto validation = classic::scanner::validate_custom_scan_folder(
+            classic::toRustString(m_dataRoot), classic::toRustString(path));
+        if (!validation.is_valid) {
+            const QString reason = classic::toQString(validation.error_message);
+            QMessageBox::warning(this, QStringLiteral("Invalid Custom Scan Path"),
+                                 QStringLiteral("%1\n\nThe custom scan path has been cleared.").arg(reason));
+            m_editCustomFolder->clear();
+            return false;
+        }
+        return true;
+    } catch (const std::exception& e) {
+        QMessageBox::warning(this, QStringLiteral("Invalid Custom Scan Path"),
+                             QStringLiteral("Could not validate custom scan path: %1\n\n"
                                             "The custom scan path has been cleared.")
-                                 .arg(path));
+                                 .arg(QString::fromUtf8(e.what())));
+        m_editCustomFolder->clear();
+        return false;
+    } catch (...) {
+        QMessageBox::warning(this, QStringLiteral("Invalid Custom Scan Path"),
+                             QStringLiteral("Could not validate custom scan path.\n\n"
+                                            "The custom scan path has been cleared."));
         m_editCustomFolder->clear();
         return false;
     }
-
-    // Check if path is a restricted Windows system directory
-    try {
-        if (classic::path::check_restricted_path(std::string(path.toUtf8().constData()))) {
-            QMessageBox::warning(this, QStringLiteral("Invalid Custom Scan Path"),
-                                 QStringLiteral("The entered directory cannot be used as a custom scan path.\n\n"
-                                                "System directories (Program Files, Windows, etc.) are restricted "
-                                                "because they can interfere with the operation of the program.\n\n"
-                                                "The custom scan path has been cleared."));
-            m_editCustomFolder->clear();
-            return false;
-        }
-    } catch (...) {
-        // If the bridge call fails, allow the path (non-critical check)
-    }
-
-    // Check if path is inside the Crash Logs directory
-    QString crashDir = readCrashLogsDir();
-    if (!crashDir.isEmpty()) {
-        QString normalizedPath = QDir::cleanPath(path).toLower();
-        QString normalizedCrashDir = QDir::cleanPath(crashDir).toLower();
-        if (normalizedPath == normalizedCrashDir ||
-            normalizedPath.startsWith(normalizedCrashDir + QStringLiteral("/"))) {
-            QMessageBox::warning(this, QStringLiteral("Invalid Custom Scan Path"),
-                                 QStringLiteral("The entered directory cannot be used as a custom scan path.\n\n"
-                                                "The 'Crash Logs' folder and its subfolders are managed by CLASSIC "
-                                                "and cannot be set as custom scan directories.\n\n"
-                                                "The custom scan path has been cleared."));
-            m_editCustomFolder->clear();
-            return false;
-        }
-    }
-
-    return true;
 }
 
 void MainWindow::onCustomFolderEdited()

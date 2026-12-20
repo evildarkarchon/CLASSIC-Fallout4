@@ -50,7 +50,6 @@ corrosion_add_cxxbridge(classic_cxx_bridge
         config.rs
         scanner.rs
         files.rs
-        path.rs
         scangame.rs
         update.rs
         message.rs

@@ -24,14 +24,13 @@ classic-durable-publication = { path = "../classic-durable-publication" }
 classic-config-core = { path = "../classic-config-core" }
 classic-user-settings-core = { path = "../classic-user-settings-core" }
 classic-file-io-core = { path = "../classic-file-io-core" }
-classic-path-core = { path = "../classic-path-core" }
 classic-version-registry-core = { path = "../classic-version-registry-core" }
-classic-xse-core = { path = "../classic-xse-core" }
 
 # Async runtime (spawn_blocking for Durable Publication report writes)
 tokio = { workspace = true, features = ["fs", "rt", "macros"] }
 
-# File operations & timestamps
+# File operations, home directory lookup & timestamps
+dirs = { workspace = true }
 walkdir = { workspace = true }
 chrono = "0.4"
 
@@ -45,6 +44,10 @@ semver = { workspace = true }
 # Error handling & logging
 thiserror = { workspace = true }
 log = { workspace = true }
+
+# Windows registry access for game/documents discovery
+[target.'cfg(windows)'.dependencies]
+winreg = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

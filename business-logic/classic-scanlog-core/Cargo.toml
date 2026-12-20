@@ -37,12 +37,6 @@ classic-version-registry-core = { path = "../classic-version-registry-core" }
 # publication enums are re-exported directly without duplicating their strings.
 classic-vocabulary = { path = "../../foundation/classic-vocabulary" }
 
-# Custom-scan folder policy (moved from classic-path-core, #254 follow-up)
-# composes path core's Game/Documents settings checks and keeps reporting its
-# typed `ValidationError`, so every binding error projection stays the same.
-# Path core depends only on shared core, so this edge stays acyclic.
-classic-path-core = { path = "../classic-path-core" }
-
 # Crash Log collection globs crash-*.log / AUTOSCAN reports (moved from
 # classic-file-io-core with `log_collection`, #254).
 glob = "0.3"

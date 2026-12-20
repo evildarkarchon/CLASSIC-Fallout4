@@ -574,7 +574,7 @@ fn ae_xse_checks(
     .expect("loader");
     for ((major, minor, patch), dll_version) in runtime_dlls {
         fs::write(
-            game_root.join(XseType::F4SE.runtime_dll_name(*major, *minor, *patch)),
+            game_root.join(XseType::F4se.runtime_dll_name(*major, *minor, *patch)),
             versioned_pe_bytes(*dll_version),
         )
         .expect("runtime dll");

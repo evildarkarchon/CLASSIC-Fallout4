@@ -19,10 +19,7 @@ members = [
   "business-logic/classic-scangame-core",
   # Phase 1 - Core Infrastructure (Business Logic)
   "business-logic/classic-message-core",
-  # Phase 2 - Path Management (Business Logic)
-  "business-logic/classic-path-core",
   "business-logic/classic-resource-core",
-  "business-logic/classic-xse-core",
   "business-logic/classic-web-core",
   # Phase 5 - Application Coordination (Business Logic)
   "business-logic/classic-update-core",

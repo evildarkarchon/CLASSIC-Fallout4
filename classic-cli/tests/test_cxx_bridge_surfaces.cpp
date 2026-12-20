@@ -12,6 +12,7 @@
 //                 `classic::scangame::validate_game_setup_paths`,
 //                 `classic::scangame::normalize_accepted_game_setup_paths`)
 //   - report-catalog (`classic::files::report_catalog_*`)
+//   - custom-scan-validation (`classic::scanner::validate_custom_scan_folder`)
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -19,6 +20,7 @@
 #include "rust/cxx.h"
 #include "classic_cxx_bridge/files.h"
 #include "classic_cxx_bridge/scangame.h"
+#include "classic_cxx_bridge/scanner.h"
 #include "classic_cxx_bridge/shared.h"
 
 #include <chrono>
@@ -404,4 +406,49 @@ TEST_CASE("CXX report_catalog discovers top-level AUTOSCAN reports newest-first 
         REQUIRE(refreshed.watchable_directories.empty());
         REQUIRE_FALSE(fs::exists(missing));
     }
+}
+
+// ── custom-scan-validation ──────────────────────────────────────────────────
+
+TEST_CASE("CXX validate_custom_scan_folder enforces all core rules including Simplified Logs",
+          "[bridge][custom-scan-validation]") {
+    TemporaryDirectory temp("classic-bridge-custom-scan");
+    const auto installation_root = temp.path() / "CLASSIC";
+    const auto crash_logs = installation_root / "Crash Logs";
+    const auto simplified_logs = installation_root / "Simplified Logs";
+    const auto restricted = temp.path() / "Program Files" / "Mods";
+    const auto regular_file = temp.path() / "not-a-dir.txt";
+
+    fs::create_directories(crash_logs);
+    fs::create_directories(simplified_logs);
+    fs::create_directories(restricted);
+    write_bytes(regular_file, "file");
+
+    const auto root_str = installation_root.string();
+
+    const auto rel = classic::scanner::validate_custom_scan_folder(root_str, "relative/logs");
+    REQUIRE_FALSE(rel.is_valid);
+    REQUIRE(std::string(rel.error_message).find("absolute") != std::string::npos);
+
+    const auto missing =
+        classic::scanner::validate_custom_scan_folder(root_str, (temp.path() / "missing").string());
+    REQUIRE_FALSE(missing.is_valid);
+    REQUIRE(std::string(missing.error_message).find("does not exist") != std::string::npos);
+
+    const auto file = classic::scanner::validate_custom_scan_folder(root_str, regular_file.string());
+    REQUIRE_FALSE(file.is_valid);
+    REQUIRE(std::string(file.error_message).find("not a directory") != std::string::npos);
+
+    const auto inside_crash = classic::scanner::validate_custom_scan_folder(root_str, crash_logs.string());
+    REQUIRE_FALSE(inside_crash.is_valid);
+    REQUIRE(std::string(inside_crash.error_message).find("Crash Logs") != std::string::npos);
+
+    const auto inside_simplified =
+        classic::scanner::validate_custom_scan_folder(root_str, simplified_logs.string());
+    REQUIRE_FALSE(inside_simplified.is_valid);
+    REQUIRE(std::string(inside_simplified.error_message).find("Simplified Logs") != std::string::npos);
+
+    const auto restricted_res = classic::scanner::validate_custom_scan_folder(root_str, restricted.string());
+    REQUIRE_FALSE(restricted_res.is_valid);
+    REQUIRE(std::string(restricted_res.error_message).find("restricted") != std::string::npos);
 }

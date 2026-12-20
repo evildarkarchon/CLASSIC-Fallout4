@@ -37,12 +37,11 @@ only the Installation Root's normal locations. Every launch rule from ADR-0009 i
 ```text
 classic-scan-launch ──► classic-scanlog-core             (owns the request)
                     ├─► classic-user-settings-core        (owns the saved values and FormID rows)
-                    ├─► classic-scangame-core             (owns the one XSE log lookup, #283)
-                    ├─► classic-config-core               (loads Installed Version Registry with embedded fallback)
-                    └─► classic-path-core                 (normalizes saved executable against game root)
+                    ├─► classic-scangame-core             (owns XSE log lookup and game-executable normalization)
+                    └─► classic-config-core               (loads Installed Version Registry with embedded fallback)
 ```
 
-Scangame, config, and path already sit below scanlog core, so the FCX edges add no
+Scangame and config already sit below scanlog core, so the FCX edges add no
 cycle.
 
 The edges are one-way. `classic-scanlog-core` keeps User Settings as a dev-dependency only: the

@@ -8,7 +8,6 @@ fn main() {
         "src/scanner.rs",
         "src/files.rs",
         "src/scangame.rs",
-        "src/path.rs",
         "src/update.rs",
         "src/message.rs",
         "src/markdown.rs",

@@ -423,7 +423,18 @@
           "PapyrusAnalyzer",
           "PapyrusError",
           "DiscoveredReport",
-          "discover_reports"
+          "discover_reports",
+          "is_restricted_path",
+          "validate_custom_scan_path",
+          "validate_settings_paths"
+        ]
+      },
+      {
+        "path": "business-logic/classic-scanlog-core/src/custom_scan.rs",
+        "symbols": [
+          "is_restricted_path",
+          "validate_custom_scan_path",
+          "validate_settings_paths"
         ]
       },
       {
@@ -504,7 +515,28 @@
         "path": "business-logic/classic-path-core/src/lib.rs",
         "symbols": [
           "notification_cache_dir",
-          "ensure_notification_cache_dir"
+          "ensure_notification_cache_dir",
+          "GamePathFinder",
+          "DocsPathFinder",
+          "DocumentsChecker",
+          "ValidationError"
+        ],
+        "optional": true
+      },
+      {
+        "path": "business-logic/classic-xse-core/src/lib.rs",
+        "symbols": [
+          "XseGameLocalFacts",
+          "resolve_xse_folder_from_game_local_facts",
+          "resolve_xse_log_from_game_local_facts"
+        ],
+        "optional": true
+      },
+      {
+        "path": "business-logic/classic-scangame-core/src/xse_folder.rs",
+        "symbols": [
+          "XseGameLocalFacts",
+          "xse_game_local_facts"
         ]
       },
       {
@@ -756,9 +788,25 @@
       {
         "path": "cpp-bindings/classic-cpp-bridge/src/lib.rs",
         "symbols": [
+          "pub mod path",
           "pub mod web",
           "pub mod xse"
         ]
+      },
+      {
+        "path": "cpp-bindings/classic-cpp-bridge/src/path.rs",
+        "symbols": [
+          "resolve_fallout4_exe_name",
+          "check_restricted_path"
+        ],
+        "optional": true
+      },
+      {
+        "path": "classic-gui/src/core/gamepathutils.h",
+        "symbols": [
+          "normalizeGameExecutablePath"
+        ],
+        "optional": true
       },
       {
         "path": "cpp-bindings/classic-cpp-bridge/src/web.rs",

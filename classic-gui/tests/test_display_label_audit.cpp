@@ -137,7 +137,6 @@ constexpr auto AUDITED_SOURCES = std::to_array<std::string_view>({
     "src/controllers/scancontroller.h",
     "src/core/featurecontext.cpp",
     "src/core/featurecontext.h",
-    "src/core/gamepathutils.h",
     "src/core/guiusersettings.cpp",
     "src/core/guiusersettings.h",
     "src/core/rust_qt_bridge.h",

@@ -383,3 +383,80 @@ fn resolve_xse_with_registry_uses_preloaded_registry_directly() {
     .expect("probe succeeds");
     assert_eq!(located, Some(expected_log));
 }
+
+#[test]
+fn docs_relative_path_uses_proton_safe_separator() {
+    assert_eq!(docs_relative_path("Fallout4"), "My Games/Fallout4");
+    assert_eq!(docs_relative_path("Fallout4VR"), "My Games/Fallout4VR");
+}
+
+#[test]
+fn resolve_xse_log_never_borrows_other_editions_log_or_treats_directory_as_log() {
+    let root = tempfile::tempdir().expect("tempdir");
+    touch(root.path(), "vr-only/F4SE/f4sevr.log");
+    std::fs::create_dir_all(root.path().join("dir-log/F4SE/f4se.log")).expect("create dir");
+
+    assert_eq!(
+        resolve_xse_log_from_facts(
+            &GameLocalFacts::default(),
+            "Fallout4",
+            "Original",
+            Some(&root.path().join("vr-only")),
+            VersionRegistry::embedded(),
+        )
+        .expect("probe succeeds"),
+        None
+    );
+
+    assert_eq!(
+        resolve_xse_log_from_facts(
+            &GameLocalFacts::default(),
+            "Fallout4",
+            "Original",
+            Some(&root.path().join("dir-log")),
+            VersionRegistry::embedded(),
+        )
+        .expect("probe succeeds"),
+        None
+    );
+}
+
+#[test]
+fn resolve_xse_folder_and_log_preserve_strict_precedence_and_unknown_game_handling() {
+    let root = tempfile::tempdir().expect("tempdir");
+    touch(root.path(), "recorded/F4SE/f4se.log");
+    touch(root.path(), "configured/F4SE/f4se.log");
+    let explicit_dir = root.path().join("explicit");
+    std::fs::create_dir_all(&explicit_dir).expect("create explicit dir");
+
+    // Explicit folder has no log -> never falls through to lower-precedence folders.
+    let facts = GameLocalFacts {
+        docs_folder_xse: Some(explicit_dir.clone()),
+        root_folder_docs: Some(root.path().join("recorded")),
+        root_folder_game: None,
+    };
+    let configured = root.path().join("configured");
+    assert_eq!(
+        resolve_xse_log_from_facts(
+            &facts,
+            "Fallout4",
+            "Original",
+            Some(&configured),
+            VersionRegistry::embedded(),
+        )
+        .expect("probe succeeds"),
+        None
+    );
+
+    // Explicit folder still resolves for unknown games, but log resolution returns None without metadata.
+    touch(&explicit_dir, "f4se.log");
+    assert_eq!(
+        resolve_xse_folder_from_facts(&facts, "Unknown", "auto", None, VersionRegistry::embedded(),),
+        Some(explicit_dir)
+    );
+    assert_eq!(
+        resolve_xse_log_from_facts(&facts, "Unknown", "auto", None, VersionRegistry::embedded(),)
+            .expect("probe succeeds"),
+        None
+    );
+}

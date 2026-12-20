@@ -311,13 +311,14 @@ Source-observed limitation:
 
 ## Generic path primitives (`path_core`)
 
-`path_core` is the domain-neutral owner of CLASSIC's generic path checks. They moved unchanged from `classic-path-core` in #245 so callers that only need a neutral check depend on shared core alone; `classic-path-core` keeps game/documents discovery, custom-scan and settings-path policy, required-file checks, and the per-user cache directories, and no longer re-exports these items.
+`path_core` is the domain-neutral owner of CLASSIC's generic path checks (`is_valid_path`, `validate_*`, `is_executable_file_path`, permission/drive/read-only helpers, `is_restricted_system_path`, and the OS cache root). Under [ADR-0027](../adr/0027-collapse-game-path-xse-and-custom-scan-seams.md), `classic-path-core` retired into `classic-scangame-core` and `is_restricted_system_path` moved here so both `classic-scangame-core` and `classic-scanlog-core` share it cleanly.
 
-Existence and kind:
+Existence, kind, and restricted-system checks:
 
 - `is_valid_path(path) -> bool` - `Path::exists()`
 - `validate_path_exists(path)`, `validate_is_directory(path)`, `validate_is_file(path) -> PathResult<()>` - a missing path is always `NotFound` before any kind check
-- `is_executable_file_path(path) -> bool` - an existing file whose extension is `.exe`, `.app`, or absent. This was `classic_path_core::is_valid_executable_path`; it was renamed so it cannot be confused with `version::pe_version::is_valid_executable_path` (an existing `.exe`/`.dll` whose PE version can be read).
+- `is_executable_file_path(path) -> bool` - an existing file whose extension is `.exe`, `.app`, or absent.
+- `is_restricted_system_path(path) -> bool` - returns `true` for restricted Windows system folders (`Windows`, `Program Files`, `Program Files (x86)`, `ProgramData`, `System32`, `SysWOW64`, `AppData`) or filesystem/drive roots (`parent().is_none()` or component count `<= 2`).
 
 Permission and drive:
 
@@ -896,7 +897,7 @@ Contributor-relevant feature flags from `Cargo.toml`:
 
 - default features: none
 - `gui-bridge` - enables `async_bridge`, pulling in optional `slint` and `tokio-util`
-- `test-support` - exposes `version::pe_version::test_support::versioned_pe_bytes(file_version)`, which builds a minimal, non-loadable PE32+ image whose only content is a `VS_VERSIONINFO` resource stamped with the given `(major, minor, patch, build)`. Enable it only from another crate's `[dev-dependencies]` (`classic-xse-core` and `classic-scangame-core` do) so tests can feed a real version resource to `extract_pe_version()` without committing binaries. The module is always compiled for this crate's own tests
+- `test-support` - exposes `version::pe_version::test_support::versioned_pe_bytes(file_version)`, which builds a minimal, non-loadable PE32+ image whose only content is a `VS_VERSIONINFO` resource stamped with the given `(major, minor, patch, build)`. Enable it only from another crate's `[dev-dependencies]` (`classic-scangame-core` does) so tests can feed a real version resource to `extract_pe_version()` without committing binaries. The module is always compiled for this crate's own tests
 
 What `gui-bridge` changes:
 

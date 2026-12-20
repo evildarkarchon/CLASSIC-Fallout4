@@ -58,8 +58,6 @@ classic-scan-launch = { path = "../../business-logic/classic-scan-launch" }
 # backup_list_existing (moved from path core in #251).
 classic-resource-core = { path = "../../business-logic/classic-resource-core" }
 classic-scangame-core = { path = "../../business-logic/classic-scangame-core" }
-classic-version-registry-core = { path = "../../business-logic/classic-version-registry-core" }
-classic-path-core = { path = "../../business-logic/classic-path-core" }
 classic-update-core = { path = "../../business-logic/classic-update-core" }
 
 [dev-dependencies]

@@ -1,10 +1,9 @@
 //! Game Local facts: the per-game `CLASSIC Data/CLASSIC {game} Local.yaml`
 //! document's optional read-only folder overrides.
 //!
-//! Config owns the Game Local document's location and keys. Consumers that
-//! need its facts but must not depend on config — notably the XSE Folder
-//! resolver in `classic-xse-core` — receive a [`GameLocalFacts`] value (or the
-//! plain paths in it) from a composing caller instead of reading the YAML.
+//! Config owns the Game Local document's location and keys. Consumers such as
+//! `classic_scangame_core::xse_folder` receive a [`GameLocalFacts`] value
+//! directly from [`read_game_local_facts`] instead of parsing the YAML.
 //! CLASSIC reads Game Local Facts as optional overrides and never writes them
 //! (ADR-0020); User Settings is the sole persisted path store.
 

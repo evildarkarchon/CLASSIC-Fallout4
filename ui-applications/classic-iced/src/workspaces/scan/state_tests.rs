@@ -80,9 +80,9 @@ fn custom_scan_validation_never_wipes_invalid_text_and_rejects_bad_paths() {
     let external = TempDir::new().expect("external temp dir");
     let valid_dir = external.path().join("MyLogs");
     std::fs::create_dir_all(&valid_dir).unwrap();
-    // On Windows TempDir lives under AppData which `is_restricted_path` flags; test clearing
-    // instead if `valid_dir` happens to sit under AppData.
-    if !classic_scanlog_core::is_restricted_path(&valid_dir) {
+    // On Windows TempDir lives under AppData which `is_restricted_system_path` flags; test
+    // clearing instead if `valid_dir` happens to sit under AppData.
+    if !classic_shared_core::path_core::is_restricted_system_path(&valid_dir) {
         state.custom_scan_folder = valid_dir.display().to_string();
         assert_eq!(
             state.validate_custom_scan(temp.path()),
