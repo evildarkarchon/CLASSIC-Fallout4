@@ -266,7 +266,7 @@ fn apply_user_settings_on_reload_triggers_discover_reports_and_backup_refresh() 
     // Must emit EXACTLY ONE DiscoverReports (fixing previous SettingsReloaded omission)
     let discover_count = effects
         .iter()
-        .filter(|e| matches!(e, Effect::Results(results::Effect::DiscoverReports { .. })))
+        .filter(|e| matches!(e, Effect::Results(results::Effect::DiscoverReports(_))))
         .count();
     assert_eq!(
         discover_count, 1,

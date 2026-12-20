@@ -138,12 +138,13 @@ Qt learns report directories at two points:
 
 Both helpers preserve first-seen order and de-duplicate paths case-insensitively. These lists configure where the Results controller watches; they are not the visible report sort order.
 
-`ResultsController` remains outside per-log result correlation. It:
+`ResultsController` remains outside per-log result correlation. It owns a
+Rust `CxxReportCatalog` handle ([ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md)) and:
 
 - listens to coarse `SignalHub` start/completion/no-logs/cancellation/error lifecycle
-- pauses watching while a scan runs and resumes afterward
-- discovers `*-AUTOSCAN.md` files from configured directories
-- globally sorts report paths newest-first by filesystem modification time
+- pauses watching while a Crash Log Scan Run runs and resumes afterward
+- delegates multi-directory **Autoscan Report** discovery (excluding **Game Setup Reports**), canonical newest-first `(modified, filename)` ordering, formatted metadata, per-directory baselines, mark-as-read, and overwrite detection to Rust `AutoscanReportCatalog`
+- preserves the catalog's canonical order directly in `ReportListWidget` without re-sorting in C++
 
 The Results tab therefore represents report recency, not discovery order, event order, or execution completion order.
 
@@ -151,12 +152,12 @@ The Results tab therefore represents report recency, not discovery order, event 
 
 ## Session-Scoped NEW Badge
 
-The report list's **NEW** marker also depends on directory baselines, not scan-result order.
+The report list's **NEW** marker is owned by Rust's `AutoscanReportCatalog` ([ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md)), not scan-result order.
 
-- when a report directory is first configured, `ResultsController` seeds an in-memory baseline from paths already present
+- when a report directory is first scanned, `AutoscanReportCatalog` seeds an in-memory baseline from **Autoscan Reports** already present
 - the blocking `DiscoveryCompleted` handoff lets newly discovered Targeted directories be configured and baselined before Rust writes reports
-- later refreshes compute new paths as current paths minus that directory's baseline using case-insensitive absolute-path comparison
-- an existing report overwritten by a scan is not NEW; a previously absent path remains NEW for the rest of the session
+- later refreshes mark newly appearing **Autoscan Reports** in seeded directories as `NEW` and prune removed files so re-created files count as `NEW`
+- an existing report overwritten by a scan is not `NEW` (and triggers a viewer reload when selected); selecting a `NEW` report marks it read via `report_catalog_mark_read` and clears its `NEW` badge
 - the baseline is session-only and resets on application restart
 
 On completion, `SignalHub::scanCompleted` resumes watching and refreshes the report list. No-logs, cancellation, and error terminals also resume watching and refresh through the cleanup path, but they do not pretend the run completed successfully.

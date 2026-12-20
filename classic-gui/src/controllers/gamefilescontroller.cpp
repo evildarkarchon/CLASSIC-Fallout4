@@ -20,9 +20,6 @@ void GameFilesController::startScan(const QString& classicRoot)
 
     m_scanning = true;
     emit scanStarted();
-    if (m_signalHub) {
-        emit m_signalHub->scanStarted();
-    }
 
     // Create worker and thread (same pattern as ScanController)
     auto* worker = new GameFilesWorker();
@@ -50,20 +47,16 @@ bool GameFilesController::isScanning() const
 }
 
 void GameFilesController::onWorkerFinished(const QString& output, bool requiresAttention, uint32_t totalChecks,
-                                           bool reportWritten, const QString& reportFilename, const QString& writeError)
+                                           bool reportWritten, const QString& reportPath,
+                                           const QString& reportFilename, const QString& writeError)
 {
     m_scanning = false;
-    emit scanFinished(output, requiresAttention, totalChecks, reportWritten, reportFilename, writeError);
-    if (m_signalHub) {
-        emit m_signalHub->scanCompleted();
-    }
+    // Game Setup Reports are displayed in their own dialog rather than routed into Results (ADR-0025).
+    emit scanFinished(output, requiresAttention, totalChecks, reportWritten, reportPath, reportFilename, writeError);
 }
 
 void GameFilesController::onWorkerError(const QString& message)
 {
     m_scanning = false;
     emit scanError(message);
-    if (m_signalHub) {
-        emit m_signalHub->scanError(message);
-    }
 }

@@ -84,18 +84,20 @@ void GameFilesWorkerTests::do_scan_reports_non_compliant_dds_and_ba2_textures_in
     bool requiresAttention = false;
     uint32_t totalChecks = 0;
     bool reportWritten = false;
+    QString emittedReportPath;
     QString reportFilename;
     QString writeError;
     QString workerError;
 
     connect(&worker, &GameFilesWorker::finished, this,
-            [&](const QString& output, bool attention, uint32_t checks, bool written, const QString& filename,
-                const QString& err) {
+            [&](const QString& output, bool attention, uint32_t checks, bool written, const QString& path,
+                const QString& filename, const QString& err) {
                 ++finishedCount;
                 renderedOutput = output;
                 requiresAttention = attention;
                 totalChecks = checks;
                 reportWritten = written;
+                emittedReportPath = path;
                 reportFilename = filename;
                 writeError = err;
             });
@@ -113,11 +115,13 @@ void GameFilesWorkerTests::do_scan_reports_non_compliant_dds_and_ba2_textures_in
     QVERIFY(requiresAttention);
     QCOMPARE(totalChecks, 13u);
     QVERIFY(reportFilename.startsWith(QStringLiteral("GameFiles-")));
-    QVERIFY(reportFilename.endsWith(QStringLiteral("-AUTOSCAN.md")));
+    QVERIFY(reportFilename.endsWith(QStringLiteral(".md")));
+    QVERIFY(!reportFilename.endsWith(QStringLiteral("-AUTOSCAN.md")));
     QVERIFY(!reportFilename.contains(QLatin1Char('_')));
 
     const QString reportPath =
-        QDir(installRoot.filePath(QStringLiteral("Crash Logs"))).filePath(reportFilename);
+        QDir(installRoot.filePath(QStringLiteral("Game Setup Reports"))).filePath(reportFilename);
+    QCOMPARE(QDir::cleanPath(emittedReportPath), QDir::cleanPath(reportPath));
     QFile reportFile(reportPath);
     QVERIFY(reportFile.open(QIODevice::ReadOnly | QIODevice::Text));
     const QString reportMarkdown = QString::fromUtf8(reportFile.readAll());

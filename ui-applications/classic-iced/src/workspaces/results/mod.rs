@@ -9,11 +9,12 @@
 //! Never mutates sibling workspaces or global shell chrome directly; cross-workspace intents are
 //! returned as [`ShellSignal`] values inside [`Outcome`].
 
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
-use classic_scanlog_core::report_discovery::DiscoveredReport;
+use classic_scanlog_core::report_discovery::{
+    AutoscanReportCatalog, CatalogDirectories, CatalogEntry, CatalogRefreshBatch,
+    CatalogRefreshPlan, RefreshOutcome, SelectedReportStatus,
+};
 use classic_user_settings_core::UserSettings;
 use iced::Subscription;
 use iced::widget::markdown;
@@ -21,7 +22,7 @@ use iced::widget::markdown;
 use crate::shell::desktop::validate_https_url;
 use crate::shell::modals::{ActiveModal, DecisionKind};
 use crate::shell::signal::ShellSignal;
-use crate::shell::state::{format_system_time_utc, is_iced_state_persist_eligible};
+use crate::shell::state::is_iced_state_persist_eligible;
 use crate::widgets::split_pane::clamp_split_percent;
 
 pub mod view;
@@ -58,61 +59,11 @@ pub const fn clamp_zoom_percent(percent: u16) -> u16 {
     }
 }
 
-/// Normalizes a filesystem path into a stable deduplication/lookup key.
-///
-/// Canonicalizes existing paths (or existing parent directories for just-deleted files) so
-/// pre-delete and post-delete keys match reliably, strips Windows `\\?\` verbatim prefixes,
-/// and compares ASCII case-insensitively on Windows.
+/// Formats the timestamp placeholder for a [`CatalogEntry`] as frontend **Display Layout**
+/// (using the catalog's canonical `display_timestamp` or `"Unknown date"` when absent).
 #[must_use]
-pub fn normalized_path_key(path: &Path) -> String {
-    let resolved = path.canonicalize().unwrap_or_else(|_| {
-        if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
-            && let Ok(canon_parent) = parent.canonicalize()
-        {
-            return canon_parent.join(name);
-        }
-        path.to_path_buf()
-    });
-
-    let raw = resolved.to_string_lossy();
-    #[cfg(windows)]
-    {
-        let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
-        stripped.replace('/', r"\").to_lowercase()
-    }
-    #[cfg(not(windows))]
-    {
-        raw.into_owned()
-    }
-}
-
-/// Formats a byte count into a concise human-readable file size (`B`, `KB`, `MB`).
-#[must_use]
-pub fn format_file_size(bytes: u64) -> String {
-    const KIB: f64 = 1024.0;
-    const MIB: f64 = 1024.0 * 1024.0;
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if (bytes as f64) < MIB {
-        format!("{:.1} KB", bytes as f64 / KIB)
-    } else {
-        format!("{:.2} MB", bytes as f64 / MIB)
-    }
-}
-
-/// Formats the timestamp shown for a [`DiscoveredReport`] in the left list and right header.
-///
-/// Prefers the structured filename timestamp when present, falling back to a formatted UTC
-/// timestamp derived from `report.modified` (or `"Unknown date"` if neither is available).
-#[must_use]
-pub fn format_report_timestamp(report: &DiscoveredReport) -> String {
-    if let Some(ts) = report.timestamp {
-        return ts.to_string();
-    }
-    if let Some(modified) = report.modified {
-        return format_system_time_utc(modified);
-    }
-    "Unknown date".to_string()
+pub fn report_timestamp_display(entry: &CatalogEntry) -> &str {
+    entry.display_timestamp.as_deref().unwrap_or("Unknown date")
 }
 
 /// Classified safe link destination from a Results Markdown click.
@@ -359,22 +310,6 @@ pub struct ResultsNotice {
     pub message: String,
 }
 
-/// File signature cached for the currently loaded report so unchanged reloads do not flicker.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReportFileSignature {
-    pub size_bytes: u64,
-    pub modified: Option<SystemTime>,
-}
-
-impl From<&DiscoveredReport> for ReportFileSignature {
-    fn from(report: &DiscoveredReport) -> Self {
-        Self {
-            size_bytes: report.size_bytes,
-            modified: report.modified,
-        }
-    }
-}
-
 /// Parsed Markdown report ready for display in the right viewer sheet.
 pub struct LoadedReportView {
     pub path: PathBuf,
@@ -414,11 +349,7 @@ pub enum Message {
     SelectReport(PathBuf),
     Refresh,
     DirectoryChanged,
-    Discovered {
-        generation: u64,
-        scanned_dirs: Vec<PathBuf>,
-        reports: Vec<DiscoveredReport>,
-    },
+    Discovered(CatalogRefreshBatch),
 
     // Report loading & chunked rendering
     ReportLoaded {
@@ -463,7 +394,7 @@ pub enum Message {
 /// [`workflow::execute`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
-    DiscoverReports { generation: u64, dirs: Vec<PathBuf> },
+    DiscoverReports(CatalogRefreshPlan),
     LoadReport { path: PathBuf, generation: u64 },
     ScheduleMarkdownChunkTick { generation: u64 },
     DeleteReport { path: PathBuf },
@@ -507,26 +438,18 @@ impl Outcome {
 
 /// Complete UI-thread state and pure reducer for the `Results` workspace.
 pub struct ResultsWorkspace {
-    pub reports: Vec<DiscoveredReport>,
+    pub catalog: AutoscanReportCatalog,
     pub search_query: String,
     pub selected_path: Option<PathBuf>,
     pub viewer: ReportViewerState,
     pub load_generation: u64,
-    pub discovery_generation: u64,
     pub zoom_percent: u16,
     pub persisted_zoom_percent: u16,
     pub list_width_percent: u8,
     pub persisted_list_width_percent: u8,
     pub notice_generation: u64,
     pub notice: Option<ResultsNotice>,
-
-    // Per-directory baseline & `NEW` badge tracking.
-    seeded_directories: HashSet<String>,
-    seen_reports: HashSet<String>,
-    unread_new_reports: HashSet<String>,
-    extra_report_dirs: Vec<PathBuf>,
     pending_select_newest_new: bool,
-    loaded_signatures: HashMap<String, ReportFileSignature>,
 }
 
 impl ResultsWorkspace {
@@ -539,24 +462,18 @@ impl ResultsWorkspace {
         let width = clamp_split_percent(iced_state.results_list_width_percent());
 
         Self {
-            reports: Vec::new(),
+            catalog: AutoscanReportCatalog::new(),
             search_query: String::new(),
             selected_path: None,
             viewer: ReportViewerState::Empty,
             load_generation: 0,
-            discovery_generation: 0,
             zoom_percent: zoom,
             persisted_zoom_percent: zoom,
             list_width_percent: width,
             persisted_list_width_percent: width,
             notice_generation: 0,
             notice: None,
-            seeded_directories: HashSet::new(),
-            seen_reports: HashSet::new(),
-            unread_new_reports: HashSet::new(),
-            extra_report_dirs: Vec::new(),
             pending_select_newest_new: false,
-            loaded_signatures: HashMap::new(),
         }
     }
 
@@ -564,36 +481,36 @@ impl ResultsWorkspace {
     /// `Results` badge directly without a mirrored shell counter).
     #[must_use]
     pub fn unread_count(&self) -> usize {
-        self.unread_new_reports.len()
+        self.catalog.unread_count()
     }
 
     /// Returns whether `path` currently carries the `NEW` badge.
     #[must_use]
     pub fn is_report_new(&self, path: &Path) -> bool {
-        self.unread_new_reports.contains(&normalized_path_key(path))
+        self.catalog.is_new(path)
     }
 
     /// Returns reports filtered case-insensitively by `search_query` while preserving newest-first
     /// order.
     #[must_use]
-    pub fn filtered_reports(&self) -> Vec<&DiscoveredReport> {
+    pub fn filtered_reports(&self) -> Vec<&CatalogEntry> {
         let needle = self.search_query.trim().to_ascii_lowercase();
         if needle.is_empty() {
-            return self.reports.iter().collect();
+            return self.catalog.entries().iter().collect();
         }
-        self.reports
+        self.catalog
+            .entries()
             .iter()
             .filter(|report| report.filename.to_ascii_lowercase().contains(&needle))
             .collect()
     }
 
-    /// Returns the currently selected [`DiscoveredReport`] metadata, if present in `reports`.
+    /// Returns the currently selected [`CatalogEntry`] metadata, if present in the catalog.
     #[must_use]
-    pub fn selected_report(&self) -> Option<&DiscoveredReport> {
-        let selected_key = self.selected_path.as_deref().map(normalized_path_key)?;
-        self.reports
-            .iter()
-            .find(|report| normalized_path_key(&report.path) == selected_key)
+    pub fn selected_report(&self) -> Option<&CatalogEntry> {
+        self.selected_path
+            .as_deref()
+            .and_then(|path| self.catalog.entry(path))
     }
 
     /// Returns the raw normalized Markdown of the currently loaded report, when available.
@@ -614,10 +531,29 @@ impl ResultsWorkspace {
     /// Returns any extra report directories discovered from session targeted scans.
     #[must_use]
     pub fn extra_report_dirs(&self) -> &[PathBuf] {
-        &self.extra_report_dirs
+        self.catalog.extra_directories()
     }
 
-    /// Returns all directories currently scanned for Autoscan Reports.
+    /// Builds the plain-path [`CatalogDirectories`] projection from the **Installation Root**,
+    /// saved `UserSettings`, and any in-memory custom scan folder override.
+    #[must_use]
+    pub fn build_catalog_directories(
+        classic_root: &Path,
+        settings: &UserSettings,
+        custom_scan_folder: &str,
+    ) -> CatalogDirectories {
+        let custom = [
+            Some(custom_scan_folder),
+            settings.crash_log_scan_settings().custom_scan_input(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(PathBuf::from);
+        CatalogDirectories::for_installation_root(classic_root, custom)
+    }
+
+    /// Returns all directories currently configured or session-tracked for Autoscan Report
+    /// discovery.
     #[must_use]
     pub fn discovery_directories(
         &self,
@@ -625,28 +561,22 @@ impl ResultsWorkspace {
         settings: &UserSettings,
         custom_scan_folder: &str,
     ) -> Vec<PathBuf> {
-        workflow::collect_report_directories(
-            classic_root,
-            settings,
-            custom_scan_folder,
-            &self.extra_report_dirs,
-        )
+        let mut dirs = Vec::new();
+        let configured =
+            Self::build_catalog_directories(classic_root, settings, custom_scan_folder);
+        let mut preview = AutoscanReportCatalog::with_directories(configured);
+        for extra in self.catalog.extra_directories() {
+            preview.add_extra_directory(extra.clone());
+        }
+        dirs.extend(preview.directories());
+        dirs
     }
 
-    /// Returns existing directories currently watched by the `Results` filesystem watcher.
+    /// Returns existing directories observed during the latest applied refresh for the `Results`
+    /// filesystem watcher (zero UI-thread syscalls).
     #[must_use]
-    pub fn watched_directories(
-        &self,
-        classic_root: &Path,
-        settings: &UserSettings,
-        custom_scan_folder: &str,
-    ) -> Vec<PathBuf> {
-        workflow::collect_watchable_directories(
-            classic_root,
-            settings,
-            custom_scan_folder,
-            &self.extra_report_dirs,
-        )
+    pub fn watched_directories(&self) -> Vec<PathBuf> {
+        self.catalog.watchable_directories().to_vec()
     }
 
     /// Builds the declarative `Results` directory watcher [`Subscription`] mapped to
@@ -656,18 +586,17 @@ impl ResultsWorkspace {
             .map(|()| Message::DirectoryChanged)
     }
 
-    /// Advances `discovery_generation` and builds an [`Effect::DiscoverReports`] for all active
-    /// report directories (used on startup, refresh, and cross-workspace `DiscoverReports`
-    /// signals).
+    /// Configures directories and prepares an off-thread [`Effect::DiscoverReports`] plan for the
+    /// catalog (used on startup, refresh, and cross-workspace `DiscoverReports` signals).
     pub fn begin_discovery(
         &mut self,
         classic_root: &Path,
         settings: &UserSettings,
         custom_scan_folder: &str,
     ) -> Effect {
-        let generation = self.next_discovery_generation();
-        let dirs = self.discovery_directories(classic_root, settings, custom_scan_folder);
-        Effect::DiscoverReports { generation, dirs }
+        let dirs = Self::build_catalog_directories(classic_root, settings, custom_scan_folder);
+        self.catalog.set_directories(dirs);
+        Effect::DiscoverReports(self.catalog.prepare_refresh())
     }
 
     /// Called by `App` when the user navigates into the `Results` workspace: selects & loads the
@@ -682,24 +611,10 @@ impl ResultsWorkspace {
         Outcome::empty()
     }
 
-    /// Marks `report_paths` produced during the current session (from a Crash Log Scan Run or
-    /// Game Files scan) as `NEW` and records their parent directories for discovery/watching.
+    /// Marks `report_paths` produced during a **Crash Log Scan Run** as `NEW` and records their
+    /// parent directories for discovery/watching (ignoring any non-Autoscan Report paths).
     pub fn record_session_generated_reports(&mut self, report_paths: &[PathBuf]) {
-        for path in report_paths {
-            let key = normalized_path_key(path);
-            self.seen_reports.insert(key.clone());
-            self.unread_new_reports.insert(key);
-            if let Some(parent) = path.parent() {
-                let parent_key = normalized_path_key(parent);
-                if !self
-                    .extra_report_dirs
-                    .iter()
-                    .any(|existing| normalized_path_key(existing) == parent_key)
-                {
-                    self.extra_report_dirs.push(parent.to_path_buf());
-                }
-            }
-        }
+        self.catalog.register_generated(report_paths);
     }
 
     /// Requests that the next discovery / switch selects the newest session-new Autoscan Report.
@@ -795,12 +710,8 @@ impl ResultsWorkspace {
                     ctx.custom_scan_folder,
                 ))
             }
-            Message::Discovered {
-                generation,
-                scanned_dirs,
-                reports,
-            } => self
-                .apply_discovered_reports(generation, &scanned_dirs, reports, ctx.is_results_active)
+            Message::Discovered(batch) => self
+                .apply_discovered_batch(batch, ctx.is_results_active)
                 .map(|(path, load_gen)| {
                     Outcome::effect(Effect::LoadReport {
                         path,
@@ -1045,25 +956,13 @@ impl ResultsWorkspace {
     /// Marks `path` as read, clearing its `NEW` badge and decrementing [`Self::unread_count`].
     /// Returns `true` if the report was previously unread.
     pub fn mark_report_read(&mut self, path: &Path) -> bool {
-        self.unread_new_reports.remove(&normalized_path_key(path))
+        self.catalog.mark_read(path)
     }
 
-    /// Advances `discovery_generation` and returns the new token.
-    pub fn next_discovery_generation(&mut self) -> u64 {
-        self.discovery_generation = self.discovery_generation.wrapping_add(1);
-        self.discovery_generation
-    }
-
-    /// Returns whether every path in `paths` is already present in `self.reports`.
+    /// Returns whether every path in `paths` is already present in the catalog.
     #[must_use]
     pub fn contains_all_reports(&self, paths: &[PathBuf]) -> bool {
-        !paths.is_empty()
-            && paths.iter().all(|target| {
-                let key = normalized_path_key(target);
-                self.reports
-                    .iter()
-                    .any(|report| normalized_path_key(&report.path) == key)
-            })
+        self.catalog.contains_all(paths)
     }
 
     /// Marks the currently selected report as read when the user enters the `Results` workspace.
@@ -1096,162 +995,92 @@ impl ResultsWorkspace {
         self.viewer = ReportViewerState::Empty;
     }
 
-    fn cache_signature_and_load(
-        &mut self,
-        path: PathBuf,
-        current_sigs: &HashMap<String, ReportFileSignature>,
-        mark_read: bool,
-    ) -> (PathBuf, u64) {
-        let key = normalized_path_key(&path);
-        if let Some(sig) = current_sigs.get(&key).copied() {
-            self.loaded_signatures.insert(key, sig);
-        }
-        self.begin_load_internal(path, mark_read)
-    }
-
-    /// Selects the newest unread `NEW` report currently in `reports` (or newest report overall
+    /// Selects the newest unread `NEW` report currently in the catalog (or newest report overall
     /// when `fallback_to_newest` is true), marks it read, and begins loading it.
     pub fn select_newest_session_report(
         &mut self,
         fallback_to_newest: bool,
     ) -> Option<(PathBuf, u64)> {
         let target = self
-            .reports
-            .iter()
-            .find(|r| self.is_report_new(&r.path))
-            .or_else(|| fallback_to_newest.then(|| self.reports.first()).flatten())
-            .map(|r| r.path.clone())?;
+            .catalog
+            .newest_unread()
+            .or_else(|| fallback_to_newest.then(|| self.catalog.newest()).flatten())
+            .map(|entry| entry.path.clone())?;
         self.pending_select_newest_new = false;
         Some(self.select_and_begin_load(target))
     }
 
-    /// Applies a completed report discovery batch, seeding baselines for any never-before-seen
-    /// directories, marking newly appeared reports in already-seeded directories as `NEW`,
-    /// pruning removed files, and reconciling active selection.
+    /// Applies an off-thread [`CatalogRefreshBatch`] through [`AutoscanReportCatalog`] and
+    /// reconciles active selection / viewer reload.
     ///
     /// Returns `Some((path, load_generation))` when a report load should be dispatched.
-    pub fn apply_discovered_reports(
+    pub fn apply_discovered_batch(
         &mut self,
-        discovery_generation: u64,
-        scanned_dirs: &[PathBuf],
-        reports: Vec<DiscoveredReport>,
+        batch: CatalogRefreshBatch,
         is_results_active: bool,
     ) -> Option<(PathBuf, u64)> {
-        if discovery_generation < self.discovery_generation {
+        let RefreshOutcome::Applied(summary) = self
+            .catalog
+            .apply_refresh(batch, self.selected_path.as_deref())
+        else {
             return None;
-        }
-        self.discovery_generation = discovery_generation;
+        };
 
-        // Track which directories were already seeded before this pass.
-        let mut newly_seeded_dirs = HashSet::new();
-        for dir in scanned_dirs {
-            let dir_key = normalized_path_key(dir);
-            if !self.seeded_directories.contains(&dir_key) {
-                newly_seeded_dirs.insert(dir_key);
-            }
-        }
-
-        let mut current_keys = HashSet::with_capacity(reports.len());
-        let mut current_sigs = HashMap::with_capacity(reports.len());
-
-        for report in &reports {
-            let key = normalized_path_key(&report.path);
-            let parent_key = report.path.parent().map(normalized_path_key);
-            let parent_already_seeded = parent_key
-                .as_ref()
-                .is_some_and(|pk| self.seeded_directories.contains(pk));
-
-            if parent_already_seeded {
-                if self.seen_reports.insert(key.clone()) {
-                    // Newly appeared in an already-seeded directory -> mark NEW.
-                    self.unread_new_reports.insert(key.clone());
-                }
-            } else {
-                // First time seeing this directory: seed baseline without marking pre-existing
-                // reports NEW (preserving any explicitly recorded session-generated NEW reports).
-                self.seen_reports.insert(key.clone());
-                if let Some(pk) = parent_key {
-                    newly_seeded_dirs.insert(pk);
-                }
-            }
-
-            current_sigs.insert(key.clone(), ReportFileSignature::from(report));
-            current_keys.insert(key);
-        }
-
-        // Commit newly seeded directories.
-        self.seeded_directories.extend(newly_seeded_dirs);
-
-        // Prune files that no longer exist on disk so unread count stays accurate and re-created
-        // files with the same name will count as NEW.
-        self.unread_new_reports.retain(|k| current_keys.contains(k));
-        self.seen_reports.retain(|k| current_keys.contains(k));
-        self.loaded_signatures
-            .retain(|k, _| current_keys.contains(k));
-
-        self.reports = reports;
-
-        // Reconcile selection.
         if self.pending_select_newest_new && is_results_active {
-            if let Some(target) = self
-                .reports
-                .iter()
-                .find(|r| self.is_report_new(&r.path))
-                .or_else(|| self.reports.first())
-                .map(|r| r.path.clone())
-            {
-                self.pending_select_newest_new = false;
-                return Some(self.cache_signature_and_load(target, &current_sigs, true));
-            }
             self.pending_select_newest_new = false;
+            if let Some(target) = self
+                .catalog
+                .newest_unread()
+                .or_else(|| self.catalog.newest())
+                .map(|entry| entry.path.clone())
+            {
+                return Some(self.begin_load_internal(target, true));
+            }
         }
 
-        if let Some(selected) = self.selected_path.clone() {
-            let sel_key = normalized_path_key(&selected);
-            if let Some(current_report) = self
-                .reports
-                .iter()
-                .find(|r| normalized_path_key(&r.path) == sel_key)
-            {
-                let current_path = current_report.path.clone();
-                let new_sig = ReportFileSignature::from(current_report);
-                let prev_sig = self.loaded_signatures.get(&sel_key).copied();
-                let needs_load = matches!(self.viewer, ReportViewerState::Empty)
-                    || prev_sig.is_some_and(|old| old != new_sig);
+        match summary.selected {
+            SelectedReportStatus::Overwritten => {
+                let current_path = self
+                    .selected_report()
+                    .map(|entry| entry.path.clone())
+                    .or_else(|| self.selected_path.clone())?;
+                // Only mark read when actively viewing Results; background reloads preserve `NEW`.
+                Some(self.begin_load_internal(current_path, is_results_active))
+            }
+            SelectedReportStatus::Unchanged => {
+                let current_path = self
+                    .selected_report()
+                    .map(|entry| entry.path.clone())
+                    .or_else(|| self.selected_path.clone())?;
                 if is_results_active {
                     self.mark_report_read(&current_path);
                 }
-                if needs_load {
-                    // Only mark as read when the user is actively viewing Results; background
-                    // reloads of an overwritten report while off Results must preserve its NEW
-                    // badge.
-                    return Some(self.cache_signature_and_load(
-                        current_path,
-                        &current_sigs,
-                        is_results_active,
-                    ));
+                if matches!(self.viewer, ReportViewerState::Empty) {
+                    Some(self.begin_load_internal(current_path, is_results_active))
+                } else {
+                    None
                 }
-                return None;
             }
-
-            // Selected report disappeared on disk: fall back to newest remaining report or empty.
-            if let Some(first) = self.reports.first().map(|r| r.path.clone()) {
-                if is_results_active {
-                    return Some(self.cache_signature_and_load(first, &current_sigs, true));
+            SelectedReportStatus::Disappeared => {
+                if let Some(first) = self.catalog.newest().map(|entry| entry.path.clone()) {
+                    if is_results_active {
+                        return Some(self.begin_load_internal(first, true));
+                    }
+                    self.clear_selection_to_empty();
+                    return None;
                 }
                 self.clear_selection_to_empty();
-                return None;
+                None
             }
-
-            self.clear_selection_to_empty();
-            return None;
+            SelectedReportStatus::NoneSelected => {
+                if is_results_active
+                    && let Some(first) = self.catalog.newest().map(|entry| entry.path.clone())
+                {
+                    return Some(self.begin_load_internal(first, true));
+                }
+                None
+            }
         }
-
-        if is_results_active && let Some(first) = self.reports.first().map(|r| r.path.clone()) {
-            return Some(self.cache_signature_and_load(first, &current_sigs, true));
-        }
-
-        None
     }
 
     /// Finishes an async report load if `generation` still matches `load_generation`.
@@ -1273,17 +1102,6 @@ impl ResultsWorkspace {
 
         match result {
             Ok(normalized_markdown) => {
-                if let Some(report) = self
-                    .reports
-                    .iter()
-                    .find(|r| normalized_path_key(&r.path) == normalized_path_key(&path))
-                {
-                    self.loaded_signatures.insert(
-                        normalized_path_key(&path),
-                        ReportFileSignature::from(report),
-                    );
-                }
-
                 let mut content = markdown::Content::new();
                 let total_len = normalized_markdown.len();
                 let parsed_offset = if total_len <= LARGE_REPORT_THRESHOLD_BYTES {
@@ -1341,44 +1159,37 @@ impl ResultsWorkspace {
         view.is_rendering.then_some(generation)
     }
 
-    /// Removes a deleted report from state and selects the adjacent report (same index, or
+    /// Removes a deleted report from the catalog and selects the adjacent report (same index, or
     /// previous index when deleting the last item, or `None` for empty state).
     ///
     /// Returns `Some((adjacent_path, load_generation))` when an adjacent report should be loaded.
     pub fn handle_report_deleted(&mut self, deleted_path: &Path) -> Option<(PathBuf, u64)> {
-        let deleted_key = normalized_path_key(deleted_path);
-        self.unread_new_reports.remove(&deleted_key);
-        self.seen_reports.remove(&deleted_key);
-        self.loaded_signatures.remove(&deleted_key);
-
-        let removed_index = self
-            .reports
-            .iter()
-            .position(|r| normalized_path_key(&r.path) == deleted_key);
-
-        if let Some(idx) = removed_index {
-            self.reports.remove(idx);
-        }
-
         let was_selected = self
             .selected_path
             .as_deref()
-            .is_some_and(|p| normalized_path_key(p) == deleted_key);
+            .zip(self.catalog.entry(deleted_path))
+            .is_some_and(|(sel, deleted)| {
+                self.catalog
+                    .entry(sel)
+                    .is_some_and(|selected_entry| selected_entry.path == deleted.path)
+            })
+            || self
+                .selected_path
+                .as_deref()
+                .is_some_and(|sel| sel == deleted_path);
 
+        let removed = self.catalog.remove_deleted(deleted_path);
         if !was_selected {
             return None;
         }
 
-        if self.reports.is_empty() {
-            self.clear_selection_to_empty();
-            return None;
+        match removed.adjacent {
+            Some(adjacent_path) => Some(self.select_and_begin_load(adjacent_path)),
+            None => {
+                self.clear_selection_to_empty();
+                None
+            }
         }
-
-        let adjacent_idx = removed_index
-            .unwrap_or(0)
-            .min(self.reports.len().saturating_sub(1));
-        let adjacent_path = self.reports[adjacent_idx].path.clone();
-        Some(self.select_and_begin_load(adjacent_path))
     }
 }
 

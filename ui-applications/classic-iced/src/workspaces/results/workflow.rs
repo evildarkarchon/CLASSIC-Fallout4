@@ -3,22 +3,20 @@
 //! parent-folder fallback), directory watcher delegation, multi-frame Markdown chunk scheduling,
 //! and scoped [`execute`].
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use classic_scan_presentation::normalize_report_content;
 use classic_scanlog_core::report_discovery::{
-    DiscoveredReport, discover_reports, read_report_file_sync,
+    CatalogRefreshBatch, CatalogRefreshPlan, read_report_file_sync,
 };
-use classic_user_settings_core::UserSettings;
 use iced::widget::{Id, operation};
 use iced::{Subscription, Task};
 
 use crate::shell::workflow::delay_task;
 
 use super::view::RESULTS_SEARCH_INPUT_ID;
-use super::{Effect, Message, normalized_path_key, watcher};
+use super::{Effect, Message, watcher};
 
 pub use super::{ResultsLinkTarget, classify_results_link, parse_file_uri};
 
@@ -35,73 +33,6 @@ pub enum FileOpenOutcome {
     },
 }
 
-/// Collects deduplicated directories to scan for `*-AUTOSCAN.md` reports:
-/// `<Installation Root>/Crash Logs`, any configured Custom Scan Folder (in-memory or saved), and
-/// any parent directories of session-generated reports.
-#[must_use]
-pub fn collect_report_directories(
-    classic_root: &Path,
-    settings: &UserSettings,
-    session_custom_scan_input: &str,
-    extra_dirs: &[PathBuf],
-) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    let mut seen = HashSet::new();
-
-    let mut push_unique = |candidate: PathBuf| {
-        if candidate.as_os_str().is_empty() {
-            return;
-        }
-        let key = normalized_path_key(&candidate);
-        if seen.insert(key) {
-            dirs.push(candidate);
-        }
-    };
-
-    push_unique(classic_root.join("Crash Logs"));
-
-    let mut push_if_existing_abs_dir = |raw: &str| {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            let path = PathBuf::from(trimmed);
-            if path.is_absolute() && path.is_dir() {
-                push_unique(path);
-            }
-        }
-    };
-
-    push_if_existing_abs_dir(session_custom_scan_input);
-    if let Some(saved_custom) = settings.crash_log_scan_settings().custom_scan_input() {
-        push_if_existing_abs_dir(saved_custom);
-    }
-
-    for extra in extra_dirs {
-        push_unique(extra.clone());
-    }
-
-    dirs
-}
-
-/// Filters [`collect_report_directories`] to currently existing directories suitable for
-/// `notify-debouncer-mini` watching.
-#[must_use]
-pub fn collect_watchable_directories(
-    classic_root: &Path,
-    settings: &UserSettings,
-    session_custom_scan_input: &str,
-    extra_dirs: &[PathBuf],
-) -> Vec<PathBuf> {
-    collect_report_directories(
-        classic_root,
-        settings,
-        session_custom_scan_input,
-        extra_dirs,
-    )
-    .into_iter()
-    .filter(|dir| dir.is_dir())
-    .collect()
-}
-
 /// Declarative directory watcher [`Subscription`] for the Results workspace (`500 ms` debounce,
 /// `NonRecursive`, `EventKindMask::CORE`), returning `Subscription::none()` while any scan is in
 /// progress so OS watcher threads stop cleanly during scans and resume afterward.
@@ -109,28 +40,20 @@ pub fn results_watcher_subscription(dirs: Vec<PathBuf>, paused: bool) -> Subscri
     watcher::watch_directories_subscription(dirs, paused)
 }
 
-/// Synchronously discovers `*-AUTOSCAN.md` reports newest-first across `dirs`.
-#[must_use]
-pub fn discover_reports_blocking(dirs: &[PathBuf]) -> Vec<DiscoveredReport> {
-    discover_reports(dirs)
-}
-
-/// Dispatches non-blocking report discovery on a worker thread via `tokio::task::spawn_blocking`.
-pub fn discover_reports_task<M, F>(dirs: Vec<PathBuf>, map: F) -> Task<M>
+/// Dispatches non-blocking catalog refresh on a worker thread via `tokio::task::spawn_blocking`.
+pub fn refresh_catalog_task<M, F>(plan: CatalogRefreshPlan, map: F) -> Task<M>
 where
     M: Send + 'static,
-    F: FnOnce(Vec<PathBuf>, Vec<DiscoveredReport>) -> M + Send + 'static,
+    F: FnOnce(CatalogRefreshBatch) -> M + Send + 'static,
 {
     Task::perform(
         async move {
-            let dirs_clone = dirs.clone();
-            let reports =
-                tokio::task::spawn_blocking(move || discover_reports_blocking(&dirs_clone))
-                    .await
-                    .unwrap_or_default();
-            (dirs, reports)
+            let fallback = plan.clone();
+            tokio::task::spawn_blocking(move || plan.execute())
+                .await
+                .unwrap_or_else(|_| fallback.execute())
         },
-        move |(scanned_dirs, reports)| map(scanned_dirs, reports),
+        map,
     )
 }
 
@@ -240,13 +163,7 @@ where
 /// an Iced [`Task`] scoped to [`Message`].
 pub fn execute(effect: Effect) -> Task<Message> {
     match effect {
-        Effect::DiscoverReports { generation, dirs } => {
-            discover_reports_task(dirs, move |scanned_dirs, reports| Message::Discovered {
-                generation,
-                scanned_dirs,
-                reports,
-            })
-        }
+        Effect::DiscoverReports(plan) => refresh_catalog_task(plan, Message::Discovered),
         Effect::LoadReport { path, generation } => {
             let path_clone = path.clone();
             load_report_task(path, move |result| Message::ReportLoaded {

@@ -87,7 +87,7 @@ impl App {
             }
             TabIndex::Results => {
                 let data = ResultsTabRenderData {
-                    reports: &self.results.reports,
+                    reports: self.results.catalog.entries(),
                     filtered_indices: &self.results.filtered_indices,
                     selected_filtered: self.results.selected_filtered,
                     search_query: &self.results.search_query,
@@ -179,7 +179,10 @@ impl App {
         };
 
         let (maximum_width, maximum_height) = match overlay {
-            Overlay::Help | Overlay::ScanSummary | Overlay::LocalIgnoreRecovery => (88, 22),
+            Overlay::Help
+            | Overlay::ScanSummary
+            | Overlay::LocalIgnoreRecovery
+            | Overlay::GameSetupReport => (88, 22),
             Overlay::PapyrusMonitor => (96, 16),
             _ => (68, 11),
         };
@@ -212,6 +215,10 @@ impl App {
                 severity_styled(&self.local_ignore_recovery_lines()),
             ),
             Overlay::PapyrusMonitor => ("Papyrus Monitor", self.papyrus_monitor_overlay_text()),
+            Overlay::GameSetupReport => (
+                "Game Setup Report",
+                self.game_setup_report_overlay_text().into(),
+            ),
             Overlay::ConfirmRemoveBackup(backup_type) => {
                 let text = format!(
                     "Remove {} backup?\n\nThis will delete all backed up files permanently.\n\nPress Enter to confirm, Esc to cancel",
@@ -242,6 +249,7 @@ impl App {
         let paragraph = match overlay {
             Overlay::Help => paragraph.scroll((self.help_scroll, 0)),
             Overlay::ScanSummary => paragraph.scroll((self.scan_summary_scroll, 0)),
+            Overlay::GameSetupReport => paragraph.scroll((self.game_setup_report_scroll, 0)),
             Overlay::LocalIgnoreRecovery => {
                 paragraph.scroll((self.local_ignore_recovery_scroll, 0))
             }
@@ -249,6 +257,17 @@ impl App {
         };
 
         frame.render_widget(paragraph, overlay_area);
+    }
+
+    fn game_setup_report_overlay_text(&self) -> String {
+        match &self.game_setup_report_overlay {
+            Some(report) => format!(
+                "Saved to: {}\n\n{}\n\nUp/Down/PgUp/PgDn: Scroll  •  Esc/Enter: Close",
+                report.path.display(),
+                report.content.trim_end()
+            ),
+            None => "No Game Setup Report available.\n\nPress Esc to close".to_string(),
+        }
     }
 
     fn papyrus_monitor_overlay_text(&self) -> Text<'static> {

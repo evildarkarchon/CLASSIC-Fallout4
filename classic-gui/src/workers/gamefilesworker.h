@@ -35,10 +35,11 @@ signals:
     /// @param requiresAttention Whether the intake result requires user attention.
     /// @param totalChecks Number of Game Setup Checks executed.
     /// @param reportWritten Whether Durable Publication persisted the Game Setup Report.
+    /// @param reportPath Full path to the saved Game Setup Report when written.
     /// @param reportFilename Canonical hyphenated filename when written.
     /// @param writeError Error detail when `reportWritten` is false.
     void finished(const QString& output, bool requiresAttention, uint32_t totalChecks, bool reportWritten,
-                  const QString& reportFilename, const QString& writeError);
+                  const QString& reportPath, const QString& reportFilename, const QString& writeError);
 
     /// Emitted when the scan fails with an unrecoverable error.
     void error(const QString& message);

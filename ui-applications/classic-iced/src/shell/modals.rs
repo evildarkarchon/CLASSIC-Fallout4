@@ -48,8 +48,12 @@ pub struct ScanSummaryData {
     pub title: String,
     pub headline: String,
     pub lines: Vec<DisplayLine>,
+    /// True when **Autoscan Reports** were produced and can be opened in the `Results` workspace.
     pub has_reports: bool,
     pub report_paths: Vec<PathBuf>,
+    /// Optional standalone report file (such as a **Game Setup Report**) opened directly rather
+    /// than routed to the `Results` workspace.
+    pub open_file_path: Option<PathBuf>,
 }
 
 /// Deferred navigation or window-close target held while the `Dirty Settings Guard` Decision

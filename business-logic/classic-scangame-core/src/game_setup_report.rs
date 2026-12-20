@@ -8,12 +8,21 @@ use chrono::{DateTime, Local};
 use classic_durable_publication::{Durability, LockPolicy, PublicationError};
 use std::path::{Path, PathBuf};
 
+/// Folder name under an **Installation Root** where **Game Setup Reports** are written.
+pub const GAME_SETUP_REPORTS_DIR_NAME: &str = "Game Setup Reports";
+
+/// Derives `<installation_root>/Game Setup Reports` without touching the filesystem.
+#[must_use]
+pub fn game_setup_reports_dir(installation_root: &Path) -> PathBuf {
+    installation_root.join(GAME_SETUP_REPORTS_DIR_NAME)
+}
+
 /// Written Game Setup Report metadata and content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WrittenGameSetupReport {
-    /// Full path to `<Installation Root>/Crash Logs/GameFiles-YYYY-MM-DD-HH-MM-SS-AUTOSCAN.md`.
+    /// Full path to `<Installation Root>/Game Setup Reports/GameFiles-YYYY-MM-DD-HH-MM-SS.md`.
     pub path: PathBuf,
-    /// Canonical hyphenated report filename.
+    /// Canonical hyphenated report filename (`GameFiles-YYYY-MM-DD-HH-MM-SS.md`).
     pub filename: String,
     /// Assembled Markdown content written to disk.
     pub content: String,
@@ -26,10 +35,10 @@ pub struct WrittenGameSetupReport {
 /// Error returned when writing a Game Setup Report fails.
 #[derive(Debug, thiserror::Error)]
 pub enum GameSetupReportError {
-    /// Creating `<Installation Root>/Crash Logs` failed.
-    #[error("Failed to create Crash Logs directory {path}: {source}")]
+    /// Creating `<Installation Root>/Game Setup Reports` failed.
+    #[error("Failed to create Game Setup Reports directory {path}: {source}")]
     CreateDirectory {
-        /// The `Crash Logs` directory path that could not be created.
+        /// The `Game Setup Reports` directory path that could not be created.
         path: PathBuf,
         /// Underlying filesystem error.
         #[source]
@@ -69,13 +78,10 @@ pub fn requires_attention(result: &GameSetupIntakeResult) -> bool {
 }
 
 /// Formats the canonical hyphenated Game Setup Report filename:
-/// `GameFiles-YYYY-MM-DD-HH-MM-SS-AUTOSCAN.md`.
+/// `GameFiles-YYYY-MM-DD-HH-MM-SS.md`.
 #[must_use]
 pub fn game_setup_report_filename(timestamp: DateTime<Local>) -> String {
-    format!(
-        "GameFiles-{}-AUTOSCAN.md",
-        timestamp.format("%Y-%m-%d-%H-%M-%S")
-    )
+    format!("GameFiles-{}.md", timestamp.format("%Y-%m-%d-%H-%M-%S"))
 }
 
 /// Assembles the `# Game Files Scan Report` Markdown document for `result`.
@@ -109,12 +115,12 @@ pub fn assemble_game_setup_report_markdown(
 }
 
 /// Synchronously assembles and writes a Game Setup Report into
-/// `<installation_root>/Crash Logs` using the current local time via
+/// `<installation_root>/Game Setup Reports` using the current local time via
 /// Durable Publication.
 ///
 /// # Errors
 ///
-/// Returns [`GameSetupReportError`] if `Crash Logs` cannot be created or
+/// Returns [`GameSetupReportError`] if `Game Setup Reports` cannot be created or
 /// Durable Publication fails.
 pub fn write_game_setup_report_sync(
     installation_root: &Path,
@@ -124,28 +130,28 @@ pub fn write_game_setup_report_sync(
 }
 
 /// Synchronously assembles and writes a Game Setup Report into
-/// `<installation_root>/Crash Logs` using an explicit `timestamp` via
+/// `<installation_root>/Game Setup Reports` using an explicit `timestamp` via
 /// Durable Publication.
 ///
 /// # Errors
 ///
-/// Returns [`GameSetupReportError`] if `Crash Logs` cannot be created or
+/// Returns [`GameSetupReportError`] if `Game Setup Reports` cannot be created or
 /// Durable Publication fails.
 pub fn write_game_setup_report_at_sync(
     installation_root: &Path,
     result: &GameSetupIntakeResult,
     timestamp: DateTime<Local>,
 ) -> Result<WrittenGameSetupReport, GameSetupReportError> {
-    let crash_logs_dir = installation_root.join("Crash Logs");
-    std::fs::create_dir_all(&crash_logs_dir).map_err(|source| {
+    let reports_dir = game_setup_reports_dir(installation_root);
+    std::fs::create_dir_all(&reports_dir).map_err(|source| {
         GameSetupReportError::CreateDirectory {
-            path: crash_logs_dir.clone(),
+            path: reports_dir.clone(),
             source,
         }
     })?;
 
     let filename = game_setup_report_filename(timestamp);
-    let path = crash_logs_dir.join(&filename);
+    let path = reports_dir.join(&filename);
     let content = assemble_game_setup_report_markdown(result, timestamp);
 
     let publication =
@@ -171,12 +177,12 @@ pub fn write_game_setup_report_at_sync(
     })
 }
 
-/// Assembles and writes a Game Setup Report into `<installation_root>/Crash Logs`
+/// Assembles and writes a Game Setup Report into `<installation_root>/Game Setup Reports`
 /// using the current local time via Durable Publication.
 ///
 /// # Errors
 ///
-/// Returns [`GameSetupReportError`] if the `Crash Logs` folder cannot be created
+/// Returns [`GameSetupReportError`] if the `Game Setup Reports` folder cannot be created
 /// or Durable Publication fails.
 pub async fn write_game_setup_report(
     installation_root: &Path,
@@ -185,12 +191,12 @@ pub async fn write_game_setup_report(
     write_game_setup_report_at(installation_root, result, Local::now()).await
 }
 
-/// Assembles and writes a Game Setup Report into `<installation_root>/Crash Logs`
+/// Assembles and writes a Game Setup Report into `<installation_root>/Game Setup Reports`
 /// using an explicit `timestamp` via Durable Publication.
 ///
 /// # Errors
 ///
-/// Returns [`GameSetupReportError`] if the `Crash Logs` folder cannot be created
+/// Returns [`GameSetupReportError`] if the `Game Setup Reports` folder cannot be created
 /// or Durable Publication fails.
 pub async fn write_game_setup_report_at(
     installation_root: &Path,
@@ -202,7 +208,7 @@ pub async fn write_game_setup_report_at(
     tokio::task::spawn_blocking(move || write_game_setup_report_at_sync(&root, &result, timestamp))
         .await
         .map_err(|err| GameSetupReportError::CreateDirectory {
-            path: installation_root.join("Crash Logs"),
+            path: game_setup_reports_dir(installation_root),
             source: std::io::Error::other(format!("Game Setup Report write task panicked: {err}")),
         })?
 }

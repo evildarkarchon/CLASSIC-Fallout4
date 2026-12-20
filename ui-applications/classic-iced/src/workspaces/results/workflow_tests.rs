@@ -93,32 +93,6 @@ fn delete_report_blocking_removes_file_and_errors_on_missing() {
 }
 
 #[test]
-fn collect_report_directories_deduplicates_crash_logs_custom_scan_and_extra_dirs() {
-    let temp = TempDir::new().expect("temp dir");
-    let crash_logs = temp.path().join("Crash Logs");
-    let custom_dir = temp.path().join("Custom Logs");
-    std::fs::create_dir_all(&crash_logs).unwrap();
-    std::fs::create_dir_all(&custom_dir).unwrap();
-
-    let settings = UserSettings::published_defaults();
-    let dirs = collect_report_directories(
-        temp.path(),
-        &settings,
-        &custom_dir.display().to_string(),
-        &[crash_logs.clone(), custom_dir.clone()],
-    );
-    assert_eq!(dirs.len(), 2);
-
-    let watchable = collect_watchable_directories(
-        temp.path(),
-        &settings,
-        &custom_dir.display().to_string(),
-        &[temp.path().join("DoesNotExist")],
-    );
-    assert_eq!(watchable.len(), 2);
-}
-
-#[test]
 fn open_file_link_blocking_errors_when_target_and_parent_are_missing() {
     let missing = Path::new(r"Z:\__classic_nonexistent_dir__\__missing__\report.md");
     assert!(open_file_link_blocking(missing).is_err());

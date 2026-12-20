@@ -1,6 +1,6 @@
 use classic_scanlog_core::PapyrusStats;
 use classic_shared_core::get_runtime;
-use classic_tui::app::{App, Overlay, PapyrusMonitorStatus, ReportEntry, TabIndex};
+use classic_tui::app::{App, Overlay, PapyrusMonitorStatus, TabIndex};
 use classic_tui::results_markdown::MarkdownLink;
 use classic_tui::tabs::main_tab::MainFocus;
 use crossterm::event::{
@@ -9,9 +9,8 @@ use crossterm::event::{
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 #[test]
 fn keyboard_tab_traversal_moves_focus() {
@@ -288,23 +287,15 @@ fn articles_tab_enter_and_mouse_open_selected_link() {
 
 #[test]
 fn results_tab_arrow_navigation_and_sort_toggle() {
-    let mut app = App::new_for_testing();
+    let root = tempfile::tempdir().expect("temp dir");
+    let crash_logs = root.path().join("Crash Logs");
+    std::fs::create_dir_all(&crash_logs).unwrap();
+    std::fs::write(crash_logs.join("b-report-AUTOSCAN.md"), "# B").unwrap();
+    std::fs::write(crash_logs.join("a-report-AUTOSCAN.md"), "# A").unwrap();
+
+    let mut app = App::new_with_settings_root(root.path(), None);
     app.active_tab = TabIndex::Results;
-    app.results.reports = vec![
-        ReportEntry::new(
-            "b-report.md".to_string(),
-            PathBuf::from("b-report.md"),
-            String::new(),
-            "1.0 KB".to_string(),
-        ),
-        ReportEntry::new(
-            "a-report.md".to_string(),
-            PathBuf::from("a-report.md"),
-            String::new(),
-            "1.0 KB".to_string(),
-        ),
-    ];
-    app.apply_results_filter_sort();
+    app.refresh_results_reports();
 
     assert_eq!(app.results.selected_filtered, Some(0));
 
@@ -378,22 +369,15 @@ fn results_ctrl_a_invokes_clipboard_writer() {
 
 #[test]
 fn results_delete_confirmation_removes_selected_file() {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("classic-tui-delete-test-{unique}.md"));
+    let root = tempfile::tempdir().expect("temp dir");
+    let crash_logs = root.path().join("Crash Logs");
+    std::fs::create_dir_all(&crash_logs).unwrap();
+    let path = crash_logs.join("temp-report-AUTOSCAN.md");
     std::fs::write(&path, "# temp report").expect("create temp report");
 
-    let mut app = App::new_for_testing();
+    let mut app = App::new_with_settings_root(root.path(), None);
     app.active_tab = TabIndex::Results;
-    app.results.reports = vec![ReportEntry::new(
-        "temp-report.md".to_string(),
-        path.clone(),
-        String::new(),
-        "1.0 KB".to_string(),
-    )];
-    app.apply_results_filter_sort();
+    app.refresh_results_reports();
 
     app.handle_event(Event::Key(KeyEvent::new(
         KeyCode::Delete,
@@ -416,16 +400,14 @@ fn results_delete_confirmation_removes_selected_file() {
 fn results_scroll_wheel_updates_scroll_offset_in_viewer() {
     let backend = TestBackend::new(120, 40);
     let mut terminal = Terminal::new(backend).expect("terminal");
-    let mut app = App::new_for_testing();
+    let root = tempfile::tempdir().expect("temp dir");
+    let crash_logs = root.path().join("Crash Logs");
+    std::fs::create_dir_all(&crash_logs).unwrap();
+    std::fs::write(crash_logs.join("viewer-test-AUTOSCAN.md"), "# viewer").unwrap();
+
+    let mut app = App::new_with_settings_root(root.path(), None);
     app.active_tab = TabIndex::Results;
-    app.results.reports = vec![ReportEntry::new(
-        "viewer-test.md".to_string(),
-        PathBuf::from("viewer-test.md"),
-        String::new(),
-        "1.0 KB".to_string(),
-    )];
-    app.results.filtered_indices = vec![0];
-    app.results.selected_filtered = Some(0);
+    app.refresh_results_reports();
     app.results.rendered_lines = (0..120)
         .map(|i| ratatui::text::Line::from(format!("line-{i}")))
         .collect();
@@ -504,17 +486,15 @@ fn results_mouse_click_link_opens_url() {
 
     let backend = TestBackend::new(120, 40);
     let mut terminal = Terminal::new(backend).expect("terminal");
-    let mut app = App::new_for_testing();
+    let root = tempfile::tempdir().expect("temp dir");
+    let crash_logs = root.path().join("Crash Logs");
+    std::fs::create_dir_all(&crash_logs).unwrap();
+    std::fs::write(crash_logs.join("link-click-AUTOSCAN.md"), "# link").unwrap();
+
+    let mut app = App::new_with_settings_root(root.path(), None);
     app.set_url_opener(mouse_url_opener_test);
     app.active_tab = TabIndex::Results;
-    app.results.reports = vec![ReportEntry::new(
-        "link-click.md".to_string(),
-        PathBuf::from("link-click.md"),
-        String::new(),
-        "1.0 KB".to_string(),
-    )];
-    app.results.filtered_indices = vec![0];
-    app.results.selected_filtered = Some(0);
+    app.refresh_results_reports();
     app.results.rendered_lines = vec![ratatui::text::Line::from("open link")];
     app.results.total_lines = 1;
     app.results.rendered_links = vec![MarkdownLink {

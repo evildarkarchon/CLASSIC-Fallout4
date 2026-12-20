@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use classic_config_core::load_installed_help_popup_main;
 use classic_resource_core::BackupType;
@@ -16,7 +16,7 @@ use classic_scanlog_core::scan_run::contract::{
     LocalIgnoreRecoveryDecision, ObserverDeliveryFailure, ObserverFailurePolicy, ResumeError,
     RunResult, SettledRunResult,
 };
-use classic_scanlog_core::{PapyrusPollEvent, validate_custom_scan_folder};
+use classic_scanlog_core::{AutoscanReportCatalog, PapyrusPollEvent, validate_custom_scan_folder};
 use classic_shared_core::get_runtime;
 use classic_update_core::{AppNotificationDisplayContent, AppUpdateCheck};
 use classic_user_settings_core::{
@@ -172,6 +172,11 @@ pub enum Overlay {
     /// This variant is intentionally payload-free because `Overlay` is cloned on every key press;
     /// live status, counters, session ID, and polling cancellation live on [`App`].
     PapyrusMonitor,
+    /// Scrollable **Game Setup Report** overlay shown when a Game Files scan finishes (ADR-0025).
+    ///
+    /// Payload-free because `Overlay` is cloned on every key press; the written report lives on
+    /// [`App::game_setup_report_overlay`].
+    GameSetupReport,
 }
 
 /// Non-cloneable owner of one Crash Log Scan Run paused on Local Ignore recovery.
@@ -209,46 +214,8 @@ pub struct ClickAreas {
     pub results: ResultsClickAreas,
 }
 
-#[derive(Clone)]
-pub struct ReportEntry {
-    pub filename: String,
-    pub path: PathBuf,
-    pub timestamp: String,
-    pub size_label: String,
-    pub size_bytes: u64,
-    pub modified: Option<SystemTime>,
-    pub modified_unix_ms: u128,
-}
-
-impl ReportEntry {
-    pub fn new(filename: String, path: PathBuf, timestamp: String, size_label: String) -> Self {
-        Self {
-            filename,
-            path,
-            timestamp,
-            size_label,
-            size_bytes: 0,
-            modified: None,
-            modified_unix_ms: 0,
-        }
-    }
-
-    #[cfg(test)]
-    pub fn new_for_test(filename: &str) -> Self {
-        Self {
-            filename: filename.to_string(),
-            path: PathBuf::from(filename),
-            timestamp: String::new(),
-            size_label: "1.0 KB".to_string(),
-            size_bytes: 0,
-            modified: None,
-            modified_unix_ms: 0,
-        }
-    }
-}
-
 pub struct ResultsState {
-    pub reports: Vec<ReportEntry>,
+    pub catalog: AutoscanReportCatalog,
     pub filtered_indices: Vec<usize>,
     pub search_query: String,
     pub sort_ascending: bool,
@@ -265,13 +232,12 @@ pub struct ResultsState {
     pub list_panel_width: u16,
     pub has_results: bool,
     pub last_poll_at: Option<Instant>,
-    pub last_snapshot_hash: u64,
 }
 
 impl Default for ResultsState {
     fn default() -> Self {
         Self {
-            reports: Vec::new(),
+            catalog: AutoscanReportCatalog::new(),
             filtered_indices: Vec::new(),
             search_query: String::new(),
             sort_ascending: false,
@@ -288,7 +254,6 @@ impl Default for ResultsState {
             list_panel_width: 30,
             has_results: false,
             last_poll_at: None,
-            last_snapshot_hash: 0,
         }
     }
 }
@@ -422,6 +387,10 @@ pub struct App {
     pub help_scroll: u16,
     /// Cached `CLASSIC_Interface.help_popup_main` text loaded from Installed YAML Data.
     pub help_popup_main: Option<String>,
+    /// Most recent written **Game Setup Report** displayed in `Overlay::GameSetupReport`.
+    pub game_setup_report_overlay: Option<WrittenGameSetupReport>,
+    /// Scroll offset for `Overlay::GameSetupReport`.
+    pub game_setup_report_scroll: u16,
     /// Scroll offset for the recovery overlay, so long diagnostics stay reachable on any terminal.
     pub local_ignore_recovery_scroll: u16,
     pub status_clear_at: Option<Instant>,
@@ -565,6 +534,8 @@ impl App {
             scan_summary_scroll: 0,
             help_scroll: 0,
             help_popup_main: None,
+            game_setup_report_overlay: None,
+            game_setup_report_scroll: 0,
             local_ignore_recovery_scroll: 0,
             status_clear_at: None,
             update_checking: false,
@@ -738,24 +709,11 @@ impl App {
                         };
                         self.status_clear_at =
                             Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
-                        self.refresh_results_reports_with_status(false);
-                        if let Some((pos, _)) = self
-                            .results
-                            .filtered_indices
-                            .iter()
-                            .enumerate()
-                            .find(|(_, idx)| self.results.reports[**idx].path == written.path)
-                        {
-                            self.results_select_filtered_index(pos);
-                        }
-                        if self
-                            .settings
-                            .frontend_state()
-                            .preferences()
-                            .auto_switch_after_scan()
-                        {
-                            self.set_active_tab(TabIndex::Results);
-                        }
+                        // Game Setup Reports are displayed in their dedicated overlay rather than
+                        // routed into the Autoscan Report Catalog / Results tab (ADR-0025).
+                        self.game_setup_report_overlay = Some(written);
+                        self.game_setup_report_scroll = 0;
+                        self.active_overlay = Some(Overlay::GameSetupReport);
                     }
                     Err(error) => {
                         self.reset_scan_progress(0.0);
@@ -790,6 +748,15 @@ impl App {
         let presentation = format_result(&result);
         self.reset_scan_progress(presentation.percent);
         self.set_scan_status(presentation.status, presentation.severity);
+        let generated_reports: Vec<PathBuf> = result
+            .logs
+            .iter()
+            .filter_map(|log| log.autoscan_report.clone())
+            .collect();
+        if !generated_reports.is_empty() {
+            self.results.catalog.register_generated(&generated_reports);
+        }
+
         let should_switch_to_results = completed_with_scanned_logs(&result);
         self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
         if self

@@ -20,8 +20,8 @@ void GameFilesWorker::doScan(const QString& classicRoot)
 
         emit progress(100.0f, QStringLiteral("Complete"));
         emit finished(classic::toQString(result.rendered_report), result.requires_attention, result.total_checks,
-                      result.report_written, classic::toQString(result.report_filename),
-                      classic::toQString(result.write_error));
+                      result.report_written, classic::toQString(result.report_path),
+                      classic::toQString(result.report_filename), classic::toQString(result.write_error));
 
     } catch (const rust::Error& e) {
         emit error(QString::fromUtf8(e.what()));

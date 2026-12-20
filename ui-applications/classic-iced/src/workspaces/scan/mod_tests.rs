@@ -321,40 +321,46 @@ fn completed_scan_and_game_files_scan_respect_auto_switch_and_emit_signals() {
             .any(|s| matches!(s, ShellSignal::OpenModal(ActiveModal::ScanSummary(_))))
     );
 
-    // Game Files scan requiring attention opens ScanSummary modal instead of auto-switching
+    // Game Files scan always opens ScanSummary modal with direct report path and never routes
+    // Game Setup Reports into Results (ADR-0025).
     let _ = ws.reduce(Message::StartGameFilesScan, idle);
     assert!(ws.is_game_files_scan_active());
 
-    let gf_report = temp.path().join("Crash Logs").join("GameFiles-AUTOSCAN.md");
+    let gf_report = temp
+        .path()
+        .join("Game Setup Reports")
+        .join("GameFiles-2026-04-15-09-30-45.md");
     let gf_out = ws.reduce(
         Message::GameFilesScanFinished(Ok(GameFilesScanOutcome {
             report: WrittenGameSetupReport {
                 path: gf_report.clone(),
-                filename: "GameFiles-AUTOSCAN.md".to_string(),
+                filename: "GameFiles-2026-04-15-09-30-45.md".to_string(),
                 content: "# Game Files Report".to_string(),
                 total_checks: 4,
-                requires_attention: true,
+                requires_attention: false,
             },
-            status_label: "Action Required",
-            passed_checks: 3,
+            status_label: "Ready",
+            passed_checks: 4,
             warning_checks: 0,
-            failed_checks: 1,
+            failed_checks: 0,
             path_updates_count: 0,
         })),
         idle,
     );
     assert!(!ws.is_game_files_scan_active());
+    assert!(gf_out.signals.iter().any(|s| matches!(
+        s,
+        ShellSignal::OpenModal(ActiveModal::ScanSummary(summary))
+            if !summary.has_reports && summary.open_file_path.as_ref() == Some(&gf_report)
+    )));
     assert!(
-        gf_out
+        !gf_out
             .signals
             .iter()
-            .any(|s| matches!(s, ShellSignal::OpenModal(ActiveModal::ScanSummary(_))))
+            .any(|s| matches!(s, ShellSignal::ReportsProduced { .. }))
     );
-    assert!(gf_out.signals.contains(&ShellSignal::ReportsProduced {
-        paths: vec![gf_report],
-        auto_select: false,
-    }));
-    assert!(gf_out.signals.contains(&ShellSignal::DiscoverReports));
+    assert!(!gf_out.signals.contains(&ShellSignal::AutoSwitchAfterScan));
+    assert!(!gf_out.signals.contains(&ShellSignal::DiscoverReports));
 }
 
 #[test]

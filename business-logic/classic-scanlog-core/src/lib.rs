@@ -85,9 +85,11 @@ pub use plugin_evidence_analyzer::{
     PluginEvidenceAnalyzer,
 };
 pub use report_discovery::{
-    AUTOSCAN_REPORT_SUFFIX, DiscoveredReport, ReportFilenameTimestamp, discover_reports,
-    is_autoscan_report_filename, parse_report_filename_timestamp, read_report_file,
-    read_report_file_sync,
+    AUTOSCAN_REPORT_SUFFIX, AutoscanReportCatalog, CatalogDirectories, CatalogEntry,
+    CatalogRefreshBatch, CatalogRefreshPlan, GAME_SETUP_REPORT_PREFIX, RefreshOutcome,
+    RefreshSummary, RemoveOutcome, ReportFilenameTimestamp, SelectedReportStatus,
+    format_report_size, format_report_timestamp, is_autoscan_report_filename,
+    parse_report_filename_timestamp, read_report_file, read_report_file_sync,
 };
 pub use scan_run::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanFacts,

@@ -23,9 +23,7 @@ use classic_iced::workspaces::backups::{
 use classic_iced::workspaces::papyrus::{self, PapyrusMonitorStatus, PapyrusWindowSize};
 use classic_iced::workspaces::results::{
     self,
-    workflow::{
-        delete_report_blocking, discover_reports_blocking, load_and_normalize_report_blocking,
-    },
+    workflow::{delete_report_blocking, load_and_normalize_report_blocking},
 };
 use classic_iced::workspaces::scan::{
     self, ActiveScanKind, CrashLogScanStreamEvent, OneShot,
@@ -573,10 +571,11 @@ fn game_files_scan_writes_autoscan_report_and_atomic_setup_path_commit_persists(
 
     assert!(outcome.report.path.exists());
     assert!(outcome.report.filename.starts_with("GameFiles-"));
-    assert!(outcome.report.filename.ends_with("-AUTOSCAN.md"));
+    assert!(outcome.report.filename.ends_with(".md"));
+    assert!(!outcome.report.filename.ends_with("-AUTOSCAN.md"));
     assert_eq!(
         outcome.report.path.parent(),
-        Some(temp.path().join("Crash Logs").as_path())
+        Some(temp.path().join("Game Setup Reports").as_path())
     );
     let on_disk = std::fs::read_to_string(&outcome.report.path).unwrap();
     assert!(on_disk.contains("# Game Files Scan Report"));
@@ -678,18 +677,29 @@ fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_w
     std::fs::write(crash_logs.join("README.md"), "# Ignored non-autoscan file").unwrap();
 
     let mut app = App::new_for_testing(temp.path().to_path_buf(), settings);
+    app.results.catalog.add_extra_directory(custom_dir.clone());
+
+    let run_refresh = |app: &mut App| {
+        let effects = app.reduce(Message::Results(results::Message::Refresh));
+        let plan = effects
+            .into_iter()
+            .find_map(|e| match e {
+                Effect::Results(results::Effect::DiscoverReports(plan)) => Some(plan),
+                _ => None,
+            })
+            .expect("Refresh should emit DiscoverReports");
+        app.reduce(Message::Results(results::Message::Discovered(
+            plan.execute(),
+        )));
+    };
 
     // 1. Initial discovery seeds baseline (pre-existing report is NOT NEW).
-    let dirs = vec![crash_logs.clone(), custom_dir.clone()];
-    let initial = discover_reports_blocking(&dirs);
-    assert_eq!(initial.len(), 1);
-    assert_eq!(initial[0].filename, "crash-2026-01-01-09-00-00-AUTOSCAN.md");
-
-    app.reduce(Message::Results(results::Message::Discovered {
-        generation: 1,
-        scanned_dirs: dirs.clone(),
-        reports: initial,
-    }));
+    run_refresh(&mut app);
+    assert_eq!(app.results.catalog.entries().len(), 1);
+    assert_eq!(
+        app.results.catalog.entries()[0].filename,
+        "crash-2026-01-01-09-00-00-AUTOSCAN.md"
+    );
     assert_eq!(app.session_new_reports_count(), 0);
     assert!(!app.results.is_report_new(&old_report));
 
@@ -701,14 +711,8 @@ fn results_discovery_normalization_deletion_and_close_time_ui_iced_persistence_w
     w1252.extend_from_slice(b"s note\n");
     std::fs::write(&new_report, &w1252).unwrap();
 
-    let refreshed = discover_reports_blocking(&dirs);
-    assert_eq!(refreshed.len(), 2);
-
-    app.reduce(Message::Results(results::Message::Discovered {
-        generation: 2,
-        scanned_dirs: dirs.clone(),
-        reports: refreshed,
-    }));
+    run_refresh(&mut app);
+    assert_eq!(app.results.catalog.entries().len(), 2);
     assert_eq!(app.session_new_reports_count(), 1);
     assert!(app.results.is_report_new(&new_report));
 

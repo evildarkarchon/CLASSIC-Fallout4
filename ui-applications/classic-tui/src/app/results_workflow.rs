@@ -1,27 +1,33 @@
-use std::hash::{Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use classic_scanlog_core::{discover_reports, read_report_file_sync};
+use classic_scanlog_core::{CatalogDirectories, SelectedReportStatus, read_report_file_sync};
 
-use super::{App, Overlay, ReportEntry, ResultsFocus, STATUS_CLEAR_SECONDS, TabIndex};
+use super::{App, Overlay, ResultsFocus, STATUS_CLEAR_SECONDS, TabIndex};
 use crate::results_markdown::render_markdown;
 
 impl App {
+    fn sync_results_catalog_directories(&mut self) {
+        let custom = self
+            .settings
+            .crash_log_scan_settings()
+            .custom_scan_input()
+            .map(PathBuf::from);
+        let dirs = CatalogDirectories::for_installation_root(&self.classic_root, custom);
+        self.results.catalog.set_directories(dirs);
+    }
+
     pub fn refresh_results_reports(&mut self) {
         self.refresh_results_reports_with_status(true);
     }
 
     pub(super) fn refresh_results_reports_with_status(&mut self, show_status: bool) {
         let previous_selected_path = self.results.selected_report_path.clone();
-        self.results.reports = discover_result_reports(
-            &self.classic_root,
-            self.settings
-                .crash_log_scan_settings()
-                .custom_scan_input()
-                .map(PathBuf::from),
-        );
-        self.results.last_snapshot_hash = hash_reports_snapshot(&self.results.reports);
+        self.sync_results_catalog_directories();
+        let _ = self
+            .results
+            .catalog
+            .refresh(previous_selected_path.as_deref());
         self.results.last_poll_at = Some(Instant::now());
         self.apply_results_filter_sort();
 
@@ -32,7 +38,7 @@ impl App {
                     .iter()
                     .enumerate()
                     .find(|(_, report_index)| {
-                        self.results.reports[**report_index].path == previous_path
+                        self.results.catalog.entries()[**report_index].path == previous_path
                     })
         {
             self.results.selected_filtered = Some(filtered_pos);
@@ -40,7 +46,7 @@ impl App {
         }
 
         if show_status {
-            let count = self.results.reports.len();
+            let count = self.results.catalog.entries().len();
             self.scan_status = if count == 0 {
                 "No scan results found".to_string()
             } else {
@@ -69,25 +75,39 @@ impl App {
         }
 
         self.results.last_poll_at = Some(now);
+        let previous_selected_path = self.results.selected_report_path.clone();
+        self.sync_results_catalog_directories();
+        let summary = self
+            .results
+            .catalog
+            .refresh(previous_selected_path.as_deref());
 
-        let current_snapshot = hash_reports_snapshot(&discover_result_reports(
-            &self.classic_root,
-            self.settings
-                .crash_log_scan_settings()
-                .custom_scan_input()
-                .map(PathBuf::from),
-        ));
+        if !summary.inventory_changed {
+            return;
+        }
 
-        if current_snapshot != self.results.last_snapshot_hash {
-            self.refresh_results_reports_with_status(false);
+        self.apply_results_filter_sort();
+        if let Some(previous_path) = previous_selected_path
+            && let Some((filtered_pos, _)) =
+                self.results
+                    .filtered_indices
+                    .iter()
+                    .enumerate()
+                    .find(|(_, report_index)| {
+                        self.results.catalog.entries()[**report_index].path == previous_path
+                    })
+        {
+            self.results.selected_filtered = Some(filtered_pos);
+            if matches!(summary.selected, SelectedReportStatus::Overwritten) {
+                self.load_selected_report_content();
+            }
         }
     }
 
     pub fn apply_results_filter_sort(&mut self) {
         let query = self.results.search_query.to_lowercase();
-        self.results.filtered_indices = self
-            .results
-            .reports
+        let entries = self.results.catalog.entries();
+        self.results.filtered_indices = entries
             .iter()
             .enumerate()
             .filter_map(|(index, entry)| {
@@ -101,8 +121,8 @@ impl App {
             .collect();
 
         self.results.filtered_indices.sort_by(|left, right| {
-            let left_entry = &self.results.reports[*left];
-            let right_entry = &self.results.reports[*right];
+            let left_entry = &entries[*left];
+            let right_entry = &entries[*right];
             if self.results.sort_ascending {
                 left_entry
                     .modified
@@ -347,6 +367,7 @@ impl App {
         match std::fs::remove_file(&path) {
             Ok(()) => {
                 let selected = self.results.selected_filtered;
+                let _ = self.results.catalog.remove_deleted(&path);
                 self.refresh_results_reports_with_status(false);
                 if let Some(index) = selected {
                     self.results_select_filtered_index(index);
@@ -400,7 +421,7 @@ impl App {
             return;
         };
 
-        let Some(report) = self.results.reports.get(report_index) else {
+        let Some(report) = self.results.catalog.entries().get(report_index) else {
             self.results.selected_report_content.clear();
             self.results.selected_report_path = None;
             self.results.rendered_lines.clear();
@@ -411,9 +432,11 @@ impl App {
             return;
         };
 
-        self.results.selected_report_path = Some(report.path.clone());
+        let report_path = report.path.clone();
+        self.results.catalog.mark_read(&report_path);
+        self.results.selected_report_path = Some(report_path.clone());
         self.results.selected_report_content =
-            read_report_file_sync(&report.path).unwrap_or_default();
+            read_report_file_sync(&report_path).unwrap_or_default();
         let rendered = render_markdown(&self.results.selected_report_content);
         self.results.rendered_lines = rendered.lines;
         self.results.rendered_links = rendered.links;
@@ -480,69 +503,4 @@ impl App {
 
         self.clamp_results_scroll();
     }
-}
-
-fn discover_result_reports(classic_root: &Path, custom_scan: Option<PathBuf>) -> Vec<ReportEntry> {
-    let mut directories = vec![classic_root.join("Crash Logs")];
-    if let Some(custom) = custom_scan {
-        directories.push(custom);
-    }
-
-    discover_reports(&directories)
-        .into_iter()
-        .map(|discovered| {
-            let timestamp = discovered
-                .timestamp
-                .map(|ts| ts.to_string())
-                .unwrap_or_default();
-            let size_label = format_size(discovered.size_bytes);
-            let modified_unix_ms = discovered
-                .modified
-                .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |duration| duration.as_millis());
-
-            let mut report =
-                ReportEntry::new(discovered.filename, discovered.path, timestamp, size_label);
-            report.size_bytes = discovered.size_bytes;
-            report.modified = discovered.modified;
-            report.modified_unix_ms = modified_unix_ms;
-            report
-        })
-        .collect()
-}
-
-fn hash_reports_snapshot(reports: &[ReportEntry]) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-
-    let mut records: Vec<(&Path, u64, u128)> = reports
-        .iter()
-        .map(|report| {
-            (
-                report.path.as_path(),
-                report.size_bytes,
-                report.modified_unix_ms,
-            )
-        })
-        .collect();
-    records.sort_by(|left, right| left.0.cmp(right.0));
-
-    for (path, size, modified) in records {
-        path.to_string_lossy().to_lowercase().hash(&mut hasher);
-        size.hash(&mut hasher);
-        modified.hash(&mut hasher);
-    }
-
-    hasher.finish()
-}
-
-fn format_size(size_bytes: u64) -> String {
-    if size_bytes < 1024 {
-        return format!("{} B", size_bytes);
-    }
-    let kib = size_bytes as f64 / 1024.0;
-    if kib < 1024.0 {
-        return format!("{kib:.1} KB");
-    }
-    let mib = kib / 1024.0;
-    format!("{mib:.1} MB")
 }

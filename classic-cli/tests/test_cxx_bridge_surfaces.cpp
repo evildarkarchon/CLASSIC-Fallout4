@@ -8,7 +8,7 @@
 //                 `classic::scangame::run_game_setup_scan_and_write_report`,
 //                 `classic::scangame::validate_game_setup_paths`,
 //                 `classic::scangame::normalize_accepted_game_setup_paths`)
-//   - report-discovery (`classic::files::discover_report_files`)
+//   - report-catalog (`classic::files::report_catalog_*`)
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -175,8 +175,12 @@ TEST_CASE("CXX run_game_setup_intake reports checks, XSE loader name, and read-o
         REQUIRE(result.report_written);
         REQUIRE(std::string(result.write_error).empty());
         REQUIRE(filename.rfind("GameFiles-", 0) == 0);
+        REQUIRE(filename.ends_with(".md"));
+        REQUIRE_FALSE(filename.ends_with("-AUTOSCAN.md"));
         REQUIRE(filename.find('_') == std::string::npos);
-        REQUIRE(fs::is_regular_file(fs::path(std::string(result.report_path))));
+        const auto report_path = fs::path(std::string(result.report_path));
+        REQUIRE(report_path.parent_path() == temp.path() / "Game Setup Reports");
+        REQUIRE(fs::is_regular_file(report_path));
         REQUIRE(result.total_checks == 13u);
         REQUIRE(result.requires_attention);
     }
@@ -298,44 +302,79 @@ TEST_CASE("CXX run_game_setup_intake reports checks, XSE loader name, and read-o
     }
 }
 
-// ── report-discovery ────────────────────────────────────────────────────────
+// ── report-catalog ──────────────────────────────────────────────────────────
 
-TEST_CASE("CXX discover_report_files returns top-level AUTOSCAN reports newest-first without writing",
-          "[bridge][report-discovery]") {
-    SECTION("populated directory filters non-reports, directories, and nested files") {
+TEST_CASE("CXX report_catalog discovers top-level AUTOSCAN reports newest-first and tracks session state",
+          "[bridge][report-catalog]") {
+    SECTION("populated directory filters non-reports, directories, nested files, and GameFiles reports without writing") {
         TemporaryDirectory temp("classic-bridge-reports-populated");
         const auto root = temp.path();
         fs::create_directories(root / "directory-AUTOSCAN.md");
         write_bytes(root / "old-AUTOSCAN.md", "old");
         write_bytes(root / "new-AUTOSCAN.md", "new");
+        write_bytes(root / "GameFiles-2026-08-06-AUTOSCAN.md", "game setup");
         write_bytes(root / "notes.md", "note");
         write_bytes(root / "nested" / "deep-AUTOSCAN.md", "deep");
 
         const auto base_time = fs::file_time_type::clock::now() - std::chrono::hours(2);
         fs::last_write_time(root / "old-AUTOSCAN.md", base_time);
         fs::last_write_time(root / "new-AUTOSCAN.md", base_time + std::chrono::minutes(10));
+        fs::last_write_time(root / "GameFiles-2026-08-06-AUTOSCAN.md", base_time + std::chrono::minutes(15));
         fs::last_write_time(root / "notes.md", base_time + std::chrono::minutes(20));
         fs::last_write_time(root / "nested" / "deep-AUTOSCAN.md", base_time + std::chrono::minutes(30));
 
         const auto before = snapshot_files(root);
-        const auto discovered = classic::files::discover_report_files(root.generic_string());
+        auto catalog = classic::files::report_catalog_new();
+        rust::Vec<rust::String> dirs;
+        dirs.push_back(rust::String(root.generic_string()));
+        classic::files::report_catalog_set_directories(*catalog, dirs);
+
+        const auto initial = classic::files::report_catalog_refresh(*catalog, "");
 
         std::vector<std::string> relative_reports;
-        for (const auto& entry : discovered) {
-            relative_reports.push_back(fs::relative(fs::path(std::string(entry)), root).generic_string());
+        for (const auto& entry : initial.entries) {
+            relative_reports.push_back(fs::relative(fs::path(std::string(entry.path)), root).generic_string());
+            REQUIRE_FALSE(entry.is_new);
         }
 
         REQUIRE(relative_reports == std::vector<std::string>{"new-AUTOSCAN.md", "old-AUTOSCAN.md"});
+        REQUIRE(initial.watchable_directories.size() == 1u);
+        REQUIRE_FALSE(initial.selected_overwritten);
+        REQUIRE_FALSE(initial.selected_disappeared);
         REQUIRE(snapshot_files(root) == before);
+
+        const auto fresh_path = root / "fresh-AUTOSCAN.md";
+        write_bytes(fresh_path, "fresh");
+        fs::last_write_time(fresh_path, base_time + std::chrono::minutes(40));
+
+        const auto after_new = classic::files::report_catalog_refresh(*catalog, "");
+        REQUIRE(after_new.entries.size() == 3u);
+        REQUIRE(std::string(after_new.entries[0].filename) == "fresh-AUTOSCAN.md");
+        REQUIRE(after_new.entries[0].is_new);
+        REQUIRE(classic::files::report_catalog_mark_read(*catalog, after_new.entries[0].path));
+
+        const auto after_read = classic::files::report_catalog_refresh(*catalog, after_new.entries[0].path);
+        REQUIRE_FALSE(after_read.entries[0].is_new);
+
+        classic::files::report_catalog_remove_deleted(*catalog, after_new.entries[0].path);
+        fs::remove(fresh_path);
+        const auto after_delete = classic::files::report_catalog_refresh(*catalog, "");
+        REQUIRE(after_delete.entries.size() == 2u);
     }
 
     SECTION("missing directory returns empty list and creates nothing") {
         TemporaryDirectory temp("classic-bridge-reports-missing");
         const auto missing = temp.path() / "missing";
 
-        const auto discovered = classic::files::discover_report_files(missing.generic_string());
+        auto catalog = classic::files::report_catalog_new();
+        rust::Vec<rust::String> dirs;
+        dirs.push_back(rust::String(missing.generic_string()));
+        classic::files::report_catalog_set_directories(*catalog, dirs);
 
-        REQUIRE(discovered.empty());
+        const auto refreshed = classic::files::report_catalog_refresh(*catalog, "");
+
+        REQUIRE(refreshed.entries.empty());
+        REQUIRE(refreshed.watchable_directories.empty());
         REQUIRE_FALSE(fs::exists(missing));
     }
 }

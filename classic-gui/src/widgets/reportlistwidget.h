@@ -3,10 +3,17 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
-#include <QSet>
 #include <QString>
-#include <QStringList>
+#include <QVector>
 #include <QWidget>
+
+struct ReportListEntry {
+    QString path;
+    QString filename;
+    QString displayTimestamp;
+    QString displaySize;
+    bool isNew = false;
+};
 
 class ReportListWidget : public QWidget {
     Q_OBJECT
@@ -16,8 +23,10 @@ public:
 
     static constexpr int NewReportRole = Qt::UserRole + 1;
 
-    void setReports(const QStringList& reportPaths);
-    void setReports(const QStringList& reportPaths, const QSet<QString>& newReportPaths);
+    /// Displays canonical newest-first catalog entries in the exact order supplied by Rust.
+    void setReports(const QVector<ReportListEntry>& reports);
+    /// Clears the `NEW` visual badge on `path` in-place after the user selects/reads it.
+    void markReportRead(const QString& path);
     void clearReports();
     QString currentReportPath() const;
 
@@ -34,7 +43,7 @@ private slots:
 private:
     void setupUi();
     void rebuildListItems(const QString& filter);
-    static QString extractTimestamp(const QString& filename);
+    void applyItemPresentation(QListWidgetItem* item, const ReportListEntry& entry) const;
 
     QLineEdit* m_searchBar = nullptr;
     QListWidget* m_listWidget = nullptr;
@@ -42,6 +51,5 @@ private:
     QPushButton* m_btnDelete = nullptr;
     QPushButton* m_btnOpenFolder = nullptr;
 
-    QStringList m_reportPaths;
-    QSet<QString> m_newReportPaths;
+    QVector<ReportListEntry> m_reports;
 };

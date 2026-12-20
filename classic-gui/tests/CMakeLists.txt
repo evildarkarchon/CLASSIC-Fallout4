@@ -132,7 +132,6 @@ add_classic_gui_qt_test(classic-gui-test-reportmetadata
 
 add_classic_gui_qt_test(classic-gui-test-reportlist
     test_reportlistwidget.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/reportpathkey.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/reportlistwidget.cpp
 )
 
@@ -155,7 +154,6 @@ link_classic_gui_rust_bridge(classic-gui-test-markdownviewer)
 add_classic_gui_qt_test(classic-gui-test-resultscontroller
     test_resultscontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/resultscontroller.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/reportpathkey.cpp
     ${CMAKE_SOURCE_DIR}/src/core/signalhub.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/reportlistwidget.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/markdownviewer.cpp
@@ -305,7 +303,6 @@ add_classic_gui_qt_test(classic-gui-test-papyrusmonitor
     ${CMAKE_SOURCE_DIR}/src/core/featurecontext.cpp
     ${CMAKE_SOURCE_DIR}/src/core/threadmanager.cpp
     ${CMAKE_SOURCE_DIR}/src/core/guiusersettings.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/reportpathkey.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanworker.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanlaunch.cpp
     ${CMAKE_SOURCE_DIR}/src/workers/scanrunpresentation.cpp

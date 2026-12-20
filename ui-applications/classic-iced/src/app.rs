@@ -293,11 +293,7 @@ impl App {
     /// Returns existing directories currently watched by the Results filesystem watcher.
     #[must_use]
     pub fn results_watched_directories(&self) -> Vec<PathBuf> {
-        self.results.watched_directories(
-            &self.classic_root,
-            &self.settings,
-            self.scan.custom_scan_folder(),
-        )
+        self.results.watched_directories()
     }
 
     /// Constructs Iced `window::Settings` for the main window from restored `UI.iced` state.
@@ -1158,9 +1154,10 @@ impl App {
                         source,
                         skip_backup_refresh_on_leave,
                     );
-                    if propagated.iter().any(|e| {
-                        matches!(e, Effect::Results(results::Effect::DiscoverReports { .. }))
-                    }) {
+                    if propagated
+                        .iter()
+                        .any(|e| matches!(e, Effect::Results(results::Effect::DiscoverReports(_))))
+                    {
                         discovered_reports_in_batch = true;
                     }
                     handled_backups_in_batch = true;

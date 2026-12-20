@@ -587,32 +587,47 @@ Root re-exports, both from the `simplified_logs` module:
   folder; `false` when either path does not exist. `validate_custom_scan_folder`
   calls it to reject Custom Scan Folders inside `Simplified Logs`.
 
-## Autoscan Report Discovery And Reading
+## Autoscan Report Catalog And Reading
 
-The `report_discovery` module owns listing generated `*-AUTOSCAN.md` reports across one or more
-directories, extracting structured filename timestamps, and reading report files with encoding
-detection via `classic-file-io-core`.
+Under [ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md), the
+`report_discovery` module owns the session-scoped **Autoscan Report Catalog**, canonical size and
+timestamp formatting, filename timestamp parsing, and encoding-aware reading via
+`classic-file-io-core`.
 
-Root re-exports: `AUTOSCAN_REPORT_SUFFIX` (`-AUTOSCAN.md`), `ReportFilenameTimestamp`,
-`DiscoveredReport`, `is_autoscan_report_filename`, `parse_report_filename_timestamp`,
-`discover_reports`, `read_report_file`, and `read_report_file_sync`.
+Root re-exports: `AUTOSCAN_REPORT_SUFFIX` (`-AUTOSCAN.md`), `GAME_SETUP_REPORT_PREFIX`
+(`GameFiles-`), `AutoscanReportCatalog`, `CatalogDirectories`, `CatalogEntry`,
+`CatalogRefreshPlan`, `CatalogRefreshBatch`, `RefreshSummary`, `RefreshOutcome`, `RemoveOutcome`,
+`SelectedReportStatus`, `ReportFilenameTimestamp`, `is_autoscan_report_filename`,
+`parse_report_filename_timestamp`, `format_report_size`, `format_report_timestamp`,
+`read_report_file`, and `read_report_file_sync`. Legacy `DiscoveredReport` and `discover_reports`
+retired under ADR-0013 / ADR-0025 and are locked out in
+`tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`).
 
 - `is_autoscan_report_filename(filename) -> bool` — matches non-empty stems ending with
-  `-AUTOSCAN.md` (ASCII case-insensitive); rejects arbitrary `.md` files and directories.
+  `-AUTOSCAN.md` (ASCII case-insensitive) while explicitly excluding `GameFiles-` prefixes
+  (ASCII case-insensitive) so neither new nor legacy **Game Setup Reports** enter Results.
 - `parse_report_filename_timestamp(filename) -> Option<ReportFilenameTimestamp>` — parses
-  calendar-validated dates and optional times with `-`, `_`, or `.` separators (supporting
-  `crash-YYYY-MM-DD-HH-MM-SS-AUTOSCAN.md`, `GameFiles-YYYY-MM-DD-HH-MM-SS-AUTOSCAN.md`, legacy
-  `GameFiles-YYYY-MM-DD_HH-MM-SS-AUTOSCAN.md`, and `YYYY-MM-DD` date-only fallback). `Display`
-  renders `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DD`.
-- `discover_reports(directories) -> Vec<DiscoveredReport>` — scans each directory
-  non-recursively, skips missing or unreadable directories, filters strictly on regular
-  `*-AUTOSCAN.md` files, deduplicates across directories using canonicalized path identity, and
-  sorts newest-first by `modified` time tie-broken by `filename` descending.
+  calendar-validated dates and optional times with `-`, `_`, or `.` separators (`Display` renders
+  `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DD`).
+- `format_report_size(bytes) -> String` / `format_report_timestamp(filename_ts, modified) -> Option<String>` —
+  canonical size (`B` / `{:.1} KB` / `{:.2} MB`) and timestamp (`filename timestamp` → UTC
+  `modified` → `None`) formatting shared across all interactive frontends.
+- `CatalogDirectories::for_installation_root(installation_root, custom_dirs)` / `from_paths(dirs)` —
+  plain-path directory inputs keeping `classic-scanlog-core` free of `classic-user-settings-core`
+  (ADR-0009).
+- `AutoscanReportCatalog` — pure in-memory session state (zero UI-thread syscalls) with infallible
+  synchronous `refresh(selected) -> RefreshSummary` for `classic-tui` and `CxxReportCatalog`, plus
+  two-phase async `prepare_refresh() -> CatalogRefreshPlan` → `plan.execute() -> CatalogRefreshBatch`
+  (in `tokio::task::spawn_blocking`) → `apply_refresh(batch, selected) -> RefreshOutcome` for
+  `classic-iced`. Owns per-directory baseline seeding, `register_generated`, `mark_read`,
+  `remove_deleted`, `watchable_directories`, whole-snapshot change detection, and selected-report
+  overwrite/disappearance detection, sorting entries newest-first by `(modified, filename)`
+  descending.
 - `read_report_file(path).await` / `read_report_file_sync(path)` — reads report text with
   encoding detection via `classic-file-io-core` (UTF-8 including BOM, Windows-1252 fallback).
 
-`classic-cpp-bridge` (`classic::files::discover_report_files` and `read_report_file`) and
-`classic-tui` delegate to this module directly.
+`classic-iced`, `classic-tui`, and `classic-cpp-bridge` (`CxxReportCatalog` + `read_report_file`
+in `classic::files`) delegate to this module directly.
 
 ## Custom-Scan Folder Policy
 
