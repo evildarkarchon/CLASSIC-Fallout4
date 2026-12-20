@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<!-- saved from url=(0082)file:///C:/Users/evild/AppData/Local/Temp/architecture-review-20261219-161649.html -->
+<html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Architecture review for CLASSIC-Fallout4</title>
+    <script src="./Architecture review for CLASSIC-Fallout4 4_files/saved_resource"></script>
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: "neutral",
+        securityLevel: "loose",
+        flowchart: { htmlLabels: true, curve: "basis" }
+      });
+      await mermaid.run({ querySelector: ".mermaid" });
+    </script>
+    <style>
+      .seam-line {
+        border-style: dashed;
+      }
+      .seam-stroke {
+        stroke-dasharray: 5 4;
+      }
+      .leak-stroke {
+        stroke: #dc2626;
+      }
+      .deep-box {
+        background: linear-gradient(135deg, #0f172a, #1e293b);
+      }
+      .diagram-panel {
+        min-height: 320px;
+      }
+      .mermaid svg {
+        max-width: 100%;
+        height: auto;
+      }
+    </style>
+  <style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.absolute{position:absolute}.relative{position:relative}.-top-2\.5{top:-0.625rem}.left-1\/2{left:50%}.col-span-2{grid-column:span 2 / span 2}.mx-auto{margin-left:auto;margin-right:auto}.my-1{margin-top:0.25rem;margin-bottom:0.25rem}.mb-1{margin-bottom:0.25rem}.mb-2{margin-bottom:0.5rem}.mb-3{margin-bottom:0.75rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.h-3{height:0.75rem}.h-6{height:1.5rem}.h-8{height:2rem}.h-full{height:100%}.min-h-\[2\.75rem\]{min-height:2.75rem}.w-1\/2{width:50%}.w-24{width:6rem}.w-4{width:1rem}.w-4\/5{width:80%}.w-5{width:1.25rem}.w-5\/6{width:83.333333%}.w-full{width:100%}.max-w-3xl{max-width:48rem}.max-w-5xl{max-width:64rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.-translate-x-1\/2{--tw-translate-x:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.items-stretch{align-items:stretch}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.gap-x-4{column-gap:1rem}.gap-y-1{row-gap:0.25rem}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-1\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.375rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.375rem * var(--tw-space-y-reverse))}.space-y-10 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(2.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(2.5rem * var(--tw-space-y-reverse))}.space-y-12 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(3rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(3rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-6 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.5rem * var(--tw-space-y-reverse))}.overflow-hidden{overflow:hidden}.overflow-visible{overflow:visible}.whitespace-nowrap{white-space:nowrap}.rounded{border-radius:0.25rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-md{border-radius:0.375rem}.rounded-sm{border-radius:0.125rem}.rounded-xl{border-radius:0.75rem}.rounded-b-md{border-bottom-right-radius:0.375rem;border-bottom-left-radius:0.375rem}.rounded-r{border-top-right-radius:0.25rem;border-bottom-right-radius:0.25rem}.rounded-r-lg{border-top-right-radius:0.5rem;border-bottom-right-radius:0.5rem}.rounded-t-md{border-top-left-radius:0.375rem;border-top-right-radius:0.375rem}.border{border-width:1px}.border-2{border-width:2px}.border-x-2{border-left-width:2px;border-right-width:2px}.border-b{border-bottom-width:1px}.border-b-2{border-bottom-width:2px}.border-l-4{border-left-width:4px}.border-t{border-top-width:1px}.border-t-2{border-top-width:2px}.border-dashed{border-style:dashed}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.border-amber-300{--tw-border-opacity:1;border-color:rgb(252 211 77 / var(--tw-border-opacity, 1))}.border-amber-500{--tw-border-opacity:1;border-color:rgb(245 158 11 / var(--tw-border-opacity, 1))}.border-emerald-200{--tw-border-opacity:1;border-color:rgb(167 243 208 / var(--tw-border-opacity, 1))}.border-emerald-400{--tw-border-opacity:1;border-color:rgb(52 211 153 / var(--tw-border-opacity, 1))}.border-emerald-500{--tw-border-opacity:1;border-color:rgb(16 185 129 / var(--tw-border-opacity, 1))}.border-red-200{--tw-border-opacity:1;border-color:rgb(254 202 202 / var(--tw-border-opacity, 1))}.border-red-300{--tw-border-opacity:1;border-color:rgb(252 165 165 / var(--tw-border-opacity, 1))}.border-red-400{--tw-border-opacity:1;border-color:rgb(248 113 113 / var(--tw-border-opacity, 1))}.border-red-500{--tw-border-opacity:1;border-color:rgb(239 68 68 / var(--tw-border-opacity, 1))}.border-slate-300{--tw-border-opacity:1;border-color:rgb(203 213 225 / var(--tw-border-opacity, 1))}.border-slate-400{--tw-border-opacity:1;border-color:rgb(148 163 184 / var(--tw-border-opacity, 1))}.border-slate-700{--tw-border-opacity:1;border-color:rgb(51 65 85 / var(--tw-border-opacity, 1))}.border-slate-900{--tw-border-opacity:1;border-color:rgb(15 23 42 / var(--tw-border-opacity, 1))}.border-stone-200{--tw-border-opacity:1;border-color:rgb(231 229 228 / var(--tw-border-opacity, 1))}.border-stone-300{--tw-border-opacity:1;border-color:rgb(214 211 209 / var(--tw-border-opacity, 1))}.bg-amber-50{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.bg-amber-50\/70{background-color:rgb(255 251 235 / 0.7)}.bg-emerald-50{--tw-bg-opacity:1;background-color:rgb(236 253 245 / var(--tw-bg-opacity, 1))}.bg-red-400{--tw-bg-opacity:1;background-color:rgb(248 113 113 / var(--tw-bg-opacity, 1))}.bg-red-50\/60{background-color:rgb(254 242 242 / 0.6)}.bg-red-50\/70{background-color:rgb(254 242 242 / 0.7)}.bg-red-50\/80{background-color:rgb(254 242 242 / 0.8)}.bg-red-500{--tw-bg-opacity:1;background-color:rgb(239 68 68 / var(--tw-bg-opacity, 1))}.bg-red-600{--tw-bg-opacity:1;background-color:rgb(220 38 38 / var(--tw-bg-opacity, 1))}.bg-slate-100{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.bg-slate-50{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.bg-slate-800{--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.bg-slate-800\/80{background-color:rgb(30 41 59 / 0.8)}.bg-stone-100{--tw-bg-opacity:1;background-color:rgb(245 245 244 / var(--tw-bg-opacity, 1))}.bg-stone-50{--tw-bg-opacity:1;background-color:rgb(250 250 249 / var(--tw-bg-opacity, 1))}.bg-stone-50\/70{background-color:rgb(250 250 249 / 0.7)}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.p-1\.5{padding:0.375rem}.p-2{padding:0.5rem}.p-2\.5{padding:0.625rem}.p-3{padding:0.75rem}.p-3\.5{padding:0.875rem}.p-4{padding:1rem}.p-6{padding:1.5rem}.p-8{padding:2rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-4{padding-left:1rem;padding-right:1rem}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-12{padding-top:3rem;padding-bottom:3rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.pb-6{padding-bottom:1.5rem}.pt-1{padding-top:0.25rem}.pt-2{padding-top:0.5rem}.text-center{text-align:center}.text-right{text-align:right}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.font-sans{font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"}.font-serif{font-family:ui-serif, Georgia, Cambria, "Times New Roman", Times, serif}.text-2xl{font-size:1.5rem;line-height:2rem}.text-3xl{font-size:1.875rem;line-height:2.25rem}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.tracking-tight{letter-spacing:-0.025em}.tracking-wider{letter-spacing:0.05em}.tracking-widest{letter-spacing:0.1em}.text-amber-800{--tw-text-opacity:1;color:rgb(146 64 14 / var(--tw-text-opacity, 1))}.text-amber-900{--tw-text-opacity:1;color:rgb(120 53 15 / var(--tw-text-opacity, 1))}.text-amber-950{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.text-emerald-200{--tw-text-opacity:1;color:rgb(167 243 208 / var(--tw-text-opacity, 1))}.text-emerald-300{--tw-text-opacity:1;color:rgb(110 231 183 / var(--tw-text-opacity, 1))}.text-emerald-700{--tw-text-opacity:1;color:rgb(4 120 87 / var(--tw-text-opacity, 1))}.text-emerald-800{--tw-text-opacity:1;color:rgb(6 95 70 / var(--tw-text-opacity, 1))}.text-emerald-900{--tw-text-opacity:1;color:rgb(6 78 59 / var(--tw-text-opacity, 1))}.text-emerald-950{--tw-text-opacity:1;color:rgb(2 44 34 / var(--tw-text-opacity, 1))}.text-red-700{--tw-text-opacity:1;color:rgb(185 28 28 / var(--tw-text-opacity, 1))}.text-red-800{--tw-text-opacity:1;color:rgb(153 27 27 / var(--tw-text-opacity, 1))}.text-red-900{--tw-text-opacity:1;color:rgb(127 29 29 / var(--tw-text-opacity, 1))}.text-slate-100{--tw-text-opacity:1;color:rgb(241 245 249 / var(--tw-text-opacity, 1))}.text-slate-200{--tw-text-opacity:1;color:rgb(226 232 240 / var(--tw-text-opacity, 1))}.text-slate-300{--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-slate-600{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}.text-slate-700{--tw-text-opacity:1;color:rgb(51 65 85 / var(--tw-text-opacity, 1))}.text-slate-800{--tw-text-opacity:1;color:rgb(30 41 59 / var(--tw-text-opacity, 1))}.text-slate-900{--tw-text-opacity:1;color:rgb(15 23 42 / var(--tw-text-opacity, 1))}.text-stone-500{--tw-text-opacity:1;color:rgb(120 113 108 / var(--tw-text-opacity, 1))}.text-stone-600{--tw-text-opacity:1;color:rgb(87 83 78 / var(--tw-text-opacity, 1))}.text-stone-700{--tw-text-opacity:1;color:rgb(68 64 60 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.underline{-webkit-text-decoration-line:underline;text-decoration-line:underline}.underline-offset-4{text-underline-offset:4px}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.opacity-75{opacity:0.75}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.hover\:text-emerald-200:hover{--tw-text-opacity:1;color:rgb(167 243 208 / var(--tw-text-opacity, 1))}@media (min-width: 640px){.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:flex-row{flex-direction:row}.sm\:items-end{align-items:flex-end}.sm\:justify-between{justify-content:space-between}.sm\:p-8{padding:2rem}}@media (min-width: 768px){.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}}</style></head>
+  <body class="bg-stone-50 text-slate-900 font-sans antialiased">
+    <main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+      <!-- Header -->
+      <header class="border-b border-stone-200 pb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p class="text-xs uppercase tracking-widest text-stone-500 font-mono">Architecture Review · Hot-Spot Scope (Post ADR-0024)</p>
+          <h1 class="text-3xl font-serif font-semibold tracking-tight text-slate-900 mt-1">CLASSIC-Fallout4</h1>
+          <p class="text-sm text-stone-500 font-mono mt-1">2026-12-19</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-4 text-xs text-slate-600">
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-4 h-3 rounded-sm border border-slate-400 bg-white inline-block"></span>
+            module
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-5 border-t-2 border-dashed border-slate-400 inline-block"></span>
+            seam
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <svg width="20" height="10" viewBox="0 0 20 10" class="inline-block" aria-hidden="true">
+              <line x1="0" y1="5" x2="15" y2="5" stroke="#dc2626" stroke-width="2"></line>
+              <polygon points="14,2 20,5 14,8" fill="#dc2626"></polygon>
+            </svg>
+            leakage
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-4 h-3 rounded-sm border-2 border-slate-900 deep-box inline-block"></span>
+            deep module
+          </span>
+        </div>
+      </header>
+
+      <!-- Candidates -->
+      <section id="candidates" class="space-y-10">
+        <!-- Candidate 1 -->
+        <article id="candidate-1" class="rounded-xl border border-stone-200 bg-white shadow-sm p-6 sm:p-8 space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="text-xl font-serif font-semibold text-slate-900">1. Deepen Autoscan Report discovery and session tracking</h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-stone-100 text-stone-700 border border-stone-200">local-substitutable</span>
+            </div>
+          </div>
+
+          <ul class="font-mono text-xs text-slate-600 bg-stone-50 rounded-lg border border-stone-200 p-3.5 grid sm:grid-cols-2 gap-x-4 gap-y-1">
+            <li>business-logic/classic-scanlog-core/src/report_discovery.rs</li>
+            <li>cpp-bindings/classic-cpp-bridge/src/files.rs</li>
+            <li>classic-gui/src/controllers/resultscontroller.cpp</li>
+            <li>classic-gui/src/widgets/reportlistwidget.cpp</li>
+            <li>classic-gui/src/widgets/reportmetadatawidget.cpp</li>
+            <li>classic-gui/src/core/reportpathkey.cpp</li>
+            <li>classic-gui/src/app/mainwindow.cpp</li>
+            <li>ui-applications/classic-iced/src/workspaces/results/{mod,workflow}.rs</li>
+            <li>ui-applications/classic-tui/src/app/results_workflow.rs</li>
+          </ul>
+
+          <!-- Pattern 1: Mermaid Flowchart -->
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="diagram-panel rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-2">Before · Shallow FFI seam &amp; 3-way drift</p>
+              <div class="flex-1 flex items-center justify-center rounded-md border border-stone-200 bg-white p-3 overflow-hidden">
+                <pre class="mermaid w-full flex justify-center" data-processed="true"><svg id="mermaid-1797726023943" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 811.4375px;" viewBox="0 0 811.4375 422" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#mermaid-1797726023943{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1797726023943 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1797726023943 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1797726023943 .error-icon{fill:#552222;}#mermaid-1797726023943 .error-text{fill:#552222;stroke:#552222;}#mermaid-1797726023943 .edge-thickness-normal{stroke-width:1px;}#mermaid-1797726023943 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1797726023943 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1797726023943 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1797726023943 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1797726023943 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1797726023943 .marker{fill:#666;stroke:#666;}#mermaid-1797726023943 .marker.cross{stroke:#666;}#mermaid-1797726023943 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1797726023943 p{margin:0;}#mermaid-1797726023943 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#mermaid-1797726023943 .cluster-label text{fill:#333;}#mermaid-1797726023943 .cluster-label span{color:#333;}#mermaid-1797726023943 .cluster-label span p{background-color:transparent;}#mermaid-1797726023943 .label text,#mermaid-1797726023943 span{fill:#000000;color:#000000;}#mermaid-1797726023943 .node rect,#mermaid-1797726023943 .node circle,#mermaid-1797726023943 .node ellipse,#mermaid-1797726023943 .node polygon,#mermaid-1797726023943 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#mermaid-1797726023943 .rough-node .label text,#mermaid-1797726023943 .node .label text,#mermaid-1797726023943 .image-shape .label,#mermaid-1797726023943 .icon-shape .label{text-anchor:middle;}#mermaid-1797726023943 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#mermaid-1797726023943 .rough-node .label,#mermaid-1797726023943 .node .label,#mermaid-1797726023943 .image-shape .label,#mermaid-1797726023943 .icon-shape .label{text-align:center;}#mermaid-1797726023943 .node.clickable{cursor:pointer;}#mermaid-1797726023943 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#mermaid-1797726023943 .arrowheadPath{fill:#333333;}#mermaid-1797726023943 .edgePaths .path{stroke:#666;stroke-width:1px;}#mermaid-1797726023943 .flowchart-link{stroke:#666;fill:none;}#mermaid-1797726023943 .edgeLabel{background-color:white;text-align:center;}#mermaid-1797726023943 .edgeLabel p{background-color:white;}#mermaid-1797726023943 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1797726023943 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#mermaid-1797726023943 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#mermaid-1797726023943 .cluster text{fill:#333;}#mermaid-1797726023943 .cluster span{color:#333;}#mermaid-1797726023943 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#mermaid-1797726023943 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#mermaid-1797726023943 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#mermaid-1797726023943 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#mermaid-1797726023943 rect.text{fill:none;stroke-width:0;}#mermaid-1797726023943 .icon-shape,#mermaid-1797726023943 .image-shape{background-color:white;text-align:center;}#mermaid-1797726023943 .icon-shape p,#mermaid-1797726023943 .image-shape p{background-color:white;padding:2px;}#mermaid-1797726023943 .icon-shape .label rect,#mermaid-1797726023943 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1797726023943 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#mermaid-1797726023943 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#mermaid-1797726023943 .node .neo-node{stroke:#999;}#mermaid-1797726023943 [data-look="neo"].node rect,#mermaid-1797726023943 [data-look="neo"].cluster rect,#mermaid-1797726023943 [data-look="neo"].node polygon{stroke:url(#mermaid-1797726023943-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1797726023943 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1797726023943 [data-look="neo"].node path{stroke:url(#mermaid-1797726023943-gradient);stroke-width:1px;}#mermaid-1797726023943 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1797726023943 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1797726023943 [data-look="neo"].node circle{stroke:url(#mermaid-1797726023943-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1797726023943 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1797726023943 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1797726023943-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1797726023943 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1797726023943-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1797726023943 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}#mermaid-1797726023943 .shallow&gt;*{fill:rgb(255, 255, 255)!important;stroke:rgb(148, 163, 184)!important;color:rgb(15, 23, 42)!important;}#mermaid-1797726023943 .shallow span{fill:rgb(255, 255, 255)!important;stroke:rgb(148, 163, 184)!important;color:rgb(15, 23, 42)!important;}#mermaid-1797726023943 .shallow tspan{fill:rgb(15, 23, 42)!important;}#mermaid-1797726023943 .leaknode&gt;*{fill:rgb(254, 242, 242)!important;stroke:rgb(220, 38, 38)!important;stroke-width:1.5px!important;color:rgb(153, 27, 27)!important;}#mermaid-1797726023943 .leaknode span{fill:rgb(254, 242, 242)!important;stroke:rgb(220, 38, 38)!important;stroke-width:1.5px!important;color:rgb(153, 27, 27)!important;}#mermaid-1797726023943 .leaknode tspan{fill:rgb(153, 27, 27)!important;}</style><g><marker id="mermaid-1797726023943_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1797726023943_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1797726023943_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1797726023943_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="mermaid-1797726023943_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1797726023943_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1797726023943_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1797726023943_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1797726023943_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1797726023943_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1797726023943_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="mermaid-1797726023943_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M303.07,97.353L275.023,105.628C246.977,113.902,190.883,130.451,162.836,144.226C134.789,158,134.789,169,134.789,174.5L134.789,180" id="mermaid-1797726023943-L_R_F_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_R_F_0" data-points="W3sieCI6MzAzLjA3MDMxMjUsInkiOjk3LjM1MzA2NDQzMTYzOTYxfSx7IngiOjEzNC43ODkwNjI1LCJ5IjoxNDd9LHsieCI6MTM0Ljc4OTA2MjUsInkiOjE4NH1d" data-look="classic" marker-end="url(#mermaid-1797726023943_flowchart-v2-pointEnd)"></path><path d="M134.789,262L134.789,268.167C134.789,274.333,134.789,286.667,134.789,298.333C134.789,310,134.789,321,134.789,326.5L134.789,332" id="mermaid-1797726023943-L_F_GUI_0" class=" edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#dc2626;stroke-width:2px;stroke-dasharray:4 4;fill:none;;;stroke:#dc2626;stroke-width:2px;stroke-dasharray:4 4;fill:none" data-edge="true" data-et="edge" data-id="L_F_GUI_0" data-points="W3sieCI6MTM0Ljc4OTA2MjUsInkiOjI2Mn0seyJ4IjoxMzQuNzg5MDYyNSwieSI6Mjk5fSx7IngiOjEzNC43ODkwNjI1LCJ5IjozMzZ9XQ==" data-look="classic" marker-end="url(#mermaid-1797726023943_flowchart-v2-pointEnd__dc2626)"></path><path d="M433.07,110L433.07,116.167C433.07,122.333,433.07,134.667,433.07,146.333C433.07,158,433.07,169,433.07,174.5L433.07,180" id="mermaid-1797726023943-L_R_ICED_0" class=" edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#dc2626;stroke-width:2px;stroke-dasharray:4 4;fill:none;;;stroke:#dc2626;stroke-width:2px;stroke-dasharray:4 4;fill:none" data-edge="true" data-et="edge" data-id="L_R_ICED_0" data-points="W3sieCI6NDMzLjA3MDMxMjUsInkiOjExMH0seyJ4Ijo0MzMuMDcwMzEyNSwieSI6MTQ3fSx7IngiOjQzMy4wNzAzMTI1LCJ5IjoxODR9XQ==" data-look="classic" marker-end="url(#mermaid-1797726023943_flowchart-v2-pointEnd__dc2626)"></path><path d="M563.07,101.225L586.559,108.854C610.047,116.483,657.023,131.742,680.512,144.871C704,158,704,169,704,174.5L704,180" id="mermaid-1797726023943-L_R_TUI_0" class=" edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#dc2626;stroke-width:2px;stroke-dasharray:4 4;fill:none;;;stroke:#dc2626;stroke-width:2px;stroke-dasharray:4 4;fill:none" data-edge="true" data-et="edge" data-id="L_R_TUI_0" data-points="W3sieCI6NTYzLjA3MDMxMjUsInkiOjEwMS4yMjQ5Nzc2NTIxODE0NH0seyJ4Ijo3MDQsInkiOjE0N30seyJ4Ijo3MDQsInkiOjE4NH1d" data-look="classic" marker-end="url(#mermaid-1797726023943_flowchart-v2-pointEnd__dc2626)"></path></g><g class="edgeLabels"><g class="edgeLabel"><g class="label" data-id="L_R_F_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(134.7890625, 299)"><g class="label" data-id="L_F_GUI_0" transform="translate(-72.3515625, -12)"><foreignobject width="144.703125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>leak: sort clobbered</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(433.0703125, 147)"><g class="label" data-id="L_R_ICED_0" transform="translate(-82.109375, -12)"><foreignobject width="164.21875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>leak: 130-LOC baseline</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(704, 147)"><g class="label" data-id="L_R_TUI_0" transform="translate(-76.6953125, -12)"><foreignobject width="153.390625" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>leak: omits extra dirs</p></span></div></foreignobject></g></g></g><g class="nodes"><g class="node default shallow" id="mermaid-1797726023943-flowchart-R-0" data-look="classic" transform="translate(433.0703125, 59)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important" x="-130" y="-51" width="260" height="102"></rect><g class="label" style="color:#0f172a !important" transform="translate(-100, -36)"><rect></rect><foreignobject width="200" height="72"><div style="color: rgb(15, 23, 42) !important; display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>report_discovery<br>multi-dir, mtime, timestamp</p></span></div></foreignobject></g></g><g class="node default shallow " id="mermaid-1797726023943-flowchart-F-1" data-look="classic" transform="translate(134.7890625, 223)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important" x="-126.7890625" y="-39" width="253.578125" height="78"></rect><g class="label" style="color:#0f172a !important" transform="translate(-96.7890625, -24)"><rect></rect><foreignobject width="193.578125" height="48"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>files::discover_report_files<br>drops metadata to Vec</p></span></div></foreignobject></g></g><g class="node default leaknode " id="mermaid-1797726023943-flowchart-GUI-3" data-look="classic" transform="translate(134.7890625, 375)"><rect class="basic label-container" style="fill:#fef2f2 !important;stroke:#dc2626 !important;stroke-width:1.5px !important" x="-119.9765625" y="-39" width="239.953125" height="78"></rect><g class="label" style="color:#991b1b !important" transform="translate(-89.9765625, -24)"><rect></rect><foreignobject width="179.953125" height="48"><div style="color: rgb(153, 27, 27) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#991b1b !important" class="nodeLabel "><p>classic-gui<br>4 files: dedup, sort, NEW</p></span></div></foreignobject></g></g><g class="node default leaknode" id="mermaid-1797726023943-flowchart-ICED-5" data-look="classic" transform="translate(433.0703125, 223)"><rect class="basic label-container" style="fill:#fef2f2 !important;stroke:#dc2626 !important;stroke-width:1.5px !important" x="-121.4921875" y="-39" width="242.984375" height="78"></rect><g class="label" style="color:#991b1b !important" transform="translate(-91.4921875, -24)"><rect></rect><foreignobject width="182.984375" height="48"><div style="color: rgb(153, 27, 27) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#991b1b !important" class="nodeLabel "><p>classic-iced<br>results/mod.rs 1,387 LOC</p></span></div></foreignobject></g></g><g class="node default leaknode " id="mermaid-1797726023943-flowchart-TUI-7" data-look="classic" transform="translate(704, 223)"><rect class="basic label-container" style="fill:#fef2f2 !important;stroke:#dc2626 !important;stroke-width:1.5px !important" x="-99.4375" y="-39" width="198.875" height="78"></rect><g class="label" style="color:#991b1b !important" transform="translate(-69.4375, -24)"><rect></rect><foreignobject width="138.875" height="48"><div style="color: rgb(153, 27, 27) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#991b1b !important" class="nodeLabel "><p>classic-tui<br>results_workflow.rs</p></span></div></foreignobject></g></g></g></g><marker id="mermaid-1797726023943_flowchart-v2-pointEnd__dc2626" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;" stroke="#dc2626" fill="#dc2626"></path></marker></g><defs><filter id="mermaid-1797726023943-drop-shadow" height="130%" width="130%"><fedropshadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><defs><filter id="mermaid-1797726023943-drop-shadow-small" height="150%" width="150%"><fedropshadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><lineargradient id="mermaid-1797726023943-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></lineargradient></svg></pre>
+              </div>
+            </div>
+
+            <div class="diagram-panel rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <p class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-2">After · One deep report catalog module</p>
+              <div class="flex-1 flex items-center justify-center rounded-md border border-stone-200 bg-white p-3 overflow-hidden">
+                <pre class="mermaid w-full flex justify-center" data-processed="true"><svg id="mermaid-1797726024096" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 711.3125px;" viewBox="0 0 711.3125 342" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#mermaid-1797726024096{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1797726024096 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1797726024096 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1797726024096 .error-icon{fill:#552222;}#mermaid-1797726024096 .error-text{fill:#552222;stroke:#552222;}#mermaid-1797726024096 .edge-thickness-normal{stroke-width:1px;}#mermaid-1797726024096 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1797726024096 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1797726024096 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1797726024096 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1797726024096 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1797726024096 .marker{fill:#666;stroke:#666;}#mermaid-1797726024096 .marker.cross{stroke:#666;}#mermaid-1797726024096 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1797726024096 p{margin:0;}#mermaid-1797726024096 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#mermaid-1797726024096 .cluster-label text{fill:#333;}#mermaid-1797726024096 .cluster-label span{color:#333;}#mermaid-1797726024096 .cluster-label span p{background-color:transparent;}#mermaid-1797726024096 .label text,#mermaid-1797726024096 span{fill:#000000;color:#000000;}#mermaid-1797726024096 .node rect,#mermaid-1797726024096 .node circle,#mermaid-1797726024096 .node ellipse,#mermaid-1797726024096 .node polygon,#mermaid-1797726024096 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#mermaid-1797726024096 .rough-node .label text,#mermaid-1797726024096 .node .label text,#mermaid-1797726024096 .image-shape .label,#mermaid-1797726024096 .icon-shape .label{text-anchor:middle;}#mermaid-1797726024096 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#mermaid-1797726024096 .rough-node .label,#mermaid-1797726024096 .node .label,#mermaid-1797726024096 .image-shape .label,#mermaid-1797726024096 .icon-shape .label{text-align:center;}#mermaid-1797726024096 .node.clickable{cursor:pointer;}#mermaid-1797726024096 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#mermaid-1797726024096 .arrowheadPath{fill:#333333;}#mermaid-1797726024096 .edgePaths .path{stroke:#666;stroke-width:1px;}#mermaid-1797726024096 .flowchart-link{stroke:#666;fill:none;}#mermaid-1797726024096 .edgeLabel{background-color:white;text-align:center;}#mermaid-1797726024096 .edgeLabel p{background-color:white;}#mermaid-1797726024096 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1797726024096 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#mermaid-1797726024096 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#mermaid-1797726024096 .cluster text{fill:#333;}#mermaid-1797726024096 .cluster span{color:#333;}#mermaid-1797726024096 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#mermaid-1797726024096 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#mermaid-1797726024096 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#mermaid-1797726024096 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#mermaid-1797726024096 rect.text{fill:none;stroke-width:0;}#mermaid-1797726024096 .icon-shape,#mermaid-1797726024096 .image-shape{background-color:white;text-align:center;}#mermaid-1797726024096 .icon-shape p,#mermaid-1797726024096 .image-shape p{background-color:white;padding:2px;}#mermaid-1797726024096 .icon-shape .label rect,#mermaid-1797726024096 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1797726024096 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#mermaid-1797726024096 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#mermaid-1797726024096 .node .neo-node{stroke:#999;}#mermaid-1797726024096 [data-look="neo"].node rect,#mermaid-1797726024096 [data-look="neo"].cluster rect,#mermaid-1797726024096 [data-look="neo"].node polygon{stroke:url(#mermaid-1797726024096-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1797726024096 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1797726024096 [data-look="neo"].node path{stroke:url(#mermaid-1797726024096-gradient);stroke-width:1px;}#mermaid-1797726024096 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1797726024096 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1797726024096 [data-look="neo"].node circle{stroke:url(#mermaid-1797726024096-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1797726024096 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1797726024096 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1797726024096-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1797726024096 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1797726024096-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1797726024096 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}#mermaid-1797726024096 .deep&gt;*{fill:rgb(15, 23, 42)!important;stroke:rgb(15, 23, 42)!important;stroke-width:2px!important;color:rgb(248, 250, 252)!important;}#mermaid-1797726024096 .deep span{fill:rgb(15, 23, 42)!important;stroke:rgb(15, 23, 42)!important;stroke-width:2px!important;color:rgb(248, 250, 252)!important;}#mermaid-1797726024096 .deep tspan{fill:rgb(248, 250, 252)!important;}#mermaid-1797726024096 .thin&gt;*{fill:rgb(248, 250, 252)!important;stroke:rgb(100, 116, 139)!important;color:rgb(15, 23, 42)!important;}#mermaid-1797726024096 .thin span{fill:rgb(248, 250, 252)!important;stroke:rgb(100, 116, 139)!important;color:rgb(15, 23, 42)!important;}#mermaid-1797726024096 .thin tspan{fill:rgb(15, 23, 42)!important;}</style><g><marker id="mermaid-1797726024096_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1797726024096_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1797726024096_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1797726024096_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="mermaid-1797726024096_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1797726024096_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1797726024096_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1797726024096_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1797726024096_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1797726024096_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1797726024096_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="mermaid-1797726024096_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M225.656,159.886L205.917,169.738C186.177,179.59,146.698,199.295,126.958,214.648C107.219,230,107.219,241,107.219,246.5L107.219,252" id="mermaid-1797726024096-L_CAT_GUI_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_CAT_GUI_0" data-points="W3sieCI6MjI1LjY1NjI1LCJ5IjoxNTkuODg1NTM0NTkxMTk0OTh9LHsieCI6MTA3LjIxODc1LCJ5IjoyMTl9LHsieCI6MTA3LjIxODc1LCJ5IjoyNTZ9XQ==" data-look="classic" marker-end="url(#mermaid-1797726024096_flowchart-v2-pointEnd)"></path><path d="M355.656,182L355.656,188.167C355.656,194.333,355.656,206.667,355.656,218.333C355.656,230,355.656,241,355.656,246.5L355.656,252" id="mermaid-1797726024096-L_CAT_ICED_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_CAT_ICED_0" data-points="W3sieCI6MzU1LjY1NjI1LCJ5IjoxODJ9LHsieCI6MzU1LjY1NjI1LCJ5IjoyMTl9LHsieCI6MzU1LjY1NjI1LCJ5IjoyNTZ9XQ==" data-look="classic" marker-end="url(#mermaid-1797726024096_flowchart-v2-pointEnd)"></path><path d="M485.656,159.886L505.396,169.738C525.135,179.59,564.615,199.295,584.354,214.648C604.094,230,604.094,241,604.094,246.5L604.094,252" id="mermaid-1797726024096-L_CAT_TUI_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_CAT_TUI_0" data-points="W3sieCI6NDg1LjY1NjI1LCJ5IjoxNTkuODg1NTM0NTkxMTk0OTh9LHsieCI6NjA0LjA5Mzc1LCJ5IjoyMTl9LHsieCI6NjA0LjA5Mzc1LCJ5IjoyNTZ9XQ==" data-look="classic" marker-end="url(#mermaid-1797726024096_flowchart-v2-pointEnd)"></path></g><g class="edgeLabels"><g class="edgeLabel" transform="translate(107.21875, 219)"><g class="label" data-id="L_CAT_GUI_0" transform="translate(-54.234375, -12)"><foreignobject width="108.46875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>structured DTO</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(355.65625, 219)"><g class="label" data-id="L_CAT_ICED_0" transform="translate(-38.9609375, -12)"><foreignobject width="77.921875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>direct Rust</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(604.09375, 219)"><g class="label" data-id="L_CAT_TUI_0" transform="translate(-38.9609375, -12)"><foreignobject width="77.921875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>direct Rust</p></span></div></foreignobject></g></g></g><g class="nodes"><g class="node default deep" id="mermaid-1797726024096-flowchart-CAT-0" data-look="classic" transform="translate(355.65625, 95)"><rect class="basic label-container" style="fill:#0f172a !important;stroke:#0f172a !important;stroke-width:2px !important" x="-130" y="-87" width="260" height="174"></rect><g class="label" style="color:#f8fafc !important" transform="translate(-100, -72)"><rect></rect><foreignobject width="200" height="144"><div style="color: rgb(248, 250, 252) !important; display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#f8fafc !important" class="nodeLabel "><p>Deep Report Catalog Module<br>dir collection, sort, Display Content<br>per-dir NEW baselines and pruning</p></span></div></foreignobject></g></g><g class="node default thin " id="mermaid-1797726024096-flowchart-GUI-2" data-look="classic" transform="translate(107.21875, 295)"><rect class="basic label-container" style="fill:#f8fafc !important;stroke:#64748b !important" x="-99.21875" y="-39" width="198.4375" height="78"></rect><g class="label" style="color:#0f172a !important" transform="translate(-69.21875, -24)"><rect></rect><foreignobject width="138.4375" height="48"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>classic-gui<br>Display Layout only</p></span></div></foreignobject></g></g><g class="node default thin " id="mermaid-1797726024096-flowchart-ICED-4" data-look="classic" transform="translate(355.65625, 295)"><rect class="basic label-container" style="fill:#f8fafc !important;stroke:#64748b !important" x="-99.21875" y="-39" width="198.4375" height="78"></rect><g class="label" style="color:#0f172a !important" transform="translate(-69.21875, -24)"><rect></rect><foreignobject width="138.4375" height="48"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>classic-iced<br>Display Layout only</p></span></div></foreignobject></g></g><g class="node default thin " id="mermaid-1797726024096-flowchart-TUI-6" data-look="classic" transform="translate(604.09375, 295)"><rect class="basic label-container" style="fill:#f8fafc !important;stroke:#64748b !important" x="-99.21875" y="-39" width="198.4375" height="78"></rect><g class="label" style="color:#0f172a !important" transform="translate(-69.21875, -24)"><rect></rect><foreignobject width="138.4375" height="48"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>classic-tui<br>Display Layout only</p></span></div></foreignobject></g></g></g></g></g><defs><filter id="mermaid-1797726024096-drop-shadow" height="130%" width="130%"><fedropshadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><defs><filter id="mermaid-1797726024096-drop-shadow-small" height="150%" width="150%"><fedropshadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><lineargradient id="mermaid-1797726024096-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></lineargradient></svg></pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid sm:grid-cols-2 gap-4 text-sm">
+            <div>
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-1">Problem</p>
+              <p class="text-slate-700">The shallow FFI adapter discards parsed timestamps, sizes, and multi-directory ordering, forcing all three interactive frontends to re-implement Autoscan Report discovery, baseline tracking, and formatting—creating live sort-clobber and timestamp-regex bugs in <code class="font-mono text-xs">classic-gui</code>.</p>
+            </div>
+            <div>
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-1">Solution</p>
+              <p class="text-slate-700">Deepen <code class="font-mono text-xs">report_discovery</code> to own directory collection, canonical path keys, formatted size and timestamp Display Content, and per-directory <code class="font-mono text-xs">NEW</code>-badge session baselines, bridged as one structured projection.</p>
+            </div>
+          </div>
+
+          <div>
+            <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-2">Wins</p>
+            <ul class="flex flex-wrap gap-2 text-xs">
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">locality: sort and regex fixes once</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">leverage: one interface, three frontends</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">tests hit one TempDir seam</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">shrinks results/mod.rs and 4 C++ files</li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Candidate 2 -->
+        <article id="candidate-2" class="rounded-xl border border-stone-200 bg-white shadow-sm p-6 sm:p-8 space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="text-xl font-serif font-semibold text-slate-900">2. Deepen game-target backups and collapse <code class="font-mono text-lg">classic-resource-core</code></h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-stone-100 text-stone-700 border border-stone-200">local-substitutable</span>
+            </div>
+          </div>
+
+          <ul class="font-mono text-xs text-slate-600 bg-stone-50 rounded-lg border border-stone-200 p-3.5 grid sm:grid-cols-2 gap-x-4 gap-y-1">
+            <li>business-logic/classic-resource-core/src/backup.rs</li>
+            <li>business-logic/classic-resource-core/src/lib.rs (514 LOC, 0 callers)</li>
+            <li>business-logic/classic-resource-core/src/version_backup.rs (402 LOC, 0 callers)</li>
+            <li>cpp-bindings/classic-cpp-bridge/src/files.rs (CxxBackupManager)</li>
+            <li>classic-gui/src/controllers/backupcontroller.cpp</li>
+            <li>classic-gui/src/app/mainwindow.cpp (onOpenBackupsFolder)</li>
+            <li>ui-applications/classic-iced/src/workspaces/backups/workflow.rs</li>
+            <li>ui-applications/classic-tui/src/app/backup_workflow.rs</li>
+          </ul>
+
+          <!-- Pattern 2: Hand-built Boxes & Arrows -->
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="diagram-panel rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-3">Before · Shallow handle, 3 leaking callers, 73% dead crate</p>
+              <div class="relative flex-1 bg-white rounded-md border border-stone-200 p-4 flex flex-col justify-between gap-3">
+                <div class="grid grid-cols-3 gap-2 text-center">
+                  <div class="rounded border border-red-300 bg-red-50/70 p-2">
+                    <div class="text-[10px] uppercase tracking-wider font-semibold text-red-900">classic-gui</div>
+                    <div class="text-[10px] text-red-700 font-mono mt-0.5">"CLASSIC Backups"<br>space bug + 5 FFI</div>
+                  </div>
+                  <div class="rounded border border-red-300 bg-red-50/70 p-2">
+                    <div class="text-[10px] uppercase tracking-wider font-semibold text-red-900">classic-tui</div>
+                    <div class="text-[10px] text-red-700 font-mono mt-0.5">fallback writes to<br>Installation Root</div>
+                  </div>
+                  <div class="rounded border border-amber-300 bg-amber-50/70 p-2">
+                    <div class="text-[10px] uppercase tracking-wider font-semibold text-amber-900">classic-iced</div>
+                    <div class="text-[10px] text-amber-800 font-mono mt-0.5">4-target loop &amp;<br>own status prose</div>
+                  </div>
+                </div>
+
+                <!-- SVG leak arrows -->
+                <svg viewBox="0 0 360 34" class="w-full h-8 overflow-visible" aria-hidden="true">
+                  <line x1="55" y1="0" x2="110" y2="28" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="4 3"></line>
+                  <line x1="180" y1="0" x2="180" y2="28" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="4 3"></line>
+                  <line x1="305" y1="0" x2="235" y2="28" stroke="#d97706" stroke-width="1.8" stroke-dasharray="4 3"></line>
+                  <polygon points="107,23 115,31 103,31" fill="#dc2626"></polygon>
+                  <polygon points="176,24 180,32 184,24" fill="#dc2626"></polygon>
+                  <polygon points="239,23 230,31 243,31" fill="#d97706"></polygon>
+                </svg>
+
+                <div class="grid grid-cols-3 gap-2 items-stretch">
+                  <div class="col-span-2 rounded border border-slate-400 bg-white p-2.5">
+                    <div class="text-[10px] uppercase tracking-wider font-semibold text-slate-800">backup.rs (shallow)</div>
+                    <div class="text-[10px] text-red-700 font-mono mt-1">• wipes old backup before match<br>• skips enbseries/ dir (is_file)<br>• narrow case-sensitive XSE globs</div>
+                  </div>
+                  <div class="rounded border border-dashed border-stone-300 bg-stone-100 p-2 flex flex-col justify-center text-center opacity-75">
+                    <div class="text-[10px] uppercase tracking-wider font-semibold text-stone-500">Dead · 916 LOC</div>
+                    <div class="text-[10px] font-mono text-stone-500 mt-1">lib.rs (514)<br>version_backup (402)</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-panel rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <p class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-3">After · One deep stateless backup module</p>
+              <div class="flex-1 bg-white rounded-md border border-stone-200 p-4 flex flex-col justify-between gap-3">
+                <div class="grid grid-cols-3 gap-2 text-center">
+                  <div class="rounded border border-slate-300 bg-slate-50 p-2 text-[10px] uppercase tracking-wider font-semibold text-slate-700">classic-gui</div>
+                  <div class="rounded border border-slate-300 bg-slate-50 p-2 text-[10px] uppercase tracking-wider font-semibold text-slate-700">classic-tui</div>
+                  <div class="rounded border border-slate-300 bg-slate-50 p-2 text-[10px] uppercase tracking-wider font-semibold text-slate-700">classic-iced</div>
+                </div>
+
+                <div class="border-t-2 border-dashed border-slate-300 relative my-1">
+                  <span class="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-white px-2 text-[10px] uppercase tracking-wider text-slate-500 font-mono">stateless seam</span>
+                </div>
+
+                <div class="rounded-lg border-2 border-slate-900 deep-box text-slate-100 p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold">Game-Target Backup Module</span>
+                    <span class="text-[10px] font-mono text-emerald-300">deep · 0 dead deps</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5 text-[10px] font-mono text-slate-300">
+                    <div class="rounded bg-slate-800/80 border border-slate-700 px-2 py-1">reject unset game_root</div>
+                    <div class="rounded bg-slate-800/80 border border-slate-700 px-2 py-1">stage-then-swap copy</div>
+                    <div class="rounded bg-slate-800/80 border border-slate-700 px-2 py-1">recursive enbseries/ + XSE</div>
+                    <div class="rounded bg-slate-800/80 border border-slate-700 px-2 py-1">4-target refresh + open dir</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid sm:grid-cols-2 gap-4 text-sm">
+            <div>
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-1">Problem</p>
+              <p class="text-slate-700"><code class="font-mono text-xs">classic-resource-core</code> is 73% zero-caller code while its shallow <code class="font-mono text-xs">BackupManager</code> leaks path and workflow invariants—causing <code class="font-mono text-xs">classic-gui</code> to open <code class="font-mono text-xs">CLASSIC Backups</code> instead of <code class="font-mono text-xs">CLASSIC_Backups</code>, <code class="font-mono text-xs">classic-tui</code> to target <code class="font-mono text-xs">Installation Root</code>, and <code class="font-mono text-xs">create_backup</code> to wipe prior backups before checking matches.</p>
+            </div>
+            <div>
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-1">Solution</p>
+              <p class="text-slate-700">Retire the 916 LOC of unused resource/version-backup modules and opaque <code class="font-mono text-xs">CxxBackupManager</code>, deepening <code class="font-mono text-xs">backup.rs</code> into one stateless module owning root validation, stage-then-swap copies, directory patterns, 4-target snapshots, and open-folder preparation.</p>
+            </div>
+          </div>
+
+          <div>
+            <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-2">Wins</p>
+            <ul class="flex flex-wrap gap-2 text-xs">
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">locality: fixes 4 active safety bugs</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">deletes 916 LOC and 5 FFI handles</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">drops walkdir, regex, serde deps</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">leverage: one interface across 3 UIs</li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Candidate 3 -->
+        <article id="candidate-3" class="rounded-xl border border-stone-200 bg-white shadow-sm p-6 sm:p-8 space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="text-xl font-serif font-semibold text-slate-900">3. Collapse fragmented game-path, XSE Folder, and custom-scan seams</h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-stone-100 text-stone-700 border border-stone-200">local-substitutable</span>
+            </div>
+          </div>
+
+          <ul class="font-mono text-xs text-slate-600 bg-stone-50 rounded-lg border border-stone-200 p-3.5 grid sm:grid-cols-2 gap-x-4 gap-y-1">
+            <li>business-logic/classic-xse-core/src/lib.rs (707 LOC)</li>
+            <li>business-logic/classic-path-core/src/* (10 files, 2,376 LOC)</li>
+            <li>business-logic/classic-scangame-core/src/xse_folder.rs</li>
+            <li>business-logic/classic-scanlog-core/src/custom_scan.rs</li>
+            <li>cpp-bindings/classic-cpp-bridge/src/path.rs</li>
+            <li>classic-gui/src/core/gamepathutils.h</li>
+            <li>classic-gui/src/app/{mainwindow,settingsdialog}.cpp</li>
+            <li>ui-applications/classic-iced/src/{shell/modals,workspaces/settings/draft}.rs</li>
+          </ul>
+
+          <!-- Pattern 3: Cross-section bands -->
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="diagram-panel rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-3">Before · One domain split across 5 thin crates &amp; C++</p>
+              <div class="flex-1 flex flex-col justify-center gap-2">
+                <div class="min-h-[2.75rem] py-1.5 border-l-4 border-red-500 bg-white rounded-r border border-stone-200 px-3 flex items-center justify-between gap-2">
+                  <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-800 whitespace-nowrap">classic-gui + gamepathutils.h</span>
+                  <span class="text-[10px] font-mono text-red-700 text-right">skips Simplified Logs · FO4-only</span>
+                </div>
+                <div class="min-h-[2.75rem] py-1.5 border-l-4 border-amber-500 bg-white rounded-r border border-stone-200 px-3 flex items-center justify-between gap-2">
+                  <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-800 whitespace-nowrap">classic-cpp-bridge::path</span>
+                  <span class="text-[10px] font-mono text-slate-500 text-right">2 shallow primitives</span>
+                </div>
+                <div class="min-h-[2.75rem] py-1.5 border-l-4 border-amber-500 bg-white rounded-r border border-stone-200 px-3 flex items-center justify-between gap-2">
+                  <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-800 whitespace-nowrap">scangame::xse_folder.rs</span>
+                  <span class="text-[10px] font-mono text-slate-500 text-right">pass-through XseGameLocalFacts</span>
+                </div>
+                <div class="min-h-[2.75rem] py-1.5 border-l-4 border-slate-400 bg-white rounded-r border border-stone-200 px-3 flex items-center justify-between gap-2">
+                  <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-800 whitespace-nowrap">classic-xse-core</span>
+                  <span class="text-[10px] font-mono text-slate-500 text-right">1 real caller + 1-line Iced leak</span>
+                </div>
+                <div class="min-h-[2.75rem] py-1.5 border-l-4 border-red-500 bg-white rounded-r border border-stone-200 px-3 flex items-center justify-between gap-2">
+                  <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-800 whitespace-nowrap">classic-path-core (10 files)</span>
+                  <span class="text-[10px] font-mono text-red-700 text-right">871-LOC 1-caller INI · configparser 3.1</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-panel rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <p class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-3">After · Two deep domain seams, 2 crates retired</p>
+              <div class="flex-1 flex flex-col justify-center gap-4">
+                <div class="border-l-4 border-emerald-400 deep-box text-slate-100 rounded-r-lg p-4 space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold">classic-scangame-core (deep)</span>
+                    <span class="text-[10px] font-mono text-emerald-300">0 translation shims</span>
+                  </div>
+                  <p class="text-xs text-slate-300 font-mono">Game Setup Intake · Game/Docs discovery · unified INI checks · XSE Folder directly from Game Local Facts &amp; Version Registry · multi-game exe normalization</p>
+                </div>
+                <div class="border-l-4 border-emerald-500 bg-white rounded-r-lg border border-slate-300 p-4 space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-slate-900">classic-scanlog-core::custom_scan</span>
+                    <span class="text-[10px] font-mono text-emerald-700">all 6 folder rules</span>
+                  </div>
+                  <p class="text-xs text-slate-600 font-mono">Bridged directly to classic-gui (enforces Simplified Logs &amp; absolute path); retires classic::path, gamepathutils.h, and zero-caller Python validators.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid sm:grid-cols-2 gap-4 text-sm">
+            <div>
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-1">Problem</p>
+              <p class="text-slate-700">Resolving game folders, INIs, and XSE Folder bounces across four Rust crates, a shadow <code class="font-mono text-xs">XseGameLocalFacts</code> adapter, and shallow C++ helpers—leaving <code class="font-mono text-xs">classic-gui</code> blind to Simplified Logs and pinned to Fallout 4 in Settings save.</p>
+            </div>
+            <div>
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-1">Solution</p>
+              <p class="text-slate-700">Absorb <code class="font-mono text-xs">classic-xse-core</code> and <code class="font-mono text-xs">classic-path-core</code> into <code class="font-mono text-xs">classic-scangame-core</code> (keeping two tiny pure path helpers in foundation), route Settings save through <code class="font-mono text-xs">normalize_accepted_game_setup_paths</code>, and replace <code class="font-mono text-xs">classic::path</code> with <code class="font-mono text-xs">validate_custom_scan_folder</code>.</p>
+            </div>
+          </div>
+
+          <div>
+            <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-2">Wins</p>
+            <ul class="flex flex-wrap gap-2 text-xs">
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">retires 2 crates and classic::path</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">locality: Simplified Logs enforced in GUI</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">eliminates XseGameLocalFacts translation shim</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">unifies configparser on workspace version</li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Candidate 4 -->
+        <article id="candidate-4" class="rounded-xl border border-stone-200 bg-white shadow-sm p-6 sm:p-8 space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="text-xl font-serif font-semibold text-slate-900">4. Slim <code class="font-mono text-lg">classic-shared-core</code> and retire the process-global YAML cache</h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-stone-100 text-stone-700 border border-stone-200">in-process</span>
+            </div>
+          </div>
+
+          <ul class="font-mono text-xs text-slate-600 bg-stone-50 rounded-lg border border-stone-200 p-3.5 grid sm:grid-cols-2 gap-x-4 gap-y-1">
+            <li>foundation/classic-shared-core/Cargo.toml</li>
+            <li>foundation/classic-shared-core/src/{performance_core,strings_core,errors}.rs</li>
+            <li>foundation/classic-shared-core/src/path_core.rs &amp; path_core/validation.rs</li>
+            <li>foundation/classic-shared-core/src/yaml/{file_cache,loader,operations}.rs</li>
+            <li>foundation/classic-shared-core/src/version.rs &amp; version/pe_version.rs</li>
+            <li>business-logic/classic-config-core/src/game_local.rs</li>
+          </ul>
+
+          <!-- Pattern 4: Mass Diagram -->
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="diagram-panel rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-3">Before · Wide shallow interface (47% zero-caller) &amp; global state</p>
+              <div class="flex-1 bg-white rounded-md border border-stone-200 p-4 flex flex-col justify-center">
+                <div class="w-full rounded-t-md border-2 border-red-400 bg-red-50/80 p-3 space-y-1.5">
+                  <div class="flex justify-between items-center">
+                    <span class="text-xs uppercase tracking-wider font-semibold text-red-900">Bloated Interface · ~2,200+ dead LOC</span>
+                    <span class="text-[10px] font-mono text-red-700">47% unused</span>
+                  </div>
+                  <p class="text-[11px] font-mono text-red-800">performance_core (674) · strings_core (178) · errors (318) · PathHandler (351) · 14/15 validation fns · 6/7 yaml loaders · 6/7 version fns · GLOBAL_YAML_CACHE (1 caller)</p>
+                  <p class="text-[10px] font-mono text-red-700 pt-1 border-t border-red-200">Drags: dashmap, rayon, smartstring, lasso, quick_cache, log (+ pelite, semver)</p>
+                </div>
+                <div class="w-full rounded-b-md border-x-2 border-b-2 border-slate-400 bg-slate-100 p-3">
+                  <span class="text-xs uppercase tracking-wider font-semibold text-slate-700">Live Foundation Core</span>
+                  <p class="text-[11px] font-mono text-slate-600 mt-0.5">ONE RUNTIME · GameId · stateless yaml parse/dump · user_cache_root</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-panel rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <p class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-3">After · Narrow stateless foundation interface</p>
+              <div class="flex-1 bg-white rounded-md border border-stone-200 p-4 flex flex-col justify-center items-center">
+                <div class="w-4/5 rounded-t-md border-2 border-slate-900 bg-emerald-50 px-3 py-2 text-center">
+                  <span class="text-xs uppercase tracking-wider font-semibold text-emerald-950">Small Stateless Interface</span>
+                  <p class="text-[10px] font-mono text-emerald-800">get_runtime · GameId · yaml::parse/dump · path_core</p>
+                </div>
+                <div class="w-4/5 rounded-b-md border-x-2 border-b-2 border-slate-900 deep-box text-slate-100 p-4 space-y-2">
+                  <div class="text-xs uppercase tracking-wider font-semibold">High-Leverage Foundation Implementation</div>
+                  <div class="text-[11px] font-mono text-slate-300 space-y-1">
+                    <div>• zero process-global mutable caches</div>
+                    <div>• game_local.rs reads file directly (3 lines)</div>
+                    <div>• drops 7 transitive deps workspace-wide</div>
+                    <div>• PE/semver helpers move to scangame</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid sm:grid-cols-2 gap-4 text-sm">
+            <div>
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-1">Problem</p>
+              <p class="text-slate-700">Nearly half of <code class="font-mono text-xs">classic-shared-core</code> (~2,200 LOC) has zero external callers, drags heavy crates into every workspace member, and keeps a process-global mtime YAML cache alive for one infrequent <code class="font-mono text-xs">read_game_local_facts</code> read.</p>
+            </div>
+            <div>
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-1">Solution</p>
+              <p class="text-slate-700">Retire the zero-caller foundation modules and <code class="font-mono text-xs">GLOBAL_YAML_CACHE</code>, read Game Local Facts statelessly, and move the two single-domain PE/semver helpers out of foundation.</p>
+            </div>
+          </div>
+
+          <div class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+            <strong>ADR-0020 note:</strong> Supersedes ADR-0020's narrow note retaining <code class="font-mono">invalidate_yaml_cache_entry</code>, because ADR-0020 itself deleted <code class="font-mono">persist_game_local_paths</code>—leaving the global cache with zero invalidators and one non-hot reader.
+          </div>
+
+          <div>
+            <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-2">Wins</p>
+            <ul class="flex flex-wrap gap-2 text-xs">
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">deletes ~2,200 LOC of dead surface</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">eliminates global mtime cache races</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">drops 7 transitive foundation deps</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">tests drop global cache resets</li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Candidate 5 -->
+        <article id="candidate-5" class="rounded-xl border border-stone-200 bg-white shadow-sm p-6 sm:p-8 space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="text-xl font-serif font-semibold text-slate-900">5. Slim <code class="font-mono text-lg">classic-cpp-bridge::settings</code> to its consumer-driven interface</h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-stone-100 text-stone-700 border border-stone-200">in-process</span>
+            </div>
+          </div>
+
+          <ul class="font-mono text-xs text-slate-600 bg-stone-50 rounded-lg border border-stone-200 p-3.5 grid sm:grid-cols-2 gap-x-4 gap-y-1">
+            <li>cpp-bindings/classic-cpp-bridge/src/settings.rs (1,078 LOC)</li>
+            <li>cpp-bindings/classic-cpp-bridge/src/settings_tests.rs (1,200 LOC)</li>
+            <li>classic-gui/src/core/guiusersettings.{h,cpp}</li>
+            <li>classic-cli/src/{app_update,yaml_update,user_settings_action}.cpp</li>
+          </ul>
+
+          <!-- Pattern 5: Payload-slice comparison SVG/bars -->
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="diagram-panel rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-3">Before · ~60 unused fields &amp; raw YAML bytes cross the seam</p>
+              <div class="flex-1 bg-white rounded-md border border-stone-200 p-4 flex flex-col justify-center gap-2.5">
+                <div class="text-[11px] font-mono text-slate-500 flex justify-between">
+                  <span>GuiSettingsSnapshotDto + UpdatePreferencesDto</span>
+                  <span class="text-red-700 font-semibold">2,278 LOC</span>
+                </div>
+                <div class="space-y-2">
+                  <div class="flex items-center gap-2">
+                    <div class="w-24 text-[10px] uppercase tracking-wider text-slate-600 font-semibold shrink-0">Used fields</div>
+                    <div class="flex-1 bg-stone-100 rounded h-6 overflow-hidden">
+                      <div class="bg-slate-800 h-full w-1/2 px-2 flex items-center text-[10px] font-mono text-white whitespace-nowrap">~35 read by C++</div>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <div class="w-24 text-[10px] uppercase tracking-wider text-red-700 font-semibold shrink-0">Origins</div>
+                    <div class="flex-1 bg-stone-100 rounded h-6 overflow-hidden">
+                      <div class="bg-red-500 h-full w-5/6 px-2 flex items-center text-[10px] font-mono text-white whitespace-nowrap">27 *_origin fields (0 readers)</div>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <div class="w-24 text-[10px] uppercase tracking-wider text-red-700 font-semibold shrink-0">YAML bytes</div>
+                    <div class="flex-1 bg-stone-100 rounded h-6 overflow-hidden">
+                      <div class="bg-red-600 h-full w-full px-2 flex items-center text-[10px] font-mono text-white whitespace-nowrap">original_content: Vec&lt;u8&gt; every open</div>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <div class="w-24 text-[10px] uppercase tracking-wider text-red-700 font-semibold shrink-0">4× meta + TUI</div>
+                    <div class="flex-1 bg-stone-100 rounded h-6 overflow-hidden">
+                      <div class="bg-red-400 h-full w-4/5 px-2 flex items-center text-[10px] font-mono text-white whitespace-nowrap">4× diagnostics/rev + 4 tui_*</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-panel rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <p class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-3">After · Strictly consumer-driven FFI adapter</p>
+              <div class="flex-1 bg-white rounded-md border border-stone-200 p-4 flex flex-col justify-center gap-3">
+                <div class="rounded-lg border-2 border-slate-900 deep-box text-slate-100 p-4 space-y-2.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-semibold">Slim User Settings Adapter</span>
+                    <span class="text-[10px] font-mono text-emerald-300">ADR-0013 exact fit</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2 text-[11px] font-mono text-slate-200">
+                    <div class="rounded bg-slate-800 border border-slate-700 p-2">1× revision, classification, diagnostics</div>
+                    <div class="rounded bg-slate-800 border border-slate-700 p-2">only C++-read fields projected</div>
+                    <div class="rounded bg-slate-800 border border-slate-700 p-2">0 raw YAML byte copies</div>
+                    <div class="rounded bg-slate-800 border border-slate-700 p-2">0 TUI-only or dead origin fields</div>
+                  </div>
+                </div>
+                <p class="text-[11px] font-mono text-slate-500 text-center">Zero logic moves — pure deletion at the FFI seam.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid sm:grid-cols-2 gap-4 text-sm">
+            <div>
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-1">Problem</p>
+              <p class="text-slate-700"><code class="font-mono text-xs">classic-cpp-bridge/src/settings.rs</code> projects ~60 unconsumed conformance-era fields—including raw YAML bytes, 27 origin strings, TUI-only state, and four duplicate copies of snapshot metadata—bloating a thin adapter to 2,278 LOC.</p>
+            </div>
+            <div>
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-1">Solution</p>
+              <p class="text-slate-700">Remove every DTO field with no production C++ caller and hoist shared snapshot metadata once onto <code class="font-mono text-xs">GuiSettingsSnapshotDto</code>.</p>
+            </div>
+          </div>
+
+          <div>
+            <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-2">Wins</p>
+            <ul class="flex flex-wrap gap-2 text-xs">
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">interface shrinks by ~60 dead fields</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">stops copying raw YAML on open</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">cuts ~1,000 LOC of adapter churn</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">tests cover real C++ contracts only</li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Candidate 6 -->
+        <article id="candidate-6" class="rounded-xl border border-stone-200 bg-white shadow-sm p-6 sm:p-8 space-y-6">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="text-xl font-serif font-semibold text-slate-900">6. Collapse <code class="font-mono text-lg">classic-web-core</code> and <code class="font-mono text-lg">classic-message-core</code> to real seams</h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">Worth exploring</span>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-stone-100 text-stone-700 border border-stone-200">in-process</span>
+            </div>
+          </div>
+
+          <ul class="font-mono text-xs text-slate-600 bg-stone-50 rounded-lg border border-stone-200 p-3.5 grid sm:grid-cols-2 gap-x-4 gap-y-1">
+            <li>business-logic/classic-web-core/src/lib.rs (443 LOC, 92% dead)</li>
+            <li>classic-gui/src/app/mainwindow.cpp (hardcoded 9 ArticleLinks)</li>
+            <li>ui-applications/classic-iced/src/workspaces/articles/view.rs</li>
+            <li>ui-applications/classic-iced/src/workspaces/results/mod.rs (URI parser)</li>
+            <li>ui-applications/classic-tui/src/app.rs (unchecked open::that)</li>
+            <li>business-logic/classic-message-core/src/* (6 files, 1,172 LOC)</li>
+            <li>cpp-bindings/classic-cpp-bridge/src/message.rs (sole caller)</li>
+          </ul>
+
+          <!-- Pattern 6: Call-graph collapse -->
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="diagram-panel rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-3">Before · Dead Python-era crates &amp; duplicated link handling</p>
+              <div class="flex-1 bg-white rounded-md border border-stone-200 p-3.5 flex flex-col justify-between gap-2.5">
+                <div class="rounded border border-red-300 bg-red-50/60 p-2.5 space-y-1.5">
+                  <div class="text-[10px] uppercase tracking-wider font-semibold text-red-900">Links &amp; Articles (fragmented)</div>
+                  <div class="grid grid-cols-2 gap-1.5 text-[10px] font-mono">
+                    <div class="rounded bg-white border border-stone-200 p-1.5 text-stone-500">web-core: 92% dead<br>stale "8.0.0" UA</div>
+                    <div class="rounded bg-white border border-red-200 p-1.5 text-red-800">GUI: 9 hardcoded URLs<br>Iced: index 0..=8 match</div>
+                    <div class="rounded bg-white border border-red-200 p-1.5 text-red-800">Iced: 140-LOC URI parse</div>
+                    <div class="rounded bg-white border border-red-200 p-1.5 text-red-800">TUI: unchecked open::that</div>
+                  </div>
+                </div>
+                <div class="rounded border border-dashed border-stone-300 bg-stone-50 p-2.5 space-y-1">
+                  <div class="text-[10px] uppercase tracking-wider font-semibold text-stone-700">classic-message-core · 1 adapter seam</div>
+                  <div class="text-[10px] font-mono text-stone-600">6 files (1,172 LOC) · 85% dead (Message, MessageType, formatter) → 1 caller: bridge/message.rs</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-panel rounded-lg border border-stone-200 bg-stone-50/70 p-4 flex flex-col">
+              <p class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-3">After · Collapsed curated-links module &amp; single-adapter logging</p>
+              <div class="flex-1 bg-white rounded-md border border-stone-200 p-3.5 flex flex-col justify-between gap-2.5">
+                <div class="rounded-lg border-2 border-slate-900 deep-box text-slate-100 p-3 space-y-2">
+                  <div class="text-xs uppercase tracking-wider font-semibold">Curated Links &amp; Safe URI Module</div>
+                  <div class="grid grid-cols-2 gap-1.5 text-[10px] font-mono text-slate-300">
+                    <div class="rounded bg-slate-800/80 border border-slate-700 p-1.5">title, url, host, category, desc</div>
+                    <div class="rounded bg-slate-800/80 border border-slate-700 p-1.5">SafeLinkTarget via url crate</div>
+                  </div>
+                  <div class="text-[10px] font-mono text-emerald-300">Shared by Iced, TUI (now scheme-checked), and GUI</div>
+                </div>
+                <div class="rounded border border-slate-300 bg-slate-50 p-2.5">
+                  <div class="text-[10px] uppercase tracking-wider font-semibold text-slate-800">bridge/message.rs (~80 LOC)</div>
+                  <div class="text-[10px] font-mono text-slate-600">Absorbs env_logger init + redaction directly; retires 6-file crate &amp; serde dep.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid sm:grid-cols-2 gap-4 text-sm">
+            <div>
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-1">Problem</p>
+              <p class="text-slate-700">Two legacy crates are ~85–92% dead while curated articles are duplicated in C++ and index-coupled in Iced, 140 LOC of URI parsing is hand-rolled in Iced, TUI opens links unchecked, and <code class="font-mono text-xs">classic-message-core</code> spans 6 files for one bridge adapter.</p>
+            </div>
+            <div>
+              <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-1">Solution</p>
+              <p class="text-slate-700">Consolidate curated article metadata and <code class="font-mono text-xs">url</code>-backed safe link classification into one small module shared by all three frontends, and fold the ~80 used lines of <code class="font-mono text-xs">classic-message-core</code> directly into <code class="font-mono text-xs">classic-cpp-bridge/src/message.rs</code>.</p>
+            </div>
+          </div>
+
+          <div class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+            <strong>Contract check:</strong> Confirm whether any external log parser relies on <code class="font-mono">docs/logging_contract.md</code>'s <code class="font-mono">classic.startup.binding_contract.*</code> events before retiring those three startup log calls alongside <code class="font-mono">classic-message-core</code>.
+          </div>
+
+          <div>
+            <p class="text-xs uppercase tracking-wider font-semibold text-stone-500 mb-2">Wins</p>
+            <ul class="flex flex-wrap gap-2 text-xs">
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">locality: link safety enforced in TUI</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">removes 140-LOC hand-rolled URI parser</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">retires 1-adapter crate (1,172 LOC)</li>
+              <li class="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">eliminates C++ URL table &amp; index match</li>
+            </ul>
+          </div>
+        </article>
+      </section>
+
+      <!-- Top Recommendation -->
+      <section id="top-recommendation">
+        <div class="rounded-xl border-2 border-slate-900 deep-box text-slate-100 p-8 space-y-3 shadow-md">
+          <p class="text-xs uppercase tracking-widest text-emerald-300 font-mono">Top Recommendation</p>
+          <h2 class="text-2xl font-serif font-semibold">Deepen Autoscan Report discovery and session tracking</h2>
+          <p class="text-slate-300 text-sm max-w-3xl">It sits squarely in the workspace's highest-churn area (<code class="font-mono text-emerald-200">classic-iced</code> + <code class="font-mono text-emerald-200">classic-scanlog-core</code> + <code class="font-mono text-emerald-200">classic-gui</code>), pays back across all three interactive frontends through one deep interface, shrinks Iced's largest workspace module, and fixes active sorting and timestamp-parsing bugs in <code class="font-mono text-emerald-200">classic-gui</code>.</p>
+          <div class="pt-2">
+            <a href="file:///C:/Users/evild/AppData/Local/Temp/architecture-review-20261219-161649.html#candidate-1" class="inline-flex items-center gap-1.5 text-xs uppercase tracking-wider font-semibold text-emerald-300 hover:text-emerald-200 underline underline-offset-4">Jump to Candidate 1 →</a>
+          </div>
+        </div>
+      </section>
+    </main>
+  
+
+<div class="mermaidTooltip" style="opacity: 0; position: absolute; text-align: center; max-width: 200px; padding: 2px; font-size: 12px; background: rgb(255, 255, 222); border: 1px solid rgb(51, 51, 51); border-radius: 2px; pointer-events: none; z-index: 100;"></div></body></html>
