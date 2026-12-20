@@ -35,7 +35,7 @@ use crate::shell::workflow as shell_workflow;
 use crate::single_instance;
 use crate::theme;
 use crate::widgets::modal::modal_overlay;
-use crate::workspaces::backups::{self, BackupOperationKind, BackupsContext, BackupsWorkspace};
+use crate::workspaces::backups::{self, BackupOperation, BackupsContext, BackupsWorkspace};
 use crate::workspaces::papyrus::{self, PapyrusContext, PapyrusWorkspace};
 use crate::workspaces::results::{self, ResultsContext, ResultsWorkspace};
 use crate::workspaces::scan::{self, ScanContext, ScanWorkspace};
@@ -1447,7 +1447,7 @@ impl App {
                 };
                 let outcome =
                     self.backups
-                        .confirm_operation(BackupOperationKind::Create, backup_type, ctx);
+                        .confirm_operation(BackupOperation::Create, backup_type, ctx);
                 self.apply_backups_outcome(outcome)
             }
             DecisionKind::RestoreBackup { backup_type } => {
@@ -1459,7 +1459,7 @@ impl App {
                 };
                 let outcome =
                     self.backups
-                        .confirm_operation(BackupOperationKind::Restore, backup_type, ctx);
+                        .confirm_operation(BackupOperation::Restore, backup_type, ctx);
                 self.apply_backups_outcome(outcome)
             }
             DecisionKind::RemoveBackup { backup_type } => {
@@ -1471,7 +1471,7 @@ impl App {
                 };
                 let outcome =
                     self.backups
-                        .confirm_operation(BackupOperationKind::Remove, backup_type, ctx);
+                        .confirm_operation(BackupOperation::Remove, backup_type, ctx);
                 self.apply_backups_outcome(outcome)
             }
         }

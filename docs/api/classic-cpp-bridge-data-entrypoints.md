@@ -17,7 +17,7 @@ Reference: [`AGENTS.md`](../../AGENTS.md).
 |---|---|---|
 | `classic::settings` | `src/settings.rs` | typed User Settings snapshots, single-pass interactive startup, silent migration, unified post-consent and current-document commits, and frontend geometry transitions |
 | `classic::config` | `src/config.rs` | Installation Root discovery, Game Local YAML path persistence, and Installed YAML Data Help popup loading |
-| `classic::files` | `src/files.rs` | game-target backup (`CxxBackupManager`), stateful **Autoscan Report Catalog** (`CxxReportCatalog`), and encoding-aware report reading (delegating to `classic_scanlog_core::report_discovery`, [ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md)) |
+| `classic::files` | `src/files.rs` | stateless game-target backup (`create_game_backup`, `restore_game_backup`, `remove_game_backup`, `prepare_open_backups_dir`; [ADR-0026](../adr/0026-deepen-stateless-game-target-backups.md)), stateful **Autoscan Report Catalog** (`CxxReportCatalog`), and encoding-aware report reading (delegating to `classic_scanlog_core::report_discovery`, [ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md)) |
 | `classic::markdown` | `src/markdown.rs` | Qt dark-theme HTML rendering via `pulldown-cmark` (delegating report Markdown normalization to `classic_scan_presentation::normalize_report_content`) |
 | `classic::scanner` | `src/scanner.rs` | final tagged Crash Log Scan Run contract, the Crash Log Scan Launch that builds its requests, and Papyrus Monitor polling |
 | `classic::update` | `src/update.rs` | first-party **App Update Notification** and **YAML Data Update Channel** operations projecting frozen **Vocabulary Tokens**, **Display Content**, and **YAML Data Update Approval** (ADR-0018) |
@@ -119,9 +119,7 @@ For the YAML schema and directory contract, see
 
 The files namespace contains the filesystem operations the GUI calls:
 
-- game-target backup management (`backup_manager_*`, `CxxBackupManager`), which
-  delegates to `classic_resource_core::backup`, the owner of the game-target
-  backup since #250
+- stateless game-target backup and Open Backups folder preparation (`create_game_backup`, `restore_game_backup`, `remove_game_backup`, `prepare_open_backups_dir`), delegating directly to `classic_resource_core::backup` ([ADR-0026](../adr/0026-deepen-stateless-game-target-backups.md); `CxxBackupManager` and `backup_manager_*` retired under ADR-0013 / ADR-0026)
 - encoding-aware `read_report_file(...)` (`write_file_string` retired under
   [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md) once Game
   Setup Report persistence moved into `classic::scangame`)

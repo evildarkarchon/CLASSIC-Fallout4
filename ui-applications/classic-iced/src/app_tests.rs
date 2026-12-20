@@ -160,7 +160,7 @@ fn mutual_exclusion_locks_across_scan_yaml_and_backups() {
     app.scan.state.active_scan = scan::ActiveScanKind::Idle;
     app.backups.active_operation = Some(backups::ActiveBackupOperation {
         backup_type: classic_resource_core::BackupType::XSE,
-        kind: backups::BackupOperationKind::Create,
+        kind: backups::BackupOperation::Create,
     });
     assert!(
         app.reduce(Message::Scan(scan::Message::StartGameFilesScan))

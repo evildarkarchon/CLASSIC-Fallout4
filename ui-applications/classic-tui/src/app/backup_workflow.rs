@@ -1,38 +1,43 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use classic_resource_core::{BackupManager, BackupType, resolve_open_backups_dir};
+use classic_resource_core::{
+    BackupOperation, BackupType, execute_backup_operation, inspect_all_backups,
+    prepare_open_backups_dir,
+};
 use classic_shared_core::get_runtime;
 
-use super::{App, AsyncMessage, BACKUP_TYPES, Overlay, STATUS_CLEAR_SECONDS};
+use super::{App, AsyncMessage, Overlay, STATUS_CLEAR_SECONDS};
 
 impl App {
     pub fn backup_select_next(&mut self) {
-        self.backup_selected_row = (self.backup_selected_row + 1) % BACKUP_TYPES.len();
+        self.backup_selected_row = (self.backup_selected_row + 1) % BackupType::ALL.len();
     }
 
     pub fn backup_select_prev(&mut self) {
         self.backup_selected_row = if self.backup_selected_row == 0 {
-            BACKUP_TYPES.len() - 1
+            BackupType::ALL.len() - 1
         } else {
             self.backup_selected_row - 1
         };
     }
 
     pub fn backup_select_row(&mut self, row: usize) {
-        self.backup_selected_row = row.min(BACKUP_TYPES.len() - 1);
+        self.backup_selected_row = row.min(BackupType::ALL.len() - 1);
     }
 
     pub fn refresh_backup_statuses(&mut self) {
+        let Some(game_root) = self.configured_game_root_for_backup() else {
+            self.backup_exists = [false; 4];
+            return;
+        };
         let tx = self.async_tx.clone();
-        let game_root = self.game_root_for_backup();
 
         get_runtime().spawn(async move {
-            let manager = BackupManager::new(game_root, None);
-            let mut statuses = [false; 4];
-            for (index, backup_type) in BACKUP_TYPES.iter().enumerate() {
-                statuses[index] = manager.backup_exists(*backup_type).await.unwrap_or(false);
-            }
+            let statuses = match inspect_all_backups(&game_root).await {
+                Ok(snapshots) => snapshots.map(|s| s.exists),
+                Err(_) => [false; 4],
+            };
             let _ = tx.send(AsyncMessage::BackupStatuses(statuses));
         });
     }
@@ -77,22 +82,24 @@ impl App {
             .game_setup_settings()
             .game_root()
             .map(Path::new);
-        let Some(target) = resolve_open_backups_dir(configured_game_root, Some(&self.classic_root))
-        else {
-            self.scan_status =
-                "Game folder is not configured. Configure the Game Folder in Settings first."
-                    .to_string();
-            self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
-            return;
-        };
-
-        if target.should_create_if_missing()
-            && let Err(error) = std::fs::create_dir_all(target.path())
+        let target = match prepare_open_backups_dir(configured_game_root, Some(&self.classic_root))
         {
-            self.scan_status = format!("Failed to prepare backups folder: {error}");
-            self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
-            return;
-        }
+            Ok(Some(target)) => target,
+            Ok(None) => {
+                self.scan_status =
+                    "Game folder is not configured. Configure the Game Folder in Settings first."
+                        .to_string();
+                self.status_clear_at =
+                    Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
+                return;
+            }
+            Err(error) => {
+                self.scan_status = format!("Failed to prepare backups folder: {error}");
+                self.status_clear_at =
+                    Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
+                return;
+            }
+        };
 
         match (self.folder_opener)(target.path()) {
             Ok(_) => {
@@ -109,70 +116,40 @@ impl App {
     }
 
     fn selected_backup_type(&self) -> BackupType {
-        BACKUP_TYPES[self.backup_selected_row.min(BACKUP_TYPES.len() - 1)]
+        BackupType::ALL[self.backup_selected_row.min(BackupType::ALL.len() - 1)]
     }
 
-    fn game_root_for_backup(&self) -> PathBuf {
+    fn configured_game_root_for_backup(&self) -> Option<PathBuf> {
         self.settings
             .game_setup_settings()
             .game_root()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| self.classic_root.clone())
     }
 
     fn run_backup_operation(&mut self, backup_type: BackupType, operation: BackupOperation) {
-        let tx = self.async_tx.clone();
-        let game_root = self.game_root_for_backup();
-
-        let status = match operation {
-            BackupOperation::Create => format!("Creating {} backup...", backup_type.display_name()),
-            BackupOperation::Restore => {
-                format!("Restoring {} backup...", backup_type.display_name())
-            }
-            BackupOperation::Remove => format!("Removing {} backup...", backup_type.display_name()),
+        let Some(game_root) = self.configured_game_root_for_backup() else {
+            self.scan_status =
+                "Game folder is not configured. Configure the Game Folder in Settings first."
+                    .to_string();
+            self.status_clear_at = Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
+            return;
         };
-        self.scan_status = status;
+        let tx = self.async_tx.clone();
+
+        self.scan_status = format!(
+            "{} {} backup...",
+            operation.in_progress_verb(),
+            backup_type.display_name()
+        );
         self.status_clear_at = None;
 
         get_runtime().spawn(async move {
-            let manager = BackupManager::new(game_root, None);
+            let outcome = execute_backup_operation(&game_root, backup_type, operation).await;
+            let statuses = outcome.refreshed_snapshots.map(|s| s.exists);
 
-            let result_message = match operation {
-                BackupOperation::Create => match manager.create_backup(backup_type).await {
-                    Ok(info) => Ok(format!(
-                        "{} backup created ({} files)",
-                        backup_type.display_name(),
-                        info.file_count
-                    )),
-                    Err(error) => Err(format!(
-                        "Failed to create {} backup: {}",
-                        backup_type.display_name(),
-                        error
-                    )),
-                },
-                BackupOperation::Restore => match manager.restore_backup(backup_type).await {
-                    Ok(count) => Ok(format!(
-                        "{} backup restored ({} files)",
-                        backup_type.display_name(),
-                        count
-                    )),
-                    Err(error) => Err(format!(
-                        "Failed to restore {} backup: {}",
-                        backup_type.display_name(),
-                        error
-                    )),
-                },
-                BackupOperation::Remove => match manager.remove_backup(backup_type).await {
-                    Ok(()) => Ok(format!("{} backup removed", backup_type.display_name())),
-                    Err(error) => Err(format!(
-                        "Failed to remove {} backup: {}",
-                        backup_type.display_name(),
-                        error
-                    )),
-                },
-            };
-
-            match result_message {
+            match outcome.result {
                 Ok(message) => {
                     let _ = tx.send(AsyncMessage::BackupComplete(message));
                 }
@@ -181,18 +158,7 @@ impl App {
                 }
             }
 
-            let mut statuses = [false; 4];
-            for (index, backup_type) in BACKUP_TYPES.iter().enumerate() {
-                statuses[index] = manager.backup_exists(*backup_type).await.unwrap_or(false);
-            }
             let _ = tx.send(AsyncMessage::BackupStatuses(statuses));
         });
     }
-}
-
-#[derive(Clone, Copy)]
-enum BackupOperation {
-    Create,
-    Restore,
-    Remove,
 }

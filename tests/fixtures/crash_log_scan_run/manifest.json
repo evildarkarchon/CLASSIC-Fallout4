@@ -621,8 +621,29 @@
           "pub mod game_files",
           "GameFilesManager",
           "FileOperation",
-          "FileOperationResult"
+          "FileOperationResult",
+          "ResourceType",
+          "ResourceInfo",
+          "ResourceError",
+          "detect_resource_type",
+          "is_supported_resource",
+          "enumerate_resources",
+          "count_resources_by_type",
+          "validate_resource",
+          "VersionBackupManager",
+          "XseVersion",
+          "VersionBackupError",
+          "BackupManager"
         ]
+      },
+      {
+        "path": "business-logic/classic-resource-core/src/version_backup.rs",
+        "symbols": [
+          "VersionBackupManager",
+          "XseVersion",
+          "VersionBackupError"
+        ],
+        "optional": true
       },
       {
         "path": "business-logic/classic-resource-core/src/game_files.rs",
@@ -695,7 +716,13 @@
         "symbols": [
           "write_autoscan_report",
           "write_file_string",
-          "discover_report_files"
+          "discover_report_files",
+          "CxxBackupManager",
+          "backup_manager_new",
+          "backup_manager_exists",
+          "backup_manager_create",
+          "backup_manager_restore",
+          "backup_manager_remove"
         ]
       },
       {

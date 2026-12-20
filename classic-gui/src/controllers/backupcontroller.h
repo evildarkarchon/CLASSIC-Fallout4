@@ -5,12 +5,10 @@
 
 class SignalHub;
 
-/// Controller for file backup, restore, and remove operations.
+/// Controller for game-target file backup, restore, and remove operations.
 ///
-/// Manages the CxxBackupManager for the 4 backup categories (XSE,
-/// ReShade, Vulkan, ENB). Operations are performed synchronously
-/// on the calling thread since they are typically fast; wrap in
-/// QThread if needed for very large backup sets.
+/// Thin Qt wrapper over the stateless `classic::files::*_game_backup` bridge
+/// functions for the 4 backup categories (XSE, ReShade, Vulkan, ENB).
 ///
 /// Backup type strings recognized by the CXX bridge: "xse",
 /// "reshade", "vulkan", "enb".
@@ -23,10 +21,6 @@ public:
     /// @param signalHub Optional SignalHub for global event routing.
     /// @param parent Qt parent object.
     explicit BackupController(const QString& gameRoot, SignalHub* signalHub = nullptr, QObject* parent = nullptr);
-
-    /// Check whether a backup of the given type exists.
-    /// @param backupType One of: "xse", "reshade", "vulkan", "enb".
-    bool backupExists(const QString& backupType) const;
 
     /// @return The game root path this controller was initialized with.
     QString gameRoot() const;
