@@ -1,36 +1,19 @@
 #include "controllers/resultscontroller.h"
 
-#include <algorithm>
-#include <QApplication>
-#include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QProcess>
-#include <QSet>
 #include <QTabWidget>
 #include <QUrl>
 
-#include "core/reportpathkey.h"
 #include "core/rust_qt_bridge.h"
 #include "core/signalhub.h"
 #include "widgets/markdownviewer.h"
 #include "widgets/reportlistwidget.h"
 #include "widgets/reportmetadatawidget.h"
-
-#include "classic_cxx_bridge/files.h"
-#include "rust/cxx.h"
-
-namespace {
-
-QString reportDirKey(const QString& path)
-{
-    return QDir::cleanPath(QFileInfo(path).absoluteFilePath()).toLower();
-}
-
-} // namespace
 
 // ── Construction ───────────────────────────────────────────────────
 
@@ -42,6 +25,7 @@ ResultsController::ResultsController(SignalHub* signalHub, QTabWidget* tabWidget
     , m_reportList(reportList)
     , m_markdownViewer(markdownViewer)
     , m_metadata(metadata)
+    , m_catalog(classic::files::report_catalog_new())
 {
     // Widget signals → controller slots
     connect(m_reportList, &ReportListWidget::reportSelected, this, &ResultsController::onReportSelected);
@@ -67,45 +51,32 @@ ResultsController::ResultsController(SignalHub* signalHub, QTabWidget* tabWidget
 
 void ResultsController::setReportDirectories(const QStringList& dirPaths, const QString& primaryDir)
 {
-    // Remove previous watch paths
-    auto dirs = m_watcher.directories();
-    if (!dirs.isEmpty()) {
-        m_watcher.removePaths(dirs);
-    }
-
-    m_reportDirs.clear();
     m_primaryReportDir = QDir::cleanPath(primaryDir.trimmed());
+    m_fallbackReportDir.clear();
 
     if (!m_primaryReportDir.isEmpty()) {
         // Crash Logs is the primary report source and should always exist.
         QDir().mkpath(m_primaryReportDir);
     }
 
-    QStringList candidateDirs = dirPaths;
+    rust::Vec<rust::String> rustDirs;
     if (!m_primaryReportDir.isEmpty()) {
-        candidateDirs.prepend(m_primaryReportDir);
+        rustDirs.push_back(classic::toRustString(m_primaryReportDir));
     }
 
-    QSet<QString> seen;
-    for (const auto& rawDir : candidateDirs) {
+    for (const auto& rawDir : dirPaths) {
         const QString cleaned = QDir::cleanPath(rawDir.trimmed());
         if (cleaned.isEmpty()) {
             continue;
         }
-
-        const QString key = cleaned.toLower();
-        if (seen.contains(key)) {
-            continue;
+        if (m_fallbackReportDir.isEmpty()) {
+            m_fallbackReportDir = cleaned;
         }
-
-        seen.insert(key);
-        m_reportDirs.append(cleaned);
-
-        if (!m_fileWatchingPaused && QDir(cleaned).exists()) {
-            m_watcher.addPath(cleaned);
-        }
+        rustDirs.push_back(classic::toRustString(cleaned));
     }
 
+    m_hasConfiguredDirs = !rustDirs.empty();
+    classic::files::report_catalog_set_directories(*m_catalog, rustDirs);
     refreshReports();
 }
 
@@ -116,29 +87,45 @@ void ResultsController::setAutoSwitchToResults(bool enabled)
 
 void ResultsController::refreshReports()
 {
-    if (m_reportDirs.isEmpty()) {
+    if (!m_hasConfiguredDirs) {
+        syncWatcherDirectories({});
+        m_entries.clear();
         m_reportList->clearReports();
         m_markdownViewer->clear();
         m_metadata->clear();
         return;
     }
 
-    seedBaselinesForCurrentDirectories();
-    QStringList reports = discoverReports();
+    const QString currentPath = m_reportList->currentReportPath();
+    const auto refreshed = classic::files::report_catalog_refresh(*m_catalog, classic::toRustString(currentPath));
 
-    QSet<QString> newPaths;
-    for (const auto& path : reports) {
-        if (!m_baselineReports.contains(classic::gui::reportPathKey(path))) {
-            newPaths.insert(path);
-        }
+    QStringList watchableDirs;
+    watchableDirs.reserve(static_cast<int>(refreshed.watchable_directories.size()));
+    for (const auto& dir : refreshed.watchable_directories) {
+        watchableDirs.append(QDir::cleanPath(classic::toQString(dir)));
+    }
+    syncWatcherDirectories(watchableDirs);
+
+    QVector<ReportListEntry> entries;
+    entries.reserve(static_cast<int>(refreshed.entries.size()));
+    for (const auto& row : refreshed.entries) {
+        ReportListEntry entry;
+        entry.path = QDir::cleanPath(classic::toQString(row.path));
+        entry.filename = classic::toQString(row.filename);
+        entry.displayTimestamp = classic::toQString(row.display_timestamp);
+        entry.displaySize = classic::toQString(row.display_size);
+        entry.isNew = row.is_new;
+        entries.append(std::move(entry));
     }
 
-    m_reportList->setReports(reports, newPaths);
+    m_entries = entries;
+    m_reportList->setReports(m_entries);
 
-    // Clear the viewer if the list is empty
-    if (reports.isEmpty()) {
+    if (m_entries.isEmpty() || refreshed.selected_disappeared) {
         m_markdownViewer->clear();
         m_metadata->clear();
+    } else if (refreshed.selected_overwritten && !currentPath.isEmpty()) {
+        loadReportIntoViewer(currentPath);
     }
 }
 
@@ -146,26 +133,17 @@ void ResultsController::refreshReports()
 
 void ResultsController::onReportSelected(const QString& filePath)
 {
-    // Use Rust's encoding-detecting file reader for crash logs that
-    // may contain mixed encodings (UTF-8, UTF-16, Latin-1, etc.)
-    QString content;
-    try {
-        auto rustContent = classic::files::read_report_file(classic::toRustString(filePath));
-        content = classic::toQString(rustContent);
-    } catch (const rust::Error&) {
-        m_markdownViewer->clear();
-        m_metadata->clear();
-        return;
+    if (classic::files::report_catalog_mark_read(*m_catalog, classic::toRustString(filePath))) {
+        for (auto& entry : m_entries) {
+            if (entry.path == filePath) {
+                entry.isNew = false;
+                break;
+            }
+        }
+        m_reportList->markReportRead(filePath);
     }
 
-    // Update markdown viewer
-    m_markdownViewer->setMarkdownContent(content);
-
-    // Extract and set metadata
-    QFileInfo info(filePath);
-    QString date = ReportMetadataWidget::extractDate(info.fileName());
-    QString size = ReportMetadataWidget::formatFileSize(info.size());
-    m_metadata->setMetadata(date, size);
+    loadReportIntoViewer(filePath);
 }
 
 void ResultsController::onDeleteReport(const QString& filePath)
@@ -181,6 +159,7 @@ void ResultsController::onDeleteReport(const QString& filePath)
 
     QFile file(filePath);
     if (file.remove()) {
+        classic::files::report_catalog_remove_deleted(*m_catalog, classic::toRustString(filePath));
         refreshReports();
     } else {
         QMessageBox::warning(qobject_cast<QWidget*>(parent()), QStringLiteral("Delete Failed"),
@@ -204,8 +183,8 @@ void ResultsController::onOpenFolder(const QString& filePath)
     }
 
     QString openDir = m_primaryReportDir;
-    if (openDir.isEmpty() && !m_reportDirs.isEmpty()) {
-        openDir = m_reportDirs.first();
+    if (openDir.isEmpty()) {
+        openDir = m_fallbackReportDir;
     }
 
     if (!openDir.isEmpty()) {
@@ -257,65 +236,54 @@ void ResultsController::onDirectoryChanged()
 
 // ── Helpers ───────────────────────────────────────────────────────
 
-QStringList ResultsController::discoverReports() const
+void ResultsController::syncWatcherDirectories(const QStringList& watchableDirs)
 {
-    // Discover report files in all configured directories.
-    // The Rust helper filters to *-AUTOSCAN.md for each directory.
-    QStringList paths;
-    QSet<QString> seen;
-
-    for (const auto& dir : m_reportDirs) {
-        try {
-            for (const auto& path : discoverReportsInDirectory(dir)) {
-                const QString key = classic::gui::reportPathKey(path);
-                if (seen.contains(key)) {
-                    continue;
-                }
-                seen.insert(key);
-                paths.append(path);
-            }
-        } catch (const rust::Error&) {
-            // Ignore individual directory discovery errors and continue.
-        }
+    m_watchableDirs = watchableDirs;
+    auto current = m_watcher.directories();
+    if (!current.isEmpty()) {
+        m_watcher.removePaths(current);
     }
 
-    // Global newest-first ordering across all directories.
-    std::sort(paths.begin(), paths.end(), [](const QString& a, const QString& b) {
-        return QFileInfo(a).lastModified() > QFileInfo(b).lastModified();
-    });
+    if (m_fileWatchingPaused) {
+        return;
+    }
 
-    return paths;
+    for (const auto& dir : m_watchableDirs) {
+        if (QDir(dir).exists()) {
+            m_watcher.addPath(dir);
+        }
+    }
 }
 
-QStringList ResultsController::discoverReportsInDirectory(const QString& dir) const
+void ResultsController::loadReportIntoViewer(const QString& filePath)
 {
-    QStringList paths;
-
-    auto rustPaths = classic::files::discover_report_files(classic::toRustString(dir));
-    for (const auto& rpath : rustPaths) {
-        paths.append(QDir::cleanPath(classic::toQString(rpath)));
+    // Use Rust's encoding-detecting file reader for reports that may contain mixed encodings.
+    QString content;
+    try {
+        auto rustContent = classic::files::read_report_file(classic::toRustString(filePath));
+        content = classic::toQString(rustContent);
+    } catch (const rust::Error&) {
+        m_markdownViewer->clear();
+        m_metadata->clear();
+        return;
     }
 
-    return paths;
-}
+    m_markdownViewer->setMarkdownContent(content);
 
-void ResultsController::seedBaselinesForCurrentDirectories()
-{
-    for (const auto& dir : m_reportDirs) {
-        const QString key = reportDirKey(dir);
-        if (m_baselinedReportDirs.contains(key)) {
-            continue;
-        }
-
-        try {
-            for (const auto& path : discoverReportsInDirectory(dir)) {
-                m_baselineReports.insert(classic::gui::reportPathKey(path));
+    QString date = QStringLiteral("Unknown");
+    QString size = QStringLiteral("--");
+    for (const auto& entry : m_entries) {
+        if (entry.path == filePath) {
+            if (!entry.displayTimestamp.isEmpty()) {
+                date = entry.displayTimestamp;
             }
-            m_baselinedReportDirs.insert(key);
-        } catch (const rust::Error&) {
-            // Retry baseline seeding on the next refresh.
+            if (!entry.displaySize.isEmpty()) {
+                size = entry.displaySize;
+            }
+            break;
         }
     }
+    m_metadata->setMetadata(date, size);
 }
 
 void ResultsController::resumeFileWatching()
@@ -325,7 +293,7 @@ void ResultsController::resumeFileWatching()
     }
 
     m_fileWatchingPaused = false;
-    for (const auto& dir : m_reportDirs) {
+    for (const auto& dir : m_watchableDirs) {
         if (QDir(dir).exists()) {
             m_watcher.addPath(dir);
         }

@@ -58,9 +58,15 @@ fn test_run_game_setup_scan_and_write_report_writes_canonical_hyphenated_report(
     assert!(result.report_written, "error: {}", result.write_error);
     assert!(result.write_error.is_empty());
     assert!(result.report_filename.starts_with("GameFiles-"));
-    assert!(result.report_filename.ends_with("-AUTOSCAN.md"));
+    assert!(result.report_filename.ends_with(".md"));
+    assert!(!result.report_filename.ends_with("-AUTOSCAN.md"));
     assert!(!result.report_filename.contains('_'));
-    assert!(Path::new(&result.report_path).is_file());
+    let report_path = Path::new(&result.report_path);
+    assert_eq!(
+        report_path.parent(),
+        Some(root.path().join("Game Setup Reports").as_path())
+    );
+    assert!(report_path.is_file());
 }
 
 #[test]

@@ -10,7 +10,6 @@
 #include <QWidget>
 
 #include "controllers/resultscontroller.h"
-#include "core/reportpathkey.h"
 #include "core/signalhub.h"
 #include "widgets/markdownviewer.h"
 #include "widgets/reportlistwidget.h"
@@ -33,9 +32,10 @@ private slots:
     void open_folder_falls_back_to_crash_logs_when_selected_report_missing();
     void open_folder_does_not_launch_browser_when_no_report_dirs_exist();
     void baseline_reports_at_startup_are_not_flagged_new();
-    void report_appearing_after_baseline_is_flagged_new();
+    void report_appearing_after_baseline_is_flagged_new_and_clears_on_select();
     void baseline_report_overwritten_is_not_flagged_new();
     void reports_in_later_directory_are_seeded_before_new_paths();
+    void legacy_game_setup_reports_are_excluded_from_results();
 };
 
 namespace {
@@ -61,12 +61,17 @@ QListWidget* findReportList(ReportListWidget& widget)
     return widget.findChild<QListWidget*>();
 }
 
+QString testPathKey(const QString& path)
+{
+    return QDir::cleanPath(QFileInfo(path).absoluteFilePath()).toLower();
+}
+
 bool listItemIsNew(QListWidget* list, const QString& reportPath)
 {
-    const QString key = classic::gui::reportPathKey(reportPath);
+    const QString key = testPathKey(reportPath);
     for (int i = 0; i < list->count(); ++i) {
         auto* item = list->item(i);
-        const QString itemKey = classic::gui::reportPathKey(item->data(Qt::UserRole).toString());
+        const QString itemKey = testPathKey(item->data(Qt::UserRole).toString());
         if (itemKey == key) {
             return item->data(ReportListWidget::NewReportRole).toBool();
         }
@@ -506,7 +511,7 @@ void ResultsControllerTests::baseline_reports_at_startup_are_not_flagged_new()
     QVERIFY(!list->item(0)->data(Qt::ForegroundRole).isValid());
 }
 
-void ResultsControllerTests::report_appearing_after_baseline_is_flagged_new()
+void ResultsControllerTests::report_appearing_after_baseline_is_flagged_new_and_clears_on_select()
 {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
@@ -539,6 +544,16 @@ void ResultsControllerTests::report_appearing_after_baseline_is_flagged_new()
     QTRY_COMPARE(list->count(), 2);
     QVERIFY(!listItemIsNew(list, baselineReport));
     QVERIFY(listItemIsNew(list, newReport));
+
+    // Selecting the NEW report marks it read via the Rust catalog and clears its badge.
+    const QString newKey = testPathKey(newReport);
+    for (int i = 0; i < list->count(); ++i) {
+        if (testPathKey(list->item(i)->data(Qt::UserRole).toString()) == newKey) {
+            list->setCurrentRow(i);
+            break;
+        }
+    }
+    QTRY_VERIFY(!listItemIsNew(list, newReport));
 }
 
 void ResultsControllerTests::baseline_report_overwritten_is_not_flagged_new()
@@ -624,6 +639,35 @@ void ResultsControllerTests::reports_in_later_directory_are_seeded_before_new_pa
     QTRY_COMPARE(list->count(), 3);
     QVERIFY(!listItemIsNew(list, oldCustomReport));
     QVERIFY(listItemIsNew(list, newCustomReport));
+}
+
+void ResultsControllerTests::legacy_game_setup_reports_are_excluded_from_results()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString crashDir = tempDir.filePath(QStringLiteral("Crash Logs"));
+    QVERIFY(QDir().mkpath(crashDir));
+
+    QVERIFY(!writeTextFile(crashDir + QStringLiteral("/crash-2025-04-01-00-00-00-AUTOSCAN.md"),
+                           QStringLiteral("NO ISSUES FOUND\n"))
+                 .isEmpty());
+    QVERIFY(!writeTextFile(crashDir + QStringLiteral("/GameFiles-2025-04-01-00-00-01-AUTOSCAN.md"),
+                           QStringLiteral("# Game Files Scan Report\n"))
+                 .isEmpty());
+
+    QTabWidget tabWidget;
+    ReportListWidget reportList;
+    MarkdownViewer markdownViewer;
+    ReportMetadataWidget metadata;
+
+    ResultsController controller(&SignalHub::instance(), &tabWidget, &reportList, &markdownViewer, &metadata);
+    controller.setReportDirectories({crashDir}, crashDir);
+
+    auto* list = findReportList(reportList);
+    QVERIFY(list);
+    QTRY_COMPARE(list->count(), 1);
+    QCOMPARE(list->item(0)->text(), QStringLiteral("crash-2025-04-01-00-00-00-AUTOSCAN.md"));
 }
 
 QTEST_MAIN(ResultsControllerTests)

@@ -2,13 +2,16 @@
 
 #include <QFileSystemWatcher>
 #include <QObject>
-#include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QVector>
+
+#include "classic_cxx_bridge/files.h"
+#include "rust/cxx.h"
+#include "widgets/reportlistwidget.h"
 
 class SignalHub;
 class QTabWidget;
-class ReportListWidget;
 class MarkdownViewer;
 class ReportMetadataWidget;
 
@@ -35,9 +38,8 @@ private slots:
     void onDirectoryChanged();
 
 private:
-    QStringList discoverReports() const;
-    QStringList discoverReportsInDirectory(const QString& dir) const;
-    void seedBaselinesForCurrentDirectories();
+    void syncWatcherDirectories(const QStringList& watchableDirs);
+    void loadReportIntoViewer(const QString& filePath);
     void resumeFileWatching();
     virtual bool openFolderInFileBrowser(const QString& folderPath);
     virtual bool revealFileInFileBrowser(const QString& filePath);
@@ -51,11 +53,13 @@ private:
     ReportMetadataWidget* m_metadata = nullptr;
     QFileSystemWatcher m_watcher;
 
-    QStringList m_reportDirs;
+    rust::Box<classic::files::CxxReportCatalog> m_catalog;
+    QVector<ReportListEntry> m_entries;
+    QStringList m_watchableDirs;
     QString m_primaryReportDir;
+    QString m_fallbackReportDir;
+    bool m_hasConfiguredDirs = false;
     bool m_autoSwitchToResults = true;
-    QSet<QString> m_baselineReports;
-    QSet<QString> m_baselinedReportDirs;
     bool m_fileWatchingPaused = false;
     static constexpr int kResultsTabIndex = 3;
 };

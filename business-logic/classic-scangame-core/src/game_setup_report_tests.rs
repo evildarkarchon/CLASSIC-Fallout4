@@ -92,9 +92,9 @@ fn requires_attention_triggers_on_errors_non_ready_status_or_required_actions() 
 }
 
 #[test]
-fn filename_uses_canonical_hyphenated_autoscan_pattern() {
+fn filename_uses_canonical_hyphenated_markdown_pattern_without_autoscan_suffix() {
     let filename = game_setup_report_filename(fixed_local_timestamp());
-    assert_eq!(filename, "GameFiles-2026-04-15-09-30-45-AUTOSCAN.md");
+    assert_eq!(filename, "GameFiles-2026-04-15-09-30-45.md");
 }
 
 #[test]
@@ -134,7 +134,8 @@ fn assemble_markdown_includes_header_date_checks_status_and_rendered_body() {
 }
 
 #[test]
-fn write_game_setup_report_creates_crash_logs_dir_and_writes_markdown_via_durable_publication() {
+fn write_game_setup_report_creates_game_setup_reports_dir_and_writes_markdown_via_durable_publication()
+ {
     let root = TempDir::new().unwrap();
     let ts = fixed_local_timestamp();
     let result = sample_result(
@@ -154,13 +155,10 @@ fn write_game_setup_report_creates_crash_logs_dir_and_writes_markdown_via_durabl
 
     let expected_path = root
         .path()
-        .join("Crash Logs")
-        .join("GameFiles-2026-04-15-09-30-45-AUTOSCAN.md");
+        .join("Game Setup Reports")
+        .join("GameFiles-2026-04-15-09-30-45.md");
     assert_eq!(written.path, expected_path);
-    assert_eq!(
-        written.filename,
-        "GameFiles-2026-04-15-09-30-45-AUTOSCAN.md"
-    );
+    assert_eq!(written.filename, "GameFiles-2026-04-15-09-30-45.md");
     assert!(!written.requires_attention);
     assert_eq!(written.total_checks, 1);
     assert_eq!(
@@ -168,10 +166,11 @@ fn write_game_setup_report_creates_crash_logs_dir_and_writes_markdown_via_durabl
         written.content
     );
     // Durable Publication with LockPolicy::none leaves no lock or temp siblings behind.
-    let mut entries: Vec<_> = std::fs::read_dir(root.path().join("Crash Logs"))
+    let mut entries: Vec<_> = std::fs::read_dir(root.path().join("Game Setup Reports"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     entries.sort();
-    assert_eq!(entries, vec!["GameFiles-2026-04-15-09-30-45-AUTOSCAN.md"]);
+    assert_eq!(entries, vec!["GameFiles-2026-04-15-09-30-45.md"]);
+    assert!(!root.path().join("Crash Logs").exists());
 }

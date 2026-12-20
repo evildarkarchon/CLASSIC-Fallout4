@@ -857,9 +857,9 @@ fn path_validation_and_result_discovery_use_the_apps_canonical_root() {
 
     assert_eq!(app.custom_validation_state(), PathValidationState::Invalid);
     app.refresh_results_reports();
-    assert_eq!(app.results.reports.len(), 1);
+    assert_eq!(app.results.catalog.entries().len(), 1);
     assert_eq!(
-        app.results.reports[0].filename,
+        app.results.catalog.entries()[0].filename,
         "crash-2025-01-01-AUTOSCAN.md"
     );
 }
@@ -1470,18 +1470,24 @@ fn articles_open_uses_url_opener_abstraction() {
 
 #[test]
 fn results_filter_is_case_insensitive() {
-    let mut app = App::new_for_testing();
-    app.results.reports = vec![
-        super::ReportEntry::new_for_test("Crash-Alpha.md"),
-        super::ReportEntry::new_for_test("gamefiles-beta.md"),
-    ];
+    let root = tempfile::tempdir().unwrap();
+    let crash_logs = root.path().join("Crash Logs");
+    std::fs::create_dir_all(&crash_logs).unwrap();
+    std::fs::write(crash_logs.join("Crash-Alpha-AUTOSCAN.md"), "# A").unwrap();
+    std::fs::write(crash_logs.join("other-beta-AUTOSCAN.md"), "# B").unwrap();
+
+    let mut app = App::new_with_settings_root(root.path(), None);
+    app.refresh_results_reports_with_status(false);
     app.results.search_query = "crash".to_string();
 
     app.apply_results_filter_sort();
 
     assert_eq!(app.results.filtered_indices.len(), 1);
     let index = app.results.filtered_indices[0];
-    assert_eq!(app.results.reports[index].filename, "Crash-Alpha.md");
+    assert_eq!(
+        app.results.catalog.entries()[index].filename,
+        "Crash-Alpha-AUTOSCAN.md"
+    );
 }
 
 #[test]
@@ -1511,7 +1517,11 @@ fn results_refresh_preserves_selected_path_when_still_present() {
         .filtered_indices
         .iter()
         .enumerate()
-        .find(|(_, index)| app.results.reports[**index].filename.contains("preserve-b"))
+        .find(|(_, index)| {
+            app.results.catalog.entries()[**index]
+                .filename
+                .contains("preserve-b")
+        })
         .map(|(i, _)| i)
         .expect("selected row");
     app.results_select_filtered_index(selected);
@@ -1996,15 +2006,20 @@ fn results_loads_windows_1252_report_with_encoding_detection() {
     let mut app = App::new_with_settings_root(root.path(), None);
     app.refresh_results_reports();
 
-    assert_eq!(app.results.reports.len(), 1);
-    assert_eq!(app.results.reports[0].timestamp, "2025-05-01 12:00:00");
+    assert_eq!(app.results.catalog.entries().len(), 1);
+    assert_eq!(
+        app.results.catalog.entries()[0]
+            .display_timestamp
+            .as_deref(),
+        Some("2025-05-01 12:00:00")
+    );
     assert_eq!(app.results.selected_report_content, "# Report — café");
 }
 
 #[test]
-fn start_game_files_scan_writes_report_and_discovers_it_in_results() {
+fn start_game_files_scan_writes_report_and_opens_game_setup_overlay_without_polluting_results() {
     let (root, mut app) = app_with_settings_yaml(
-        "schema_version: \"1.0\"\nUI:\n  preferences:\n    auto_switch_after_scan: false\n",
+        "schema_version: \"1.0\"\nUI:\n  preferences:\n    auto_switch_after_scan: true\n",
     );
 
     app.start_game_files_scan();
@@ -2024,20 +2039,26 @@ fn start_game_files_scan_writes_report_and_discovers_it_in_results() {
         "unexpected status: {}",
         app.scan_status
     );
-    assert_eq!(app.results.reports.len(), 1);
-    let report = &app.results.reports[0];
+    assert_eq!(app.active_overlay, Some(Overlay::GameSetupReport));
+    assert_ne!(app.active_tab, TabIndex::Results);
+    app.refresh_results_reports_with_status(false);
+    assert!(
+        app.results.catalog.entries().is_empty(),
+        "Game Setup Reports must never appear in the Autoscan Report Catalog"
+    );
+    let report = app
+        .game_setup_report_overlay
+        .as_ref()
+        .expect("written Game Setup Report should populate overlay");
     assert!(report.filename.starts_with("GameFiles-"));
-    assert!(report.filename.ends_with("-AUTOSCAN.md"));
+    assert!(report.filename.ends_with(".md"));
+    assert!(!report.filename.ends_with("-AUTOSCAN.md"));
     assert!(
-        !report.timestamp.is_empty(),
-        "canonical hyphenated GameFiles filename must parse a timestamp"
+        report
+            .path
+            .starts_with(root.path().join("Game Setup Reports"))
     );
-    assert!(report.path.starts_with(root.path().join("Crash Logs")));
-    assert!(
-        app.results
-            .selected_report_content
-            .starts_with("# Game Files Scan Report\n\n")
-    );
+    assert!(report.content.starts_with("# Game Files Scan Report\n\n"));
 }
 
 #[test]
@@ -2122,8 +2143,13 @@ fn start_game_files_scan_lists_non_compliant_unpacked_dds_and_ba2_dx10_textures_
         "expected issues-found status, got: {}",
         app.scan_status
     );
-    assert_eq!(app.results.reports.len(), 1);
-    let content = &app.results.selected_report_content;
+    assert_eq!(app.active_overlay, Some(Overlay::GameSetupReport));
+    assert!(app.results.catalog.entries().is_empty());
+    let content = &app
+        .game_setup_report_overlay
+        .as_ref()
+        .expect("Game Setup Report overlay populated")
+        .content;
     assert!(content.contains("[failed] texture_dimensions:"));
     assert!(content.contains("Data/Textures/armor/bad_width.dds (1023x512"));
     assert!(content.contains("Data/Pack - Textures.ba2 :: textures/pack/bad_mod2.dds (1022x512"));

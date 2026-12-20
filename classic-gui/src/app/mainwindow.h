@@ -124,7 +124,8 @@ private slots:
     void onScanInstalledYamlDataResolved(const classic::gui::ScanRunInstalledYamlDataPresentation& installedYamlData);
     void onShowSettings();
     void onGameFilesScanFinished(const QString& output, bool requiresAttention, uint32_t totalChecks,
-                                 bool reportWritten, const QString& reportFilename, const QString& writeError);
+                                 bool reportWritten, const QString& reportPath, const QString& reportFilename,
+                                 const QString& writeError);
     void onGameFilesScanError(const QString& message);
     void onBackupCompleted(const QString& message);
     void onBackupError(const QString& error);

@@ -36,8 +36,6 @@ qt_add_executable(ClassicGui WIN32
     core/gamepathutils.h
     core/guiusersettings.h
     core/guiusersettings.cpp
-    core/reportpathkey.h
-    core/reportpathkey.cpp
 
     # Workers (QThread worker objects)
     workers/scanworker.h

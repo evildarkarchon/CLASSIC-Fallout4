@@ -12,7 +12,7 @@ Reference: [`AGENTS.md`](../../AGENTS.md), [ADR-0020](../adr/0020-deepen-game-se
 
 - **Game Setup Intake** (`game_setup_intake`): read-only path detection, version-registry lookup, executable/documents/XSE/Address Library checks, required actions, and consent-gated `GameSetupPathUpdate` proposals
 - **Game Setup Workflow** (`game_setup_workflow`): unified orchestration for interactive frontends (`classic-gui` via `classic-cpp-bridge`, `classic-iced`, `classic-tui`) combining settings-backed intake, internal **XSE Folder** log resolution, unpacked DDS and BA2 `DX10` texture dimension compliance during `SCAN GAME FILES`, canonical **Game Setup Report** publishing, active-game XSE loader metadata, manual Game/Documents path validation (including restricted-location checks on both folders), and caller-consented accepted-path **User Settings Update** assembly (`game_executable` normalization + `ini_folder` sync)
-- **Game Setup Report** (`game_setup_report`): canonical `# Game Files Scan Report` Markdown assembly and **Durable Publication** persistence (`<Installation Root>/Crash Logs/GameFiles-YYYY-MM-DD-HH-MM-SS-AUTOSCAN.md`)
+- **Game Setup Report** (`game_setup_report`): canonical `# Game Files Scan Report` Markdown assembly and **Durable Publication** persistence (`<Installation Root>/Game Setup Reports/GameFiles-YYYY-MM-DD-HH-MM-SS.md`, separated from **Autoscan Reports** per [ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md))
 - **Texture Dimension Compliance** (`texture_compliance`): cross-platform pure-Rust header readers for unpacked `.dds` textures and Bethesda BA2 `DX10` archives (versions 1, 2, 3, 7, and 8; zero C++ / `directxtex` / `ba2` dependencies), validating that every texture's width and height are non-zero multiples of 4 without requiring square textures
 - **XSE Folder Composition** (`xse_folder`): composing read-only **Game Local Facts** from `classic-config-core` with `classic-xse-core` for setup and Crash Log Scan Runs
 - **FCX Mode Configuration Checks** (`check_fcx_config_issues`, `ConfigIssue`, `IssueSeverity`, `FcxConfigError`): one fallible entry point hiding private `config_cache` and `mod_ini` internals
@@ -77,14 +77,15 @@ Pure-Rust, cross-platform header inspection for unpacked `.dds` textures and Bet
 
 ### 4. Game Setup Report Persistence (`game_setup_report`)
 
+- `GAME_SETUP_REPORTS_DIR_NAME` (`"Game Setup Reports"`) and `game_setup_reports_dir(installation_root) -> PathBuf`
 - `requires_attention(&GameSetupIntakeResult) -> bool` (also `GameSetupIntakeResult::requires_attention(&self)`)
-- `game_setup_report_filename(timestamp) -> String` -> `GameFiles-YYYY-MM-DD-HH-MM-SS-AUTOSCAN.md` (hyphenated so `ReportMetadataWidget::extractDate` and `parse_report_filename_timestamp` parse it reliably)
+- `game_setup_report_filename(timestamp) -> String` -> `GameFiles-YYYY-MM-DD-HH-MM-SS.md` (hyphenated, no `-AUTOSCAN.md` suffix, excluded from the **Autoscan Report Catalog** per [ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md))
 - `assemble_game_setup_report_markdown(result, timestamp) -> String`
 - `write_game_setup_report(installation_root, result)` / `write_game_setup_report_at(...)` (async)
 - `write_game_setup_report_sync(installation_root, result)` / `write_game_setup_report_at_sync(...)`
 - `WrittenGameSetupReport`, `GameSetupReportError`
 
-Reports publish through `classic_durable_publication::publish(..., &LockPolicy::none())` (logging a warning on `Durability::Unknown` and consuming `into_durability()`), leaving no lock files or temp siblings in `<Installation Root>/Crash Logs`.
+Reports publish through `classic_durable_publication::publish(..., &LockPolicy::none())` (logging a warning on `Durability::Unknown` and consuming `into_durability()`), leaving no lock files or temp siblings in `<Installation Root>/Game Setup Reports`.
 
 ### 5. XSE Folder Resolution (`xse_folder`)
 

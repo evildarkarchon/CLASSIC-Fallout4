@@ -464,6 +464,20 @@ fn view_scan_summary_modal(summary: &ScanSummaryData) -> Element<'_, Message> {
                 .style(theme::primary_button)
                 .on_press(Message::Scan(ScanMessage::OpenResultsFromSummary)),
         );
+    } else if let Some(path) = &summary.open_file_path {
+        footer = footer
+            .push(
+                button(text("Open Folder").font(theme::INTER).size(12))
+                    .padding([7, 14])
+                    .style(theme::secondary_button)
+                    .on_press(Message::RevealPath(path.clone())),
+            )
+            .push(
+                button(text("Open Report").font(theme::INTER_BOLD).size(13))
+                    .padding([7, 16])
+                    .style(theme::primary_button)
+                    .on_press(Message::OpenPath(path.clone())),
+            );
     }
 
     footer = footer.push(
