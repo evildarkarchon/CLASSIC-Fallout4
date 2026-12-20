@@ -6,8 +6,8 @@
 //! # Architecture
 //!
 //! ```text
-//! C++ Qt App  <-->  CXX FFI  <-->  classic-cpp-bridge (staticlib)  <-->  ~20 -core crates
-//!                                   12 bridge modules
+//! C++ Qt App  <-->  CXX FFI  <-->  classic-cpp-bridge (staticlib)  <-->  Rust core crates
+//!                                   10 bridge modules
 //!                                   Opaque types + shared DTOs
 //!                                   shared-runtime helpers for async wrapping
 //! ```
@@ -47,8 +47,6 @@ pub mod files;
 pub mod markdown;
 #[cfg(windows)]
 pub mod message;
-#[cfg(windows)]
-pub mod path;
 #[cfg(windows)]
 pub mod runtime;
 #[cfg(windows)]

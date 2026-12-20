@@ -165,10 +165,6 @@ add_classic_gui_qt_test(classic-gui-test-mainwindow-geometry
     test_mainwindow_geometry.cpp
 )
 
-add_classic_gui_qt_test(classic-gui-test-gamepathutils
-    test_gamepathutils.cpp
-)
-
 add_classic_gui_qt_test(classic-gui-test-gui-user-settings
     test_guiusersettings.cpp
     ${CMAKE_SOURCE_DIR}/src/core/guiusersettings.cpp

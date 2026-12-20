@@ -2,7 +2,7 @@
 
 Contributor-facing guide to [`business-logic/classic-scangame-core`](../../business-logic/classic-scangame-core).
 
-Reference: [`AGENTS.md`](../../AGENTS.md), [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md).
+Reference: [`AGENTS.md`](../../AGENTS.md), [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md), [ADR-0027](../adr/0027-collapse-game-path-xse-and-custom-scan-seams.md).
 
 ---
 
@@ -14,7 +14,7 @@ Reference: [`AGENTS.md`](../../AGENTS.md), [ADR-0020](../adr/0020-deepen-game-se
 - **Game Setup Workflow** (`game_setup_workflow`): unified orchestration for interactive frontends (`classic-gui` via `classic-cpp-bridge`, `classic-iced`, `classic-tui`) combining settings-backed intake, internal **XSE Folder** log resolution, unpacked DDS and BA2 `DX10` texture dimension compliance during `SCAN GAME FILES`, canonical **Game Setup Report** publishing, active-game XSE loader metadata, manual Game/Documents path validation (including restricted-location checks on both folders), and caller-consented accepted-path **User Settings Update** assembly (`game_executable` normalization + `ini_folder` sync)
 - **Game Setup Report** (`game_setup_report`): canonical `# Game Files Scan Report` Markdown assembly and **Durable Publication** persistence (`<Installation Root>/Game Setup Reports/GameFiles-YYYY-MM-DD-HH-MM-SS.md`, separated from **Autoscan Reports** per [ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md))
 - **Texture Dimension Compliance** (`texture_compliance`): cross-platform pure-Rust header readers for unpacked `.dds` textures and Bethesda BA2 `DX10` archives (versions 1, 2, 3, 7, and 8; zero C++ / `directxtex` / `ba2` dependencies), validating that every texture's width and height are non-zero multiples of 4 without requiring square textures
-- **XSE Folder Composition** (`xse_folder`): composing read-only **Game Local Facts** from `classic-config-core` with `classic-xse-core` for setup and Crash Log Scan Runs
+- **XSE Folder & Log Resolution** (`xse_folder`): resolving **XSE Folder** and XSE log paths directly from read-only **Game Local Facts** (`classic-config-core`) and the active **Version Registry**, with absorbed internal XSE metadata and game/documents path discovery (`classic-xse-core` and `classic-path-core` retired under [ADR-0027](../adr/0027-collapse-game-path-xse-and-custom-scan-seams.md))
 - **FCX Mode Configuration Checks** (`check_fcx_config_issues`, `ConfigIssue`, `IssueSeverity`, `FcxConfigError`): one fallible entry point hiding private `config_cache` and `mod_ini` internals
 
 Legacy zero-caller modules (`orchestrator`, `game_report`, `crashgen_orchestrator`, `toml`, `enb`, `logs`, `wrye`, `xse`, `config`, `integrity`, `ba2`, `unpacked`, `IniValidator`, `ScanGameError`) were retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md) and locked out in `tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`). Cross-platform multiple-of-4 texture dimension compliance (`#420`) is implemented in `texture_compliance` and wired into `run_game_setup_scan_and_write_report*`.
@@ -51,7 +51,9 @@ Interactive frontends call the workflow surface instead of re-assembling setting
 - `run_game_setup_scan_and_write_report(installation_root, GameSetupSettings) -> GameSetupScanOutcome` (async)
 - `run_game_setup_scan_and_write_report_for_installation(installation_root) -> GameSetupScanOutcome` (async)
 - `run_game_setup_scan_and_write_report_for_installation_sync(installation_root) -> GameSetupScanOutcome`
+- `game_setup_xse_name(game: GameId) -> &'static str`
 - `game_setup_xse_loader_name(game: GameId) -> &'static str`
+- `normalize_game_executable_path(saved_exe, game_root, fallback_exe_name) -> Option<PathBuf>`
 - `validate_game_setup_paths(game: GameId, game_root: Option<&str>, docs_root: Option<&str>) -> GameSetupPathsValidation`
 - `normalize_accepted_game_setup_paths(game, selected_version, game_root, docs_root, existing_game_executable) -> AcceptedGameSetupPaths`
 - `build_accepted_game_setup_paths_update(game, selected_version, game_root, docs_root, existing_game_executable) -> UserSettingsUpdate`
@@ -62,7 +64,7 @@ Key contracts:
 - **Internal XSE log resolution**: when `resolve_xse_log_for_scan_with_registry` returns `Err(XseLogError::Inspect { path, source })`, intake stays non-fatal and appends a `Warning` `GameSetupCheck` on `GameSetupCheckKind::XseVersion` (reflected in `rendered_report`) rather than swallowing the failure.
 - **Texture dimension compliance on full Game Files scans**: `run_game_setup_scan_and_write_report*` runs `scan_game_textures` on the resolved `game_root` (appending `GameSetupCheckKind::TextureDimensions` with every non-compliant unpacked `.dds` and BA2 `DX10` entry to `intake.checks` and `rendered_report`, or `Skipped` when `game_root` is unresolved). Startup `run_game_setup_intake*` stays fast and omits the filesystem texture scan.
 - **Accepted-path updates**: supplying `game_root` always normalizes `game_executable` for the active game/version; supplying `docs_root` always mirrors `documents_root` to `ini_folder` to prevent `canonical_alias_conflict_ini_folder`. Neither helper opens or persists **User Settings** (ADR-0004).
-- **Restricted-path validation**: `validate_game_setup_paths` delegates to `classic_path_core::is_restricted_system_path` for **both** `game_root` and `docs_root` and reports XSE loader presence for the active game.
+- **Restricted-path validation**: `validate_game_setup_paths` delegates to `classic_shared_core::path_core::is_restricted_system_path` for **both** `game_root` and `docs_root` and reports XSE loader presence for the active game.
 
 ### 3. Texture Dimension Compliance (`texture_compliance`)
 
@@ -93,9 +95,9 @@ Reports publish through `classic_durable_publication::publish(..., &LockPolicy::
 - `resolve_xse_folder_for_scan_with_registry(installation_root, game, selected_game_version, configured_docs_root, version_registry) -> Option<PathBuf>`
 - `resolve_xse_log_for_scan(installation_root, game, selected_game_version, configured_docs_root) -> Result<Option<PathBuf>, XseLogError>`
 - `resolve_xse_log_for_scan_with_registry(installation_root, game, selected_game_version, configured_docs_root, version_registry) -> Result<Option<PathBuf>, XseLogError>`
-- Re-exports `classic_xse_core::XseLogError`.
+- Exports `XseLogError` directly (absorbed from retired `classic-xse-core` under ADR-0027).
 
-Anchored to `installation_root` ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md)): derives `<installation_root>/CLASSIC Data` internally to read optional read-only **Game Local Facts** through `classic_config_core::read_game_local_facts`, loads the Installation Root's **Version Registry** via `classic_config_core::load_installed_version_registry_or_embedded` (falling back fail-soft to `VersionRegistry::embedded_arc()` when no usable Main YAML Data exists on disk; or reuses the caller's `&VersionRegistry` in the `*_with_registry` helpers), and delegates derivation to `classic-xse-core`.
+Anchored to `installation_root` ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md), [ADR-0027](../adr/0027-collapse-game-path-xse-and-custom-scan-seams.md)): derives `<installation_root>/CLASSIC Data` internally to read optional read-only **Game Local Facts** directly through `classic_config_core::read_game_local_facts`, loads the Installation Root's **Version Registry** via `classic_config_core::load_installed_version_registry_or_embedded` (falling back fail-soft to `VersionRegistry::embedded_arc()` when no usable Main YAML Data exists on disk; or reuses the caller's `&VersionRegistry` in the `*_with_registry` helpers), and resolves XSE Folder and log paths internally with no `XseGameLocalFacts` translation shim.
 
 ### 6. Fallible FCX Mode Configuration Checks (`mod_ini`, `ini`)
 
@@ -109,6 +111,6 @@ Anchored to `installation_root` ([ADR-0023](../adr/0023-anchor-version-registry-
 ## Downstream Consumers
 
 - [`classic-scanlog-core`](classic-scanlog-core.md): calls `GameSetupIntake`, `resolve_xse_folder_for_scan`, and `check_fcx_config_issues` during **FCX Mode** Crash Log Scan Runs
-- [`classic-scan-launch`](classic-scan-launch.md): calls `resolve_xse_log_for_scan` when building `CrashLogScanSetupContext`
+- [`classic-scan-launch`](classic-scan-launch.md): calls `resolve_xse_log_for_scan_with_registry` and `normalize_game_executable_path` when building `CrashLogScanSetupContext`
 - [`classic-cpp-bridge`](classic-cpp-bridge-game-entrypoints.md): exposes `run_game_setup_intake`, `run_game_setup_scan_and_write_report`, `validate_game_setup_paths`, and `normalize_accepted_game_setup_paths` under `classic::scangame` for `classic-gui`
 - `classic-iced` and `classic-tui`: call `game_setup_workflow` directly

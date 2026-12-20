@@ -9,12 +9,11 @@ use classic_resource_core::BackupType;
 use classic_scan_presentation::{DisplayLine, RecoveryPrompt};
 use classic_scangame_core::{
     GameSetupIntakeResult, GameSetupPathUpdateKind, GameSetupRequiredAction,
-    validate_game_setup_paths,
+    game_setup_xse_loader_name, game_setup_xse_name, validate_game_setup_paths,
 };
 use classic_shared_core::GameId;
 use classic_update_core::YamlDataUpdateApproval;
 use classic_user_settings_core::UserSettings;
-use classic_xse_core::XseType;
 use iced::window;
 
 use crate::shell::state::Workspace;
@@ -98,7 +97,7 @@ pub struct LocalIgnoreRecoveryModalData {
 ///
 /// Combines pre-filled detected `Game Setup Path Update` proposals with missing/invalid
 /// Game/Documents folder inputs, inline existence + restricted-path validation, and the expected
-/// XSE loader hint from `classic-xse-core`.
+/// XSE loader hint from `classic-scangame-core`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameSetupIntakeModalState {
     pub game_id: GameId,
@@ -184,13 +183,11 @@ impl GameSetupIntakeModalState {
             })
             .unwrap_or_else(|| saved_docs_root.to_string());
 
-        let xse_type = XseType::from_game_id(result.game_id);
-
         let mut modal = Self {
             game_id: result.game_id,
             game_display_name: result.game_id.display_name().to_string(),
-            expected_xse_name: xse_type.as_str(),
-            expected_xse_loader: xse_type.loader_name(),
+            expected_xse_name: game_setup_xse_name(result.game_id),
+            expected_xse_loader: game_setup_xse_loader_name(result.game_id),
             game_root_input,
             game_root_proposed,
             game_root_error: None,

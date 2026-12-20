@@ -7,6 +7,7 @@
 //! concerns live in private scanner submodules.
 
 mod contract;
+mod custom_scan;
 mod launch;
 mod papyrus;
 
@@ -18,6 +19,7 @@ pub(crate) use contract::{
     scan_run_pending_recovery_cancellation_requested, scan_run_pending_recovery_prompt,
     scan_run_pending_recovery_settle,
 };
+pub(crate) use custom_scan::validate_custom_scan_folder;
 pub(crate) use launch::{
     ScanRunLaunch, scan_run_launch_error, scan_run_launch_request, scan_run_launch_standard,
     scan_run_launch_targeted, scan_run_launch_view,
@@ -725,6 +727,12 @@ mod ffi {
         ) -> ScanRunObserverDelivery;
     }
 
+    /// Validation outcome for a Custom Scan Folder path.
+    struct CustomScanFolderValidationDto {
+        is_valid: bool,
+        error_message: String,
+    }
+
     extern "Rust" {
         type ScanRunRequest;
         type ScanRunCancellation;
@@ -834,5 +842,13 @@ mod ffi {
         type CxxPapyrusMonitor;
         fn papyrus_monitor_new(log_path: &str) -> Box<CxxPapyrusMonitor>;
         fn papyrus_monitor_poll(monitor: &mut CxxPapyrusMonitor) -> PapyrusPollStepDto;
+
+        /// Validates a Custom Scan Folder path against all core rules (absolute,
+        /// exists, directory, outside Crash Logs, outside Simplified Logs, and
+        /// outside restricted system/root locations).
+        fn validate_custom_scan_folder(
+            installation_root: &str,
+            path: &str,
+        ) -> CustomScanFolderValidationDto;
     }
 }

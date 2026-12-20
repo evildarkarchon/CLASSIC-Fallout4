@@ -242,7 +242,7 @@ The source-visible flow under [ADR-0023](../adr/0023-anchor-version-registry-to-
 
 1. **Snapshot-owned (Installation Root / Explicit YAML Data)**: `classic-config-core` parses Main YAML Data once, validates any present `Version_Registry` section strictly with `VersionRegistry::from_parsed_yaml(&yaml)`, and stores one immutable `Arc<VersionRegistry>` on `InstalledYamlDataSnapshot` and `ExplicitYamlDataSnapshot` (falling back to `VersionRegistry::embedded_arc()` only when `Version_Registry` is omitted from minimal test fixtures).
 2. **Main-only Installation Root selector**: outside full scan snapshots, `classic_config_core::load_installed_version_registry(installation_root)` selects Main YAML Data (`Updated → absent-only read-only Previous → Bundled`) requiring a present `Version_Registry` section, and `classic_config_core::load_installed_version_registry_or_embedded(installation_root)` provides the shared fail-soft fallback to `VersionRegistry::embedded_arc()` used by Game Setup Intake, Scan Launch, XSE Folder resolution, and Scan Run setup/discovery.
-3. **Stateless embedded callers**: callers with no Installation Root (such as `classic-iced` Settings draft/view executable hints and `classic::path::resolve_fallout4_exe_name`) call `VersionRegistry::embedded()` explicitly.
+3. **Stateless embedded callers**: callers with no Installation Root (such as `classic-iced` Settings view executable hints and `classic_scangame_core::normalize_accepted_game_setup_paths`) call `VersionRegistry::embedded()` explicitly.
 4. Matching then proceeds in this order:
    - exact version lookup
    - `compatible_range` match
@@ -333,10 +333,9 @@ Contributor rule: if you extend this crate, keep it runtime-agnostic and compati
 
 - [`classic-shared-core`](classic-shared-core.md#generic-yaml-yaml) - `GameId` and `YamlOperations` used during YAML extraction
 - [`classic-config-core`](classic-config-core.md) - validates `Version_Registry` inside `validate_main`, owns `Arc<VersionRegistry>` on `InstalledYamlDataSnapshot` and `ExplicitYamlDataSnapshot`, and exposes `load_installed_version_registry*`
-- [`classic-xse-core`](classic-xse-core.md) - consumes `&VersionRegistry` directly in `resolve_xse_*_from_game_local_facts`
-- [`classic-scangame-core`](classic-scangame-core.md) and [`classic-scan-launch`](classic-scan-launch.md) - load Installation Root registries via `classic-config-core` (fail-soft to `embedded()`) for Game Setup Intake, XSE resolution, and FCX launch context
+- [`classic-scangame-core`](classic-scangame-core.md) and [`classic-scan-launch`](classic-scan-launch.md) - load Installation Root registries via `classic-config-core` (fail-soft to `embedded()`) for Game Setup Intake, XSE Folder/log resolution, and FCX launch context
 - [`classic-scanlog-core`](classic-scanlog-core.md) - threads the snapshot-owned `VersionRegistry` through scan intake, `crash_log_document::parse`, and Crashgen floor/exception checks
-- [`classic-cpp-bridge`](classic-cpp-bridge-game-entrypoints.md) and `classic-iced` - call `VersionRegistry::embedded().resolve_executable_name(...)` directly for stateless executable hints
+- `classic-iced` - calls `VersionRegistry::embedded().resolve_executable_name(...)` for stateless Settings view executable hints
 
 In practice, this crate sits upstream of config-building, game-setup, XSE, launch, and scanlog-analysis decisions.
 

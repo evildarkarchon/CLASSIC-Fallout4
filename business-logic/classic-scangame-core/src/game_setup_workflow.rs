@@ -17,14 +17,15 @@ use crate::game_setup_report::{
     GameSetupReportError, WrittenGameSetupReport, write_game_setup_report,
     write_game_setup_report_sync,
 };
+use crate::path_discovery::normalize_game_executable_path;
 use crate::texture_compliance::scan_game_textures;
+use crate::xse::{XseLogError, XseType, is_xse_installed};
 use crate::xse_folder::resolve_xse_log_for_scan_with_registry;
 use classic_config_core::load_installed_version_registry_or_embedded;
-use classic_path_core::{is_restricted_system_path, normalize_game_executable_path};
 use classic_shared_core::GameId;
+use classic_shared_core::path_core::is_restricted_system_path;
 use classic_user_settings_core::{GameSetupSettings, UserSettings, UserSettingsUpdate};
 use classic_version_registry_core::VersionRegistry;
-use classic_xse_core::{XseLogError, XseType, is_xse_installed};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -130,6 +131,13 @@ impl AcceptedGameSetupPaths {
             && self.documents_root.is_none()
             && self.ini_folder.is_none()
     }
+}
+
+/// Returns the canonical XSE acronym for `game`
+/// (for example `F4SE` for Fallout 4 or `F4SEVR` for Fallout 4 VR).
+#[must_use]
+pub fn game_setup_xse_name(game: GameId) -> &'static str {
+    XseType::from_game_id(game).as_str()
 }
 
 /// Returns the canonical XSE loader executable name for `game`

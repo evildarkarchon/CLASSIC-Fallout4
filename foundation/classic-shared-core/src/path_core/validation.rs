@@ -1,11 +1,9 @@
-//! Generic path existence, kind, permission, drive, and read-only primitives.
+//! Generic path existence, kind, permission, drive, restricted-system-path, and
+//! read-only primitives.
 //!
-//! These moved unchanged from `classic-path-core` (`validator.rs` and the
-//! Windows `remove_readonly` helper) so callers that only need a neutral path
-//! check no longer depend on the game/documents discovery crate. Custom-scan
-//! restrictions, settings-path validation, and required-file checks are setup
-//! and scan policy; they stay with `classic-path-core` and the workflows above
-//! it rather than moving here.
+//! Domain-specific game/documents discovery and custom-scan folder policy live
+//! in `classic-scangame-core` and `classic-scanlog-core`, building on these
+//! neutral primitives.
 
 use super::error::{PathError, PathResult};
 use std::path::Path;
@@ -569,6 +567,37 @@ pub fn remove_readonly(file_path: &Path) -> PathResult<()> {
             e
         );
     })
+}
+
+/// Returns `true` when `path` points at a restricted Windows system folder
+/// (such as `Windows`, `Program Files`, `ProgramData`, `System32`, `SysWOW64`,
+/// or `AppData`) or a filesystem/drive root directory.
+///
+/// Shared by Game Setup manual-path validation (`classic-scangame-core`) and
+/// custom-scan folder policy (`classic-scanlog-core`).
+#[must_use]
+pub fn is_restricted_system_path(path: &Path) -> bool {
+    let path_str = path.to_string_lossy().to_lowercase();
+
+    const RESTRICTED_PATTERNS: &[&str] = &[
+        "windows",
+        "program files",
+        "program files (x86)",
+        "programdata",
+        "system32",
+        "syswow64",
+        "appdata",
+    ];
+
+    if RESTRICTED_PATTERNS
+        .iter()
+        .any(|pattern| path_str.contains(pattern))
+    {
+        return true;
+    }
+
+    // Reject root directories (e.g., C:\, D:\, /)
+    path.parent().is_none() || path.components().count() <= 2
 }
 
 #[cfg(test)]

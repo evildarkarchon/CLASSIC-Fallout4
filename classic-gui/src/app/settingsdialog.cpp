@@ -18,7 +18,6 @@
 
 #include <string>
 
-#include "core/gamepathutils.h"
 #include "core/guiusersettings.h"
 #include "core/rust_qt_bridge.h"
 #include "core/signalhub.h"
@@ -26,7 +25,7 @@
 #include "workers/updateworker.h"
 #include "workers/yamlupdateworker.h"
 
-#include "classic_cxx_bridge/path.h"
+#include "classic_cxx_bridge/scangame.h"
 #include "rust/cxx.h"
 
 namespace {
@@ -621,13 +620,22 @@ bool SettingsDialog::saveSettings()
         const QString gameText = rawGameText.isEmpty() ? QString() : QDir::cleanPath(rawGameText);
         const QString rawExePath = m_settingsSnapshot.gameSetup.gameExecutable.value_or(QString{}).trimmed();
         const QString exePath = rawExePath.isEmpty() ? QString() : QDir::cleanPath(rawExePath);
-        const auto executableName = classic::path::resolve_fallout4_exe_name(selectedGameVersion.toStdString());
-        const QString normalizedExePath = gameText.isEmpty()
-                                              ? QString()
-                                              : classic::gui::normalizeGameExecutablePath(
-                                                    exePath, gameText, classic::toQString(executableName));
         const QString rawIniText = m_editIniFolder->text().trimmed();
         const QString iniText = rawIniText.isEmpty() ? QString() : QDir::cleanPath(rawIniText);
+        const auto normalized = classic::scangame::normalize_accepted_game_setup_paths(
+            classic::toRustString(m_settingsSnapshot.gameSetup.managedGame),
+            classic::toRustString(selectedGameVersion), classic::toRustString(gameText),
+            classic::toRustString(iniText), classic::toRustString(exePath));
+        const QString normalizedGameRoot =
+            normalized.game_root.empty() ? QString() : QDir::cleanPath(classic::toQString(normalized.game_root));
+        const QString normalizedExePath = normalized.game_executable.empty()
+                                              ? QString()
+                                              : QDir::cleanPath(classic::toQString(normalized.game_executable));
+        const QString normalizedDocsRoot = normalized.documents_root.empty()
+                                               ? QString()
+                                               : QDir::cleanPath(classic::toQString(normalized.documents_root));
+        const QString normalizedIniFolder =
+            normalized.ini_folder.empty() ? QString() : QDir::cleanPath(classic::toQString(normalized.ini_folder));
 
         classic::gui::GuiUserSettingsChanges changes;
         changes.updateCheck = m_chkUpdateCheck->isChecked();
@@ -644,11 +652,14 @@ bool SettingsDialog::saveSettings()
         changes.unsolvedLogsDestination = {
             true, unsolvedDestination.isEmpty() ? std::nullopt : std::optional<QString>{unsolvedDestination}};
         changes.maxConcurrentScans = m_spinMaxConcurrentScans->value();
-        changes.gameRoot = {true, gameText.isEmpty() ? std::nullopt : std::optional<QString>{gameText}};
-        changes.gameExecutable = {true, normalizedExePath.isEmpty() ? std::nullopt
-                                                                    : std::optional<QString>{normalizedExePath}};
-        changes.documentsRoot = {true, iniText.isEmpty() ? std::nullopt : std::optional<QString>{iniText}};
-        changes.iniFolder = changes.documentsRoot;
+        changes.gameRoot = {true,
+                            normalizedGameRoot.isEmpty() ? std::nullopt : std::optional<QString>{normalizedGameRoot}};
+        changes.gameExecutable = {
+            true, normalizedExePath.isEmpty() ? std::nullopt : std::optional<QString>{normalizedExePath}};
+        changes.documentsRoot = {
+            true, normalizedDocsRoot.isEmpty() ? std::nullopt : std::optional<QString>{normalizedDocsRoot}};
+        changes.iniFolder = {
+            true, normalizedIniFolder.isEmpty() ? std::nullopt : std::optional<QString>{normalizedIniFolder}};
 
         // Rust decides which stored key these rows land under, so the dialog never writes the
         // managed game's raw key itself.

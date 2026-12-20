@@ -637,7 +637,6 @@ version = "9.2.0"
 dependencies = [
  "classic-config-core",
  "classic-message-core",
- "classic-path-core",
  "classic-resource-core",
  "classic-scan-launch",
  "classic-scan-presentation",
@@ -646,7 +645,6 @@ dependencies = [
  "classic-shared-core",
  "classic-update-core",
  "classic-user-settings-core",
- "classic-version-registry-core",
  "classic-vocabulary",
  "cxx",
  "cxx-build",
@@ -712,7 +710,6 @@ version = "9.2.0"
 dependencies = [
  "arboard",
  "classic-config-core",
- "classic-path-core",
  "classic-resource-core",
  "classic-scan-launch",
  "classic-scan-presentation",
@@ -724,7 +721,6 @@ dependencies = [
  "classic-version-registry-core",
  "classic-vocabulary",
  "classic-web-core",
- "classic-xse-core",
  "directories",
  "futures",
  "iced",
@@ -754,23 +750,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "classic-path-core"
-version = "9.2.0"
-dependencies = [
- "anyhow",
- "classic-shared-core",
- "configparser",
- "dirs",
- "serde",
- "serde_json",
- "serial_test 4.0.1",
- "tempfile",
- "thiserror 2.0.21",
- "walkdir",
- "winreg",
-]
-
-[[package]]
 name = "classic-resource-core"
 version = "9.2.0"
 dependencies = [
@@ -785,7 +764,6 @@ name = "classic-scan-launch"
 version = "9.2.0"
 dependencies = [
  "classic-config-core",
- "classic-path-core",
  "classic-scangame-core",
  "classic-scanlog-core",
  "classic-shared-core",
@@ -816,19 +794,19 @@ dependencies = [
  "classic-config-core",
  "classic-durable-publication",
  "classic-file-io-core",
- "classic-path-core",
  "classic-shared-core",
  "classic-user-settings-core",
  "classic-version-registry-core",
  "classic-vocabulary",
- "classic-xse-core",
  "configparser",
+ "dirs",
  "log",
  "semver",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "walkdir",
+ "winreg",
 ]
 
 [[package]]
@@ -839,7 +817,6 @@ dependencies = [
  "classic-config-core",
  "classic-database-core",
  "classic-file-io-core",
- "classic-path-core",
  "classic-scangame-core",
  "classic-shared-core",
  "classic-version-registry-core",
@@ -893,7 +870,6 @@ version = "9.2.0"
 dependencies = [
  "arboard",
  "classic-config-core",
- "classic-path-core",
  "classic-resource-core",
  "classic-scan-launch",
  "classic-scan-presentation",
@@ -974,20 +950,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "url",
-]
-
-[[package]]
-name = "classic-xse-core"
-version = "9.2.0"
-dependencies = [
- "anyhow",
- "classic-path-core",
- "classic-shared-core",
- "classic-version-registry-core",
- "semver",
- "serde",
- "tempfile",
- "thiserror 2.0.21",
 ]
 
 [[package]]

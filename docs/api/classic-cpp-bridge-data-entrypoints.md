@@ -592,6 +592,16 @@ and locked out in `tests/fixtures/crash_log_scan_run/manifest.json`
 full-analysis and reset entry points left the bridge earlier with no frontend
 caller (#309).
 
+#### Custom Scan Folder Validation (`classic::scanner`, ADR-0027)
+
+- `validate_custom_scan_folder(installation_root: &str, path: &str) -> CustomScanFolderValidationDto`
+  delegates to `classic_scanlog_core::validate_custom_scan_folder`, enforcing
+  all six rules (absolute path, exists, directory, outside `Crash Logs`,
+  outside `Simplified Logs`, and outside restricted system/root locations) and
+  returning `{ is_valid: bool, error_message: String }`. Replaces the retired
+  `classic::path::check_restricted_path` export
+  ([ADR-0027](../adr/0027-collapse-game-path-xse-and-custom-scan-seams.md)).
+
 ---
 
 ## Error And DTO Conventions

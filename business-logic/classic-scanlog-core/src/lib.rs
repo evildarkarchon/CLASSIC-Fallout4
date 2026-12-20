@@ -55,12 +55,8 @@ pub use crashgen_settings_analyzer::{
     CrashgenExpectationOutcome, CrashgenSettingsAnalysisInput, CrashgenSettingsAnalysisResult,
     CrashgenSettingsAnalyzer, DisabledSettingNotice,
 };
-// Custom-scan folder policy moved here from classic-path-core (#254
-// follow-up); path core keeps no reverse re-export.
-pub use custom_scan::{
-    CustomScanFolderError, is_restricted_path, validate_custom_scan_folder,
-    validate_custom_scan_path, validate_settings_paths,
-};
+// Custom-scan folder policy (shared across GUI, Iced, and TUI).
+pub use custom_scan::{CustomScanFolderError, validate_custom_scan_folder};
 pub use formid_finding_analyzer::{
     FormIDFinding, FormIDFindingAnalysisInput, FormIDFindingAnalysisResult, FormIDFindingAnalyzer,
     FormIDPlugin, FormIDValueLookupStatus,

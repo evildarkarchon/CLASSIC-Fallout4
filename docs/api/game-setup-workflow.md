@@ -2,16 +2,14 @@
 
 Contributor-facing workflow notes for setup and install validation across:
 
-- [`classic-path-core`](../../business-logic/classic-path-core)
-- [`classic-xse-core`](../../business-logic/classic-xse-core)
-- [`classic-scangame-core`](../../business-logic/classic-scangame-core)
+- [`classic-scangame-core`](../../business-logic/classic-scangame-core) (absorbed `classic-path-core` and `classic-xse-core` under [ADR-0027](../adr/0027-collapse-game-path-xse-and-custom-scan-seams.md))
 - [`classic-user-settings-core`](../../business-logic/classic-user-settings-core)
 - [`classic-version-registry-core`](../../business-logic/classic-version-registry-core)
 - [`classic-durable-publication`](../../business-logic/classic-durable-publication)
 - [`classic-file-io-core`](../../business-logic/classic-file-io-core)
 - [`classic-shared-core`](../../foundation/classic-shared-core)
 
-Reference: [`AGENTS.md`](../../AGENTS.md), [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md), [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md).
+Reference: [`AGENTS.md`](../../AGENTS.md), [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md), [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md), [ADR-0027](../adr/0027-collapse-game-path-xse-and-custom-scan-seams.md).
 
 ---
 
@@ -38,7 +36,7 @@ Interactive frontends (`classic-gui`, `classic-iced`, `classic-tui`) call one sh
 
 - **Startup / read-only intake**: `run_game_setup_intake_from_settings(installation_root, &GameSetupSettings)` and `run_game_setup_intake_for_installation(installation_root)` load the Installation Root's **Version Registry** via `classic_config_core::load_installed_version_registry_or_embedded(installation_root)` (falling back fail-soft to `VersionRegistry::embedded_arc()` when no usable Main YAML Data exists on disk), attach it to `GameSetupIntake::with_version_registry(...)`, and resolve the **XSE Folder** log hint internally via `resolve_xse_log_for_scan_with_registry`. If log inspection hits `XseLogError::Inspect`, intake still runs and records a non-fatal `Warning` on `GameSetupCheckKind::XseVersion`.
 - **Scan + Game Setup Report persistence**: `run_game_setup_scan_and_write_report(...)` / `run_game_setup_scan_and_write_report_for_installation_sync(...)` run settings-backed intake, scan the resolved game root's unpacked `.dds` textures (`Data/Textures/**`) and `DX10` `.ba2` archives (`Data/*.ba2`) via pure-Rust `texture_compliance` (listing every non-compliant non-multiple-of-4/zero/corrupt entry in the `texture_dimensions` check), and publish `<Installation Root>/Game Setup Reports/GameFiles-YYYY-MM-DD-HH-MM-SS.md` through **Durable Publication** (`publish(..., &LockPolicy::none())`, separated from **Autoscan Reports** and excluded from the **Autoscan Report Catalog** per [ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md)). Both the intake result and the `Result<WrittenGameSetupReport, GameSetupReportError>` are returned so interactive frontends display the report directly in their own completion surfaces.
-- **Manual path validation & XSE loader metadata**: `validate_game_setup_paths(game, game_root, docs_root)` and `game_setup_xse_loader_name(game)` enforce existence, directory kind, and restricted-location checks (`classic_path_core::is_restricted_system_path`) for **both** `game_root` and `docs_root` and report active-game XSE loader status.
+- **Manual path validation & XSE loader metadata**: `validate_game_setup_paths(game, game_root, docs_root)`, `game_setup_xse_name(game)`, and `game_setup_xse_loader_name(game)` enforce existence, directory kind, and restricted-location checks (`classic_shared_core::path_core::is_restricted_system_path`) for **both** `game_root` and `docs_root` and report active-game XSE loader status.
 - **Accepted-path User Settings Update assembly**: `normalize_accepted_game_setup_paths(...)` and `build_accepted_game_setup_paths_update(...)` normalize `game_executable` for the active game/version using `VersionRegistry::embedded().resolve_executable_name(...)` when `game_root` is accepted and sync `ini_folder` with `documents_root` when `docs_root` is accepted. Callers still obtain user consent and commit explicitly through `classic-user-settings-core` (ADR-0004). **Game Local Facts** (`CLASSIC <game> Local.yaml`) are read-only user overrides and are never written by setup.
 
 ---
@@ -50,11 +48,11 @@ classic-gui (via classic::scangame) / classic-iced / classic-tui
         |
         +--> classic-scangame-core::game_setup_workflow
                   |-- loads Installation Root Version Registry via classic-config-core::load_installed_version_registry_or_embedded (fail-soft embedded fallback)
-                  |-- resolves XSE log hint via xse_folder (read-only Game Local Facts + classic-xse-core + loaded Version Registry)
-                  |-- runs read-only GameSetupIntake (path, installed Version Registry, PE, FileHasher, XSE)
+                  |-- resolves XSE log hint via xse_folder (read-only Game Local Facts + loaded Version Registry)
+                  |-- runs read-only GameSetupIntake (path discovery, installed Version Registry, PE, FileHasher, documents INI, XSE)
                   |-- scans unpacked DDS + BA2 DX10 texture dimensions on full Game Files scans (texture_compliance)
                   |-- publishes Game Setup Report via classic-durable-publication
-                  |-- validates manual paths via classic-path-core::is_restricted_system_path
+                  |-- validates manual paths via classic-shared-core::path_core::is_restricted_system_path
                   `-- builds accepted-path UserSettingsUpdate (game_executable + ini_folder sync)
 ```
 

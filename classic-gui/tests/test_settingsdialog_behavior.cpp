@@ -124,6 +124,8 @@ private slots:
     void ok_commits_visible_settings_through_the_typed_update();
     /// Verifies that explicit first-run save bootstraps settings and derives the VR executable.
     void ok_bootstraps_missing_settings_with_the_selected_vr_executable();
+    /// Verifies that Settings save normalizes executables for non-Fallout4 managed games too.
+    void ok_normalizes_executable_for_non_fallout4_managed_game();
     void validation_failure_keeps_the_original_document();
     void concurrent_change_surfaces_conflict_and_preserves_newer_values();
     /// A VR user sees legacy Fallout4VR rows through the Rust read and is told when saving moves them.
@@ -255,6 +257,32 @@ void SettingsDialogBehaviorTests::ok_bootstraps_missing_settings_with_the_select
     QCOMPARE(reopened.revision.startsWith(QStringLiteral("sha256:")), true);
     QCOMPARE(reopened.scan.gameVersion, QStringLiteral("VR"));
     QCOMPARE(reopened.gameSetup.gameExecutable.value(), QStringLiteral("E:/Games/Fallout4VR/Fallout4VR.exe"));
+}
+
+void SettingsDialogBehaviorTests::ok_normalizes_executable_for_non_fallout4_managed_game()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QByteArray skyrimSettings = dialogSettings();
+    skyrimSettings.replace("Managed Game: Fallout4", "Managed Game: Skyrim");
+    skyrimSettings.replace("Game Version: Original", "Game Version: auto");
+    skyrimSettings.replace("Game Folder Path: C:/Games/Fallout4", "Game Folder Path: C:/Games/SkyrimSE");
+    skyrimSettings.replace("Game EXE Path: C:/Games/Fallout4/Fallout4.exe", "Game EXE Path: null");
+    writeSettings(root.path(), skyrimSettings);
+
+    SettingsDialog dialog(root.path(), nullptr);
+    auto* gameRoot = dialog.findChild<QLineEdit*>(QStringLiteral("settings.gameRoot"));
+    auto* ok = dialog.findChild<QPushButton*>(QStringLiteral("settings.okButton"));
+    QVERIFY(gameRoot);
+    QVERIFY(ok);
+    gameRoot->setText(QStringLiteral("E:/Games/SkyrimSE"));
+
+    QTest::mouseClick(ok, Qt::LeftButton);
+
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Accepted));
+    const auto reopened = classic::gui::GuiUserSettings::open(root.path());
+    QCOMPARE(reopened.gameSetup.managedGame, QStringLiteral("Skyrim"));
+    QCOMPARE(reopened.gameSetup.gameExecutable.value(), QStringLiteral("E:/Games/SkyrimSE/SkyrimSE.exe"));
 }
 
 void SettingsDialogBehaviorTests::validation_failure_keeps_the_original_document()

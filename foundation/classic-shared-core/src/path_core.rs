@@ -11,14 +11,15 @@
 //!   [`check_read_permissions`], [`check_write_permissions`],
 //!   [`validate_path_with_permissions`], plus the boolean wrappers
 //!   [`drive_exists`], [`has_read_permission`], and [`has_write_permission`]
+//! - **Restricted system/root path check**: [`is_restricted_system_path`]
 //! - **Read-only attribute removal**: [`remove_readonly_attribute`] and the
 //!   Windows-only `remove_readonly`
 //! - **OS cache root**: [`user_cache_root`] / [`user_cache_root_with_env`]
 //!
 //! These primitives know nothing about games, documents folders, custom-scan
-//! restrictions, or settings: game/documents discovery and setup/scan path
-//! policy stay with their domain owners (`classic-path-core` and the workflows
-//! above it), which build on the primitives here.
+//! folder rules, or settings: game/documents discovery and setup/scan path
+//! policy stay with their domain owners (`classic-scangame-core` and
+//! `classic-scanlog-core`), which build on the primitives here.
 
 mod cache_root;
 mod error;
@@ -32,9 +33,9 @@ pub use error::{PathError, PathResult};
 pub use validation::remove_readonly;
 pub use validation::{
     check_drive_exists, check_read_permissions, check_write_permissions, drive_exists,
-    has_read_permission, has_write_permission, is_executable_file_path, is_valid_path,
-    remove_readonly_attribute, validate_is_directory, validate_is_file, validate_path_exists,
-    validate_path_with_permissions,
+    has_read_permission, has_write_permission, is_executable_file_path, is_restricted_system_path,
+    is_valid_path, remove_readonly_attribute, validate_is_directory, validate_is_file,
+    validate_path_exists, validate_path_with_permissions,
 };
 
 use dashmap::DashMap;

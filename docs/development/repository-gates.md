@@ -21,7 +21,7 @@ succeeded in its lightweight `CI` (`ci-pass`) summary job.
 | Single Tokio runtime | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | `ci-rust.yml`, job `lint`, step "Run clippy" |
 | YAML Data publishes cleanly | `cargo xtask yaml-data validate --databases-dir "CLASSIC Data/databases" --schema-ranges "CLASSIC Data/databases/client-schema-ranges.yaml"` | `ci-rust.yml`, job `xtask-linux` (`ubuntu-latest`), step "Validate YAML Data" |
 | App-notification source publishes cleanly | `cargo xtask app-notification validate --source "CLASSIC Data/app-notification.yaml"`, then `cargo xtask app-notification dry-run --workflow-tag app-notification-v0.0.0` | `ci-rust.yml`, job `xtask-linux` (`ubuntu-latest`), steps "Validate app-notification source" and "Dry-run app-notification publish" |
-| A valid cached Documents path wins over platform discovery | `cargo test -p classic-path-core --lib docs_path` | `ci-rust.yml`, job `test`, through `cargo test --workspace --release` (the two tests are Windows-only; the job runs on `windows-latest`) |
+| A valid cached Documents path wins over platform discovery | `cargo test -p classic-scangame-core --lib path_discovery::docs_path` | `ci-rust.yml`, job `test`, through `cargo test --workspace --release` (the two tests are Windows-only; the job runs on `windows-latest`) |
 | Frontends write no core-owned scan-run phrase or Display Label table (TUI) | `cargo test -p classic-tui --test shared_runtime_audit` | `ci-rust.yml`, job `test`, through `cargo test --workspace --release` |
 | Frontends write no core-owned scan-run phrase or Display Label table (Iced GUI) | `cargo test -p classic-iced --test shared_runtime_audit` | `ci-rust.yml`, job `test`, through `cargo test --workspace --release` |
 | Frontends write no core-owned scan-run phrase or Display Label table (CLI) | `classic-cli/build_cli.ps1 -Test` (the `[display-label][audit]` cases in `classic-cli-tests`) | `ci-cpp.yml`, job `cli-tests` (both compilers), step "Build and test CLI" |
@@ -61,7 +61,7 @@ runs the non-injectable platform discovery, and falls back to discovery when
 the cached path is invalid.
 `valid_cached_docs_path_wins_over_a_discoverable_platform_path` and
 `invalid_cached_docs_path_falls_back_to_platform_discovery` in
-`business-logic/classic-path-core/src/docs_path_tests.rs` are Windows-only,
+`business-logic/classic-scangame-core/src/path_discovery/docs_path_tests.rs` are Windows-only,
 because the registry Documents folder is the one discovery result every host
 is guaranteed to have.
 

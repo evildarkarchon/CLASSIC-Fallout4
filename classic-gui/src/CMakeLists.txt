@@ -33,7 +33,6 @@ qt_add_executable(ClassicGui WIN32
     core/featurecontext.cpp
     core/threadmanager.h
     core/threadmanager.cpp
-    core/gamepathutils.h
     core/guiusersettings.h
     core/guiusersettings.cpp
 

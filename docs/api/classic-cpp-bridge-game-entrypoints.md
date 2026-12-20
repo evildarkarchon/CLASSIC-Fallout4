@@ -2,26 +2,18 @@
 
 Contributor-facing documentation for the active C++ bridge entry points in:
 
-- [`cpp-bindings/classic-cpp-bridge/src/path.rs`](../../cpp-bindings/classic-cpp-bridge/src/path.rs)
 - [`cpp-bindings/classic-cpp-bridge/src/scangame.rs`](../../cpp-bindings/classic-cpp-bridge/src/scangame.rs)
 
 This page documents the current consumer-driven CXX FFI surface that active C++
-callers use for game-path dialogs and Game Setup workflows ([`cxx-bridge-policy.md`](cxx-bridge-policy.md), [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md)).
+callers use for Game Setup workflows ([`cxx-bridge-policy.md`](cxx-bridge-policy.md), [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md), [ADR-0027](../adr/0027-collapse-game-path-xse-and-custom-scan-seams.md)).
 
-`cpp-bindings/classic-cpp-bridge/src/xse.rs` (`classic::xse`) retired under ADR-0013 / ADR-0020 once XSE loader naming and XSE log lookup moved inside `classic-scangame-core`'s unified Game Setup workflow.
+`cpp-bindings/classic-cpp-bridge/src/xse.rs` (`classic::xse`) retired under ADR-0013 / ADR-0020 once XSE loader naming and XSE log lookup moved inside `classic-scangame-core`'s unified Game Setup workflow. `cpp-bindings/classic-cpp-bridge/src/path.rs` (`classic::path`) retired under ADR-0013 / ADR-0027 once `SettingsDialog` cut over to `classic::scangame::normalize_accepted_game_setup_paths` and `MainWindow` cut over to `classic::scanner::validate_custom_scan_folder`.
 
 Reference: [`AGENTS.md`](../../AGENTS.md).
 
 ---
 
 ## Current Bridge Ownership
-
-### `src/path.rs` -> `classic::path`
-
-Exposes the two path helpers still called outside Game Setup (by `SettingsDialog` and `MainWindow` custom-scan folder validation):
-
-- `resolve_fallout4_exe_name(selected_game_version) -> String`: delegates directly to `classic_version_registry_core::VersionRegistry::embedded().resolve_executable_name(GameId::Fallout4, selected_game_version)` (stateless embedded defaults with no Installation Root; [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md))
-- `check_restricted_path(path) -> bool`: forwards to `classic_scanlog_core::is_restricted_path()` (backed by `classic_path_core::is_restricted_system_path`)
 
 ### `src/scangame.rs` -> `classic::scangame`
 
@@ -38,8 +30,10 @@ Exposes the four Game Setup workflow operations `classic-gui` calls:
 
 ---
 
-## Retired Exports (ADR-0020)
+## Retired Exports (ADR-0020 & ADR-0027)
 
+- `classic::path::resolve_fallout4_exe_name` (`src/path.rs` deleted, ADR-0027) -> replaced by `classic::scangame::normalize_accepted_game_setup_paths` (removing `classic-gui/src/core/gamepathutils.h` and fixing multi-game Settings save)
+- `classic::path::check_restricted_path` (`src/path.rs` deleted, ADR-0027) -> replaced by `classic::scanner::validate_custom_scan_folder`
 - `classic::scangame::run_game_setup_intake_from_user_settings` -> replaced by `classic::scangame::run_game_setup_intake` and `classic::scangame::run_game_setup_scan_and_write_report`
 - `classic::xse::XseType`, `classic::xse::xse_get_loader_name`, `classic::xse::resolve_xse_log_for_scan` (`src/xse.rs` deleted) -> internalized inside `classic-scangame-core::game_setup_workflow`
 - `classic::files::write_file_string` -> retired once `classic-gui` switched to `run_game_setup_scan_and_write_report`

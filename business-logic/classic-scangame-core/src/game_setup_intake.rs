@@ -8,8 +8,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::documents_check::{DocumentsCheckState, check_documents_folder};
+use crate::path_discovery::{DocsPathFinder, GamePathFinder, normalize_game_executable_path};
+use crate::xse::{
+    XseError, XseType, detect_xse_runtime_dll_version, get_xse_info, xse_folder_name,
+};
 use classic_file_io_core::FileHasher;
-use classic_path_core::{DocsPathFinder, GamePathFinder, normalize_game_executable_path};
 use classic_shared_core::GameId;
 use classic_shared_core::version::{extract_pe_version, parse_version};
 use classic_user_settings_core::GameSetupSettings;
@@ -17,9 +21,6 @@ use classic_version_registry_core::{
     GameVersion as RegistryGameVersion, MatchConfidence, VersionInfo, VersionRegistry,
 };
 use classic_vocabulary::Vocabulary;
-use classic_xse_core::{
-    XseError, XseType, detect_xse_runtime_dll_version, get_xse_info, xse_folder_name,
-};
 use semver::Version;
 
 /// Top-level state for a Game Setup Intake run.
@@ -1141,36 +1142,27 @@ fn run_documents_checks(
         return;
     };
 
-    let docs_checker = classic_path_core::DocumentsChecker::new(game_name);
-    match docs_checker.run_all_check_results(docs_root) {
-        Ok(results) => {
-            let state = if results
-                .iter()
-                .any(|result| result.state == classic_path_core::DocumentsCheckState::Failed)
-            {
-                GameSetupCheckState::Failed
-            } else if results
-                .iter()
-                .any(|result| result.state == classic_path_core::DocumentsCheckState::Warning)
-            {
-                GameSetupCheckState::Warning
-            } else {
-                GameSetupCheckState::Passed
-            };
-            let messages = results.into_iter().map(|result| result.message).collect();
-            checks.push(GameSetupCheck::with_details(
-                GameSetupCheckKind::DocumentsFolder,
-                state,
-                "Ran documents folder checks.",
-                messages,
-            ));
-        }
-        Err(error) => checks.push(GameSetupCheck::new(
-            GameSetupCheckKind::DocumentsFolder,
-            GameSetupCheckState::Failed,
-            format!("Documents folder checks failed: {error}."),
-        )),
-    }
+    let results = check_documents_folder(game_name, docs_root);
+    let state = if results
+        .iter()
+        .any(|result| result.state == DocumentsCheckState::Failed)
+    {
+        GameSetupCheckState::Failed
+    } else if results
+        .iter()
+        .any(|result| result.state == DocumentsCheckState::Warning)
+    {
+        GameSetupCheckState::Warning
+    } else {
+        GameSetupCheckState::Passed
+    };
+    let messages = results.into_iter().map(|result| result.message).collect();
+    checks.push(GameSetupCheck::with_details(
+        GameSetupCheckKind::DocumentsFolder,
+        state,
+        "Ran documents folder checks.",
+        messages,
+    ));
 }
 
 /// Run the XSE loader, version, Address Library and script-hash checks.

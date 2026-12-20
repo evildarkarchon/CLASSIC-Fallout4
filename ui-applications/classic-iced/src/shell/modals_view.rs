@@ -614,7 +614,7 @@ fn view_local_ignore_recovery_modal(data: &LocalIgnoreRecoveryModalData) -> Elem
 ///
 /// Combines pre-filled detected `Game Setup Path Update` proposals with missing/invalid Game and
 /// Documents folder inputs, inline existence + restricted-path validation, and the expected XSE
-/// loader hint from `classic-xse-core`.
+/// loader hint from `classic-scangame-core`.
 fn view_game_setup_intake_modal(state: &GameSetupIntakeModalState) -> Element<'_, Message> {
     // Game Folder section
     let mut game_label_row = row![

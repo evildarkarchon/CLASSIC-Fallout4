@@ -3,12 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-use classic_path_core::normalize_game_executable_path;
+use classic_scangame_core::normalize_accepted_game_setup_paths;
 use classic_shared_core::GameId;
 use classic_user_settings_core::{
     GameVersionSelection, UpdateSource, UserSettings, UserSettingsUpdate,
 };
-use classic_version_registry_core::VersionRegistry;
 
 /// Maximum supported concurrency value accepted by `UserSettingsUpdate::with_max_concurrent_scans`.
 pub const MAX_CONCURRENT_SCANS_LIMIT: u32 = 32;
@@ -246,22 +245,20 @@ impl SettingsDraft {
     }
 
     /// Builds a scoped [`UserSettingsUpdate`] covering only editable behavioral settings plus
-    /// `UI.preferences.auto_switch_after_scan`, normalizing the game executable path through
-    /// `classic-path-core` + `classic-version-registry-core`.
+    /// `UI.preferences.auto_switch_after_scan`, normalizing accepted Game Setup paths through
+    /// `classic_scangame_core::normalize_accepted_game_setup_paths`.
     #[must_use]
     pub fn to_user_settings_update(&self) -> UserSettingsUpdate {
         let game_root = trimmed_non_empty(&self.game_root);
         let raw_exe = trimmed_non_empty(&self.game_executable);
-        let fallback_exe_name = VersionRegistry::embedded()
-            .resolve_executable_name(self.managed_game, self.game_version_selection.as_str());
-        let normalized_exe = normalize_game_executable_path(
-            raw_exe.as_deref().map(Path::new),
-            game_root.as_deref().map(Path::new),
-            &fallback_exe_name,
-        )
-        .map(|p| p.display().to_string());
-
         let documents_root = trimmed_non_empty(&self.documents_root);
+        let accepted = normalize_accepted_game_setup_paths(
+            self.managed_game,
+            self.game_version_selection.as_str(),
+            game_root.as_deref().map(Path::new),
+            documents_root.as_deref().map(Path::new),
+            raw_exe.as_deref().map(Path::new),
+        );
         let formid_rows: Vec<String> = self
             .formid_databases
             .iter()
@@ -283,10 +280,10 @@ impl SettingsDraft {
             .with_max_concurrent_scans(i64::from(
                 self.max_concurrent_scans.min(MAX_CONCURRENT_SCANS_LIMIT),
             ))
-            .with_game_root(game_root)
-            .with_game_executable(normalized_exe)
-            .with_documents_root(documents_root.clone())
-            .with_ini_folder(documents_root)
+            .with_game_root(accepted.game_root)
+            .with_game_executable(accepted.game_executable)
+            .with_documents_root(accepted.documents_root)
+            .with_ini_folder(accepted.ini_folder)
             .with_mods_folder(trimmed_non_empty(&self.mods_folder))
             .with_custom_scan_input(trimmed_non_empty(&self.custom_scan_folder))
             .with_papyrus_log_path(trimmed_non_empty(&self.papyrus_log_path))

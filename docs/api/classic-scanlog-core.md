@@ -632,15 +632,15 @@ in `classic::files`) delegate to this module directly.
 ## Custom-Scan Folder Policy
 
 The `custom_scan` module owns which folders a user may configure as the
-custom-scan folder (an extra, additive Crash Log discovery root). It moved here
-from `classic-path-core` (#254 follow-up); path core keeps only Game and
-Documents path behavior and has no re-export. Scanlog depends on path core (path
-core depends only on shared core), so the graph stays acyclic, and scanlog keeps
-zero normal dependency on `classic-user-settings-core`.
+custom-scan folder (an extra, additive Crash Log discovery root). Under
+[ADR-0027](../adr/0027-collapse-game-path-xse-and-custom-scan-seams.md), the
+retired zero-caller Python-era validators (`validate_custom_scan_path`,
+`validate_settings_paths`, and the `is_restricted_path` forwarding alias) were
+removed; `custom_scan` builds directly on
+`classic_shared_core::path_core::is_restricted_system_path` and keeps zero
+normal dependency on `classic-user-settings-core`.
 
-Root re-exports: `CustomScanFolderError`, `validate_custom_scan_folder`,
-`is_restricted_path`, `validate_custom_scan_path`, and
-`validate_settings_paths`.
+Root re-exports: `CustomScanFolderError` and `validate_custom_scan_folder`.
 
 - `validate_custom_scan_folder(installation_root, path) -> Result<(), CustomScanFolderError>` —
   canonical frontend input and Settings-save boundary validator returning a typed
@@ -649,25 +649,11 @@ Root re-exports: `CustomScanFolderError`, `validate_custom_scan_folder`,
   `Crash Logs` and `Simplified Logs` containment so forward/back slashes, casing, `..`, and
   Windows junctions cannot bypass the guard. Launch-time ADR-0009 semantics in
   `classic-scan-launch` and `classic-cli` remain unchanged.
-- `is_restricted_path(path) -> bool` - heuristic, case-insensitive substring
-  checks against `windows`, `program files`, `program files (x86)`,
-  `programdata`, `system32`, `syswow64`, and `appdata`; roots and very shallow
-  paths (`parent().is_none()` or component count `<= 2`) are also restricted.
-  It is string matching, not a canonicalized allow/deny policy.
-- `validate_custom_scan_path(path)` - returns `classic_path_core::ValidationResult<()>`:
-  `ValidationError::PathError(..)` when the path is missing or not a directory, otherwise
-  `ValidationError::RestrictedPath(path)` (`Path is restricted for custom scans: <path>`)
-  when `is_restricted_path` rejects it.
-- `validate_settings_paths(game_path, docs_path, custom_scan_path, game_exe)` -
-  the combined setup check: path core's
-  `validate_game_and_documents_paths(game_path, docs_path, game_exe)` first,
-  then `validate_custom_scan_path` when a custom-scan folder is given; returns
-  the first `ValidationError`.
 
-These helpers are synchronous and touch the filesystem. The Crash Log Scan Run
-does not call them; `classic-tui` uses `validate_custom_scan_folder`, and the CXX
-`classic::path::check_restricted_path` export delegates to `is_restricted_path` with
-unchanged names.
+This helper is synchronous and touches the filesystem. Every interactive
+frontend validates Custom Scan Folder inputs through it (`classic-iced` and
+`classic-tui` directly; `classic-gui` via
+`classic::scanner::validate_custom_scan_folder`).
 
 ---
 
