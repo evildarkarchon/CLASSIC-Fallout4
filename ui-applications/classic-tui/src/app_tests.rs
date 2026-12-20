@@ -1950,6 +1950,24 @@ fn open_backups_folder_prompts_when_game_root_missing_and_no_install_backup_exis
 }
 
 #[test]
+fn backup_create_rejects_unset_game_root_and_never_targets_installation_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let install_root = temp.path().join("CLASSIC");
+    std::fs::create_dir_all(&install_root).unwrap();
+    // Place an XSE-like file inside Installation Root to prove it is never backed up.
+    std::fs::write(install_root.join("f4se_loader.exe"), b"decoy").unwrap();
+
+    let mut app = App::new_with_settings_root(&install_root, None);
+    app.backup_create_selected();
+
+    assert!(app.scan_status.contains("Game Folder"));
+    assert!(
+        !install_root.join("CLASSIC_Backups").exists(),
+        "backup must never write <Installation Root>/CLASSIC_Backups when game_root is unset"
+    );
+}
+
+#[test]
 fn open_help_overlay_loads_help_popup_main_from_installed_yaml_data() {
     let temp = tempfile::tempdir().unwrap();
     let databases = temp.path().join("CLASSIC Data").join("databases");

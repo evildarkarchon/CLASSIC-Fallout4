@@ -10,8 +10,8 @@ use iced::{Alignment, Element, Length};
 use crate::theme::{self, palette};
 
 use super::{
-    BackupOperationKind, BackupTargetSnapshot, BackupsWorkspace, Message,
-    backup_target_description, backup_target_title, backup_tracked_files_summary, valid_game_root,
+    BackupOperation, BackupTargetSnapshot, BackupsWorkspace, Message, backup_target_description,
+    backup_tracked_files_summary, valid_game_root,
 };
 
 /// Renders the complete `Backups` workspace.
@@ -175,7 +175,7 @@ fn view_backup_card<'a>(
     actions_locked: bool,
 ) -> Element<'a, Message> {
     let backup_type = snapshot.backup_type;
-    let title = backup_target_title(backup_type);
+    let title = backup_type.display_name();
     let description = backup_target_description(backup_type);
     let patterns_summary = backup_tracked_files_summary(backup_type);
 
@@ -270,13 +270,13 @@ fn view_backup_card<'a>(
 
     let is_this_creating = backups
         .active_operation
-        .is_some_and(|op| op.backup_type == backup_type && op.kind == BackupOperationKind::Create);
+        .is_some_and(|op| op.backup_type == backup_type && op.kind == BackupOperation::Create);
     let is_this_restoring = backups
         .active_operation
-        .is_some_and(|op| op.backup_type == backup_type && op.kind == BackupOperationKind::Restore);
+        .is_some_and(|op| op.backup_type == backup_type && op.kind == BackupOperation::Restore);
     let is_this_removing = backups
         .active_operation
-        .is_some_and(|op| op.backup_type == backup_type && op.kind == BackupOperationKind::Remove);
+        .is_some_and(|op| op.backup_type == backup_type && op.kind == BackupOperation::Remove);
 
     let mut backup_btn = button(
         text(if is_this_creating {

@@ -36,10 +36,10 @@ fn ctx<'a>(
 
 #[test]
 fn target_metadata_covers_all_four_types_and_sources_patterns_from_core() {
-    assert_eq!(BACKUP_TARGETS.len(), 4);
-    for (idx, bt) in BACKUP_TARGETS.into_iter().enumerate() {
-        assert_eq!(BackupsWorkspace::index_of(bt), idx);
-        assert!(!backup_target_title(bt).is_empty());
+    assert_eq!(BackupType::ALL.len(), 4);
+    for (idx, bt) in BackupType::ALL.into_iter().enumerate() {
+        assert_eq!(bt.index(), idx);
+        assert!(!bt.display_name().is_empty());
         assert!(!backup_target_description(bt).is_empty());
         let summary = backup_tracked_files_summary(bt);
         for pattern in bt.file_patterns() {
@@ -225,7 +225,7 @@ fn confirmation_modals_mutual_exclusion_and_operation_completion_lifecycle() {
         vec![Effect::RunOperation {
             game_root: game_dir.clone(),
             backup_type: BackupType::XSE,
-            kind: BackupOperationKind::Create,
+            kind: BackupOperation::Create,
         }]
     );
     assert_eq!(
@@ -253,7 +253,7 @@ fn confirmation_modals_mutual_exclusion_and_operation_completion_lifecycle() {
     let finished = ws.reduce(
         Message::OperationFinished(BackupOperationOutcome {
             backup_type: BackupType::XSE,
-            kind: BackupOperationKind::Create,
+            operation: BackupOperation::Create,
             result: Ok("Script Extender (XSE) backup created (2 files).".to_string()),
             refreshed_snapshots: snapshots,
         }),
@@ -306,7 +306,7 @@ fn confirmation_modals_mutual_exclusion_and_operation_completion_lifecycle() {
         })]
     ));
     let restore_confirmed = ws.confirm_operation(
-        BackupOperationKind::Restore,
+        BackupOperation::Restore,
         BackupType::XSE,
         ctx(temp.path(), &settings_valid, false, false),
     );
@@ -315,7 +315,7 @@ fn confirmation_modals_mutual_exclusion_and_operation_completion_lifecycle() {
         vec![Effect::RunOperation {
             game_root: game_dir.clone(),
             backup_type: BackupType::XSE,
-            kind: BackupOperationKind::Restore,
+            kind: BackupOperation::Restore,
         }]
     );
     ws.active_operation = None;
@@ -334,7 +334,7 @@ fn confirmation_modals_mutual_exclusion_and_operation_completion_lifecycle() {
         })]
     ));
     let remove_confirmed = ws.confirm_operation(
-        BackupOperationKind::Remove,
+        BackupOperation::Remove,
         BackupType::XSE,
         ctx(temp.path(), &settings_valid, false, false),
     );
@@ -343,7 +343,7 @@ fn confirmation_modals_mutual_exclusion_and_operation_completion_lifecycle() {
         vec![Effect::RunOperation {
             game_root: game_dir,
             backup_type: BackupType::XSE,
-            kind: BackupOperationKind::Remove,
+            kind: BackupOperation::Remove,
         }]
     );
     ws.active_operation = None;

@@ -1,71 +1,73 @@
 //! File operations bridge for CXX FFI.
 //!
-//! Bridges `classic_resource_core` for the game-target backup (moved from file
-//! I/O in #250) and `classic_scanlog_core::report_discovery` for the stateful
-//! **Autoscan Report Catalog** (`CxxReportCatalog`) and encoding-aware report
-//! reading (ADR-0025). The bridge is consumer-driven: single-directory report
-//! listing retired once `classic-gui` moved onto `CxxReportCatalog`, and
-//! standalone file writing retired once Game Setup Report persistence moved to
-//! `classic::scangame` (ADR-0020).
+//! Bridges `classic_resource_core` for stateless game-target backups and
+//! "Open CLASSIC Backups" folder preparation (ADR-0026), and
+//! `classic_scanlog_core::report_discovery` for the stateful **Autoscan Report
+//! Catalog** (`CxxReportCatalog`) and encoding-aware report reading (ADR-0025).
+//! The bridge is strictly consumer-driven (ADR-0013).
 
-use crate::runtime_support::block_on_result;
-use classic_resource_core::backup::{BackupManager, BackupType};
+use crate::runtime_support::{block_on, block_on_result};
+use classic_resource_core::{
+    BackupOperation, BackupType, create_backup, format_operation_error, format_operation_success,
+    prepare_open_backups_dir as core_prepare_open_backups_dir, remove_backup, restore_backup,
+};
 use classic_scanlog_core::{
     AutoscanReportCatalog, CatalogDirectories, SelectedReportStatus,
     read_report_file as core_read_report_file,
 };
 use std::path::{Path, PathBuf};
 
-/// Opaque wrapper around BackupManager.
-pub struct CxxBackupManager {
-    inner: BackupManager,
-}
-
 /// Opaque stateful wrapper around [`AutoscanReportCatalog`].
 pub struct CxxReportCatalog {
     inner: AutoscanReportCatalog,
 }
 
-// ── BackupType mapping ──────────────────────────────────────────────
+// ── Game-Target Backups (stateless) ─────────────────────────────────
 
-fn backup_type_from_str(s: &str) -> Result<BackupType, String> {
-    match s.to_lowercase().as_str() {
-        "xse" => Ok(BackupType::XSE),
-        "reshade" => Ok(BackupType::ReShade),
-        "vulkan" => Ok(BackupType::Vulkan),
-        "enb" => Ok(BackupType::ENB),
-        _ => Err(format!("Unknown backup type: {s}")),
+fn parse_backup_type(s: &str) -> Result<BackupType, String> {
+    s.parse::<BackupType>().map_err(|err| err.to_string())
+}
+
+fn create_game_backup(game_root: &str, backup_type: &str) -> Result<String, String> {
+    let bt = parse_backup_type(backup_type)?;
+    match block_on(create_backup(Path::new(game_root), bt)) {
+        Ok(info) => Ok(format_operation_success(
+            bt,
+            BackupOperation::Create,
+            info.file_count,
+        )),
+        Err(err) => Err(format_operation_error(bt, BackupOperation::Create, &err)),
     }
 }
 
-// ── BackupManager ───────────────────────────────────────────────────
-
-fn backup_manager_new(game_root: &str) -> Box<CxxBackupManager> {
-    Box::new(CxxBackupManager {
-        inner: BackupManager::new(PathBuf::from(game_root), None),
-    })
+fn restore_game_backup(game_root: &str, backup_type: &str) -> Result<String, String> {
+    let bt = parse_backup_type(backup_type)?;
+    match block_on(restore_backup(Path::new(game_root), bt)) {
+        Ok(count) => Ok(format_operation_success(
+            bt,
+            BackupOperation::Restore,
+            count,
+        )),
+        Err(err) => Err(format_operation_error(bt, BackupOperation::Restore, &err)),
+    }
 }
 
-fn backup_manager_exists(mgr: &CxxBackupManager, backup_type: &str) -> Result<bool, String> {
-    let bt = backup_type_from_str(backup_type)?;
-    block_on_result(mgr.inner.backup_exists(bt))
+fn remove_game_backup(game_root: &str, backup_type: &str) -> Result<String, String> {
+    let bt = parse_backup_type(backup_type)?;
+    match block_on(remove_backup(Path::new(game_root), bt)) {
+        Ok(()) => Ok(format_operation_success(bt, BackupOperation::Remove, 0)),
+        Err(err) => Err(format_operation_error(bt, BackupOperation::Remove, &err)),
+    }
 }
 
-fn backup_manager_create(mgr: &CxxBackupManager, backup_type: &str) -> Result<String, String> {
-    let bt = backup_type_from_str(backup_type)?;
-    let info = block_on_result(mgr.inner.create_backup(bt))?;
-    Ok(format!("Backed up {} files", info.file_count))
-}
-
-fn backup_manager_restore(mgr: &CxxBackupManager, backup_type: &str) -> Result<u32, String> {
-    let bt = backup_type_from_str(backup_type)?;
-    let count = block_on_result(mgr.inner.restore_backup(bt))?;
-    Ok(count as u32)
-}
-
-fn backup_manager_remove(mgr: &CxxBackupManager, backup_type: &str) -> Result<(), String> {
-    let bt = backup_type_from_str(backup_type)?;
-    block_on_result(mgr.inner.remove_backup(bt))
+fn prepare_open_backups_dir(game_root: &str, installation_root: &str) -> Result<String, String> {
+    let game = (!game_root.trim().is_empty()).then_some(Path::new(game_root));
+    let install = (!installation_root.trim().is_empty()).then_some(Path::new(installation_root));
+    match core_prepare_open_backups_dir(game, install) {
+        Ok(Some(target)) => Ok(target.into_path().to_string_lossy().into_owned()),
+        Ok(None) => Ok(String::new()),
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 // ── Autoscan Report Catalog ─────────────────────────────────────────
@@ -153,15 +155,13 @@ mod ffi {
     }
 
     extern "Rust" {
-        type CxxBackupManager;
         type CxxReportCatalog;
 
-        // BackupManager
-        fn backup_manager_new(game_root: &str) -> Box<CxxBackupManager>;
-        fn backup_manager_exists(mgr: &CxxBackupManager, backup_type: &str) -> Result<bool>;
-        fn backup_manager_create(mgr: &CxxBackupManager, backup_type: &str) -> Result<String>;
-        fn backup_manager_restore(mgr: &CxxBackupManager, backup_type: &str) -> Result<u32>;
-        fn backup_manager_remove(mgr: &CxxBackupManager, backup_type: &str) -> Result<()>;
+        // Stateless game-target backups
+        fn create_game_backup(game_root: &str, backup_type: &str) -> Result<String>;
+        fn restore_game_backup(game_root: &str, backup_type: &str) -> Result<String>;
+        fn remove_game_backup(game_root: &str, backup_type: &str) -> Result<String>;
+        fn prepare_open_backups_dir(game_root: &str, installation_root: &str) -> Result<String>;
 
         // Autoscan Report Catalog
         fn report_catalog_new() -> Box<CxxReportCatalog>;

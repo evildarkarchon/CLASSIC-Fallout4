@@ -5,13 +5,13 @@ Contributor-facing API documentation for [`business-logic/classic-resource-core/
 Crate metadata:
 
 - Crate: `classic-resource-core`
-- Description: `Resource management for game files`
+- Description: `Game-target backup management for Bethesda game installations`
 
-This crate is the small Rust resource-discovery layer for CLASSIC. It detects resource types from file extensions, enumerates supported files under a directory tree, provides a lightweight `ResourceInfo` struct, and validates that an individual resource path exists and points to a file.
+Under [ADR-0026](../adr/0026-deepen-stateless-game-target-backups.md), `classic-resource-core` is a lean, zero-internal-dependency leaf crate owning CLASSIC's stateless game-target backup policy (`backup` module, re-exported at the crate root).
 
-It also owns the game-target backup (`backup`: `BackupManager`, `BackupType`, `BackupInfo`, `BackupError`), which moved here from `classic-file-io-core` in #250 and dropped its error-only `classic-file-io-core` dependency under [ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md). Zero-caller `game_files` (`GameFilesManager`, `FileOperation`, `FileOperationResult`) retired under ADR-0013 / ADR-0024. See [Game-Target Backup](#game-target-backup).
+*(Historical notes: unwired `DDSAnalyzer` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md); zero-caller `game_files` retired under [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md) / [ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md); zero-caller resource classification/enumeration (`ResourceType`, `ResourceInfo`, `ResourceError`, `detect_resource_type`, `enumerate_resources`, `count_resources_by_type`, `validate_resource`), `VersionBackupManager`, and the stateful `BackupManager` wrapper retired under [ADR-0026](../adr/0026-deepen-stateless-game-target-backups.md).)*
 
-Resource discovery is synchronous; game-target backup operations are async and run on the caller's (shared) Tokio runtime. The crate does not parse Bethesda file formats, mount BA2 archives, or own a runtime.
+Game-target backup I/O functions are async and run on the caller's (shared) Tokio runtime; pure path resolution and on-demand "Open CLASSIC Backups" preparation are synchronous. The crate does not own a Tokio runtime or use Durable Publication.
 
 Reference: [`AGENTS.md`](../../AGENTS.md).
 
@@ -21,416 +21,87 @@ Reference: [`AGENTS.md`](../../AGENTS.md).
 
 Use this crate when you need to:
 
-- classify a path as a texture, mesh, script, plugin, sound, animation, interface, strings, archive, config file, or `Other`
-- enumerate supported resource files under a game or mod directory
-- count supported resources by detected type
-- attach basic metadata (`path`, detected type, file size) to resource entries
-- validate that a candidate resource path exists and is a readable file
-- back up, restore, or remove a fixed game-target file group (XSE, ReShade, Vulkan, ENB) under the game root
-- back up, restore, or remove pattern-matched game-root entries under a labeled backup directory
-- copy a configuration file into a version-labelled backup directory ([Version-labelled backup](#version-labelled-backup))
+- validate a game installation root for game-target backup operations
+- inspect, create, restore, or remove per-target game-folder backups (`XSE`, `ReShade`, `Vulkan`, `ENB`) under `<game_root>/CLASSIC_Backups`
+- run a backup mutation plus immediate 4-target snapshot refresh with canonical user-facing status prose
+- resolve or prepare (creating `<game_root>/CLASSIC_Backups` on demand) the target directory for an "Open CLASSIC Backups" action
 
 Do not use this crate for:
 
-- parsing plugin, BA2, NIF, DDS, or INI contents (unwired `DDSAnalyzer` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md); cross-platform texture compliance now lives in [`classic-scangame-core`](classic-scangame-core.md#3-texture-dimension-compliance-texture_compliance), `#420`)
-- resolving game-install or documents paths
-- validating archive internals or mod compatibility rules
-- general async file I/O, shared runtime ownership, or UI/CXX-bridge-specific behavior
-
-Those concerns live in related crates such as [`classic-path-core`](../../business-logic/classic-path-core), [`classic-scangame-core`](../../business-logic/classic-scangame-core), and the C++ bridge.
+- YAML Data / User Settings / Local Ignore backups (those live under `<Installation Root>/CLASSIC Backup/` and are owned by `classic-config-core` / `classic-user-settings-core` via `classic-durable-publication`)
+- texture compliance scanning (owned by [`classic-scangame-core`](classic-scangame-core.md))
+- game/documents path discovery or general text file I/O
 
 ---
 
-## Module And API Map
+## Public API Surface (`backup` module & root re-exports)
 
-The resource-discovery API lives at the crate root in `src/lib.rs`. The public `dds` module holds the game-target DDS rules, and the `backup` and `game_files` modules hold the game-target backup and game-file operations; their main types are also re-exported at the root. The version-labelled backup lives in the private `src/version_backup.rs` module and is re-exported from the root.
+### Constants
 
-## Root-level types and aliases
+- `GAME_BACKUPS_DIR_NAME = "CLASSIC_Backups"` — canonical directory under `<game_root>`
+- `INSTALLATION_BACKUPS_DIR_NAME = "CLASSIC Backup"` — fallback installation-level backup directory under `<Installation Root>`
 
-- `ResourceType` - resource-category enum used for extension-based classification
-- `ResourceInfo` - small struct holding a path, detected type, and size
-- `ResourceError` - crate-specific error enum for validation/enumeration paths
-- `ResourceResult<T>` - `Result<T, ResourceError>`
+### Types
 
-## Root-level free functions
+- `BackupType` — `XSE`, `ReShade`, `Vulkan`, `ENB`
+  - `BackupType::ALL: [BackupType; 4]` and `BackupType::all() -> [BackupType; 4]`
+  - `index(self) -> usize` (matches `ALL` order)
+  - `display_name(self) -> &'static str` (`"Script Extender (XSE)"`, `"ReShade"`, `"Vulkan"`, `"ENB"`)
+  - `file_patterns(self) -> &'static [&'static str]`:
+    - `XSE`: `&["f4se*.dll", "f4se*_loader.exe", "skse*.dll", "skse*_loader.exe", "sfse*.dll", "sfse*_loader.exe", "xse_*.dll", "xse_*.exe"]`
+    - `ReShade`: `&["dxgi.dll", "d3d11.dll", "ReShade*.ini"]`
+    - `Vulkan`: `&["vulkan-1.dll", "VkLayer_*.dll"]`
+    - `ENB`: `&["d3d11.dll", "d3dcompiler_*.dll", "enbseries.ini", "enblocal.ini", "enbseries"]`
+  - `backup_dir_name(self) -> &'static str` (`"XSE_Backup"`, `"ReShade_Backup"`, `"Vulkan_Backup"`, `"ENB_Backup"`)
+  - `FromStr<Err = BackupError>` (case-insensitive `"xse"`, `"reshade"`, `"vulkan"`, `"enb"`)
+- `BackupOperation` — `Create`, `Restore`, `Remove`, with `in_progress_verb() -> &'static str`
+- `BackupInfo` — `{ backup_type, backup_dir, created_at, file_count, exists }` plus `formatted_timestamp() -> Option<String>`
+- `BackupTargetSnapshot` — UI-ready per-target projection `{ backup_type, backup_dir, exists, file_count, last_snapshot, query_error }` with `empty()`, `empty_all()`, `from_info()`, `from_error()`
+- `BackupOperationOutcome` — `{ backup_type, operation, result: Result<String, String>, refreshed_snapshots: [BackupTargetSnapshot; 4] }`
+- `OpenBackupsDir` — `GameBackups(PathBuf)` or `InstallationBackups(PathBuf)`, with `path()`, `into_path()`, `should_create_if_missing()`, and `prepare() -> Result<&Path, BackupError>`
+- `BackupError` — `InvalidGameRoot(String)`, `IoError(#[from] std::io::Error)`, `NotFound(String)`, `InvalidPath(String)`, `UnknownBackupType(String)`
 
-- `detect_resource_type(path)` - extension-based type detection
-- `is_supported_resource(path)` - `detect_resource_type(path) != ResourceType::Other`
-- `enumerate_resources(root, filter_type)` - recursive supported-file discovery
-- `count_resources_by_type(root)` - grouped counts from `enumerate_resources()`
-- `validate_resource(path)` - existence + file-kind + metadata access check
+### Stateless Functions
 
-## Root-level re-exports
-
-- `DDSAnalyzer`, `DDSIssue`, `GameTarget` from `dds` (see [Game-Target DDS Rules](#game-target-dds-rules-dds))
-- `backup::{BackupInfo, BackupManager, BackupType, OpenBackupsDir, resolve_open_backups_dir}` and `game_files::{FileOperation, FileOperationResult, GameFilesManager}` (#250)
-- `VersionBackupManager`, `XseVersion`, `VersionBackupError`, `VersionBackupResult<T>` from the private `version_backup` module (see [Version-labelled backup](#version-labelled-backup))
-
-The former `PathError` / `PathResult` re-exports from `classic-path-core` ended in #245: the generic path error is owned by `classic_shared_core::path_core`, which callers import directly. `ResourceError::PathError` wraps that shared-core type, and the crate's native result alias is `ResourceResult<T>`.
+- `default_backup_dir(game_root: &Path) -> PathBuf` — `<game_root>/CLASSIC_Backups`
+- `validate_game_root(game_root: &Path) -> Result<(), BackupError>` — rejects empty/whitespace, missing, or non-directory paths
+- `resolve_open_backups_dir(game_root: Option<&Path>, installation_root: Option<&Path>) -> Option<OpenBackupsDir>` — read-only target resolution:
+  1. Valid existing `game_root` directory -> `OpenBackupsDir::GameBackups(<game_root>/CLASSIC_Backups)`
+  2. Otherwise, if `<Installation Root>/CLASSIC Backup` already exists -> `OpenBackupsDir::InstallationBackups(...)`
+  3. Otherwise -> `None` (never creates `<Installation Root>/CLASSIC_Backups`)
+- `prepare_open_backups_dir(game_root: Option<&Path>, installation_root: Option<&Path>) -> Result<Option<OpenBackupsDir>, BackupError>` — resolves via `resolve_open_backups_dir` and calls `target.prepare()` to create `<game_root>/CLASSIC_Backups` on demand when applicable
+- `inspect_backup(game_root: &Path, backup_type: BackupType) -> Result<BackupInfo, BackupError>`
+- `inspect_all_backups(game_root: &Path) -> Result<[BackupTargetSnapshot; 4], BackupError>`
+- `create_backup(game_root: &Path, backup_type: BackupType) -> Result<BackupInfo, BackupError>`
+- `restore_backup(game_root: &Path, backup_type: BackupType) -> Result<usize, BackupError>`
+- `remove_backup(game_root: &Path, backup_type: BackupType) -> Result<(), BackupError>`
+- `execute_backup_operation(game_root: &Path, backup_type: BackupType, operation: BackupOperation) -> BackupOperationOutcome`
+- `format_operation_success(backup_type, operation, file_count) -> String` and `format_operation_error(backup_type, operation, error) -> String`
 
 ---
 
-## Public API Surface
-
-## `ResourceType`
-
-`ResourceType` is the main shared enum for classifying game resources.
-
-Variants:
-
-- `Texture`
-- `Mesh`
-- `Script`
-- `Plugin`
-- `Sound`
-- `Animation`
-- `Interface`
-- `Strings`
-- `Archive`
-- `Config`
-- `Other`
-
-Important traits and conversions:
-
-- `Serialize`, `Deserialize`, `Clone`, `Copy`, `Hash`, `Eq`
-- `FromStr<Err = Infallible>`
-
-Important methods:
-
-- `as_str() -> &'static str`
-- `extensions() -> &'static [&'static str]`
-
-Current extension mapping:
-
-- `Texture` -> `dds`, `png`, `jpg`, `tga`
-- `Mesh` -> `nif`
-- `Script` -> `pex`, `psc`
-- `Plugin` -> `esp`, `esm`, `esl`
-- `Sound` -> `wav`, `xwm`, `fuz`
-- `Animation` -> `hkx`
-- `Interface` -> `swf`
-- `Strings` -> `strings`, `dlstrings`, `ilstrings`
-- `Archive` -> `ba2`, `bsa`
-- `Config` -> `ini`
-- `Other` -> no extensions
-
-Behavior worth knowing from the source:
-
-- `FromStr` lowercases input and never fails; unrecognized strings map to `ResourceType::Other`
-- that means callers cannot use `parse::<ResourceType>()` to distinguish typo input from an intentional `Other` category
-- Serde uses Rust variant names because there are no custom `serde` rename attributes in the crate
-
-## `detect_resource_type()` and `is_supported_resource()`
-
-`detect_resource_type(path)` is the low-level classifier.
-
-- it looks only at `path.extension()`
-- matching is case-insensitive
-- directory names and parent path segments do not affect classification
-- files without an extension, or with an unrecognized extension, return `ResourceType::Other`
-
-`is_supported_resource(path)` is the thin convenience wrapper.
-
-- it returns `true` for any non-`Other` type
-- it does not check whether the path exists or is readable
-
-Important contributor limit:
-
-- the crate description mentions BA2 archive support, but current source only classifies `.ba2` and `.bsa` by extension; it does not expose archive-reading APIs
-
-## `ResourceInfo`
-
-`ResourceInfo` is the crate's lightweight metadata struct.
-
-Fields:
-
-- `path: PathBuf`
-- `resource_type: ResourceType`
-- `size: u64`
-
-Important constructors:
-
-- `ResourceInfo::new(path)`
-- `ResourceInfo::with_size(path, size)`
-
-Behavior worth knowing:
-
-- both constructors recompute `resource_type` from the supplied path via `detect_resource_type()`
-- `new()` sets `size` to `0`; it does not query the filesystem
-- `with_size()` trusts the caller-provided size and does not validate it against the filesystem
-
-## `enumerate_resources()`
-
-`enumerate_resources(root, filter_type)` is the main recursive discovery API.
-
-Arguments:
-
-- `root: &Path`
-- `filter_type: Option<ResourceType>`
-
-Return value:
-
-- `ResourceResult<Vec<ResourceInfo>>`
-
-Behavior visible in source:
-
-- uses `walkdir::WalkDir` recursively with `follow_links(false)`
-- skips non-files
-- skips any file whose detected type is `ResourceType::Other`
-- if `filter_type` is present, only matching resource types are returned
-- file size comes from `DirEntry::metadata().len()` and falls back to `0` when metadata lookup fails for that entry
-
-Source-visible limitation:
-
-- the implementation uses `.filter_map(Result::ok)` on `WalkDir`, so traversal errors are silently dropped rather than surfaced as `ResourceError::IoError`
-- because of that, the current implementation is more best-effort than the doc comments in `src/lib.rs` suggest
-
-Practical implication:
-
-- if a caller needs strict path validation before enumeration, validate the directory separately with the [`classic_shared_core::path_core`](classic-shared-core.md#generic-path-primitives-path_core) helpers first
-
-## `count_resources_by_type()`
-
-`count_resources_by_type(root)` is a small aggregation helper built on `enumerate_resources()`.
-
-- it groups the returned `ResourceInfo` values by `resource_type`
-- it returns `Vec<(ResourceType, usize)>`
-- the output is sorted by `ResourceType::as_str()`
-- resource types with zero matches are omitted from the result
-
-## `validate_resource()`
-
-`validate_resource(path)` is the crate's strictest per-file validator.
-
-It checks, in order:
-
-1. `path.exists()`
-2. `path.is_file()`
-3. `path.metadata()`
-
-Returned errors:
-
-- missing path -> `ResourceError::NotFound(path)`
-- existing non-file path -> `ResourceError::InvalidType("Path is not a file: ...")`
-- metadata/readability failure -> `ResourceError::IoError`
-
-Contributor note:
-
-- `validate_resource()` does not require the file to be a supported `ResourceType`; a real file with an unknown extension can still validate successfully
-
-## `ResourceError` and `ResourceResult<T>`
-
-`ResourceError` is the crate-wide error enum.
-
-Variants:
-
-- `NotFound(PathBuf)`
-- `InvalidType(String)`
-- `ArchiveError(String)`
-- `IoError { source: std::io::Error }`
-- `PathError(PathError)` via `#[from]`
-
-Behavior worth knowing:
-
-- `ArchiveError` is part of the public API surface, but the current `src/lib.rs` implementation does not construct it anywhere
-- `PathError` conversion wraps `classic_shared_core::path_core::PathError`, but current root-level functions do not call the shared-core path validators directly
-
-## Game-Target Backup
-
-*(Historical notes: the former unwired `dds` module (`DDSAnalyzer`, `DDSIssue`, `GameTarget`) retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md) — texture dimension compliance lives in [`classic-scangame-core`](classic-scangame-core.md#3-texture-dimension-compliance-texture_compliance), `#420`. The former zero-caller `game_files` module (`GameFilesManager`, `FileOperation`, `FileOperationResult`) retired under [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md) and [ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md).)*
-
-The game-target backup moved here from `classic-file-io-core` in #250. Under [ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md), `BackupManager` reports resource-owned `BackupError` (`IoError`, `NotFound`, `InvalidPath`, preserving identical `Display` text across `classic::files`), severing `classic-resource-core`'s dependency on `classic-file-io-core`. It does not use Durable Publication.
-
-The game-target backup is distinct from the [version-labelled backup](#version-labelled-backup): it keeps one fixed directory per backup type under the game root and does not label backups by version.
-
-### `backup` - game-target backup
-
-Typed backup workflow for known modding-related file groups.
-
-- `BackupType` variants: `XSE`, `ReShade`, `Vulkan`, `ENB`
-- `BackupType::display_name()`, `file_patterns()`, `backup_dir_name()`, `all()`
-- `BackupInfo` - `backup_type`, `backup_dir`, `created_at`, `file_count`, `exists`
-- `BackupError` - `IoError(std::io::Error)`, `NotFound(String)`, `InvalidPath(String)`
-- `BackupManager::default_backup_dir(game_root)` - returns `<game_root>/CLASSIC_Backups` (`GAME_BACKUPS_DIR_NAME`)
-- `BackupManager::new(game_root, backup_base)`
-- `BackupManager::backup_base()` - returns the configured backup base directory (`&Path`)
-- `OpenBackupsDir::{GameBackups(PathBuf), InstallationBackups(PathBuf)}` with `path()`, `into_path()`, and `should_create_if_missing()`
-- `resolve_open_backups_dir(game_root, installation_root) -> Option<OpenBackupsDir>` - read-only target resolution for "Open Backups" frontend actions:
-  - when a valid `game_root` directory is configured, resolves to `OpenBackupsDir::GameBackups(<game_root>/CLASSIC_Backups)` (which the frontend may create on demand when opening)
-  - when `game_root` is unset or not an existing directory, falls back to `OpenBackupsDir::InstallationBackups(<Installation Root>/CLASSIC Backup)` (`INSTALLATION_BACKUPS_DIR_NAME`) only if that directory already exists
-  - otherwise returns `None` so the frontend prompts to configure the Game Folder (never creating `<Installation Root>/CLASSIC_Backups`)
-- `backup_exists(type) -> Result<bool, BackupError>`
-- `get_backup_info(type) -> Result<BackupInfo, BackupError>`
-- `create_backup(type) -> Result<BackupInfo, BackupError>`
-- `restore_backup(type) -> Result<usize, BackupError>`
-- `remove_backup(type) -> Result<(), BackupError>`
-
-Destination, conflict, and recovery behavior:
-
-- default backup root is `game_root/CLASSIC_Backups`; each type uses its own fixed directory (`XSE_Backup`, `ReShade_Backup`, `Vulkan_Backup`, `ENB_Backup`)
-- backup matching uses a simple `*` prefix/suffix matcher over top-level file names only
-- `create_backup()` replaces an existing typed backup directory before copying
-- if no files match the backup type's patterns, `create_backup()` removes the newly created backup directory and returns `BackupError::NotFound`
-- `restore_backup()` copies every top-level file in the typed backup directory back into the game root, overwriting existing files, and returns `BackupError::NotFound` when no backup exists
-- `remove_backup()` succeeds when the backup directory is already absent
-
-Callers: the CXX bridge (`files.rs`: `backup_manager_*`), the Iced GUI, and the TUI backup workflow.
-
-## Version-labelled backup
-
-`VersionBackupManager` and `XseVersion` copy one caller-chosen file into a directory named after a version label. They moved here from `classic-path-core` in #251, where they were `BackupManager`, `XseVersion`, `BackupError`, and `BackupResult<T>`; see the [old-to-new import table](classic-path-core.md#moved-version-labelled-backup). Path core keeps game/documents discovery and validation and does not re-export this backup.
-
-This is one of the two distinct backup operations resource core owns (the other, the [game-target backup](#backup---game-target-backup), moved here from `classic-file-io-core` in #250). It is not the game-target backup of XSE/ReShade/Vulkan/ENB files under a game root: the two differ in destination, conflict, and recovery rules and keep separate Rust owner types (`VersionBackupManager` stays Rust-only while `BackupManager` crosses `classic::files`).
-
-`XseVersion`:
-
-- `XseVersion::new(version)`
-- `full_version()`
-- `sanitized()` - replaces `.` with `_` for directory names
-
-`VersionBackupManager`:
-
-- `VersionBackupManager::new(backup_root)`
-- `extract_version_from_xse_log(xse_log_path) -> VersionBackupResult<XseVersion>`
-- `create_backup(source_file, version) -> VersionBackupResult<PathBuf>`
-- `backup_root()`
-- `list_versions() -> VersionBackupResult<Vec<String>>`
-- `get_version_path(version) -> PathBuf`
-
-Behavior worth knowing:
-
-- version extraction uses a case-insensitive regex matching either `version = ...` or `runtime version = ...` (`:` is accepted in place of `=`) and returns the first matching line
-- `create_backup()` stores the file at `backup_root/<version_with_underscores>/<filename>`, creating the version directory as needed
-- a second `create_backup()` with the same label overwrites the earlier copy in place; there is no conflict check, timestamping, or extra metadata
-- recovery is by path: `list_versions()` returns the sorted version directory names (files in the root are ignored, and a missing root yields an empty list) and `get_version_path()` returns a label's directory without touching the filesystem
-- `VersionBackupManager` stays Rust-only; the CXX bridge does not export version-labelled backups under the consumer-driven bridge rule
-
-`VersionBackupError` variants, with display messages unchanged from the former `classic_path_core::BackupError`:
-
-- `XseLogNotFound(PathBuf)`
-- `VersionNotFound`
-- `InvalidVersionFormat(String)` - also returned when the source path has no file name
-- `CreateDirectoryFailed { path, source }`
-- `CopyFileFailed { src, dst, source }`
-- `SourceNotFound(PathBuf)`
-- `PathError(PathError)` and `IoError(std::io::Error)`
+## Safety & Behavioral Invariants
+
+- **Root validation**: Every inspect/create/restore/remove call validates `game_root` before touching the filesystem, preventing fallback into an installation root or CWD.
+- **Case-insensitive matching & symlink safety**: Top-level entries in `game_root` match ASCII case-insensitively with `*` globs. File patterns match only regular files; directory patterns (`enbseries`) match only directories and copy recursively. Symlinks are skipped during matching, counting, copying, and restoring.
+- **Stage-then-swap creation**: `create_backup` counts regular matching files before creating `CLASSIC_Backups` or touching any existing snapshot. Matching files/directories are copied into a sibling staging directory and swapped into place (retaining and restoring the previous backup if the swap fails).
+- **Merge/overwrite restore**: `restore_backup` copies backed-up regular files and nested directory contents (such as `enbseries/...`) into `game_root`, overwriting backed-up files while preserving unrelated user files.
+- **Empty backup handling**: `file_count` counts regular files recursively. An empty backup directory reports `exists: false` and `file_count: 0`, cannot be restored (`BackupError::NotFound`), and can still be cleaned up idempotently via `remove_backup`.
 
 ---
 
-## Resource Discovery And Management Flow
+## Dependencies And Callers
 
-The current source supports a simple extension-first flow:
+Direct `[dependencies]` (guarded by `tests/game_file_dependency_boundary.rs`):
 
-1. Start with a candidate path or root directory.
-2. Use `detect_resource_type()` or `is_supported_resource()` for cheap classification.
-3. If you need recursive discovery, call `enumerate_resources(root, filter_type)`.
-4. For reporting, feed the returned `ResourceInfo` list into `count_resources_by_type()` or your own grouping logic.
-5. For a specific file that must exist, call `validate_resource(path)` before consuming it elsewhere.
+- `tokio` (`features = ["fs"]`)
+- `chrono`
+- `thiserror`
 
-This crate does not currently add higher-level resource resolution features such as:
+Zero internal workspace crate dependencies (`classic-shared-core`, `classic-file-io-core`, and `classic-durable-publication` are all excluded).
 
-- search-order merging between loose files and archives
-- game-root or `Data/` path construction
-- BA2 member lookup
-- resource format inspection beyond filename extension
+Callers:
 
-That is why it fits best as a small shared helper layer, not as a complete resource pipeline.
-
----
-
-## Error Handling Model
-
-Resource discovery uses one top-level domain error type, `ResourceError`, plus a `ResourceResult<T>` alias.
-
-In practice, the public API splits into two styles:
-
-- pure classification helpers (`detect_resource_type()`, `is_supported_resource()`, `ResourceType::from_str()`) are infallible
-- filesystem-touching helpers (`enumerate_resources()`, `count_resources_by_type()`, `validate_resource()`) return `ResourceResult<_>`
-- the game-target backup returns `Result<_, BackupError>` (`IoError`, `NotFound`, `InvalidPath`), preserving CXX bridge error strings without depending on `classic-file-io-core` ([ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md))
-
-Important contributor caveats from the current implementation:
-
-- `enumerate_resources()` and `count_resources_by_type()` are nominally fallible but do not currently preserve `WalkDir` traversal errors because failed entries are filtered out
-- `validate_resource()` is the only public function that reliably reports strict per-path failures today
-- there is no separate error type for unsupported resource formats; unknown extensions are represented as `ResourceType::Other`, not an error
-
----
-
-## Important Dependencies And Related Crates
-
-Important direct dependencies:
-
-- `walkdir` - recursive directory traversal for enumeration
-- `serde` - serialization/deserialization for `ResourceType`
-- `thiserror` - `ResourceError`, `BackupError`, and `VersionBackupError`
-- `classic-shared-core` - `path_core::PathError` wrapped by `ResourceError::PathError`
-- `tokio` (`features = ["fs"]`) and `chrono` - async file operations and backup timestamps for `backup`
-- `regex` - version-label extraction from XSE logs
-
-`classic-resource-core` has no dependency on `classic-file-io-core` or `classic-durable-publication` (enforced by `tests/game_file_dependency_boundary.rs`).
-
-Related CLASSIC crates and wrappers:
-
-- [`classic-path-core`](../../business-logic/classic-path-core) - neighboring game/documents path layer (this crate no longer depends on it)
-- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - CXX `files` bridge module that wraps `BackupManager`
-
-CXX bridge exposure visible in source today:
-
-- the CXX bridge does not expose `ResourceType`, `ResourceInfo`, `detect_resource_type()`, `is_supported_resource()`, `enumerate_resources()`, `count_resources_by_type()`, or `validate_resource()`; the root-level Rust API is consumed by Rust callers only
-
----
-
-## Usage Example
-
-This example stays within the real public API: classify a path, enumerate matching resources, then validate a specific file.
-
-```rust,no_run
-use classic_resource_core::{
-    ResourceType, count_resources_by_type, detect_resource_type, enumerate_resources,
-    validate_resource,
-};
-use std::path::Path;
-
-let plugins_dir = Path::new("C:/Games/Fallout4/Data");
-
-assert_eq!(
-    detect_resource_type(Path::new("Scripts/MyQuest.pex")),
-    ResourceType::Script
-);
-
-let plugins = enumerate_resources(plugins_dir, Some(ResourceType::Plugin))?;
-println!("Found {} plugin files", plugins.len());
-
-for (kind, count) in count_resources_by_type(plugins_dir)? {
-    println!("{}: {}", kind.as_str(), count);
-}
-
-validate_resource(Path::new("C:/Games/Fallout4/Data/example.esp"))?;
-# Ok::<(), classic_resource_core::ResourceError>(())
-```
-
-If the caller needs stricter directory validation before enumeration, validate the root separately with [`classic_shared_core::path_core`](classic-shared-core.md#generic-path-primitives-path_core) before calling `enumerate_resources()`.
-
----
-
-## Contributor Notes And Known Limits
-
-- the public surface lives in `src/lib.rs`, the `dds`, `backup`, and `game_files` modules, and the root re-exports of `version_backup`; any new `pub` item or `pub use` there changes the crate API directly
-- `tests/game_file_dependency_boundary.rs` guards that this crate keeps no Durable Publication edge for the game-file policy and that file I/O never depends back on it
-- `ResourceType` is extension-based only; it does not inspect file headers or contents
-- `ResourceType::from_str()` is intentionally permissive and maps unknown strings to `Other`
-- `enumerate_resources()` is best-effort because `WalkDir` entry errors are dropped
-- `count_resources_by_type()` omits zero-count categories and inherits the same best-effort traversal behavior
-- `validate_resource()` validates file existence/readability only; it does not verify supported type or file format integrity
-- `ArchiveError` is present in the public/dependency surface, but the current source does not expose real archive-management behavior
-- the crate-level docs mention BA2 archive support and path resolution, but current contributor-visible APIs are narrower than that description
-
-If you extend this crate, update this document when you change:
-
-- the `ResourceType` variants or extension mapping
-- `ResourceType` parsing or serialization behavior
-- enumeration error semantics or traversal policy
-- `ResourceInfo` fields or constructors
-- validation rules in `validate_resource()`
-- version-labelled backup layout, overwrite behavior, or XSE version extraction
-- any future archive/path-resolution APIs that make the crate broader than its current extension-based helper role
+- `classic-cpp-bridge` (`src/files.rs`: `create_game_backup`, `restore_game_backup`, `remove_game_backup`, `prepare_open_backups_dir`) consumed by `classic-gui`
+- `classic-iced` (`src/workspaces/backups/`)
+- `classic-tui` (`src/app/backup_workflow.rs`)

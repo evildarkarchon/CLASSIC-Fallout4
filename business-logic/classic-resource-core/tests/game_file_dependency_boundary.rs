@@ -1,13 +1,14 @@
-//! Structural guard for `classic-resource-core`'s dependency boundary (#250, ADR-0024).
+//! Structural guard for `classic-resource-core`'s dependency boundary (#250, ADR-0024, ADR-0026).
 //!
-//! Game-target backups live here with their own `BackupError` and never rely on
-//! Durable Publication or `classic-file-io-core`. A successful call cannot
-//! observe a missing Cargo edge, so this reads the manifests directly.
+//! Game-target backups live here with their own `BackupError` and carry zero
+//! internal workspace crate dependencies and zero dead third-party crates
+//! (`walkdir`, `regex`, `serde`). A successful call cannot observe a missing
+//! Cargo edge, so this reads the manifests directly.
 
 use std::path::Path;
 
-/// Returns the internal package names declared in a manifest's normal
-/// `[dependencies]` table (target-specific and dev tables are excluded).
+/// Returns the package names declared in a manifest's normal `[dependencies]`
+/// table (target-specific and dev tables are excluded).
 fn normal_dependency_names(manifest: &str) -> Vec<String> {
     let mut in_dependencies = false;
     let mut names = Vec::new();
@@ -37,25 +38,31 @@ fn read_manifest(crate_dir: &str) -> String {
 }
 
 #[test]
-fn resource_core_owns_backup_policy_without_file_io_or_durable_publication() {
+fn resource_core_owns_backup_policy_with_minimal_dependencies() {
     let names = normal_dependency_names(&read_manifest("classic-resource-core"));
 
     // Sanity check that the parser saw the real table, so an empty parse
     // cannot make the absence assertions pass vacuously.
-    assert!(
-        names.iter().any(|name| name == "classic-shared-core"),
-        "expected classic-shared-core in {names:?}"
-    );
-    assert!(
-        !names.iter().any(|name| name == "classic-file-io-core"),
-        "classic-resource-core must not depend on classic-file-io-core (ADR-0024); got {names:?}"
-    );
-    assert!(
-        !names
-            .iter()
-            .any(|name| name == "classic-durable-publication"),
-        "the backup policy does not use Durable Publication; resource core must not depend on it"
-    );
+    for required in ["tokio", "chrono", "thiserror"] {
+        assert!(
+            names.iter().any(|name| name == required),
+            "expected {required} in {names:?}"
+        );
+    }
+
+    for forbidden in [
+        "classic-shared-core",
+        "classic-file-io-core",
+        "classic-durable-publication",
+        "walkdir",
+        "regex",
+        "serde",
+    ] {
+        assert!(
+            !names.iter().any(|name| name == forbidden),
+            "classic-resource-core must not depend on {forbidden} (ADR-0024 / ADR-0026); got {names:?}"
+        );
+    }
 }
 
 #[test]

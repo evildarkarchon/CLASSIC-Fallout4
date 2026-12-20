@@ -775,13 +775,9 @@ name = "classic-resource-core"
 version = "9.2.0"
 dependencies = [
  "chrono",
- "classic-shared-core",
- "regex",
- "serde",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "walkdir",
 ]
 
 [[package]]

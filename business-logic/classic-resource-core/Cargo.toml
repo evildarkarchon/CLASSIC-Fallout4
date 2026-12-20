@@ -4,17 +4,14 @@ version = "9.2.0"
 edition = "2024"
 rust-version = "1.96.0"
 authors = ["CLASSIC Development Team"]
-description = "Resource management for game files"
+description = "Game-target backup management for Bethesda game installations"
 repository = "https://github.com/evildarkarchon/CLASSIC-Fallout4"
 
 [lib]
 crate-type = ["rlib"] # Pure Rust library only
 
 [dependencies]
-# Generic path primitives and PathError
-classic-shared-core = { path = "../../foundation/classic-shared-core" }
-
-# Async file operations for the game-target backup (`backup.rs`)
+# Async file operations for game-target backups (`backup.rs`)
 tokio = { workspace = true, features = ["fs"] }
 
 # Backup creation timestamps
@@ -22,15 +19,6 @@ chrono = "0.4"
 
 # Error handling
 thiserror = { workspace = true }
-
-# File I/O
-walkdir = { workspace = true }
-
-# Version-label extraction from XSE logs (version_backup)
-regex = { workspace = true }
-
-# Serialization
-serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 # Testing

@@ -17,7 +17,7 @@ use classic_iced::shell::modals::ActiveModal;
 use classic_iced::shell::state::Workspace;
 use classic_iced::shell::workflow::commit_user_settings_update_blocking;
 use classic_iced::workspaces::backups::{
-    self, BackupOperationKind,
+    self, BackupOperation,
     workflow::{execute_backup_operation, open_backups_dir_blocking, query_all_backup_infos},
 };
 use classic_iced::workspaces::papyrus::{self, PapyrusMonitorStatus, PapyrusWindowSize};
@@ -856,14 +856,14 @@ fn backups_end_to_end_create_restore_remove_and_open_backups_dir_resolution() {
         create_effects.as_slice(),
         [Effect::Backups(backups::Effect::RunOperation {
             backup_type: BackupType::XSE,
-            kind: BackupOperationKind::Create,
+            kind: BackupOperation::Create,
             ..
         })]
     ));
     let created = get_runtime().block_on(execute_backup_operation(
         root.clone(),
         BackupType::XSE,
-        BackupOperationKind::Create,
+        BackupOperation::Create,
     ));
     assert!(created.result.is_ok());
     app.reduce(Message::Backups(backups::Message::OperationFinished(
@@ -884,14 +884,14 @@ fn backups_end_to_end_create_restore_remove_and_open_backups_dir_resolution() {
         restore_effects.as_slice(),
         [Effect::Backups(backups::Effect::RunOperation {
             backup_type: BackupType::XSE,
-            kind: BackupOperationKind::Restore,
+            kind: BackupOperation::Restore,
             ..
         })]
     ));
     let restored = get_runtime().block_on(execute_backup_operation(
         root.clone(),
         BackupType::XSE,
-        BackupOperationKind::Restore,
+        BackupOperation::Restore,
     ));
     assert!(restored.result.is_ok());
     app.reduce(Message::Backups(backups::Message::OperationFinished(
@@ -910,7 +910,7 @@ fn backups_end_to_end_create_restore_remove_and_open_backups_dir_resolution() {
     let removed = get_runtime().block_on(execute_backup_operation(
         root,
         BackupType::XSE,
-        BackupOperationKind::Remove,
+        BackupOperation::Remove,
     ));
     assert!(removed.result.is_ok());
     app.reduce(Message::Backups(backups::Message::OperationFinished(

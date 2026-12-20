@@ -15,12 +15,9 @@ fn query_create_restore_and_remove_backup_round_trip() {
         assert!(initial.iter().all(|s| !s.exists));
 
         // Create backup
-        let created = execute_backup_operation(
-            game_root.clone(),
-            BackupType::XSE,
-            BackupOperationKind::Create,
-        )
-        .await;
+        let created =
+            execute_backup_operation(game_root.clone(), BackupType::XSE, BackupOperation::Create)
+                .await;
         assert!(
             created.result.is_ok(),
             "create should succeed: {:?}",
@@ -32,12 +29,9 @@ fn query_create_restore_and_remove_backup_round_trip() {
 
         // Modify game-root file, then restore
         std::fs::write(&xse_dll, b"corrupted").expect("overwrite dll");
-        let restored = execute_backup_operation(
-            game_root.clone(),
-            BackupType::XSE,
-            BackupOperationKind::Restore,
-        )
-        .await;
+        let restored =
+            execute_backup_operation(game_root.clone(), BackupType::XSE, BackupOperation::Restore)
+                .await;
         assert!(
             restored.result.is_ok(),
             "restore should succeed: {:?}",
@@ -46,12 +40,9 @@ fn query_create_restore_and_remove_backup_round_trip() {
         assert_eq!(std::fs::read(&xse_dll).unwrap(), b"original-f4se-bytes");
 
         // Remove backup
-        let removed = execute_backup_operation(
-            game_root.clone(),
-            BackupType::XSE,
-            BackupOperationKind::Remove,
-        )
-        .await;
+        let removed =
+            execute_backup_operation(game_root.clone(), BackupType::XSE, BackupOperation::Remove)
+                .await;
         assert!(
             removed.result.is_ok(),
             "remove should succeed: {:?}",

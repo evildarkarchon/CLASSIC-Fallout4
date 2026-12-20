@@ -1,17 +1,66 @@
 use super::*;
 
 #[test]
-fn test_backup_type_from_str() {
-    assert!(backup_type_from_str("xse").is_ok());
-    assert!(backup_type_from_str("reshade").is_ok());
-    assert!(backup_type_from_str("vulkan").is_ok());
-    assert!(backup_type_from_str("enb").is_ok());
-    assert!(backup_type_from_str("unknown").is_err());
+fn test_parse_backup_type() {
+    assert!(parse_backup_type("xse").is_ok());
+    assert!(parse_backup_type("reshade").is_ok());
+    assert!(parse_backup_type("vulkan").is_ok());
+    assert!(parse_backup_type("enb").is_ok());
+    assert!(parse_backup_type("unknown").is_err());
 }
 
 #[test]
-fn test_backup_manager_new() {
-    let _mgr = backup_manager_new("C:\\Games\\Fallout4");
+fn test_stateless_game_backup_round_trip_and_invalid_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let game_root = dir.path().to_string_lossy().into_owned();
+    let xse_loader = dir.path().join("f4se_loader.exe");
+    std::fs::write(&xse_loader, b"loader-bytes").unwrap();
+
+    // Unset root is rejected by Rust core.
+    assert!(create_game_backup("", "xse").is_err());
+
+    // Create -> overwrite -> restore -> remove round-trip.
+    let created = create_game_backup(&game_root, "xse").unwrap();
+    assert_eq!(created, "Script Extender (XSE) backup created (1 file).");
+
+    std::fs::write(&xse_loader, b"corrupted").unwrap();
+    let restored = restore_game_backup(&game_root, "xse").unwrap();
+    assert_eq!(restored, "Script Extender (XSE) backup restored (1 file).");
+    assert_eq!(std::fs::read(&xse_loader).unwrap(), b"loader-bytes");
+
+    let removed = remove_game_backup(&game_root, "xse").unwrap();
+    assert_eq!(removed, "Script Extender (XSE) backup removed.");
+}
+
+#[test]
+fn test_prepare_open_backups_dir_bridge_contracts() {
+    let dir = tempfile::tempdir().unwrap();
+    let game_root = dir.path().join("Fallout4");
+    let install_root = dir.path().join("CLASSIC");
+    std::fs::create_dir_all(&game_root).unwrap();
+    std::fs::create_dir_all(&install_root).unwrap();
+
+    let game_str = game_root.to_string_lossy().into_owned();
+    let install_str = install_root.to_string_lossy().into_owned();
+
+    // Unset game_root and no <install_root>/CLASSIC Backup -> empty string.
+    assert_eq!(prepare_open_backups_dir("", &install_str).unwrap(), "");
+
+    // Existing <install_root>/CLASSIC Backup fallback when game_root is unset.
+    let install_backup = install_root.join("CLASSIC Backup");
+    std::fs::create_dir_all(&install_backup).unwrap();
+    assert_eq!(
+        prepare_open_backups_dir("", &install_str).unwrap(),
+        install_backup.to_string_lossy()
+    );
+
+    // Valid game_root prepares and returns <game_root>/CLASSIC_Backups.
+    let expected = game_root.join("CLASSIC_Backups");
+    assert_eq!(
+        prepare_open_backups_dir(&game_str, &install_str).unwrap(),
+        expected.to_string_lossy()
+    );
+    assert!(expected.is_dir());
 }
 
 #[test]

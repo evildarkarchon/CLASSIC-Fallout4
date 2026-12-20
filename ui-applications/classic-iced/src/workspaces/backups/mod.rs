@@ -1,44 +1,29 @@
 //! `Backups` vertical workspace: 4 game-target snapshots (`XSE`, `ReShade`, `Vulkan`, `ENB`),
 //! refresh generation guard, mutual exclusion with active backup / Game Files scan operations,
-//! scoped MVU reducer, async `BackupManager` workflows, and 2×2 card view.
+//! scoped MVU reducer, async workflows over `classic-resource-core`, and 2×2 card view.
 
 pub mod view;
 pub mod workflow;
 
 use std::path::{Path, PathBuf};
 
-use classic_resource_core::{BackupType, OpenBackupsDir, resolve_open_backups_dir};
+use classic_resource_core::{
+    BackupType, OpenBackupsDir, resolve_open_backups_dir, validate_game_root,
+};
 use classic_user_settings_core::UserSettings;
 
 use crate::shell::modals::{ActiveModal, DecisionKind};
 use crate::shell::signal::{SettingsSection, ShellSignal};
 
-pub use workflow::BackupOperationOutcome;
-
-/// Canonical 2×2 display order for game-target backup cards.
-pub const BACKUP_TARGETS: [BackupType; 4] = [
-    BackupType::XSE,
-    BackupType::ReShade,
-    BackupType::Vulkan,
-    BackupType::ENB,
-];
-
-/// Display card title for a [`BackupType`].
-#[must_use]
-pub const fn backup_target_title(backup_type: BackupType) -> &'static str {
-    match backup_type {
-        BackupType::XSE => "Script Extender (XSE)",
-        BackupType::ReShade => "ReShade",
-        BackupType::Vulkan => "Vulkan",
-        BackupType::ENB => "ENB",
-    }
-}
+pub use classic_resource_core::{BackupOperation, BackupOperationOutcome, BackupTargetSnapshot};
 
 /// Concise 1-line description rendered on each backup target card.
 #[must_use]
 pub const fn backup_target_description(backup_type: BackupType) -> &'static str {
     match backup_type {
-        BackupType::XSE => "Backs up F4SE/SKSE/XSE loader DLLs in your game installation folder.",
+        BackupType::XSE => {
+            "Backs up F4SE/SKSE/SFSE/XSE loader binaries and DLLs in your game folder."
+        }
         BackupType::ReShade => "Backs up ReShade DLLs and preset INI configuration files.",
         BackupType::Vulkan => "Backs up Vulkan / DXVK DLL and layer files.",
         BackupType::ENB => "Backs up ENB Series binaries, shaders, and configuration files.",
@@ -51,69 +36,19 @@ pub fn backup_tracked_files_summary(backup_type: BackupType) -> String {
     backup_type.file_patterns().join(", ")
 }
 
-/// Returns the configured Game Installation Folder only when it is non-empty and exists as a
-/// directory on disk.
+/// Returns the configured Game Installation Folder only when validated by `classic-resource-core`.
 #[must_use]
 pub fn valid_game_root(settings: &UserSettings) -> Option<PathBuf> {
     let raw = settings.game_setup_settings().game_root()?.trim();
-    if raw.is_empty() {
-        return None;
-    }
     let path = Path::new(raw);
-    path.is_dir().then(|| path.to_path_buf())
+    validate_game_root(path).ok().map(|()| path.to_path_buf())
 }
 
-/// Projected UI-safe snapshot of one `BackupManager::get_backup_info` query.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BackupTargetSnapshot {
-    pub backup_type: BackupType,
-    pub backup_dir: Option<PathBuf>,
-    pub exists: bool,
-    pub file_count: usize,
-    pub last_snapshot: Option<String>,
-    pub query_error: Option<String>,
-}
-
-impl BackupTargetSnapshot {
-    /// Creates an empty/unbacked-up placeholder snapshot for `backup_type`.
-    #[must_use]
-    pub const fn empty(backup_type: BackupType) -> Self {
-        Self {
-            backup_type,
-            backup_dir: None,
-            exists: false,
-            file_count: 0,
-            last_snapshot: None,
-            query_error: None,
-        }
-    }
-}
-
-/// Operation kind executed by `BackupManager`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackupOperationKind {
-    Create,
-    Restore,
-    Remove,
-}
-
-impl BackupOperationKind {
-    /// Present-participle progress label for status chrome.
-    #[must_use]
-    pub const fn in_progress_verb(self) -> &'static str {
-        match self {
-            Self::Create => "Backing up",
-            Self::Restore => "Restoring",
-            Self::Remove => "Removing",
-        }
-    }
-}
-
-/// Currently executing `BackupManager` operation (enforcing at most one operation at a time).
+/// Currently executing backup operation (enforcing at most one operation at a time).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActiveBackupOperation {
     pub backup_type: BackupType,
-    pub kind: BackupOperationKind,
+    pub kind: BackupOperation,
 }
 
 /// Inline status/error feedback displayed inside the `Backups` workspace.
@@ -159,7 +94,7 @@ pub enum Effect {
     RunOperation {
         game_root: PathBuf,
         backup_type: BackupType,
-        kind: BackupOperationKind,
+        kind: BackupOperation,
     },
     OpenBackupsDir(OpenBackupsDir),
 }
@@ -222,12 +157,7 @@ impl BackupsWorkspace {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            targets: [
-                BackupTargetSnapshot::empty(BackupType::XSE),
-                BackupTargetSnapshot::empty(BackupType::ReShade),
-                BackupTargetSnapshot::empty(BackupType::Vulkan),
-                BackupTargetSnapshot::empty(BackupType::ENB),
-            ],
+            targets: BackupTargetSnapshot::empty_all(),
             refreshing: false,
             refresh_generation: 0,
             active_operation: None,
@@ -248,21 +178,10 @@ impl BackupsWorkspace {
         workspace
     }
 
-    /// Maps a [`BackupType`] to its fixed slot index in [`Self::targets`].
-    #[must_use]
-    pub const fn index_of(backup_type: BackupType) -> usize {
-        match backup_type {
-            BackupType::XSE => 0,
-            BackupType::ReShade => 1,
-            BackupType::Vulkan => 2,
-            BackupType::ENB => 3,
-        }
-    }
-
     /// Returns the snapshot for `backup_type`.
     #[must_use]
     pub fn snapshot(&self, backup_type: BackupType) -> &BackupTargetSnapshot {
-        &self.targets[Self::index_of(backup_type)]
+        &self.targets[backup_type.index()]
     }
 
     /// Returns whether a snapshot currently exists on disk for `backup_type`.
@@ -271,7 +190,7 @@ impl BackupsWorkspace {
         self.snapshot(backup_type).exists
     }
 
-    /// Returns `true` while any `BackupManager` mutation is in flight.
+    /// Returns `true` while any backup mutation is in flight.
     #[must_use]
     pub const fn is_busy(&self) -> bool {
         self.active_operation.is_some()
@@ -299,12 +218,7 @@ impl BackupsWorkspace {
     pub fn clear_snapshots(&mut self) {
         self.refresh_generation = self.refresh_generation.wrapping_add(1);
         self.refreshing = false;
-        self.targets = [
-            BackupTargetSnapshot::empty(BackupType::XSE),
-            BackupTargetSnapshot::empty(BackupType::ReShade),
-            BackupTargetSnapshot::empty(BackupType::Vulkan),
-            BackupTargetSnapshot::empty(BackupType::ENB),
-        ];
+        self.targets = BackupTargetSnapshot::empty_all();
     }
 
     /// Sets an inline notice inside the `Backups` workspace.
@@ -351,13 +265,13 @@ impl BackupsWorkspace {
         Outcome::empty()
     }
 
-    /// Dispatches a confirmed `BackupManager` mutation (`Create`, `Restore`, or `Remove`).
+    /// Dispatches a confirmed backup mutation (`Create`, `Restore`, or `Remove`).
     ///
     /// Called both directly on first-time backup creation and by `App` after the user confirms a
     /// `DecisionKind::{OverwriteBackup, RestoreBackup, RemoveBackup}` modal.
     pub fn confirm_operation(
         &mut self,
-        kind: BackupOperationKind,
+        kind: BackupOperation,
         backup_type: BackupType,
         ctx: BackupsContext<'_>,
     ) -> Outcome {
@@ -367,7 +281,7 @@ impl BackupsWorkspace {
         let Some(game_root) = valid_game_root(ctx.settings) else {
             return Outcome::empty();
         };
-        let title = backup_target_title(backup_type);
+        let title = backup_type.display_name();
         self.active_operation = Some(ActiveBackupOperation { backup_type, kind });
         self.notice = None;
         Outcome {
@@ -451,7 +365,7 @@ impl BackupsWorkspace {
             return Outcome::empty();
         }
         if self.exists(backup_type) {
-            let title = backup_target_title(backup_type);
+            let title = backup_type.display_name();
             return Outcome::with_signal(ShellSignal::OpenModal(ActiveModal::Decision {
                 kind: DecisionKind::OverwriteBackup { backup_type },
                 title: format!("Overwrite {title} Backup?"),
@@ -462,14 +376,14 @@ impl BackupsWorkspace {
                 cancel_label: "Cancel".to_string(),
             }));
         }
-        self.confirm_operation(BackupOperationKind::Create, backup_type, ctx)
+        self.confirm_operation(BackupOperation::Create, backup_type, ctx)
     }
 
     fn request_restore(&mut self, backup_type: BackupType, ctx: BackupsContext<'_>) -> Outcome {
         if !self.can_run_mutation(ctx) || !self.exists(backup_type) {
             return Outcome::empty();
         }
-        let title = backup_target_title(backup_type);
+        let title = backup_type.display_name();
         Outcome::with_signal(ShellSignal::OpenModal(ActiveModal::Decision {
             kind: DecisionKind::RestoreBackup { backup_type },
             title: format!("Restore {title} Backup?"),
@@ -485,7 +399,7 @@ impl BackupsWorkspace {
         if !self.can_run_mutation(ctx) || !self.exists(backup_type) {
             return Outcome::empty();
         }
-        let title = backup_target_title(backup_type);
+        let title = backup_type.display_name();
         Outcome::with_signal(ShellSignal::OpenModal(ActiveModal::Decision {
             kind: DecisionKind::RemoveBackup { backup_type },
             title: format!("Remove {title} Backup?"),
@@ -510,9 +424,9 @@ impl BackupsWorkspace {
             Err(err) => {
                 tracing::warn!(
                     backup_type = ?outcome.backup_type,
-                    kind = ?outcome.kind,
+                    operation = ?outcome.operation,
                     error = %err,
-                    "BackupManager operation failed"
+                    "Game-target backup operation failed"
                 );
                 self.set_notice(err.clone(), true);
                 err

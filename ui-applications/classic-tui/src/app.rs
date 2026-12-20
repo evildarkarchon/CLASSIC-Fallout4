@@ -54,12 +54,6 @@ use crate::tabs::results_tab::ResultsClickAreas;
 use crate::widgets::path_input::PathValidationState;
 
 const STATUS_CLEAR_SECONDS: u64 = 5;
-pub const BACKUP_TYPES: [BackupType; 4] = [
-    BackupType::XSE,
-    BackupType::ReShade,
-    BackupType::Vulkan,
-    BackupType::ENB,
-];
 
 /// Builds the observer that forwards Crash Log Scan Run events to the App's message channel.
 ///

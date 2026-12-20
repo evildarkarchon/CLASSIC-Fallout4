@@ -20,7 +20,7 @@ use classic_iced::shell::state::Workspace;
 use classic_iced::shell::workflow::commit_user_settings_update_blocking;
 use classic_iced::theme::layout;
 use classic_iced::widgets::split_pane::{DIVIDER_HANDLE_WIDTH, split_pane_widths};
-use classic_iced::workspaces::backups::{self, BackupOperationKind, BackupTargetSnapshot};
+use classic_iced::workspaces::backups::{self, BackupOperation, BackupTargetSnapshot};
 use classic_iced::workspaces::papyrus;
 use classic_iced::workspaces::results::{self, LARGE_REPORT_THRESHOLD_BYTES, ReportViewerState};
 use classic_iced::workspaces::settings;
@@ -905,7 +905,7 @@ fn backups_workspace_renders_2x2_cards_missing_game_root_callout_modals_and_open
         assert!(sim.find("ReShade").is_ok());
         assert!(sim.find("Vulkan").is_ok());
         assert!(sim.find("ENB").is_ok());
-        assert!(sim.find("f4se_*.dll, skse_*.dll, xse_*.dll").is_ok());
+        assert!(sim.find(BackupType::XSE.file_patterns().join(", ")).is_ok());
         assert!(sim.find("Open CLASSIC Backups").is_ok());
     }
 
@@ -1041,7 +1041,7 @@ fn backups_workspace_renders_2x2_cards_missing_game_root_callout_modals_and_open
         vec![Effect::Backups(backups::Effect::RunOperation {
             game_root: game_dir,
             backup_type: BackupType::XSE,
-            kind: BackupOperationKind::Remove,
+            kind: BackupOperation::Remove,
         })]
     );
 }

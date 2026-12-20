@@ -53,6 +53,7 @@
 #include "workers/updateworker.h"
 
 #include "classic_cxx_bridge/config.h"
+#include "classic_cxx_bridge/files.h"
 #include "classic_cxx_bridge/message.h"
 #include "classic_cxx_bridge/path.h"
 #include "classic_cxx_bridge/scangame.h"
@@ -1548,45 +1549,22 @@ void MainWindow::onBackupError(const QString& error)
 
 void MainWindow::onOpenBackupsFolder()
 {
-    // Two different backup roots exist, and they are not spellings of one thing:
-    //
-    //   <game root>/CLASSIC Backups/<game>   - game-file backups (XSE etc.), written by the
-    //                                          bridge's BackupManager helpers in path.rs.
-    //   <installation>/CLASSIC Backup/       - YAML Data backups, written by the Rust core:
-    //                                          the Local Ignore reset receipt lives under
-    //                                          YAML Data/Local Ignore, alongside User Settings
-    //                                          migrations and the legacy TUI state import.
-    //
-    // This action historically opened the first and unconditionally mkpath'd it. After a
-    // "Back Up & Reset" recovery that meant the user was shown a freshly created, empty, unrelated
-    // folder rather than the backup they had just been promised — with nothing to explain the
-    // mismatch. Prefer whichever root actually exists, so the button lands on real content, and
-    // only create a directory when neither does.
-    const QString gameBackups = m_backupController->gameRoot().isEmpty()
-                                    ? QString()
-                                    : m_backupController->gameRoot() + QStringLiteral("/CLASSIC Backups");
-    const QString yamlDataBackups =
-        m_dataRoot.isEmpty() ? QString() : m_dataRoot + QStringLiteral("/CLASSIC Backup");
-
-    QString backupDir;
-    if (!gameBackups.isEmpty() && QDir(gameBackups).exists()) {
-        backupDir = gameBackups;
-    } else if (!yamlDataBackups.isEmpty() && QDir(yamlDataBackups).exists()) {
-        backupDir = yamlDataBackups;
-    } else if (!gameBackups.isEmpty()) {
-        backupDir = gameBackups;
-    } else {
-        backupDir = yamlDataBackups;
+    try {
+        const auto prepared = classic::files::prepare_open_backups_dir(
+            classic::toRustString(m_backupController ? m_backupController->gameRoot() : QString()),
+            classic::toRustString(m_dataRoot));
+        const QString backupDir = classic::toQString(prepared);
+        if (backupDir.isEmpty()) {
+            QMessageBox::warning(
+                this, QStringLiteral("CLASSIC Backups Folder Unavailable"),
+                QStringLiteral("Game folder is not configured. Configure the Game Folder in Settings first."));
+            return;
+        }
+        QDesktopServices::openUrl(QUrl::fromLocalFile(backupDir));
+    } catch (const rust::Error& e) {
+        QMessageBox::warning(this, QStringLiteral("Backup Error"),
+                             QStringLiteral("Failed to prepare backups folder: ") + QString::fromUtf8(e.what()));
     }
-
-    if (backupDir.isEmpty()) {
-        QMessageBox::warning(this, QStringLiteral("Error"), QStringLiteral("Cannot determine backup folder location."));
-        return;
-    }
-
-    // Create the directory if it doesn't exist yet
-    QDir().mkpath(backupDir);
-    QDesktopServices::openUrl(QUrl::fromLocalFile(backupDir));
 }
 
 // ── Update check slot ─────────────────────────────────────────────
