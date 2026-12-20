@@ -2,7 +2,10 @@
 //
 // Standalone Catch2 bridge tests for CXX-enrolled bridge surfaces that are
 // exercised across the Rust/C++ boundary:
-//   - file-backups (`classic::files::backup_manager_*`)
+//   - file-backups (`classic::files::create_game_backup`,
+//                   `classic::files::restore_game_backup`,
+//                   `classic::files::remove_game_backup`,
+//                   `classic::files::prepare_open_backups_dir`)
 //   - game-identity (`classic::shared::game_id_as_str`)
 //   - game-setup (`classic::scangame::run_game_setup_intake`,
 //                 `classic::scangame::run_game_setup_scan_and_write_report`,
@@ -37,23 +40,25 @@ using classic::bridge_test::write_bytes;
 
 // ── file-backups ────────────────────────────────────────────────────────────
 
-TEST_CASE("CXX BackupManager creates, restores, and removes managed XSE backups", "[bridge][file-backups]") {
-    SECTION("managed backup lifecycle creates copy and restores mutated source") {
+TEST_CASE("CXX stateless game-target backups create, restore, remove, and prepare backups folder",
+          "[bridge][file-backups]") {
+    SECTION("stateless backup lifecycle creates copy and restores mutated source") {
         TemporaryDirectory temp("classic-bridge-backups-managed");
         const auto source = temp.path() / "f4se_fixture.dll";
         write_bytes(source, "original bytes\n");
         write_bytes(temp.path() / "sentinel.txt", "keep\n");
 
-        auto manager = classic::files::backup_manager_new(temp.path().string());
-        REQUIRE_FALSE(classic::files::backup_manager_exists(*manager, "xse"));
+        const auto backup_dir = temp.path() / "CLASSIC_Backups" / "XSE_Backup";
+        REQUIRE_FALSE(fs::exists(backup_dir));
 
-        const std::string created(classic::files::backup_manager_create(*manager, "xse"));
-        REQUIRE(created == "Backed up 1 files");
-        REQUIRE(classic::files::backup_manager_exists(*manager, "xse"));
-        REQUIRE(read_bytes(temp.path() / "CLASSIC_Backups" / "XSE_Backup" / "f4se_fixture.dll") == "original bytes\n");
+        const std::string created(classic::files::create_game_backup(temp.path().string(), "xse"));
+        REQUIRE(created == "Script Extender (XSE) backup created (1 file).");
+        REQUIRE(fs::is_directory(backup_dir));
+        REQUIRE(read_bytes(backup_dir / "f4se_fixture.dll") == "original bytes\n");
 
         write_bytes(source, "changed\n");
-        REQUIRE(classic::files::backup_manager_restore(*manager, "xse") == 1u);
+        const std::string restored(classic::files::restore_game_backup(temp.path().string(), "xse"));
+        REQUIRE(restored == "Script Extender (XSE) backup restored (1 file).");
         REQUIRE(read_bytes(source) == "original bytes\n");
         REQUIRE(snapshot_files(temp.path()) ==
                 std::map<std::string, std::string>{
@@ -68,18 +73,40 @@ TEST_CASE("CXX BackupManager creates, restores, and removes managed XSE backups"
         write_bytes(source, "original bytes\n");
         write_bytes(temp.path() / "sentinel.txt", "keep\n");
 
-        auto manager = classic::files::backup_manager_new(temp.path().string());
-        (void)classic::files::backup_manager_create(*manager, "xse");
+        (void)classic::files::create_game_backup(temp.path().string(), "xse");
         write_bytes(source, "changed\n");
-        REQUIRE(classic::files::backup_manager_restore(*manager, "xse") == 1u);
+        const std::string restored(classic::files::restore_game_backup(temp.path().string(), "xse"));
+        REQUIRE(restored == "Script Extender (XSE) backup restored (1 file).");
 
-        classic::files::backup_manager_remove(*manager, "xse");
+        const std::string removed(classic::files::remove_game_backup(temp.path().string(), "xse"));
+        REQUIRE(removed == "Script Extender (XSE) backup removed.");
 
-        REQUIRE_FALSE(classic::files::backup_manager_exists(*manager, "xse"));
+        REQUIRE_FALSE(fs::exists(temp.path() / "CLASSIC_Backups" / "XSE_Backup"));
         REQUIRE(snapshot_files(temp.path()) ==
                 std::map<std::string, std::string>{
                     {"f4se_fixture.dll", "original bytes\n"},
                     {"sentinel.txt", "keep\n"}});
+    }
+
+    SECTION("prepare_open_backups_dir resolves fallback and prepares game backups folder") {
+        TemporaryDirectory temp("classic-bridge-backups-open-dir");
+        const auto game_root = temp.path() / "Fallout4";
+        const auto install_root = temp.path() / "CLASSIC";
+        fs::create_directories(game_root);
+        fs::create_directories(install_root);
+
+        REQUIRE(std::string(classic::files::prepare_open_backups_dir("", install_root.string())).empty());
+
+        const auto install_backup = install_root / "CLASSIC Backup";
+        fs::create_directories(install_backup);
+        REQUIRE(fs::path(std::string(classic::files::prepare_open_backups_dir("", install_root.string()))) ==
+                install_backup);
+
+        const auto expected = game_root / "CLASSIC_Backups";
+        REQUIRE(fs::path(std::string(
+                    classic::files::prepare_open_backups_dir(game_root.string(), install_root.string()))) ==
+                expected);
+        REQUIRE(fs::is_directory(expected));
     }
 }
 
