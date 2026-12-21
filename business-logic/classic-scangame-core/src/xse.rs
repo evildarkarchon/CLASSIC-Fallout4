@@ -5,8 +5,8 @@
 //! metadata and binary version checks stay internal to Game Setup Intake and
 //! XSE Folder resolution.
 
+use crate::pe_version::extract_pe_version;
 use classic_shared_core::GameId;
-use classic_shared_core::version::pe_version::extract_pe_version;
 use semver::Version;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;

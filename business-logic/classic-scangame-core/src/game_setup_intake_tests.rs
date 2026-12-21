@@ -1,5 +1,5 @@
 use super::*;
-use classic_shared_core::version::pe_version::test_support::versioned_pe_bytes;
+use crate::pe_version::test_support::versioned_pe_bytes;
 use classic_user_settings_core::{
     UserSettings, UserSettingsUpdate, UserSettingsUpdateField, UserSettingsUpdatePreview,
 };
