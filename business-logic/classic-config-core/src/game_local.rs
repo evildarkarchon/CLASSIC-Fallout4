@@ -65,13 +65,14 @@ pub fn game_local_yaml_path(yaml_dir_data: &Path, game: &str) -> PathBuf {
 ///
 /// Fail-soft: a missing, unreadable, or malformed document yields
 /// [`GameLocalFacts::default`] rather than an error, because these facts only
-/// refine path discovery and must never block a scan. The document is read
-/// through the process-global path/mtime YAML-file cache
-/// (`YamlOperations::new()`), so repeat reads of an unchanged file are cheap.
+/// refine path discovery and must never block a scan. Reads directly from disk
+/// and parses with stateless [`YamlOperations::parse_yaml`], so in-place edits
+/// on disk are observed immediately without cache invalidation.
 #[must_use]
 pub fn read_game_local_facts(yaml_dir_data: &Path, game: &str) -> GameLocalFacts {
-    YamlOperations::new()
-        .load_yaml_file(&game_local_yaml_path(yaml_dir_data, game))
+    std::fs::read_to_string(game_local_yaml_path(yaml_dir_data, game))
+        .ok()
+        .and_then(|content| YamlOperations::new().parse_yaml(&content).ok())
         .map(|yaml| GameLocalFacts::from_yaml(&yaml))
         .unwrap_or_default()
 }

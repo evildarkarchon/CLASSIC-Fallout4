@@ -1,13 +1,9 @@
-use super::super::*;
-use std::fs;
-use std::io::Write;
-use std::path::Path;
+use super::super::{YamlError, YamlOperations};
 use std::sync::Arc;
 use std::thread;
-use tempfile::NamedTempFile;
 use yaml_rust2::Yaml;
+
 #[test]
-#[serial_test::serial]
 fn test_parse_yaml() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -20,7 +16,6 @@ fn test_parse_yaml() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_dump_yaml() {
     let ops = YamlOperations::new();
     let mut hash = yaml_rust2::yaml::Hash::new();
@@ -39,96 +34,6 @@ fn test_dump_yaml() {
 }
 
 #[test]
-#[serial_test::serial]
-fn test_load_yaml_file_success() {
-    // Clear cache before test
-    clear_global_yaml_cache();
-
-    let mut temp_file = NamedTempFile::new().expect("Failed to create temp file");
-    writeln!(
-        temp_file,
-        r#"
-name: test_config
-version: 1.0
-settings:
-  debug: true
-"#
-    )
-    .expect("Failed to write to temp file");
-
-    let ops = YamlOperations::new();
-    let result = ops.load_yaml_file(temp_file.path());
-
-    assert!(result.is_ok());
-    let yaml = result.unwrap();
-    assert_eq!(
-        ops.get_setting(&yaml, "name"),
-        Some(Yaml::String("test_config".to_string()))
-    );
-    assert_eq!(
-        ops.get_setting(&yaml, "settings.debug"),
-        Some(Yaml::Boolean(true))
-    );
-}
-
-#[test]
-#[serial_test::serial]
-fn test_load_yaml_file_not_found() {
-    let ops = YamlOperations::new();
-    let result = ops.load_yaml_file(Path::new("/nonexistent/path/file.yaml"));
-
-    assert!(result.is_err());
-    match result {
-        Err(YamlError::IoError(_)) => (),
-        _ => panic!("Expected IoError for nonexistent file"),
-    }
-}
-
-#[test]
-#[serial_test::serial]
-fn test_dump_and_load_yaml_file_roundtrip() {
-    // Clear cache before test
-    clear_global_yaml_cache();
-
-    let temp_file = NamedTempFile::new().expect("Failed to create temp file");
-    let ops = YamlOperations::new();
-
-    // Create original YAML
-    let yaml_str = r#"
-name: roundtrip_test
-count: 42
-nested:
-  value: hello
-"#;
-    let original = ops.parse_yaml(yaml_str).expect("Parse should succeed");
-
-    // Dump and write to file
-    let dumped = ops.dump_yaml(&original).expect("Dump should succeed");
-    fs::write(temp_file.path(), dumped).expect("Write should succeed");
-
-    // Load from file
-    let loaded = ops
-        .load_yaml_file(temp_file.path())
-        .expect("Load should succeed");
-
-    // Verify contents
-    assert_eq!(
-        ops.get_setting(&loaded, "name"),
-        Some(Yaml::String("roundtrip_test".to_string()))
-    );
-    assert_eq!(ops.get_setting(&loaded, "count"), Some(Yaml::Integer(42)));
-    assert_eq!(
-        ops.get_setting(&loaded, "nested.value"),
-        Some(Yaml::String("hello".to_string()))
-    );
-}
-
-// ============================================================================
-// Cache Tests
-// ============================================================================
-
-#[test]
-#[serial_test::serial]
 fn test_concurrent_parse_operations() {
     let ops = Arc::new(YamlOperations::new());
     let yaml_content = Arc::new("key: value\nnumber: 123".to_string());
@@ -156,7 +61,6 @@ fn test_concurrent_parse_operations() {
 // ============================================================================
 
 #[test]
-#[serial_test::serial]
 fn test_parse_empty_content() {
     let ops = YamlOperations::new();
     let result = ops.parse_yaml("");
@@ -169,7 +73,6 @@ fn test_parse_empty_content() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_parse_invalid_yaml() {
     let ops = YamlOperations::new();
     // Invalid YAML with tab character in wrong place
@@ -184,7 +87,6 @@ fn test_parse_invalid_yaml() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_yaml_operations_default_and_zero_sized() {
     assert_eq!(std::mem::size_of::<YamlOperations>(), 0);
 
@@ -196,7 +98,6 @@ fn test_yaml_operations_default_and_zero_sized() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_parse_multi_document_returns_first() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -216,7 +117,6 @@ second: doc2
 }
 
 #[test]
-#[serial_test::serial]
 fn test_yaml_with_special_characters() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -242,7 +142,6 @@ special:
 }
 
 #[test]
-#[serial_test::serial]
 fn test_yaml_with_anchors_and_aliases() {
     let ops = YamlOperations::new();
     // Test basic anchor/alias functionality
@@ -274,7 +173,6 @@ defaults: &defaults
 }
 
 #[test]
-#[serial_test::serial]
 fn test_yaml_integer_types() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -300,7 +198,6 @@ numbers:
 }
 
 #[test]
-#[serial_test::serial]
 fn test_yaml_float_types() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -318,7 +215,6 @@ floats:
 }
 
 #[test]
-#[serial_test::serial]
 fn test_yaml_null_values() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -332,12 +228,7 @@ nulls:
     assert_eq!(ops.get_setting(&yaml, "nulls.tilde"), Some(Yaml::Null));
 }
 
-// ============================================================================
-// IndexMap Value Tests
-// ============================================================================
-
 #[test]
-#[serial_test::serial]
 fn test_dump_yaml_with_nested_structure() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -357,7 +248,6 @@ root:
 }
 
 #[test]
-#[serial_test::serial]
 fn test_dump_yaml_scalar() {
     let ops = YamlOperations::new();
     let yaml = Yaml::String("hello world".to_string());

@@ -1,45 +1,11 @@
-// `#[tokio::test]` expands to a runtime builder that clippy.toml's single-runtime guard cannot skip.
-#![allow(clippy::disallowed_methods)]
-
 use super::*;
-use std::io::Write;
-use tempfile::NamedTempFile;
-
-fn create_test_yaml(content: &str) -> NamedTempFile {
-    let mut file = NamedTempFile::new().unwrap();
-    file.write_all(content.as_bytes()).unwrap();
-    file.flush().unwrap();
-    file
-}
 
 #[test]
-fn test_load_yaml_sync_success() {
-    let yaml_content = "key: value\nnumber: 42\n";
-    let file = create_test_yaml(yaml_content);
-
-    let result = load_yaml_sync(file.path());
-    assert!(result.is_ok());
-
-    let docs = result.unwrap();
+fn test_parse_yaml_content_single_document() {
+    let docs = parse_yaml_content("memory://settings.yaml", "key: value\nnumber: 42\n").unwrap();
     assert_eq!(docs.len(), 1);
-}
-
-#[test]
-fn test_load_yaml_sync_invalid() {
-    // Use actually invalid YAML syntax (tabs in indentation)
-    let yaml_content = "key: value\n\tinvalid: tabs_not_allowed\n";
-    let file = create_test_yaml(yaml_content);
-
-    let result = load_yaml_sync(file.path());
-    assert!(result.is_err());
-
-    let err = result.unwrap_err();
-    match err {
-        SettingsError::YamlParseError { source, message: _ } => {
-            assert_eq!(source.path().map(PathBuf::as_path), Some(file.path()));
-        }
-        _ => panic!("Expected YamlParseError, got {:?}", err),
-    }
+    assert_eq!(docs[0]["key"].as_str(), Some("value"));
+    assert_eq!(docs[0]["number"].as_i64(), Some(42));
 }
 
 #[test]
@@ -51,215 +17,35 @@ fn test_parse_yaml_content_reports_source_label_on_parse_error() {
     .unwrap_err();
 
     match err {
-        SettingsError::YamlParseError { source, message: _ } => {
-            assert_eq!(source.label(), Some("memory://settings.yaml"))
+        SettingsError::YamlParseError { source, message } => {
+            assert_eq!(source, "memory://settings.yaml");
+            assert!(!message.is_empty());
         }
-        _ => panic!("Expected YamlParseError, got {:?}", err),
+        other => panic!("Expected YamlParseError, got {:?}", other),
     }
 }
 
-#[tokio::test]
-async fn test_await_batch_result_reports_join_error_with_path() {
-    let file = create_test_yaml("key: value\n");
-    let handle = tokio::spawn(async move {
-        panic!("boom");
-        #[allow(unreachable_code)]
-        Ok::<_, SettingsError>(("unused".to_string(), Vec::new()))
-    });
-
-    let err = await_batch_result(file.path().to_path_buf(), handle)
-        .await
-        .unwrap_err();
-
-    match err {
-        SettingsError::TaskJoinError { path, source: _ } => {
-            assert_eq!(path, file.path());
-        }
-        _ => panic!("Expected TaskJoinError, got {:?}", err),
-    }
-}
-
-#[tokio::test]
-async fn test_load_yaml_async_success() {
-    let yaml_content = "key: value\nnumber: 42\n";
-    let file = create_test_yaml(yaml_content);
-
-    let result = load_yaml_async(file.path()).await;
-    assert!(result.is_ok());
-
-    let docs = result.unwrap();
-    assert_eq!(docs.len(), 1);
-}
-
 #[test]
-fn test_load_yaml_batch_sync() {
-    let yaml1 = create_test_yaml("key1: value1\n");
-    let yaml2 = create_test_yaml("key2: value2\n");
-
-    let paths = vec![yaml1.path(), yaml2.path()];
-    let result = load_yaml_batch_sync(&paths);
-
-    assert!(result.is_ok());
-    let results = result.unwrap();
-    assert_eq!(results.len(), 2);
-}
-
-#[tokio::test]
-async fn test_load_yaml_batch_async() {
-    let yaml1 = create_test_yaml("key1: value1\n");
-    let yaml2 = create_test_yaml("key2: value2\n");
-
-    let paths = vec![yaml1.path(), yaml2.path()];
-    let result = load_yaml_batch_async(&paths).await;
-
-    assert!(result.is_ok());
-    let results = result.unwrap();
-    assert_eq!(results.len(), 2);
-}
-
-// ========================================================================
-// Additional Tests for Improved Coverage
-// ========================================================================
-
-#[test]
-fn test_load_yaml_sync_file_not_found() {
-    let result = load_yaml_sync(Path::new("/nonexistent/path/to/file.yaml"));
-    assert!(result.is_err());
-
-    let err = result.unwrap_err();
-    match err {
-        SettingsError::IoError { path, source } => {
-            assert!(path.to_string_lossy().contains("nonexistent"));
-            assert!(source.kind() == std::io::ErrorKind::NotFound);
-        }
-        _ => panic!("Expected IoError, got {:?}", err),
-    }
-}
-
-#[tokio::test]
-async fn test_load_yaml_async_file_not_found() {
-    let result = load_yaml_async(Path::new("/nonexistent/path/to/file.yaml")).await;
-    assert!(result.is_err());
-
-    let err = result.unwrap_err();
-    assert!(matches!(err, SettingsError::IoError { .. }));
-}
-
-#[test]
-fn test_load_yaml_sync_multi_document() {
-    // Multiple YAML documents in one file
-    let yaml_content = "doc1: value1\n---\ndoc2: value2\n---\ndoc3: value3\n";
-    let file = create_test_yaml(yaml_content);
-
-    let docs = load_yaml_sync(file.path()).unwrap();
+fn test_parse_yaml_content_multi_document() {
+    let docs = parse_yaml_content(
+        "memory://multi.yaml",
+        "doc1: value1\n---\ndoc2: value2\n---\ndoc3: value3\n",
+    )
+    .unwrap();
     assert_eq!(docs.len(), 3);
     assert_eq!(docs[0]["doc1"].as_str(), Some("value1"));
     assert_eq!(docs[1]["doc2"].as_str(), Some("value2"));
     assert_eq!(docs[2]["doc3"].as_str(), Some("value3"));
 }
 
-#[tokio::test]
-async fn test_load_yaml_async_multi_document() {
-    let yaml_content = "async_doc1: value1\n---\nasync_doc2: value2\n";
-    let file = create_test_yaml(yaml_content);
-
-    let docs = load_yaml_async(file.path()).await.unwrap();
-    assert_eq!(docs.len(), 2);
-    assert_eq!(docs[0]["async_doc1"].as_str(), Some("value1"));
-    assert_eq!(docs[1]["async_doc2"].as_str(), Some("value2"));
-}
-
 #[test]
-fn test_load_yaml_merged_sync_merges_multiple_documents() {
-    let file = create_test_yaml("a: 1\n---\nb: 2\n");
-
-    let merged = load_yaml_merged_sync(file.path()).unwrap();
-
-    assert_eq!(merged["a"].as_i64(), Some(1));
-    assert_eq!(merged["b"].as_i64(), Some(2));
-}
-
-#[tokio::test]
-async fn test_load_yaml_merged_async_merges_multiple_documents() {
-    let file = create_test_yaml("a: 1\n---\nb: 2\n");
-
-    let merged = load_yaml_merged_async(file.path()).await.unwrap();
-
-    assert_eq!(merged["a"].as_i64(), Some(1));
-    assert_eq!(merged["b"].as_i64(), Some(2));
-}
-
-#[test]
-fn test_load_yaml_merged_sync_rejects_non_mapping_later_document() {
-    let file = create_test_yaml("key: value\n---\n- item\n");
-
-    let err = load_yaml_merged_sync(file.path()).unwrap_err();
-
-    match err {
-        SettingsError::InvalidYamlStructure {
-            source,
-            index,
-            found,
-        } => {
-            assert_eq!(source.path().map(PathBuf::as_path), Some(file.path()));
-            assert_eq!(index, 1);
-            assert_eq!(found, "sequence");
-        }
-        _ => panic!("Expected InvalidYamlStructure, got {:?}", err),
-    }
-}
-
-#[test]
-fn test_load_yaml_sync_empty_file() {
-    let file = create_test_yaml("");
-    let docs = load_yaml_sync(file.path()).unwrap();
-    // Empty file should parse without error
-    assert!(docs.is_empty() || (docs.len() == 1 && docs[0].is_badvalue()));
-}
-
-#[tokio::test]
-async fn test_load_yaml_async_empty_file() {
-    let file = create_test_yaml("");
-    let docs = load_yaml_async(file.path()).await.unwrap();
+fn test_parse_yaml_content_empty_string() {
+    let docs = parse_yaml_content("memory://empty.yaml", "").unwrap();
     assert!(docs.is_empty() || (docs.len() == 1 && docs[0].is_badvalue()));
 }
 
 #[test]
-fn test_load_yaml_batch_sync_empty_list() {
-    let paths: Vec<&Path> = vec![];
-    let result = load_yaml_batch_sync(&paths);
-    assert!(result.is_ok());
-    assert!(result.unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn test_load_yaml_batch_async_empty_list() {
-    let paths: Vec<&Path> = vec![];
-    let result = load_yaml_batch_async(&paths).await;
-    assert!(result.is_ok());
-    assert!(result.unwrap().is_empty());
-}
-
-#[test]
-fn test_load_yaml_batch_sync_with_invalid_file() {
-    let yaml1 = create_test_yaml("valid: file\n");
-
-    let paths = vec![yaml1.path(), Path::new("/nonexistent.yaml")];
-    let result = load_yaml_batch_sync(&paths);
-    assert!(result.is_err());
-}
-
-#[tokio::test]
-async fn test_load_yaml_batch_async_with_invalid_file() {
-    let yaml1 = create_test_yaml("valid: file\n");
-
-    let paths = vec![yaml1.path(), Path::new("/nonexistent.yaml")];
-    let result = load_yaml_batch_async(&paths).await;
-    assert!(result.is_err());
-}
-
-#[test]
-fn test_load_yaml_sync_complex_structures() {
+fn test_parse_yaml_content_complex_structures() {
     let yaml_content = r#"
 root:
   nested:
@@ -279,9 +65,8 @@ root:
     boolean_false: false
     null_value: null
 "#;
-    let file = create_test_yaml(yaml_content);
 
-    let docs = load_yaml_sync(file.path()).unwrap();
+    let docs = parse_yaml_content("memory://complex.yaml", yaml_content).unwrap();
     assert_eq!(docs.len(), 1);
 
     let root = &docs[0]["root"];
@@ -294,83 +79,19 @@ root:
     assert!(root["types"]["null_value"].is_null());
 }
 
-#[tokio::test]
-async fn test_load_yaml_async_complex_structures() {
-    let yaml_content = r#"
-async_root:
-  list:
-    - a
-    - b
-    - c
-  map:
-    key1: value1
-    key2: value2
-"#;
-    let file = create_test_yaml(yaml_content);
-
-    let docs = load_yaml_async(file.path()).await.unwrap();
-    assert_eq!(docs.len(), 1);
-
-    let root = &docs[0]["async_root"];
-    assert!(root["list"].is_array());
-    assert!(root["map"].is_hash());
-}
-
 #[test]
-fn test_load_yaml_sync_unicode_content() {
+fn test_parse_yaml_content_unicode() {
     let yaml_content = "emoji: 🎮🕹️\njapanese: 日本語\narabic: العربية\n";
-    let file = create_test_yaml(yaml_content);
+    let docs = parse_yaml_content("memory://unicode.yaml", yaml_content).unwrap();
 
-    let docs = load_yaml_sync(file.path()).unwrap();
     assert_eq!(docs.len(), 1);
     assert_eq!(docs[0]["emoji"].as_str(), Some("🎮🕹️"));
     assert_eq!(docs[0]["japanese"].as_str(), Some("日本語"));
     assert_eq!(docs[0]["arabic"].as_str(), Some("العربية"));
 }
 
-#[tokio::test]
-async fn test_load_yaml_async_unicode_content() {
-    let yaml_content = "unicode: 中文测试\n";
-    let file = create_test_yaml(yaml_content);
-
-    let docs = load_yaml_async(file.path()).await.unwrap();
-    assert_eq!(docs[0]["unicode"].as_str(), Some("中文测试"));
-}
-
 #[test]
-fn test_load_yaml_batch_sync_preserves_path_info() {
-    let yaml1 = create_test_yaml("file: one\n");
-    let yaml2 = create_test_yaml("file: two\n");
-
-    let paths = vec![yaml1.path(), yaml2.path()];
-    let results = load_yaml_batch_sync(&paths).unwrap();
-
-    // Each result should contain path string
-    assert_eq!(results.len(), 2);
-    for (path_str, docs) in &results {
-        assert!(!path_str.is_empty());
-        assert!(!docs.is_empty());
-    }
-}
-
-#[tokio::test]
-async fn test_load_yaml_batch_async_preserves_path_info() {
-    let yaml1 = create_test_yaml("async_file: one\n");
-    let yaml2 = create_test_yaml("async_file: two\n");
-
-    let paths = vec![yaml1.path(), yaml2.path()];
-    let results = load_yaml_batch_async(&paths).await.unwrap();
-
-    assert_eq!(results.len(), 2);
-    for (path_str, docs) in &results {
-        assert!(!path_str.is_empty());
-        assert!(!docs.is_empty());
-    }
-}
-
-#[test]
-fn test_load_yaml_sync_with_anchors_and_aliases() {
-    // Test basic anchor and alias (not merge keys which yaml-rust2 may not support)
+fn test_parse_yaml_content_with_anchors_and_aliases() {
     let yaml_content = r#"
 defaults: &defaults
   adapter: postgres
@@ -380,18 +101,13 @@ development:
   settings: *defaults
   database: dev_db
 "#;
-    let file = create_test_yaml(yaml_content);
-
-    let docs = load_yaml_sync(file.path()).unwrap();
+    let docs = parse_yaml_content("memory://anchors.yaml", yaml_content).unwrap();
     assert_eq!(docs.len(), 1);
 
-    // The anchor itself should be accessible
     let doc = &docs[0];
     assert_eq!(doc["defaults"]["adapter"].as_str(), Some("postgres"));
     assert_eq!(doc["defaults"]["host"].as_str(), Some("localhost"));
     assert_eq!(doc["development"]["database"].as_str(), Some("dev_db"));
-
-    // The alias should reference the same structure
     assert_eq!(
         doc["development"]["settings"]["adapter"].as_str(),
         Some("postgres")
@@ -399,7 +115,7 @@ development:
 }
 
 #[test]
-fn test_load_yaml_sync_multiline_strings() {
+fn test_parse_yaml_content_multiline_strings() {
     let yaml_content = r#"
 literal: |
   This is a literal block
@@ -410,9 +126,7 @@ folded: >
   that collapses newlines
   into spaces.
 "#;
-    let file = create_test_yaml(yaml_content);
-
-    let docs = load_yaml_sync(file.path()).unwrap();
+    let docs = parse_yaml_content("memory://multiline.yaml", yaml_content).unwrap();
     let doc = &docs[0];
 
     let literal = doc["literal"].as_str().unwrap();

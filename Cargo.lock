@@ -849,7 +849,6 @@ dependencies = [
  "dhat",
  "lasso",
  "log",
- "quick_cache",
  "rayon",
  "serde",
  "serde_json",
@@ -858,7 +857,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
  "yaml-rust2",
 ]
 
@@ -4811,18 +4809,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "quick_cache"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "403c1a912fec895cafb223201e368234842acb9220aaf08ab042ae89ba5f135c"
-dependencies = [
- "equivalent",
- "foldhash 0.2.0",
- "hashbrown 0.17.2",
- "parking_lot 0.12.5",
 ]
 
 [[package]]

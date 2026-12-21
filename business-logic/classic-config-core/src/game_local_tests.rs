@@ -106,3 +106,39 @@ fn read_game_local_facts_reads_only_the_named_game() {
 
     assert_eq!(facts, GameLocalFacts::default());
 }
+
+#[test]
+fn read_game_local_facts_observes_same_tick_in_place_overwrite_immediately() {
+    let temp_dir = write_game_local(
+        "Fallout4",
+        "Game_Info:\n  Docs_Folder_XSE: C:/Docs/Fallout4/OldXSE\n",
+    );
+    let data_dir = temp_dir.path().join("CLASSIC Data");
+    let local_path = game_local_yaml_path(&data_dir, "Fallout4");
+
+    let initial = read_game_local_facts(&data_dir, "Fallout4");
+    assert_eq!(
+        initial.docs_folder_xse,
+        Some(PathBuf::from("C:/Docs/Fallout4/OldXSE"))
+    );
+
+    // Overwrite the file in place on the same tick without any cache invalidation.
+    // Explicitly preserve the original mtime as well so the test reliably proves
+    // direct reads even on high-resolution filesystems where sequential writes
+    // might otherwise advance the timestamp.
+    let original_mtime = std::fs::metadata(&local_path).unwrap().modified().unwrap();
+    let updated_file = std::fs::File::create(&local_path).unwrap();
+    std::io::Write::write_all(
+        &mut &updated_file,
+        b"Game_Info:\n  Docs_Folder_XSE: C:/Docs/Fallout4/NewXSE\n",
+    )
+    .unwrap();
+    updated_file.set_modified(original_mtime).unwrap();
+    drop(updated_file);
+
+    let reread = read_game_local_facts(&data_dir, "Fallout4");
+    assert_eq!(
+        reread.docs_folder_xse,
+        Some(PathBuf::from("C:/Docs/Fallout4/NewXSE"))
+    );
+}
