@@ -104,6 +104,7 @@ fn test_user_settings_update_preferences_bridge_is_fail_closed_with_diagnostics(
     assert!(!diagnostics[0].message.is_empty());
 }
 
+/// Verifies CLI update-preference projections across missing, legacy unversioned, and legacy flat documents.
 #[test]
 fn test_user_settings_update_preferences_bridge_projects_cli_policy_across_classifications() {
     let missing_root = tempfile::tempdir().unwrap();

@@ -29,21 +29,9 @@ std::optional<QString> optionalString(bool hasValue, const rust::String& value)
     return hasValue ? std::optional<QString>{classic::toQString(value)} : std::nullopt;
 }
 
-/// Copies open-time diagnostics without interpreting their stable domain codes.
-std::vector<GuiUserSettingsDiagnostic>
-diagnosticsFrom(const rust::Vec<classic::settings::UserSettingsDiagnosticDto>& diagnostics)
-{
-    std::vector<GuiUserSettingsDiagnostic> result;
-    result.reserve(diagnostics.size());
-    for (const auto& diagnostic : diagnostics) {
-        result.push_back({classic::toQString(diagnostic.code), classic::toQString(diagnostic.message)});
-    }
-    return result;
-}
-
-/// Copies update diagnostics without interpreting their stable domain codes.
-std::vector<GuiUserSettingsDiagnostic>
-diagnosticsFrom(const rust::Vec<classic::settings::UserSettingsUpdateDiagnosticDto>& diagnostics)
+/// Copies bridge diagnostics without interpreting their stable domain codes.
+template <typename DiagnosticDto>
+std::vector<GuiUserSettingsDiagnostic> diagnosticsFrom(const rust::Vec<DiagnosticDto>& diagnostics)
 {
     std::vector<GuiUserSettingsDiagnostic> result;
     result.reserve(diagnostics.size());

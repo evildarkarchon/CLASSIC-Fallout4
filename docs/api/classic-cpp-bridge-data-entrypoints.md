@@ -89,10 +89,11 @@ All 13 retired conformance-era fields across `UpdatePreferencesDto`, `FrontendSt
 `tui_active_tab`, `tui_results_panel_width`, `tui_sort_ascending`,
 `auto_refresh_interval_ms`, `formid_database_games`, `formid_database_paths`,
 `has_formid_databases`, `has_managed_game`) were retired from `classic::settings` under
-ADR-0013 and locked out in `tests/fixtures/crash_log_scan_run/manifest.json`
-(`forbiddenExports`), alongside the unread startup/commit/diagnostic fields
+ADR-0013 and are locked out in `tests/fixtures/crash_log_scan_run/manifest.json`
+(`forbiddenExports`). Additional unread startup, commit, and diagnostic fields
 (`backup_path`, `migration_backup_path`, `bootstrap_revision`, `has_papyrus_log_path`,
-`has_field_path`, and `UserSettingsCommitResultDto::revision`).
+`has_field_path`, and `UserSettingsCommitResultDto::revision`) were also retired from the
+DTOs under ADR-0013 without `forbiddenExports` entries.
 
 The bridge never interprets raw first-party User Settings key paths. Unknown
 content is preserved by the Rust owner, and operational failures retain stable
