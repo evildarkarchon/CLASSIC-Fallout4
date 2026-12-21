@@ -29,27 +29,14 @@ std::optional<QString> optionalString(bool hasValue, const rust::String& value)
     return hasValue ? std::optional<QString>{classic::toQString(value)} : std::nullopt;
 }
 
-/// Copies open-time diagnostics without interpreting their stable domain codes.
-std::vector<GuiUserSettingsDiagnostic>
-diagnosticsFrom(const rust::Vec<classic::settings::UserSettingsDiagnosticDto>& diagnostics)
+/// Copies bridge diagnostics without interpreting their stable domain codes.
+template <typename DiagnosticDto>
+std::vector<GuiUserSettingsDiagnostic> diagnosticsFrom(const rust::Vec<DiagnosticDto>& diagnostics)
 {
     std::vector<GuiUserSettingsDiagnostic> result;
     result.reserve(diagnostics.size());
     for (const auto& diagnostic : diagnostics) {
-        result.push_back({classic::toQString(diagnostic.code), classic::toQString(diagnostic.message), std::nullopt});
-    }
-    return result;
-}
-
-/// Copies update diagnostics while preserving their optional canonical field identity.
-std::vector<GuiUserSettingsDiagnostic>
-diagnosticsFrom(const rust::Vec<classic::settings::UserSettingsUpdateDiagnosticDto>& diagnostics)
-{
-    std::vector<GuiUserSettingsDiagnostic> result;
-    result.reserve(diagnostics.size());
-    for (const auto& diagnostic : diagnostics) {
-        result.push_back({classic::toQString(diagnostic.code), classic::toQString(diagnostic.message),
-                          optionalString(diagnostic.has_field_path, diagnostic.field_path)});
+        result.push_back({classic::toQString(diagnostic.code), classic::toQString(diagnostic.message)});
     }
     return result;
 }
@@ -147,8 +134,6 @@ classic::settings::UserSettingsUpdateDto updateFrom(const GuiUserSettingsChanges
     applySelection(changes.modsRoot, update.has_mods_folder, update.has_mods_folder_value, update.mods_folder);
     applySelection(changes.customScanInput, update.has_custom_scan_input, update.has_custom_scan_input_value,
                    update.custom_scan_input);
-    applySelection(changes.papyrusLog, update.has_papyrus_log_path, update.has_papyrus_log_path_value,
-                   update.papyrus_log_path);
     if (changes.fcxMode.has_value()) {
         update.has_fcx_mode = true;
         update.fcx_mode = *changes.fcxMode;
@@ -216,15 +201,13 @@ GuiUserSettingsSnapshot snapshotFrom(const classic::settings::GuiSettingsSnapsho
          optionalString(settings.game_setup.has_game_root, settings.game_setup.game_root),
          optionalString(settings.game_setup.has_game_executable, settings.game_setup.game_executable),
          optionalString(settings.game_setup.has_documents_root, settings.game_setup.documents_root),
-         optionalString(settings.game_setup.has_ini_folder, settings.game_setup.ini_folder),
          optionalString(settings.game_setup.has_mods_root, settings.game_setup.mods_root),
-         optionalString(settings.game_setup.has_papyrus_log, settings.game_setup.papyrus_log),
          optionalString(settings.game_setup.has_resolved_papyrus_log, settings.game_setup.resolved_papyrus_log)},
         {settings.frontend_state.auto_switch_after_scan, std::move(windowGeometry)},
-        classic::toQString(settings.update_preferences.classification),
-        classic::toQString(settings.update_preferences.revision),
-        classic::toQString(settings.update_preferences.commit_eligibility),
-        diagnosticsFrom(settings.update_preferences.diagnostics),
+        classic::toQString(settings.classification),
+        classic::toQString(settings.revision),
+        classic::toQString(settings.commit_eligibility),
+        diagnosticsFrom(settings.diagnostics),
     };
 }
 
@@ -240,10 +223,8 @@ GuiUserSettingsInteractiveStartupResult GuiUserSettings::prepareInteractiveStart
     const auto outcome = classic::settings::user_settings_prepare_interactive_startup(toStdString(classicRoot));
     return {
         classic::toQString(outcome.migration_status),
-        classic::toQString(outcome.migration_backup_path),
         diagnosticsFrom(outcome.migration_diagnostics),
         classic::toQString(outcome.bootstrap_status),
-        classic::toQString(outcome.bootstrap_revision),
         diagnosticsFrom(outcome.bootstrap_diagnostics),
         snapshotFrom(outcome.snapshot),
     };
@@ -261,7 +242,6 @@ GuiUserSettingsCommitResult GuiUserSettings::commit(const QString& classicRoot, 
         toStdString(classicRoot), toStdString(expectedRevision), updateFrom(changes));
     return {
         classic::toQString(committed.status),
-        classic::toQString(committed.revision),
         classic::toQString(committed.expected_revision),
         classic::toQString(committed.actual_revision),
         diagnosticsFrom(committed.diagnostics),
@@ -281,7 +261,6 @@ GuiUserSettingsCommitResult GuiUserSettings::commitFrontendTransition(const QStr
         toStdString(classicRoot), toStdString(snapshot.revision), update);
     GuiUserSettingsCommitResult result{
         classic::toQString(committed.status),
-        classic::toQString(committed.revision),
         classic::toQString(committed.expected_revision),
         classic::toQString(committed.actual_revision),
         diagnosticsFrom(committed.diagnostics),

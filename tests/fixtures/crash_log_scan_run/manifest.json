@@ -908,7 +908,20 @@
           "YamlOps",
           "yaml_ops_new",
           "yaml_ops_load_file",
-          "yaml_ops_get_string"
+          "yaml_ops_get_string",
+          "original_content",
+          "has_original_content",
+          "has_schema_version",
+          "schema_major",
+          "schema_minor",
+          "tui_active_tab",
+          "tui_results_panel_width",
+          "tui_sort_ascending",
+          "auto_refresh_interval_ms",
+          "formid_database_games",
+          "formid_database_paths",
+          "has_formid_databases",
+          "has_managed_game"
         ]
       },
       {

@@ -13,7 +13,6 @@ namespace classic::gui {
 struct GuiUserSettingsDiagnostic {
     QString code;
     QString message;
-    std::optional<QString> fieldPath;
 };
 
 /// Typed update preferences consumed by the native GUI.
@@ -49,9 +48,7 @@ struct GuiGameSetupSettings {
     std::optional<QString> gameRoot;
     std::optional<QString> gameExecutable;
     std::optional<QString> documentsRoot;
-    std::optional<QString> iniFolder;
     std::optional<QString> modsRoot;
-    std::optional<QString> papyrusLog;
     std::optional<QString> resolvedPapyrusLog;
 };
 
@@ -122,7 +119,6 @@ struct GuiUserSettingsChanges {
     SelectedGuiOptionalString iniFolder;
     SelectedGuiOptionalString modsRoot;
     SelectedGuiOptionalString customScanInput;
-    SelectedGuiOptionalString papyrusLog;
     std::optional<bool> fcxMode;
     std::optional<bool> simplifyLogs;
     std::optional<bool> showStatistics;
@@ -136,7 +132,6 @@ struct GuiUserSettingsChanges {
 /// Structured result of one explicit GUI User Settings commit.
 struct GuiUserSettingsCommitResult {
     QString status;
-    QString revision;
     QString expectedRevision;
     QString actualRevision;
     std::vector<GuiUserSettingsDiagnostic> diagnostics;
@@ -145,10 +140,8 @@ struct GuiUserSettingsCommitResult {
 /// Result of single-pass interactive User Settings startup (ADR-0016).
 struct GuiUserSettingsInteractiveStartupResult {
     QString migrationStatus;
-    QString migrationBackupPath;
     std::vector<GuiUserSettingsDiagnostic> migrationDiagnostics;
     QString bootstrapStatus;
-    QString bootstrapRevision;
     std::vector<GuiUserSettingsDiagnostic> bootstrapDiagnostics;
     GuiUserSettingsSnapshot snapshot;
 };

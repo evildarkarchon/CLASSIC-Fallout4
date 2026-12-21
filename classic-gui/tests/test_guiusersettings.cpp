@@ -15,6 +15,20 @@ void writeSettings(const QString& root, const QByteArray& content)
     QCOMPARE(file.write(content), content.size());
 }
 
+/// Returns every regular backup file written under `CLASSIC Backup/User Settings/Migrations`.
+QStringList migrationBackupFiles(const QString& root)
+{
+    const QDir dir(root + QStringLiteral("/CLASSIC Backup/User Settings/Migrations"));
+    if (!dir.exists()) {
+        return {};
+    }
+    QStringList files;
+    for (const QFileInfo& entry : dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot)) {
+        files.append(entry.absoluteFilePath());
+    }
+    return files;
+}
+
 /// Returns a complete GUI-editable fixture with preservation-sensitive content.
 QByteArray completeSettings()
 {
@@ -86,7 +100,7 @@ private slots:
     void accepted_paths_commit_as_one_user_settings_update();
     /// One explicit remembered-path action leaves every unselected path unchanged.
     void one_remembered_path_action_preserves_the_other_displayed_path();
-    /// Rejected path updates retain the canonical field identity for GUI feedback.
+    /// Rejected path updates preserve their diagnostic code and message for GUI feedback.
     void rejected_path_update_preserves_its_field_diagnostic();
     /// Malformed settings expose degraded state and diagnostics without rewriting bytes.
     void malformed_settings_expose_degraded_diagnostics_without_writing();
@@ -149,7 +163,6 @@ void GuiUserSettingsTests::accepted_changes_commit_as_one_preservation_aware_upd
     changes.iniFolder = {true, QStringLiteral("E:/Documents/Fallout4")};
     changes.modsRoot = {true, QStringLiteral("E:/Mods/Fallout4")};
     changes.customScanInput = {true, QStringLiteral("E:/CustomLogs")};
-    changes.papyrusLog = {true, QStringLiteral("E:/Documents/Fallout4/Logs/Script/Papyrus.0.log")};
     changes.formIdDatabaseSave =
         classic::gui::GuiFormIdDatabaseSave{QStringLiteral("Fallout4"), {QStringLiteral("databases/replacement.db")}};
 
@@ -168,7 +181,8 @@ void GuiUserSettingsTests::accepted_changes_commit_as_one_preservation_aware_upd
     QCOMPARE(after.scan.customScanInput.value(), QStringLiteral("E:/CustomLogs"));
     QCOMPARE(after.scan.maxConcurrentScans, 8);
     QCOMPARE(after.gameSetup.modsRoot.value(), QStringLiteral("E:/Mods/Fallout4"));
-    QCOMPARE(after.gameSetup.papyrusLog.value(), QStringLiteral("E:/Documents/Fallout4/Logs/Script/Papyrus.0.log"));
+    QCOMPARE(QDir::fromNativeSeparators(after.gameSetup.resolvedPapyrusLog.value()),
+             QStringLiteral("E:/Documents/Fallout4/Logs/Script/Papyrus.0.log"));
     QCOMPARE(after.scan.scanFormIdDatabases.value(QStringLiteral("Fallout4")),
              QStringList{QStringLiteral("databases/replacement.db")});
     QCOMPARE(after.scan.scanFormIdDatabases.value(QStringLiteral("Skyrim")),
@@ -177,6 +191,8 @@ void GuiUserSettingsTests::accepted_changes_commit_as_one_preservation_aware_upd
     QFile persisted(root.filePath(QStringLiteral("CLASSIC Settings.yaml")));
     QVERIFY(persisted.open(QIODevice::ReadOnly));
     const QByteArray content = persisted.readAll();
+    QVERIFY(content.contains("INI Folder Path:"));
+    QVERIFY(content.contains("E:/Documents/Fallout4"));
     QVERIFY(content.contains("Future Setting:"));
     QVERIFY(content.contains("keep: true"));
     QVERIFY(content.contains("Audio Notifications:"));
@@ -201,8 +217,8 @@ void GuiUserSettingsTests::invalid_change_rejects_every_requested_field_without_
 
     QCOMPARE(outcome.status, QStringLiteral("rejected"));
     QCOMPARE(outcome.diagnostics.size(), std::size_t{1});
-    QCOMPARE(outcome.diagnostics.front().fieldPath.value(),
-             QStringLiteral("/CLASSIC_Settings/Unsolved Logs Destination"));
+    QCOMPARE(outcome.diagnostics.front().code, QStringLiteral("invalid_path_unsolved_logs_destination"));
+    QVERIFY(!outcome.diagnostics.front().message.isEmpty());
     QFile persisted(root.filePath(QStringLiteral("CLASSIC Settings.yaml")));
     QVERIFY(persisted.open(QIODevice::ReadOnly));
     QCOMPARE(persisted.readAll(), bytesBefore);
@@ -398,11 +414,8 @@ void GuiUserSettingsTests::open_projects_every_saved_setup_path()
     QCOMPARE(snapshot.gameSetup.gameRoot.value(), QStringLiteral("D:/Games/Fallout 4"));
     QCOMPARE(snapshot.gameSetup.gameExecutable.value(), QStringLiteral("D:/Games/Fallout 4/Fallout4.exe"));
     QCOMPARE(snapshot.gameSetup.documentsRoot.value(), QStringLiteral("D:/Documents/My Games/Fallout4"));
-    QCOMPARE(snapshot.gameSetup.iniFolder.value(), QStringLiteral("D:/Documents/My Games/Fallout4"));
     QCOMPARE(snapshot.gameSetup.modsRoot.value(), QStringLiteral("D:/Mod Organizer 2/mods"));
     QCOMPARE(snapshot.scan.customScanInput.value(), QStringLiteral("D:/CLASSIC/Crash Logs"));
-    QCOMPARE(snapshot.gameSetup.papyrusLog.value(),
-             QStringLiteral("D:/Documents/My Games/Fallout4/Logs/Script/Papyrus.0.log"));
     QCOMPARE(snapshot.gameSetup.resolvedPapyrusLog.value(),
              QStringLiteral("D:/Documents/My Games/Fallout4/Logs/Script/Papyrus.0.log"));
     QVERIFY(snapshot.diagnostics.empty());
@@ -414,7 +427,6 @@ void GuiUserSettingsTests::open_projects_resolved_papyrus_log_override_fallback_
     QVERIFY(root.isValid());
 
     const auto emptyDefaults = classic::gui::GuiUserSettings::open(root.path());
-    QVERIFY(!emptyDefaults.gameSetup.papyrusLog.has_value());
     QVERIFY(!emptyDefaults.gameSetup.resolvedPapyrusLog.has_value());
 
     writeSettings(root.path(),
@@ -422,7 +434,6 @@ void GuiUserSettingsTests::open_projects_resolved_papyrus_log_override_fallback_
                                     "CLASSIC_Settings:\n"
                                     "  Documents Folder Path: 'D:/Documents/My Games/Fallout4'\n"));
     const auto fallback = classic::gui::GuiUserSettings::open(root.path());
-    QVERIFY(!fallback.gameSetup.papyrusLog.has_value());
     QVERIFY(fallback.gameSetup.resolvedPapyrusLog.has_value());
     QCOMPARE(QDir::fromNativeSeparators(fallback.gameSetup.resolvedPapyrusLog.value()),
              QStringLiteral("D:/Documents/My Games/Fallout4/Logs/Script/Papyrus.0.log"));
@@ -433,7 +444,6 @@ void GuiUserSettingsTests::open_projects_resolved_papyrus_log_override_fallback_
                                     "  Documents Folder Path: 'D:/Documents/My Games/Fallout4'\n"
                                     "  Papyrus Log Path: 'E:/Overrides/Papyrus.0.log'\n"));
     const auto explicitOverride = classic::gui::GuiUserSettings::open(root.path());
-    QCOMPARE(explicitOverride.gameSetup.papyrusLog.value(), QStringLiteral("E:/Overrides/Papyrus.0.log"));
     QCOMPARE(explicitOverride.gameSetup.resolvedPapyrusLog.value(), QStringLiteral("E:/Overrides/Papyrus.0.log"));
 }
 
@@ -451,7 +461,6 @@ void GuiUserSettingsTests::accepted_paths_commit_as_one_user_settings_update()
     accepted.iniFolder = {true, QStringLiteral("E:/Documents/My Games/Fallout4VR")};
     accepted.modsRoot = {true, QStringLiteral("E:/Mod Organizer 2/mods")};
     accepted.customScanInput = {true, QStringLiteral("E:/CLASSIC/Crash Logs")};
-    accepted.papyrusLog = {true, QStringLiteral("E:/Documents/My Games/Fallout4VR/Logs/Script/Papyrus.0.log")};
 
     const auto outcome = classic::gui::GuiUserSettings::commit(root.path(), before.revision, accepted);
     QCOMPARE(outcome.status, QStringLiteral("committed"));
@@ -460,11 +469,23 @@ void GuiUserSettingsTests::accepted_paths_commit_as_one_user_settings_update()
     QCOMPARE(after.gameSetup.gameRoot.value(), QStringLiteral("E:/Games/Fallout 4 VR"));
     QCOMPARE(after.gameSetup.gameExecutable.value(), QStringLiteral("E:/Games/Fallout 4 VR/Fallout4VR.exe"));
     QCOMPARE(after.gameSetup.documentsRoot.value(), QStringLiteral("E:/Documents/My Games/Fallout4VR"));
-    QCOMPARE(after.gameSetup.iniFolder.value(), QStringLiteral("E:/Documents/My Games/Fallout4VR"));
     QCOMPARE(after.gameSetup.modsRoot.value(), QStringLiteral("E:/Mod Organizer 2/mods"));
     QCOMPARE(after.scan.customScanInput.value(), QStringLiteral("E:/CLASSIC/Crash Logs"));
-    QCOMPARE(after.gameSetup.papyrusLog.value(),
+    QCOMPARE(QDir::fromNativeSeparators(after.gameSetup.resolvedPapyrusLog.value()),
              QStringLiteral("E:/Documents/My Games/Fallout4VR/Logs/Script/Papyrus.0.log"));
+
+    QFile persisted(root.filePath(QStringLiteral("CLASSIC Settings.yaml")));
+    QVERIFY(persisted.open(QIODevice::ReadOnly));
+    const QString yaml = QString::fromUtf8(persisted.readAll());
+    bool foundIniFolder = false;
+    for (const QString& line : yaml.split(QLatin1Char('\n'))) {
+        if (line.trimmed().startsWith(QStringLiteral("INI Folder Path:")) &&
+            line.contains(QStringLiteral("E:/Documents/My Games/Fallout4VR"))) {
+            foundIniFolder = true;
+            break;
+        }
+    }
+    QVERIFY2(foundIniFolder, qPrintable(QStringLiteral("Expected persisted INI Folder Path in YAML:\n") + yaml));
 }
 
 void GuiUserSettingsTests::one_remembered_path_action_preserves_the_other_displayed_path()
@@ -497,8 +518,8 @@ void GuiUserSettingsTests::rejected_path_update_preserves_its_field_diagnostic()
 
     QCOMPARE(outcome.status, QStringLiteral("rejected"));
     QVERIFY(!outcome.diagnostics.empty());
-    QVERIFY(outcome.diagnostics.front().fieldPath.has_value());
-    QCOMPARE(outcome.diagnostics.front().fieldPath.value(), QStringLiteral("/CLASSIC_Settings/Game Folder Path"));
+    QCOMPARE(outcome.diagnostics.front().code, QStringLiteral("invalid_path_game_root"));
+    QVERIFY(!outcome.diagnostics.front().message.isEmpty());
 }
 
 void GuiUserSettingsTests::malformed_settings_expose_degraded_diagnostics_without_writing()
@@ -547,6 +568,9 @@ void GuiUserSettingsTests::commit_and_geometry_transition_preserve_top_level_unk
     QCOMPARE(stale.status, QStringLiteral("conflict"));
 
     auto snapshot = classic::gui::GuiUserSettings::open(root.path());
+    const QString afterCommitRevision = snapshot.revision;
+    QVERIFY(afterCommitRevision.startsWith(QStringLiteral("sha256:")));
+    QVERIFY(afterCommitRevision != initial.revision);
     const auto geometry = classic::gui::GuiUserSettings::commitFrontendTransition(
         root.path(), snapshot,
         classic::gui::GuiWindowGeometryChange{classic::gui::GuiWindow::Main, {false, 940, 710}});
@@ -559,7 +583,7 @@ void GuiUserSettingsTests::commit_and_geometry_transition_preserve_top_level_unk
     QCOMPARE(window.height, 710);
     QVERIFY(!window.maximized);
     QCOMPARE(snapshot.revision, reopened.revision);
-    QVERIFY(snapshot.revision != committed.revision);
+    QVERIFY(snapshot.revision != afterCommitRevision);
 
     // A subsequent interactive commit using the refreshed snapshot revision succeeds without conflict.
     classic::gui::GuiUserSettingsChanges followUp;
@@ -584,23 +608,21 @@ void GuiUserSettingsTests::prepare_interactive_startup_silently_bootstraps_fresh
     const auto first = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
 
     QCOMPARE(first.migrationStatus, QStringLiteral("not_required"));
-    QVERIFY(first.migrationBackupPath.isEmpty());
     QVERIFY(first.migrationDiagnostics.empty());
     QCOMPARE(first.bootstrapStatus, QStringLiteral("bootstrapped"));
-    QVERIFY(first.bootstrapRevision.startsWith(QStringLiteral("sha256:")));
     QVERIFY(first.bootstrapDiagnostics.empty());
     QVERIFY(QFile::exists(settingsPath));
+    QVERIFY(!QDir(root.filePath(QStringLiteral("CLASSIC Backup"))).exists());
     QCOMPARE(first.snapshot.classification, QStringLiteral("current"));
     QCOMPARE(first.snapshot.commitEligibility, QStringLiteral("eligible"));
-    QCOMPARE(first.snapshot.revision, first.bootstrapRevision);
+    QVERIFY(first.snapshot.revision.startsWith(QStringLiteral("sha256:")));
     QVERIFY(first.snapshot.diagnostics.empty());
 
     const auto second = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
     QCOMPARE(second.migrationStatus, QStringLiteral("not_required"));
     QCOMPARE(second.bootstrapStatus, QStringLiteral("not_required"));
-    QVERIFY(second.bootstrapRevision.isEmpty());
     QVERIFY(second.bootstrapDiagnostics.empty());
-    QCOMPARE(second.snapshot.revision, first.bootstrapRevision);
+    QCOMPARE(second.snapshot.revision, first.snapshot.revision);
 }
 
 void GuiUserSettingsTests::prepare_interactive_startup_migrates_legacy_before_bootstrap()
@@ -621,14 +643,15 @@ void GuiUserSettingsTests::prepare_interactive_startup_migrates_legacy_before_bo
         const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
 
         QCOMPARE(outcome.migrationStatus, QStringLiteral("applied"));
-        QVERIFY(!outcome.migrationBackupPath.isEmpty());
         QVERIFY(outcome.migrationDiagnostics.empty());
         QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
         QVERIFY(outcome.bootstrapDiagnostics.empty());
         QCOMPARE(outcome.snapshot.classification, QStringLiteral("current"));
         QCOMPARE(outcome.snapshot.commitEligibility, QStringLiteral("eligible"));
         QVERIFY(outcome.snapshot.revision.startsWith(QStringLiteral("sha256:")));
-        QFile backup(outcome.migrationBackupPath);
+        const QStringList backups = migrationBackupFiles(root.path());
+        QCOMPARE(backups.size(), 1);
+        QFile backup(backups.front());
         QVERIFY(backup.open(QIODevice::ReadOnly));
         QCOMPARE(backup.readAll(), legacyContent);
     }
@@ -645,7 +668,6 @@ void GuiUserSettingsTests::prepare_interactive_startup_migrates_legacy_before_bo
         const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
 
         QCOMPARE(outcome.migrationStatus, QStringLiteral("applied"));
-        QVERIFY(!outcome.migrationBackupPath.isEmpty());
         QVERIFY(outcome.migrationDiagnostics.empty());
         QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
         QVERIFY(outcome.bootstrapDiagnostics.empty());
@@ -654,7 +676,9 @@ void GuiUserSettingsTests::prepare_interactive_startup_migrates_legacy_before_bo
         QVERIFY(!outcome.snapshot.update.updateCheck);
         QVERIFY(outcome.snapshot.scan.fcxMode);
         QVERIFY(outcome.snapshot.scan.simplifyLogs);
-        QFile backup(outcome.migrationBackupPath);
+        const QStringList backups = migrationBackupFiles(root.path());
+        QCOMPARE(backups.size(), 1);
+        QFile backup(backups.front());
         QVERIFY(backup.open(QIODevice::ReadOnly));
         QCOMPARE(backup.readAll(), flatContent);
     }
@@ -706,7 +730,6 @@ void GuiUserSettingsTests::
     QCOMPARE(outcome.migrationStatus, QStringLiteral("not_required"));
     QVERIFY(outcome.migrationDiagnostics.empty());
     QCOMPARE(outcome.bootstrapStatus, QStringLiteral("failed"));
-    QVERIFY(outcome.bootstrapRevision.isEmpty());
     QCOMPARE(outcome.bootstrapDiagnostics.size(), std::size_t{1});
     QVERIFY(!outcome.bootstrapDiagnostics.front().code.isEmpty());
     QVERIFY(!outcome.bootstrapDiagnostics.front().message.isEmpty());
