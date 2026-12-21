@@ -59,10 +59,6 @@ name = "string_benchmarks"
 harness = false
 
 [[bench]]
-name = "path_benchmarks"
-harness = false
-
-[[bench]]
 name = "performance_benchmarks"
 harness = false
 
