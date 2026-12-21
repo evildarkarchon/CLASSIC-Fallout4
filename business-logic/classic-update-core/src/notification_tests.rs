@@ -1894,14 +1894,14 @@ mod cache_result_mapping {
     #[test]
     fn future_pathcore_variant_stays_typed_as_cache_io() {
         // Forward-compat: `ensure_notification_cache_dir` does not emit
-        // these variants today, but if path-core grows a new I/O-flavored
+        // these variants today, but if path-core returns another I/O-flavored
         // variant, the notification check MUST surface it as
         // `NotificationCacheIo` rather than silently degrading. This
         // test locks the catch-all arm so a quiet classification drift
         // would require an explicit code change in the mapping helper.
-        let err = map_ensure_cache_result(Err(PathError::PermissionDenied(
-            "simulated permission denied".into(),
-        )))
+        let err = map_ensure_cache_result(Err(PathError::NotFound(PathBuf::from(
+            "/simulated/missing",
+        ))))
         .expect_err("forward-compat PathError variant must still error");
         assert!(
             matches!(err, UpdateError::NotificationCacheIo { .. }),
