@@ -10,12 +10,13 @@ use std::sync::Arc;
 
 use crate::documents_check::{DocumentsCheckState, check_documents_folder};
 use crate::path_discovery::{DocsPathFinder, GamePathFinder, normalize_game_executable_path};
+use crate::pe_version::extract_pe_version;
+use crate::version_parse::parse_version;
 use crate::xse::{
     XseError, XseType, detect_xse_runtime_dll_version, get_xse_info, xse_folder_name,
 };
 use classic_file_io_core::FileHasher;
 use classic_shared_core::GameId;
-use classic_shared_core::version::{extract_pe_version, parse_version};
 use classic_user_settings_core::GameSetupSettings;
 use classic_version_registry_core::{
     GameVersion as RegistryGameVersion, MatchConfidence, VersionInfo, VersionRegistry,

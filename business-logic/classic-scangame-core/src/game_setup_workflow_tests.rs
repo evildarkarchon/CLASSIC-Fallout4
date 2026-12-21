@@ -388,8 +388,8 @@ fn game_setup_scan_and_write_report_passes_texture_check_when_all_textures_compl
 
 #[test]
 fn run_game_setup_intake_for_installation_uses_installed_main_yaml_version_registry() {
+    use crate::pe_version::test_support::versioned_pe_bytes;
     use classic_file_io_core::FileHasher;
-    use classic_shared_core::version::pe_version::test_support::versioned_pe_bytes;
 
     let root = TempDir::new().unwrap();
     let game_dir = root.path().join("Fallout4");
@@ -589,7 +589,7 @@ Version_Registry:
 
 #[test]
 fn run_game_setup_intake_falls_back_fail_soft_to_embedded_when_installed_main_yaml_is_unusable() {
-    use classic_shared_core::version::pe_version::test_support::versioned_pe_bytes;
+    use crate::pe_version::test_support::versioned_pe_bytes;
 
     let root = TempDir::new().unwrap();
     let game_dir = root.path().join("Fallout4");

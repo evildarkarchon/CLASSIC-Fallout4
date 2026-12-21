@@ -11,8 +11,8 @@ This guide covers testing patterns, fixtures, and coverage requirements for CLAS
 ├── foundation/
 │   └── classic-shared-core/
 │       └── tests/                    # Foundation layer tests
-│           ├── test_rolling_stats.rs
-│           └── test_path_lru.rs
+│           ├── dependency_boundary.rs
+│           └── yaml_dead_code_audit.rs
 │
 ├── business-logic/
 │   ├── classic-database-core/
@@ -67,7 +67,7 @@ cargo test -p classic-config-core
 cargo test --workspace --test integration_tests
 
 # Run specific crate integration tests
-cargo test -p classic-shared-core --test yaml_operations_integration_tests
+cargo test -p classic-shared-core --test dependency_boundary
 ```
 
 ## Test Patterns
@@ -102,9 +102,9 @@ use serial_test::serial;
 
 #[test]
 #[serial]
-fn test_global_cache() {
-    // Clear global state before test
-    clear_global_yaml_cache();
+fn test_shared_state() {
+    // Reset process-wide state before test
+    reset_shared_state();
     
     // Test operations...
 }
@@ -205,11 +205,11 @@ fn test_concurrent_access() {
 | Crate | Line Coverage |
 |-------|---------------|
 | classic-message-core | 100% |
-| classic-shared-core `performance_core` (timing; formerly reached through the `classic-perf-core` facade, retired in #256) | 98-100% |
 
-Historical rows: `classic-pybridge-core` (100%) and `classic-constants-core`
-(89%) were measured before those crates left the workspace; they are kept only
-as a record and no longer name maintained crates.
+Historical rows: `classic-pybridge-core` (100%), `classic-constants-core`
+(89%), and `classic-shared-core` `performance_core` (98-100%, retired under
+ADR-0028) were measured before those crates or modules left the workspace; they
+are kept only as a record and no longer name maintained code.
 
 ### Running Coverage Locally
 

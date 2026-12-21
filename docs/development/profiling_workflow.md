@@ -109,7 +109,7 @@ All benchmarks support two modes controlled by the `BENCH_MODE` environment vari
 # Run the YAML suite only (classic-shared-core yaml_benchmarks)
 .\scripts\bench\run_benchmarks.ps1 -Suite yaml
 
-# Run every bench target in one crate (string, path, performance, and YAML for classic-shared-core)
+# Run every bench target in one crate (`yaml_benchmarks` for classic-shared-core)
 .\scripts\bench\run_benchmarks.ps1 -Crate classic-shared-core
 
 # Filter to specific benchmark group

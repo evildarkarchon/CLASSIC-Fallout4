@@ -1,35 +1,14 @@
-//! PE file version extraction.
+//! Internal binary PE `VS_VERSIONINFO` file-version extraction.
 //!
-//! This module extracts version information from Windows PE (Portable Executable) files
-//! using the VS_VERSIONINFO resource. It supports both `.exe` and `.dll` files.
-//!
-//! # Overview
-//!
-//! PE files on Windows contain embedded version information in a `VS_VERSIONINFO` resource.
-//! This module reads that resource and extracts the file version as a 4-part tuple
-//! `(major, minor, patch, build)`.
-//!
-//! # Examples
-//!
-//! ```rust,no_run
-//! use classic_shared_core::version::pe_version::extract_pe_version;
-//! use std::path::Path;
-//!
-//! let path = Path::new("C:\\Games\\Fallout4\\Fallout4.exe");
-//! match extract_pe_version(path) {
-//!     Ok((major, minor, patch, build)) => {
-//!         println!("Version: {}.{}.{}.{}", major, minor, patch, build);
-//!     }
-//!     Err(e) => eprintln!("Failed to read PE version: {}", e),
-//! }
-//! ```
+//! Absorbed from `classic-shared-core` under ADR-0028 as a crate-private
+//! internal for Game Setup Intake and XSE binary version detection.
 
 use std::path::Path;
 use thiserror::Error;
 
 /// Errors that can occur during PE version extraction.
 #[derive(Error, Debug)]
-pub enum PeVersionError {
+pub(crate) enum PeVersionError {
     /// Failed to read the PE file from disk.
     #[error("Failed to read PE file '{path}': {source}")]
     IoError {
@@ -52,35 +31,14 @@ pub enum PeVersionError {
     InvalidPath(std::path::PathBuf),
 }
 
-/// Result type for PE version operations.
-pub type PeVersionResult<T> = Result<T, PeVersionError>;
-
 /// Check if a path points to a valid executable or DLL file.
 ///
 /// Validates that:
 /// - The path exists
 /// - The path is a file
 /// - The extension is `.exe` or `.dll` (case-insensitive)
-///
-/// # Arguments
-///
-/// * `path` - The path to check
-///
-/// # Returns
-///
-/// `true` if the path is a valid executable or DLL, `false` otherwise.
-///
-/// # Examples
-///
-/// ```rust,no_run
-/// use classic_shared_core::version::pe_version::is_valid_executable_path;
-/// use std::path::Path;
-///
-/// assert!(is_valid_executable_path(Path::new("C:\\Windows\\notepad.exe")));
-/// assert!(!is_valid_executable_path(Path::new("readme.txt")));
-/// ```
 #[must_use]
-pub fn is_valid_executable_path(path: &Path) -> bool {
+pub(crate) fn is_valid_executable_path(path: &Path) -> bool {
     if !path.exists() || !path.is_file() {
         return false;
     }
@@ -94,45 +52,16 @@ pub fn is_valid_executable_path(path: &Path) -> bool {
     }
 }
 
-/// Extract the file version from a PE file's VS_VERSIONINFO resource.
+/// Extract the file version from a PE file's `VS_VERSIONINFO` resource.
 ///
 /// Reads the PE file and extracts the `VS_FIXEDFILEINFO` structure from the
 /// version resource. The version is returned as a 4-part tuple matching the
-/// Windows FILEVERSION format.
-///
-/// # Arguments
-///
-/// * `path` - Path to the PE file (.exe or .dll)
-///
-/// # Returns
-///
-/// A tuple of `(major, minor, patch, build)` version components.
-///
-/// # Errors
-///
-/// Returns `PeVersionError` if:
-/// - The file cannot be read
-/// - The file is not a valid PE file
-/// - No version resource is found
-///
-/// # Examples
-///
-/// ```rust,no_run
-/// use classic_shared_core::version::pe_version::extract_pe_version;
-/// use std::path::Path;
-///
-/// let (major, minor, patch, build) = extract_pe_version(
-///     Path::new("C:\\Games\\Fallout4\\Fallout4.exe")
-/// )?;
-/// assert_eq!(major, 1);
-/// # Ok::<(), classic_shared_core::version::pe_version::PeVersionError>(())
-/// ```
-pub fn extract_pe_version(path: &Path) -> PeVersionResult<(u16, u16, u16, u16)> {
+/// Windows `FILEVERSION` format: `(major, minor, patch, build)`.
+pub(crate) fn extract_pe_version(path: &Path) -> Result<(u16, u16, u16, u16), PeVersionError> {
     if !is_valid_executable_path(path) {
         return Err(PeVersionError::InvalidPath(path.to_path_buf()));
     }
 
-    // Read the file contents
     let file_data = std::fs::read(path).map_err(|e| PeVersionError::IoError {
         path: path.to_path_buf(),
         source: e,
@@ -163,8 +92,9 @@ pub fn extract_pe_version(path: &Path) -> PeVersionResult<(u16, u16, u16, u16)> 
     ))
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_support;
+#[cfg(test)]
+#[path = "pe_version_test_support.rs"]
+pub(crate) mod test_support;
 
 #[cfg(test)]
 #[path = "pe_version_tests.rs"]

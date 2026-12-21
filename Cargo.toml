@@ -44,7 +44,6 @@ tokio = {version = "1.54.1", features = ["full"]}
 dashmap = "6.2.1"
 num_cpus = "1.17.0"
 parking_lot = "0.13.0"
-rayon = "1.12.0"
 
 # YAML
 # No default features: the `encoding` feature (YamlDecoder) is unused, and since
@@ -52,12 +51,8 @@ rayon = "1.12.0"
 # newer encoding_rs.
 yaml-rust2 = {version = "0.13.1", default-features = false}
 
-# Strings & errors
+# Errors
 anyhow = "1.0.104"
-lasso = {version = "0.7.3", features = [
-  "multi-threaded",
-]} # Fast string interning (optimization 3.1)
-smartstring = "2.0.0"
 thiserror = "2.0.21"
 
 # Database
@@ -80,9 +75,6 @@ mimalloc = {version = "0.1.52", default-features = false}
 
 # Ordered collections
 indexmap = "2.14.2" # Preserves insertion order (required for YAML key order parity)
-
-# Caching
-quick_cache = "0.7.0" # Lock-free concurrent cache (optimization 1.3)
 
 # Hashing
 sha2 = "0.11.1" # Cryptographic hashing (SHA256 for file comparison)

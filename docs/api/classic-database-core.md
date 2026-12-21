@@ -195,7 +195,7 @@ Concurrency and caching notes:
 ## Related Crates And Integration Points
 
 - [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - sole active downstream consumer; opens `FormIdValueLookup::sqlite_databases()` per scan run when FormID value resolution is enabled, runs `FormIDFindingAnalyzer` against it, and awaits `close()` deterministically after per-log tasks join
-- [`classic-shared-core`](../../foundation/classic-shared-core) - shared Tokio runtime used by higher-level callers, unit tests, and Criterion benchmarks
+- [`classic-shared-core`](../../foundation/classic-shared-core) - `[dev-dependencies]` only (ADR-0028): shared Tokio runtime used by unit tests and Criterion benchmarks; `classic-database-core` carries no normal `[dependencies]` edge on `classic-shared-core`
 
 `classic-cpp-bridge` does not depend on `classic-database-core` and exposes no database module.
 

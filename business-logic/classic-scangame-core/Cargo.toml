@@ -38,7 +38,8 @@ chrono = "0.4"
 configparser = { workspace = true }
 chardetng = { workspace = true }
 
-# XSE loader / runtime DLL version comparison in Game Setup Intake
+# XSE loader / runtime DLL version comparison and PE version extraction
+pelite = { workspace = true }
 semver = { workspace = true }
 
 # Error handling & logging
@@ -51,8 +52,6 @@ winreg = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-# Synthesizes version-stamped loader executables for XSE version tests.
-classic-shared-core = { path = "../../foundation/classic-shared-core", features = ["test-support"] }
 
 [lints.rust]
 deprecated = "deny"

@@ -175,9 +175,8 @@ elseif ($Suite -eq 'rust-db-baseline') {
     }
 }
 elseif ($Suite -eq 'yaml') {
-    # Owned by classic-shared-core since the YAML file cache and operations
-    # moved out of classic-settings-core; target the bench by name so the
-    # crate's string/path/performance benches do not run alongside it.
+    # Owned by classic-shared-core (`yaml_benchmarks`, stateless in-memory YAML
+    # parse/dump/traversal/modification benches).
     $targets += @{
         Label = 'classic-shared-core/yaml_benchmarks'
         Args  = @('-p', 'classic-shared-core', '--bench', 'yaml_benchmarks')

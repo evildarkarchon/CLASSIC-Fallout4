@@ -485,7 +485,8 @@
           "self_heal",
           "resolve_registry_version_info",
           "format_registry_game_version",
-          "resolve_game_executable_name"
+          "resolve_game_executable_name",
+          "get_runtime"
         ]
       },
       {
@@ -540,16 +541,141 @@
         ]
       },
       {
+        "path": "foundation/classic-shared-core/src/lib.rs",
+        "symbols": [
+          "performance_core",
+          "strings_core",
+          "errors",
+          "ClassicError",
+          "RuntimeConfig",
+          "version",
+          "pe_version"
+        ]
+      },
+      {
+        "path": "foundation/classic-shared-core/src/path_core.rs",
+        "symbols": [
+          "PathHandler",
+          "PermissionDenied",
+          "NotAFile"
+        ]
+      },
+      {
+        "path": "foundation/classic-shared-core/src/path_core/error.rs",
+        "symbols": [
+          "PermissionDenied",
+          "NotAFile"
+        ]
+      },
+      {
         "path": "foundation/classic-shared-core/src/yaml/operations.rs",
         "symbols": [
-          "save_yaml_file"
+          "save_yaml_file",
+          "load_yaml_file",
+          "GLOBAL_YAML_CACHE",
+          "file_cache"
         ]
       },
       {
         "path": "foundation/classic-shared-core/src/yaml.rs",
         "symbols": [
-          "save_yaml_file"
+          "save_yaml_file",
+          "file_cache",
+          "GLOBAL_YAML_CACHE",
+          "load_yaml_file",
+          "invalidate_yaml_cache_entry",
+          "yaml_cache_stats",
+          "load_yaml_sync",
+          "load_yaml_async",
+          "merge_keys",
+          "validators",
+          "SettingsSource"
         ]
+      },
+      {
+        "path": "foundation/classic-shared-core/src/yaml/error.rs",
+        "symbols": [
+          "SettingsSource"
+        ]
+      },
+      {
+        "path": "foundation/classic-shared-core/src/yaml/loader.rs",
+        "symbols": [
+          "load_yaml_sync",
+          "load_yaml_async"
+        ]
+      },
+      {
+        "path": "foundation/classic-shared-core/src/yaml/merge.rs",
+        "symbols": [
+          "merge_keys"
+        ]
+      },
+      {
+        "path": "foundation/classic-shared-core/src/performance_core.rs",
+        "symbols": [
+          "PerformanceMetrics",
+          "TimingError"
+        ],
+        "optional": true
+      },
+      {
+        "path": "foundation/classic-shared-core/src/strings_core.rs",
+        "symbols": [
+          "StringProcessor",
+          "StringOperation"
+        ],
+        "optional": true
+      },
+      {
+        "path": "foundation/classic-shared-core/src/errors.rs",
+        "symbols": [
+          "ClassicError",
+          "ClassicResult",
+          "IntoClassicError"
+        ],
+        "optional": true
+      },
+      {
+        "path": "foundation/classic-shared-core/src/version.rs",
+        "symbols": [
+          "parse_version",
+          "VersionError",
+          "pe_version"
+        ],
+        "optional": true
+      },
+      {
+        "path": "foundation/classic-shared-core/src/version/pe_version.rs",
+        "symbols": [
+          "extract_pe_version",
+          "PeVersionError"
+        ],
+        "optional": true
+      },
+      {
+        "path": "foundation/classic-shared-core/src/yaml/file_cache.rs",
+        "symbols": [
+          "GLOBAL_YAML_CACHE",
+          "yaml_cache_stats",
+          "invalidate_yaml_cache_entry"
+        ],
+        "optional": true
+      },
+      {
+        "path": "foundation/classic-shared-core/src/yaml/validators.rs",
+        "symbols": [
+          "SettingType",
+          "CoercedValue"
+        ],
+        "optional": true
+      },
+      {
+        "path": "foundation/classic-shared-core/src/yaml/merge/merge_keys.rs",
+        "symbols": [
+          "merge_keys"
+        ],
+        "optional": true
       },
       {
         "path": "business-logic/classic-durable-publication/src/lib.rs",

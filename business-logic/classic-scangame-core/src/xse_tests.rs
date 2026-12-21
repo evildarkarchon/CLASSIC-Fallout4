@@ -52,7 +52,7 @@ fn xse_file_version_drops_the_placeholder_leading_component() {
 
 #[test]
 fn detect_xse_version_reads_the_loader_version_resource() {
-    use classic_shared_core::version::pe_version::test_support::versioned_pe_bytes;
+    use crate::pe_version::test_support::versioned_pe_bytes;
 
     let root = tempfile::tempdir().expect("tempdir");
     std::fs::write(
@@ -73,7 +73,7 @@ fn detect_xse_version_reads_the_loader_version_resource() {
 
 #[test]
 fn runtime_dll_name_and_version_detection() {
-    use classic_shared_core::version::pe_version::test_support::versioned_pe_bytes;
+    use crate::pe_version::test_support::versioned_pe_bytes;
 
     assert_eq!(
         XseType::F4se.runtime_dll_name(1, 10, 163),

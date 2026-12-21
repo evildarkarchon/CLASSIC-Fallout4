@@ -1,45 +1,27 @@
-//! Domain-neutral YAML rules shared by every CLASSIC owner.
+//! Domain-neutral, stateless in-memory YAML rules shared by every CLASSIC owner.
 //!
 //! This module is the single owner of CLASSIC's generic YAML behavior:
 //!
-//! - **Parsing and loading**: [`parse_yaml_content`] plus sync/async single-file,
-//!   merged, and batch loaders ([`load_yaml_sync`], [`load_yaml_async`],
-//!   [`load_yaml_merged_sync`], [`load_yaml_merged_async`],
-//!   [`load_yaml_batch_sync`], [`load_yaml_batch_async`]).
-//! - **Merging**: multi-document stream merging ([`merge_yaml_documents`]) and
-//!   YAML 1.1 merge-key (`<<`) resolution ([`merge_keys`]).
-//! - **Scalar validation**: the [`validators`] submodule's typed validation and
-//!   coercion of string setting values.
+//! - **In-memory parsing**: [`parse_yaml_content`] parses a YAML string into a
+//!   document stream with a logical source label.
+//! - **Multi-document merging**: [`merge_yaml_documents`] merges a sequence of
+//!   YAML mappings into one document.
 //! - **Schema compatibility**: `schema_version` header extraction and
 //!   `MAJOR.MINOR` compatibility checks ([`extract_schema_version`],
 //!   [`schema_compat_check`]).
-//! - **YAML-file operations and the path/mtime-aware cache**:
-//!   [`YamlOperations`] parses, dumps, reads dot-path values, and loads files
-//!   through [`YamlOperations::load_yaml_file`], which caches documents by
-//!   path in one process-global store. That cache holds 128 entries, treats an
-//!   entry as fresh only while the file's modification time has not advanced,
-//!   counts a hit or miss on every load, supports single-path eviction via
-//!   [`invalidate_yaml_cache_entry`], and keeps entry eviction
-//!   ([`clear_global_yaml_cache`]) separate from counter resets
-//!   ([`reset_yaml_cache_stats`]).
+//! - **Stateless document operations**: [`YamlOperations`] parses, serializes,
+//!   and reads or updates dot-path values in memory without filesystem I/O or
+//!   process-global caches.
 //!
-//! CLASSIC-specific file identity (which YAML files exist and where they
-//! live) is deliberately *not* here; it belongs to the domain owners that
-//! consume these rules.
+//! CLASSIC-specific file identity (which YAML files exist, where they live,
+//! and how they are read or published) is deliberately *not* here; it belongs
+//! to the domain owners that consume these rules.
 //!
 //! # Errors
 //!
-//! Loading, parsing, and document merging report [`SettingsError`], whose
-//! [`SettingsSource`] names either the failing path or a logical label.
-//! Merge-key resolution and every [`YamlOperations`] method report
-//! [`YamlError`]. Schema-header extraction
-//! reports [`YamlSchemaError`].
-//!
-//! # Runtime
-//!
-//! The async loaders run on whatever Tokio runtime polls them; batch loading
-//! spawns one task per file onto that runtime. CLASSIC callers reach these
-//! through the shared runtime from [`crate::get_runtime`].
+//! Content parsing and document merging report [`SettingsError`], carrying a
+//! logical `source: String` label. [`YamlOperations`] methods report
+//! [`YamlError`]. Schema-header extraction reports [`YamlSchemaError`].
 //!
 //! # Example
 //!
@@ -54,29 +36,20 @@
 
 mod accessors;
 mod error;
-mod file_cache;
 mod loader;
 mod merge;
 mod operation_error;
 mod operations;
 mod schema_version;
-pub mod validators;
 
-pub use error::{Result, SettingsError, SettingsSource};
-pub use file_cache::{
-    YamlCacheStats, clear_global_yaml_cache, invalidate_yaml_cache_entry, reset_yaml_cache_stats,
-    yaml_cache_stats,
-};
-pub use loader::{
-    load_yaml_async, load_yaml_batch_async, load_yaml_batch_sync, load_yaml_merged_async,
-    load_yaml_merged_sync, load_yaml_sync, parse_yaml_content,
-};
-pub use merge::{merge_keys, merge_yaml_documents};
+pub use error::SettingsError;
+pub use loader::parse_yaml_content;
+pub use merge::merge_yaml_documents;
 pub use operation_error::YamlError;
 pub use operations::YamlOperations;
 pub use schema_version::{
-    Compatibility, SCHEMA_VERSION_KEY, SchemaCompat, SchemaParseError, SchemaVersion,
-    YamlSchemaError, extract_schema_version, schema_compat_check,
+    Compatibility, SchemaCompat, SchemaParseError, SchemaVersion, YamlSchemaError,
+    extract_schema_version, schema_compat_check,
 };
 
 // Re-export the parsed YAML value type so callers can name results without

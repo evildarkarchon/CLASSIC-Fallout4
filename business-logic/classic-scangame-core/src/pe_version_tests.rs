@@ -54,7 +54,6 @@ fn test_extract_pe_version_wrong_extension() {
 #[test]
 #[cfg(target_os = "windows")]
 fn test_extract_pe_version_real_dll() {
-    // kernel32.dll should always exist on Windows
     let kernel32 = Path::new("C:\\Windows\\System32\\kernel32.dll");
     if kernel32.exists() {
         let result = extract_pe_version(kernel32);
@@ -64,19 +63,15 @@ fn test_extract_pe_version_real_dll() {
             result.err()
         );
         let (major, minor, _patch, _build) = result.unwrap();
-        // kernel32.dll version should have non-zero major
-        assert!(major > 0, "Expected non-zero major version, got {}", major);
-        // Windows 10+ should have major >= 10
+        assert!(major > 0, "Expected non-zero major version, got {major}");
         assert!(
             major >= 6,
-            "Expected major >= 6 for modern Windows, got {}.{}",
-            major,
-            minor
+            "Expected major >= 6 for modern Windows, got {major}.{minor}"
         );
     }
 }
 
-/// Typed PE errors keep their messages after the move to shared core.
+/// Typed PE errors keep their messages after relocating into `classic-scangame-core`.
 #[test]
 fn test_extract_pe_version_error_messages() {
     let missing = extract_pe_version(Path::new("nonexistent.exe")).unwrap_err();
@@ -94,8 +89,7 @@ fn test_extract_pe_version_error_messages() {
     );
 }
 
-/// The test-support builder yields a PE whose version resource round-trips, so
-/// other crates can rely on it in place of committed binaries.
+/// The test-support builder yields a PE whose version resource round-trips.
 #[test]
 fn test_extract_pe_version_reads_a_synthesized_version_resource() {
     for version in [(0, 0, 6, 23), (1, 10, 163, 0), (0xFFFF, 1, 0xFFFF, 2)] {

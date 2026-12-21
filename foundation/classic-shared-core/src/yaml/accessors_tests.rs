@@ -1,9 +1,6 @@
-#![allow(unused_imports)]
-
-use super::super::*;
+use super::super::{YamlError, YamlOperations};
 use yaml_rust2::Yaml;
 #[test]
-#[serial_test::serial]
 fn test_get_setting() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -19,7 +16,6 @@ fn test_get_setting() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_set_setting() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -36,7 +32,6 @@ fn test_set_setting() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_set_settings_batch() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -72,7 +67,6 @@ fn test_set_settings_batch() {
 // ============================================================================
 
 #[test]
-#[serial_test::serial]
 fn test_get_string_value_nested() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -91,7 +85,6 @@ game:
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_string_value_default() {
     let ops = YamlOperations::new();
     let yaml_str = "exists: true";
@@ -102,7 +95,6 @@ fn test_get_string_value_default() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_string_value_non_string() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -125,7 +117,6 @@ values:
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_string_value_top_level() {
     let ops = YamlOperations::new();
     let yaml_str = "simple: value";
@@ -136,7 +127,6 @@ fn test_get_string_value_top_level() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_vec_value_returns_strings() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -156,7 +146,6 @@ game:
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_vec_value_empty() {
     let ops = YamlOperations::new();
     let yaml_str = "empty_array: []";
@@ -167,7 +156,6 @@ fn test_get_vec_value_empty() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_vec_value_missing_key() {
     let ops = YamlOperations::new();
     let yaml_str = "exists: true";
@@ -178,7 +166,6 @@ fn test_get_vec_value_missing_key() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_vec_value_filters_non_strings() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -198,7 +185,6 @@ mixed:
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_vec_value_not_array() {
     let ops = YamlOperations::new();
     let yaml_str = "not_array: just_a_string";
@@ -209,7 +195,6 @@ fn test_get_vec_value_not_array() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_hashmap_value_returns_map() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -229,7 +214,6 @@ game:
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_hashmap_value_empty() {
     let ops = YamlOperations::new();
     let yaml_str = "empty_map: {}";
@@ -240,7 +224,6 @@ fn test_get_hashmap_value_empty() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_hashmap_value_missing_key() {
     let ops = YamlOperations::new();
     let yaml_str = "exists: true";
@@ -251,7 +234,6 @@ fn test_get_hashmap_value_missing_key() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_hashmap_value_filters_non_strings() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -274,7 +256,6 @@ mixed_map:
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_hashmap_value_not_map() {
     let ops = YamlOperations::new();
     let yaml_str = "not_map: just_a_string";
@@ -289,7 +270,6 @@ fn test_get_hashmap_value_not_map() {
 // ============================================================================
 
 #[test]
-#[serial_test::serial]
 fn test_set_setting_empty_key_path() {
     let ops = YamlOperations::new();
     let yaml = ops.parse_yaml("key: value").expect("Parse should succeed");
@@ -303,7 +283,6 @@ fn test_set_setting_empty_key_path() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_set_setting_whitespace_key_path() {
     let ops = YamlOperations::new();
     let yaml = ops.parse_yaml("key: value").expect("Parse should succeed");
@@ -317,7 +296,6 @@ fn test_set_setting_whitespace_key_path() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_set_setting_rejects_empty_key_path_segments() {
     let ops = YamlOperations::new();
     let yaml = ops.parse_yaml("key: value").expect("Parse should succeed");
@@ -332,7 +310,6 @@ fn test_set_setting_rejects_empty_key_path_segments() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_setting_missing_key() {
     let ops = YamlOperations::new();
     let yaml_str = "exists: true";
@@ -343,7 +320,6 @@ fn test_get_setting_missing_key() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_setting_partial_path() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -363,7 +339,6 @@ outer:
 // ============================================================================
 
 #[test]
-#[serial_test::serial]
 fn test_nested_setting_creation() {
     let ops = YamlOperations::new();
     let yaml = Yaml::Hash(yaml_rust2::yaml::Hash::new());
@@ -378,7 +353,6 @@ fn test_nested_setting_creation() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_deep_nesting() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -396,7 +370,6 @@ level1:
 }
 
 #[test]
-#[serial_test::serial]
 fn test_set_setting_overwrites_non_hash() {
     let ops = YamlOperations::new();
     let yaml_str = "simple: string_value";
@@ -412,7 +385,6 @@ fn test_set_setting_overwrites_non_hash() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_set_setting_creates_intermediate_path() {
     let ops = YamlOperations::new();
     let yaml_str = "existing: value";
@@ -439,7 +411,6 @@ fn test_set_setting_creates_intermediate_path() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_set_settings_batch_with_empty_key_path_fails() {
     let ops = YamlOperations::new();
     let yaml_str = "key: value";
@@ -455,7 +426,6 @@ fn test_set_settings_batch_with_empty_key_path_fails() {
 // ============================================================================
 
 #[test]
-#[serial_test::serial]
 fn test_get_string_value_from_array_root() {
     let ops = YamlOperations::new();
     let yaml_str = r#"
@@ -470,7 +440,6 @@ fn test_get_string_value_from_array_root() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_get_vec_value_from_non_hash_intermediate() {
     let ops = YamlOperations::new();
     let yaml_str = r#"

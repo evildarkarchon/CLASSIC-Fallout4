@@ -6,51 +6,13 @@ This document describes the different caching patterns used in the CLASSIC Rust 
 
 | Pattern | Crate | Key Type | Value Type | Invalidation | Use Case |
 |---------|-------|----------|------------|--------------|----------|
-| File Mod-Time Cache | `classic-shared-core` (`yaml`) | `PathBuf` | YAML + metadata | Automatic (file change) | Config files |
-| Time Series Metrics | `classic-shared-core` (`performance_core`) | `String` | Rolling `Duration` stats | Manual | Performance data |
 | Typed FormID Lookup Cache | `classic-database-core` | `CacheKey` | `CacheEntry` | TTL + capacity eviction | FormID DB lookups |
 
 ## Pattern Details
 
-### 1. File Mod-Time Cache (YAML)
+### 1. File Mod-Time Cache (YAML) *(Retired — ADR-0028)*
 
-**Location**: `foundation/classic-shared-core/src/yaml/file_cache.rs` and `operations.rs` (moved from `classic-settings-core`, which absorbed the former `classic-yaml-core` in v9.1.0 Phase 1 and retired in #257)
-
-**Store**: one private `LazyLock`-backed process-global bounded `quick_cache` store (capacity `128`). `YamlOperations` is a zero-sized handle whose `load_yaml_file` method reads and populates this process-global store directly; `invalidate_yaml_cache_entry(path)`, `yaml_cache_stats()`, `reset_yaml_cache_stats()`, and `clear_global_yaml_cache()` provide single-entry eviction, test/probe observability, and cleanup. (`YamlFileCacheScope` and the separate logical-key YAML cache were retired in #339; `YamlOperations::save_yaml_file` was retired in #416 / ADR-0019.)
-
-**Purpose**: Cache parsed YAML files with automatic invalidation when the source file changes.
-
-**Key Features**:
-- Stores file modification timestamp alongside cached data
-- Automatically reloads when file is newer than cache
-- Supports explicit single-path eviction via `invalidate_yaml_cache_entry(path)` after durable writes without resetting hit/miss stats or evicting unrelated entries
-
-**Data Structure**:
-```rust
-struct CachedYaml {
-    data: Arc<Yaml>,
-    modified: SystemTime,
-}
-
-static GLOBAL_YAML_CACHE: LazyLock<YamlFileCacheStore> = LazyLock::new(YamlFileCacheStore::new);
-```
-
-**When to Use**:
-- Caching parsed file content (YAML, JSON, TOML, etc.)
-- Files that may be modified externally
-- When cache staleness detection is important
-
-**Example Usage**:
-```rust
-// Check if file has changed since caching
-if let Some(cached) = CACHE.get(&path) {
-    let current_mtime = fs::metadata(&path)?.modified()?;
-    if current_mtime <= cached.modified {
-        return Ok(cached.data.clone()); // Cache hit
-    }
-    // File changed - reload needed
-}
-```
+`classic-shared-core`'s former process-global path/mtime YAML-file cache (`yaml/file_cache.rs`, `GLOBAL_YAML_CACHE`, `YamlOperations::load_yaml_file`, `invalidate_yaml_cache_entry`, `yaml_cache_stats`, `reset_yaml_cache_stats`, `clear_global_yaml_cache`) retired under [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md). `YamlOperations` is now strictly stateless and in-memory; `classic_config_core::read_game_local_facts` (its sole former production caller) reads **Game Local Facts** directly with `std::fs::read_to_string` + `YamlOperations::new().parse_yaml`, eliminating `quick_cache`, `tracing`, `serial_test`, and same-tick mtime staleness hazards.
 
 ---
 
@@ -60,45 +22,9 @@ if let Some(cached) = CACHE.get(&path) {
 
 ---
 
-### 3. Time Series Metrics
+### 3. Time Series Metrics *(Retired — ADR-0028)*
 
-**Location**: `foundation/classic-shared-core/src/performance_core.rs` (the former `classic-perf-core` seconds facade was retired in #256)
-
-**Purpose**: Record and summarize performance timing data.
-
-**Key Features**:
-- Constant-memory rolling statistics per operation (whole-nanosecond count, sum, min, max) instead of a sample vector
-- Computes summary statistics (count, total, avg, min, max)
-- Thread-safe concurrent recording; invalid or overflowing samples are rejected before any mutation
-
-**Data Structure**:
-```rust
-static METRICS: LazyLock<Arc<PerformanceMetrics>> =
-    LazyLock::new(|| Arc::new(PerformanceMetrics::new()));
-// PerformanceMetrics { operations: DashMap<String, OperationState> }
-```
-
-**When to Use**:
-- Performance profiling
-- Tracking operation timing over time
-- When statistical analysis is needed
-
-**Example Usage**:
-```rust
-// Record timings (invalid or overflowing samples return Err and change nothing)
-record_timing("database_query", 0.123)?;
-record_timing("database_query", 0.145)?;
-record_timing("file_load", 0.045)?;
-
-// Get summary statistics
-let summary = get_summary();
-if let Some(stats) = summary.get("database_query") {
-    println!("DB queries: {} calls, avg: {:.3}s", stats.count, stats.average);
-}
-
-// Reset for next profiling session
-clear_metrics();
-```
+`classic-shared-core`'s former process-global rolling timing store (`performance_core`, `PerformanceMetrics`, `Timer`, `record_timing`, `get_summary`, `clear_metrics`) retired under [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md) after its last external callers were removed. Benchmarking and profiling use Criterion (`scripts/bench/run_benchmarks.ps1`) and `dhat`/`flamegraph` (`docs/development/profiling_workflow.md`).
 
 ---
 
@@ -148,92 +74,77 @@ if let Some(entry) = query_cache.get(&key) {
 
 ### Decision Tree
 
-1. **Is the data loaded from a file?**
-   - Yes, and file may change externally → **File Mod-Time Cache**
+1. **Is the data a small config or metadata file read occasionally?**
+   - Yes → Prefer stateless direct disk reads (no process-global cache; see [ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md) and [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md))
    - No → Continue
 
-2. **Is the data a computed result?**
-   - Yes, timing measurement → **Time Series Metrics**
-   - Yes, database FormID lookup → **Typed FormID Lookup Cache**
+2. **Is the data a hot-path database FormID lookup scoped to an owned handle?**
+   - Yes → **Typed FormID Lookup Cache** (owned per handle with TTL + capacity eviction, never process-global)
 
 ### Quick Reference
 
 | Scenario | Pattern |
 |----------|---------|
-| Parse config file once, reload if changed | File Mod-Time Cache |
-| Track operation performance | Time Series Metrics |
-| Cache FormID SQLite lookups | Typed FormID Lookup Cache |
+| Cache FormID SQLite lookups on an owned handle | Typed FormID Lookup Cache |
+| Read small config/YAML files or hash files | Direct stateless read (no process-global cache) |
+| Benchmark or profile performance | Criterion / `dhat` / `flamegraph` (no runtime metrics store) |
 ---
 
 ## Implementation Guidelines
 
+These guidelines govern the sole active caching pattern in CLASSIC: owned-handle, typed lookup caching (currently `QueryCache` inside `SqlxDatabasePool` in `classic-database-core`).
+
+### Ownership and Lifecycle
+
+- **Scope caches to an owned handle, never process-global state.** Keep the cache as a field on the owning type (for example `query_cache: QueryCache` on `SqlxDatabasePool`) so callers control lifetime, invalidation, and memory bounds without cross-operation staleness.
+- **Do not introduce process-global `static` caches** for file reads, hashing, or runtime metrics; [ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md) and [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md) retired all process-global stores in favor of stateless disk reads and offline profiling.
+
 ### Thread Safety
 
-All cache patterns use `DashMap` for lock-free concurrent access. Key considerations:
+When an owned handle is shared across concurrent tasks, back the cache with `DashMap` (for example `Arc<DashMap<CacheKey, CacheEntry>>`):
 
 ```rust
-// DashMap iteration is safe during concurrent modifications
-for entry in CACHE.iter() {
-    let key = entry.key();
-    let value = entry.value();
-    // Process...
+// Look up a normalized typed key without holding shard guards across `.await`
+let key = CacheKey::new(game_table, formid, plugin);
+if let Some(entry) = query_cache.get_entry(&key) {
+    if !entry.is_expired() {
+        return Some(entry.value);
+    }
+    query_cache.remove_entry(&key);
 }
-
-// Entry API for conditional updates
-CACHE.entry(key.to_string())
-    .and_modify(|v| v.push(new_value))
-    .or_insert_with(|| vec![new_value]);
 ```
 
-### Memory Management
+- Avoid holding `DashMap` `Ref` / `RefMut` guards across `.await` points or while calling back into the same map, which can deadlock a shard.
 
-- Use `Arc<T>` for shared ownership of cached values
-- Consider capacity hints for expected load:
-  ```rust
-  DashMap::with_capacity(256)
-  ```
-- Implement `clear_*()` functions for testing and memory management
+### Memory Management and Invalidation
 
-### Lazy Initialization
-
-Use `once_cell::sync::Lazy` or `std::sync::LazyLock` for static caches:
-
-```rust
-// once_cell (works on stable Rust)
-static CACHE: Lazy<DashMap<K, V>> = Lazy::new(DashMap::new);
-
-// std::sync::LazyLock (Rust 1.80+)
-static CACHE: LazyLock<DashMap<K, V>> = LazyLock::new(DashMap::new);
-```
+- Bound every cache with both **TTL expiration** and **capacity eviction** so long-lived handles cannot grow without bound.
+- Prefer typed keys with pre-normalized components (such as `CacheKey` with lowercase `plugin` normalization) over ad-hoc formatted strings on hot paths.
+- Expose an explicit instance-level `clear_cache(...)` method on the owning handle so callers can evict expired or all entries deterministically.
 
 ### Testing
 
-Always provide cache clearing for test isolation. Unit tests live in a sibling
-`<stem>_tests.rs` file, not inline (see rule 11 in
-[`AGENTS.md`](../../AGENTS.md)).
+Because caches are owned by handle instances rather than stored in process-global statics, each test constructs its own handle and runs safely in parallel with no global-state serialization. Unit tests live in a sibling `<stem>_tests.rs` file, not inline (see rule 11 in [`AGENTS.md`](../../AGENTS.md)).
 
-In the parent source file (e.g. `src/my_cache.rs`):
+In the parent source file (e.g. `src/pool_sqlx.rs`):
 
 ```rust
 #[cfg(test)]
-#[path = "my_cache_tests.rs"]
+#[path = "pool_sqlx_tests.rs"]
 mod tests;
 ```
 
-In the sibling `src/my_cache_tests.rs`:
+In the sibling `src/pool_sqlx_tests.rs`:
 
 ```rust
 use super::*;
-use serial_test::serial;
 
 #[test]
-#[serial] // Prevents concurrent test interference with global state
-fn test_cache_operation() {
-    clear_cache(); // Start clean
+fn test_cache_eviction_and_clear() {
+    let pool = test_pool_with_small_cache(); // Isolated per-test handle
 
-    // Test code...
-
-    clear_cache(); // Clean up
+    // Exercise key normalization, TTL expiration, capacity eviction, and clear_cache()...
+    pool.clear_cache(false);
 }
 ```
 
@@ -241,16 +152,7 @@ fn test_cache_operation() {
 
 ## Why Not Consolidate?
 
-These cache patterns serve different purposes and have different requirements:
+CLASSIC no longer has multiple active caching patterns to consolidate:
 
-1. **Different invalidation strategies**: Mod-time vs manual vs TTL
-2. **Different value types**: Typed vs dynamic vs time series
-3. **Different access patterns**: Single lookup vs batch vs iteration
-4. **Domain-specific APIs**: Each pattern provides domain-appropriate methods
-
-Forcing consolidation would either:
-- Create an overly complex generic cache that's harder to use
-- Lose type safety and domain-specific optimizations
-- Require excessive configuration for simple use cases
-
-Instead, each pattern is optimized for its specific use case while following consistent conventions (DashMap, thread safety, clear functions, test isolation).
+1. **Retired patterns were removed instead of consolidated**: The three former process-global stores—File Mod-Time Cache (YAML) and Time Series Metrics ([ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md)), and Path Hash Cache ([ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md))—were deleted outright rather than unified into a shared cache crate. Small YAML/config reads and file hashing belong as direct stateless disk I/O (avoiding freshness hazards, extra dependencies, and global test interference), while runtime performance measurement belongs in Criterion, `dhat`, and `flamegraph`.
+2. **One domain-specific cache does not justify a generic layer**: The sole remaining cache—typed FormID lookup caching in `classic-database-core`—is tightly bound to SQLite pool handles, FormID/plugin key normalization, and TTL + capacity eviction. Extracting a generic caching abstraction into `classic-shared-core` would add indirection for a single consumer and reintroduce stateful infrastructure into a stateless foundation crate.
