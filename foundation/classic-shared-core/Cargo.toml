@@ -4,7 +4,7 @@ version = "9.2.0"
 edition = "2024"
 rust-version = "1.96.0"
 authors = ["CLASSIC Development Team"]
-description = "Pure Rust foundation utilities for CLASSIC - runtime, errors, generic YAML, loose version/PE helpers, and business logic"
+description = "Stateless pure Rust foundation for CLASSIC - shared Tokio runtime, GameId, minimal path primitives, and generic YAML helpers"
 repository = "https://github.com/evildarkarchon/CLASSIC-Fallout4"
 
 [lib]

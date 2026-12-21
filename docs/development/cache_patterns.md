@@ -6,51 +6,13 @@ This document describes the different caching patterns used in the CLASSIC Rust 
 
 | Pattern | Crate | Key Type | Value Type | Invalidation | Use Case |
 |---------|-------|----------|------------|--------------|----------|
-| File Mod-Time Cache | `classic-shared-core` (`yaml`) | `PathBuf` | YAML + metadata | Automatic (file change) | Config files |
-| Time Series Metrics | `classic-shared-core` (`performance_core`) | `String` | Rolling `Duration` stats | Manual | Performance data |
 | Typed FormID Lookup Cache | `classic-database-core` | `CacheKey` | `CacheEntry` | TTL + capacity eviction | FormID DB lookups |
 
 ## Pattern Details
 
-### 1. File Mod-Time Cache (YAML)
+### 1. File Mod-Time Cache (YAML) *(Retired — ADR-0028)*
 
-**Location**: `foundation/classic-shared-core/src/yaml/file_cache.rs` and `operations.rs` (moved from `classic-settings-core`, which absorbed the former `classic-yaml-core` in v9.1.0 Phase 1 and retired in #257)
-
-**Store**: one private `LazyLock`-backed process-global bounded `quick_cache` store (capacity `128`). `YamlOperations` is a zero-sized handle whose `load_yaml_file` method reads and populates this process-global store directly; `invalidate_yaml_cache_entry(path)`, `yaml_cache_stats()`, `reset_yaml_cache_stats()`, and `clear_global_yaml_cache()` provide single-entry eviction, test/probe observability, and cleanup. (`YamlFileCacheScope` and the separate logical-key YAML cache were retired in #339; `YamlOperations::save_yaml_file` was retired in #416 / ADR-0019.)
-
-**Purpose**: Cache parsed YAML files with automatic invalidation when the source file changes.
-
-**Key Features**:
-- Stores file modification timestamp alongside cached data
-- Automatically reloads when file is newer than cache
-- Supports explicit single-path eviction via `invalidate_yaml_cache_entry(path)` after durable writes without resetting hit/miss stats or evicting unrelated entries
-
-**Data Structure**:
-```rust
-struct CachedYaml {
-    data: Arc<Yaml>,
-    modified: SystemTime,
-}
-
-static GLOBAL_YAML_CACHE: LazyLock<YamlFileCacheStore> = LazyLock::new(YamlFileCacheStore::new);
-```
-
-**When to Use**:
-- Caching parsed file content (YAML, JSON, TOML, etc.)
-- Files that may be modified externally
-- When cache staleness detection is important
-
-**Example Usage**:
-```rust
-// Check if file has changed since caching
-if let Some(cached) = CACHE.get(&path) {
-    let current_mtime = fs::metadata(&path)?.modified()?;
-    if current_mtime <= cached.modified {
-        return Ok(cached.data.clone()); // Cache hit
-    }
-    // File changed - reload needed
-}
-```
+`classic-shared-core`'s former process-global path/mtime YAML-file cache (`yaml/file_cache.rs`, `GLOBAL_YAML_CACHE`, `YamlOperations::load_yaml_file`, `invalidate_yaml_cache_entry`, `yaml_cache_stats`, `reset_yaml_cache_stats`, `clear_global_yaml_cache`) retired under [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md). `YamlOperations` is now strictly stateless and in-memory; `classic_config_core::read_game_local_facts` (its sole former production caller) reads **Game Local Facts** directly with `std::fs::read_to_string` + `YamlOperations::new().parse_yaml`, eliminating `quick_cache`, `tracing`, `serial_test`, and same-tick mtime staleness hazards.
 
 ---
 
@@ -60,45 +22,9 @@ if let Some(cached) = CACHE.get(&path) {
 
 ---
 
-### 3. Time Series Metrics
+### 3. Time Series Metrics *(Retired — ADR-0028)*
 
-**Location**: `foundation/classic-shared-core/src/performance_core.rs` (the former `classic-perf-core` seconds facade was retired in #256)
-
-**Purpose**: Record and summarize performance timing data.
-
-**Key Features**:
-- Constant-memory rolling statistics per operation (whole-nanosecond count, sum, min, max) instead of a sample vector
-- Computes summary statistics (count, total, avg, min, max)
-- Thread-safe concurrent recording; invalid or overflowing samples are rejected before any mutation
-
-**Data Structure**:
-```rust
-static METRICS: LazyLock<Arc<PerformanceMetrics>> =
-    LazyLock::new(|| Arc::new(PerformanceMetrics::new()));
-// PerformanceMetrics { operations: DashMap<String, OperationState> }
-```
-
-**When to Use**:
-- Performance profiling
-- Tracking operation timing over time
-- When statistical analysis is needed
-
-**Example Usage**:
-```rust
-// Record timings (invalid or overflowing samples return Err and change nothing)
-record_timing("database_query", 0.123)?;
-record_timing("database_query", 0.145)?;
-record_timing("file_load", 0.045)?;
-
-// Get summary statistics
-let summary = get_summary();
-if let Some(stats) = summary.get("database_query") {
-    println!("DB queries: {} calls, avg: {:.3}s", stats.count, stats.average);
-}
-
-// Reset for next profiling session
-clear_metrics();
-```
+`classic-shared-core`'s former process-global rolling timing store (`performance_core`, `PerformanceMetrics`, `Timer`, `record_timing`, `get_summary`, `clear_metrics`) retired under [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md) after its last external callers were removed. Benchmarking and profiling use Criterion (`scripts/bench/run_benchmarks.ps1`) and `dhat`/`flamegraph` (`docs/development/profiling_workflow.md`).
 
 ---
 
@@ -148,21 +74,20 @@ if let Some(entry) = query_cache.get(&key) {
 
 ### Decision Tree
 
-1. **Is the data loaded from a file?**
-   - Yes, and file may change externally → **File Mod-Time Cache**
+1. **Is the data a small config or metadata file read occasionally?**
+   - Yes → Prefer stateless direct disk reads (no process-global cache; see [ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md) and [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md))
    - No → Continue
 
-2. **Is the data a computed result?**
-   - Yes, timing measurement → **Time Series Metrics**
-   - Yes, database FormID lookup → **Typed FormID Lookup Cache**
+2. **Is the data a hot-path database FormID lookup scoped to an owned handle?**
+   - Yes → **Typed FormID Lookup Cache** (owned per handle with TTL + capacity eviction, never process-global)
 
 ### Quick Reference
 
 | Scenario | Pattern |
 |----------|---------|
-| Parse config file once, reload if changed | File Mod-Time Cache |
-| Track operation performance | Time Series Metrics |
-| Cache FormID SQLite lookups | Typed FormID Lookup Cache |
+| Cache FormID SQLite lookups on an owned handle | Typed FormID Lookup Cache |
+| Read small config/YAML files or hash files | Direct stateless read (no process-global cache) |
+| Benchmark or profile performance | Criterion / `dhat` / `flamegraph` (no runtime metrics store) |
 ---
 
 ## Implementation Guidelines

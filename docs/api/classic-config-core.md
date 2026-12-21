@@ -160,13 +160,14 @@ Changing a token is breaking for consumers; rewording a label is not. Labels nev
 
 ### Re-exports from `lib.rs`
 
-- `get_runtime` from [`classic-shared-core`](../../foundation/classic-shared-core)
 - crashgen rule-model and Crashgen Expectation Parser types/functions from `crashgen_rules` and `crashgen_expectation_parser`
 - Installed YAML Data request/result/snapshot/provenance/diagnostic/error types and loading/inspection functions from `installed_yaml_data`
 - `yaml_cache_dir`, `yaml_cache_dir_with_env`, `ensure_yaml_cache_dir`, `ensure_yaml_cache_dir_with_env` from `yaml_cache`
 - `GameLocalFacts`, `read_game_local_facts`, `game_local_yaml_path` from `game_local` (`persist_game_local_paths` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md))
 - `locate_installation_root` from `installation_root`
 - `install_atomic`, `rollback`, `InstallOutcome`, `RollbackOutcome` from `atomic_install`
+
+*(The zero-caller `get_runtime` re-export from `classic-shared-core` retired under [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md); callers import `classic_shared_core::get_runtime` directly.)*
 
 ---
 
@@ -208,7 +209,7 @@ The Game Local document (`CLASSIC Data/CLASSIC {game} Local.yaml`) records per-i
 | `root_folder_docs` | `Game_Info.Root_Folder_Docs` | the game's documents folder |
 | `docs_folder_xse` | `Game_Info.Docs_Folder_XSE` | explicit XSE Folder override |
 
-Each value is trimmed; an absent, non-string, or blank value is `None`. The reader is fail-soft: a missing, unreadable, or malformed document returns `GameLocalFacts::default()`, because these facts only refine path discovery. It reads through the process-global path/mtime YAML-file cache (`YamlOperations::new()`). `GameLocalFacts::from_yaml(&Yaml)` extracts the same facts from an already-loaded document.
+Each value is trimmed; an absent, non-string, or blank value is `None`. The reader is fail-soft: a missing, unreadable, or malformed document returns `GameLocalFacts::default()`, because these facts only refine path discovery. It reads the file directly with `std::fs::read_to_string` and parses it in memory via stateless `YamlOperations::new().parse_yaml(...)` (no process-global YAML file cache under [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md)). `GameLocalFacts::from_yaml(&Yaml)` extracts the same facts from an already-loaded document.
 
 `GameLocalFacts` carries no YAML and no policy, so crates that must not depend on config consume its plain paths. The XSE Folder resolver takes them as `classic_xse_core::XseGameLocalFacts` through `resolve_xse_folder_from_game_local_facts`; [`classic_scangame_core::resolve_xse_folder_for_scan`](classic-scangame-core.md#4-xse-folder-resolution-xse_folder) is the composing caller: it reads the facts here and copies `docs_folder_xse` and `root_folder_docs` across (#252). There is no XSE-to-config Cargo edge, and XSE no longer reads Local.yaml itself.
 
@@ -537,9 +538,8 @@ Malformed optional substructures inside `Crashgen_Registry` are usually not fata
 This crate performs async file I/O and assumes the shared CLASSIC Tokio runtime model.
 
 - The crate exposes async APIs such as `load_explicit_yaml_data()`. Installed selection (`load_installed_yaml_data`, `inspect_installed_yaml_data`, `load_installed_help_popup_main`) is synchronous by design so its Local Ignore critical section cannot be interleaved and interactive frontends can run help reads via `spawn_blocking`.
-- `lib.rs` re-exports `get_runtime` from [`classic-shared-core`](../../foundation/classic-shared-core).
-- The crate-level docs explicitly say it should use the shared global runtime rather than creating its own runtime.
-- The CXX bridge calls these async APIs via `get_runtime().block_on(...)` rather than constructing separate runtimes.
+- The crate-level docs explicitly say it relies on the shared global runtime owned by [`classic-shared-core`](../../foundation/classic-shared-core) rather than creating its own runtime (`classic_config_core::get_runtime` was removed under [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md)).
+- The CXX bridge calls these async APIs via `classic_shared_core::get_runtime().block_on(...)` rather than constructing separate runtimes.
 
 That shared-runtime rule matters for contributors: if you extend this crate, keep new async work compatible with the existing runtime model.
 
@@ -547,8 +547,8 @@ That shared-runtime rule matters for contributors: if you extend this crate, kee
 
 ## Related Crates And Integration Points
 
-- [`classic-shared-core`](../../foundation/classic-shared-core) - shared Tokio runtime via `get_runtime`
-- [`classic-shared-core`](classic-shared-core.md#generic-yaml-yaml) - generic YAML loaders, document merging, the mtime-aware YAML-file cache, and `schema_version` compatibility used by YAML Data loading (the former `classic-settings-core` re-export facade over these items was retired in issue #257; import them from `classic_shared_core::yaml`)
+- [`classic-shared-core`](../../foundation/classic-shared-core) - shared Tokio runtime via `classic_shared_core::get_runtime` and `GameId`
+- [`classic-shared-core`](classic-shared-core.md#generic-yaml-yaml) - stateless in-memory YAML parsing (`parse_yaml_content`), document merging (`merge_yaml_documents`), stateless `YamlOperations`, and `schema_version` compatibility used by YAML Data loading ([ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md); the former `classic-settings-core` re-export facade retired in issue #257)
 - [`classic-durable-publication`](classic-durable-publication.md) - staging, verified backup, cross-process locking (`LockPolicy`), and atomic publish sequence for the Local Ignore reset critical section (backup location, conflict policy, and lock path stay in this crate), no-clobber `publish_if_absent` for missing Local Ignore creation, plus `install_verified`, `rollback_installed`, the `.prev` rollback generation, and the shared install lock underneath `install_atomic` and `rollback`
 - [`classic-vocabulary`](classic-vocabulary.md) - the Vocabulary Token contract this crate implements for its Installed YAML Data and Local Ignore enums
 - [`classic-version-registry-core`](../../business-logic/classic-version-registry-core) - version metadata and fallback resolution

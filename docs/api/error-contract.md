@@ -170,16 +170,6 @@ The CXX bridge plans and applies entirely inside Rust, so no caller-owned DTO by
 
 ---
 
-## Timing sample errors
-
-`classic_shared_core::performance_core::TimingError` rejects a timing or byte record before any metric changes: no operation entry is created and no existing counter moves. Its stable `code()` tokens are `timing_sample_not_finite` (NaN or ±infinity), `timing_sample_negative` (below zero; `-0.0` is accepted as zero), `timing_sample_out_of_range` (above `u64::MAX` nanoseconds), and `timing_counter_overflow` (the operation's sample count, accumulated duration, or byte total would wrap).
-
-The CXX bridge does not project these errors today: the `classic::perf` module had no CLI or GUI production caller and was removed (#307). A projection added later must surface `TimingError::coded_message()`, so the text before the first `": "` is always the token.
-
-A dropped timer cannot raise; an overflowing drop record is logged and skipped rather than wrapped. Branch on the token, not on the rest of the message.
-
----
-
 ## First-party update channel outcomes and errors (ADR-0018)
 
 Both **App Update Notification** and the **YAML Data Update Channel** return total outcome values from `classic-update-core` (`AppUpdateCheck`, `YamlDataCheck`, `YamlDataApply`, `YamlDataRollback`) backed by `UpdateError` (inspectable in Rust via `.error()` / `.errors()`). Operational failures (`NotificationFetchFailed`, `NotificationDecode`, `NotificationInstalledVersionParse`, `NotificationCacheIo`, `ManifestInvalid`, `ManifestUnsupportedVersion`, `ChecksumMismatch`, `UpdateCheckDisabled`, `DecisionStale`, `DecisionDigestStale`, HTTP/timeout errors) are projected onto frozen snake_case **Vocabulary Tokens** alongside Rust-owned **Display Content** rather than thrown as `rust::Error` exceptions or encoded as string-prefix conventions.

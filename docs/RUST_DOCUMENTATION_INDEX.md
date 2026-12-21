@@ -32,11 +32,10 @@ For old-to-new workspace translations, see the [Workspace Migration Matrix](work
 ## Contributor API Guides
 
 - [`docs/api/README.md`](api/README.md) — ordered index for contributor-facing crate guides
-- [`docs/api/classic-shared-core.md`](api/classic-shared-core.md) — shared runtime, error, path, performance, string, generic YAML helpers, including `YamlOperations` over the process-global path/mtime YAML-file cache, the loose version and PE helpers (`version`), and the generic path primitives, `PathError`, and OS cache root (`path_core`)
+- [`docs/api/classic-shared-core.md`](api/classic-shared-core.md) — stateless foundation: single shared Tokio runtime (`get_runtime()`), `GameId`, minimal path primitives and OS cache root (`path_core`), and stateless in-memory YAML helpers (`yaml`) ([ADR-0028](adr/0028-slim-stateless-classic-shared-core.md))
 - [`docs/api/classic-message-core.md`](api/classic-message-core.md) — shared message DTOs, routing enums, and startup/log formatting helpers
 - [`docs/api/classic-user-settings-core.md`](api/classic-user-settings-core.md) — typed, preservation-aware User Settings discovery, cohesive Update/Crash Log Scan/Game Setup/Frontend State groups, reversible migration plans, verified migration backups/restores, and non-persisting update previews
 - [`docs/api/classic-version-registry-core.md`](api/classic-version-registry-core.md) — snapshot-scoped Version Registry, canonical game/mode and executable-name resolution, 3-/4-part header parsing, and Crashgen floor/exception evaluation (ADR-0023)
-- [`docs/api/classic-shared-core.md`](api/classic-shared-core.md) — shared runtime, error, path, performance, and string helpers, including the surviving owner docs for `GameId`
 - [`docs/api/classic-web-core.md`](api/classic-web-core.md) — small URL, user-agent, and mod-site helper layer
 - [`docs/api/classic-update-core.md`](api/classic-update-core.md) — async GitHub release/update-check client and DTO layer
 - [`docs/api/classic-config-core.md`](api/classic-config-core.md) — CLASSIC settings, Main/Game/Ignore YAML loading, AND the absorbed crashgen rule model (formerly its own crate, merged in v9.1.0 Phase 2)

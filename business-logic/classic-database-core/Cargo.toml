@@ -11,9 +11,6 @@ version = "9.2.0"
 crate-type = ["rlib"] # Pure Rust library only
 
 [dependencies]
-# CLASSIC shared utilities
-classic-shared-core = {path = "../../foundation/classic-shared-core"}
-
 # Database (sqlx for true async support)
 sqlx = {workspace = true}
 
@@ -34,6 +31,7 @@ thiserror = {workspace = true}
 log = {workspace = true}
 
 [dev-dependencies]
+classic-shared-core = {path = "../../foundation/classic-shared-core"}
 criterion = {version = "0.8.2", features = ["html_reports"]}
 tempfile = {workspace = true}
 

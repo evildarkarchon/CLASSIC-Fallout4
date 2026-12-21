@@ -7,8 +7,8 @@
 //! - Pure Rust business logic only
 //!
 //! ## ONE RUNTIME RULE
-//! This crate uses the shared global Tokio runtime from classic-shared-core.
-//! All async operations use `classic_shared_core::get_runtime().block_on()`.
+//! This crate relies on the shared global Tokio runtime owned by `classic-shared-core`.
+//! Callers drive async operations on that shared runtime rather than constructing a second one.
 
 pub mod atomic_install;
 pub mod client_schema_ranges;
@@ -68,6 +68,3 @@ pub use yamldata::{
     ModSolutionCriteria, ModSolutionEntry, SuspectErrorRule, SuspectStackCountRule,
     SuspectStackRule, YamlDataCore,
 };
-
-// Re-export get_runtime from classic-shared-core for convenience
-pub use classic_shared_core::get_runtime;
