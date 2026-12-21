@@ -30,6 +30,10 @@ pub enum SettingsError {
     },
 }
 
+// Manual `Display` and `Error` impls are intentional: `thiserror::Error`
+// unconditionally treats any field named `source` as an `Error::source()`
+// chain (requiring `std::error::Error`), whereas `SettingsError` carries a
+// public logical `source: String` label per ADR-0028 with `source() == None`.
 impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

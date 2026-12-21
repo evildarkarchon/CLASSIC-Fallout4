@@ -1,71 +1,10 @@
-//! Internal PE file-version extraction and loose version parsing.
+//! Internal binary PE `VS_VERSIONINFO` file-version extraction.
 //!
-//! Absorbed from `classic-shared-core` under ADR-0028 as crate-private
-//! internals for Game Setup Intake and XSE binary version detection.
+//! Absorbed from `classic-shared-core` under ADR-0028 as a crate-private
+//! internal for Game Setup Intake and XSE binary version detection.
 
-use semver::Version;
 use std::path::Path;
 use thiserror::Error;
-
-/// Version parsing errors for loose version strings.
-#[derive(Error, Debug)]
-pub(crate) enum VersionError {
-    /// Failed to parse version string.
-    #[error("Invalid version string: {0}")]
-    ParseError(String),
-
-    /// Version string is empty.
-    #[error("Version string is empty")]
-    EmptyVersion,
-
-    /// Invalid version format.
-    #[error("Invalid version format: {0}")]
-    InvalidFormat(String),
-}
-
-/// Parse a loose version string into a `semver::Version`.
-///
-/// Accepts formats such as:
-/// - `"1.10.163"` -> `Version::new(1, 10, 163)`
-/// - `"1.10.163.0"` -> `Version::new(1, 10, 163)` (4th component ignored)
-/// - `"v1.10.163"` / `"V1.10.163"` -> `Version::new(1, 10, 163)`
-/// - `"1.10"` -> `Version::new(1, 10, 0)`
-pub(crate) fn parse_version(version_str: &str) -> Result<Version, VersionError> {
-    if version_str.is_empty() {
-        return Err(VersionError::EmptyVersion);
-    }
-
-    let cleaned = version_str
-        .trim()
-        .trim_start_matches('v')
-        .trim_start_matches('V');
-
-    let parts: Vec<&str> = cleaned.split('.').collect();
-
-    if parts.len() < 2 {
-        return Err(VersionError::InvalidFormat(format!(
-            "Version must have at least major.minor: {version_str}"
-        )));
-    }
-
-    let major = parts[0]
-        .parse::<u64>()
-        .map_err(|_| VersionError::ParseError(format!("Invalid major version: {}", parts[0])))?;
-
-    let minor = parts[1]
-        .parse::<u64>()
-        .map_err(|_| VersionError::ParseError(format!("Invalid minor version: {}", parts[1])))?;
-
-    let patch = if parts.len() >= 3 {
-        parts[2]
-            .parse::<u64>()
-            .map_err(|_| VersionError::ParseError(format!("Invalid patch version: {}", parts[2])))?
-    } else {
-        0
-    };
-
-    Ok(Version::new(major, minor, patch))
-}
 
 /// Errors that can occur during PE version extraction.
 #[derive(Error, Debug)]
@@ -91,9 +30,6 @@ pub(crate) enum PeVersionError {
     #[error("Invalid executable path: {0}")]
     InvalidPath(std::path::PathBuf),
 }
-
-/// Result type for PE version operations.
-pub(crate) type PeVersionResult<T> = Result<T, PeVersionError>;
 
 /// Check if a path points to a valid executable or DLL file.
 ///
@@ -121,7 +57,7 @@ pub(crate) fn is_valid_executable_path(path: &Path) -> bool {
 /// Reads the PE file and extracts the `VS_FIXEDFILEINFO` structure from the
 /// version resource. The version is returned as a 4-part tuple matching the
 /// Windows `FILEVERSION` format: `(major, minor, patch, build)`.
-pub(crate) fn extract_pe_version(path: &Path) -> PeVersionResult<(u16, u16, u16, u16)> {
+pub(crate) fn extract_pe_version(path: &Path) -> Result<(u16, u16, u16, u16), PeVersionError> {
     if !is_valid_executable_path(path) {
         return Err(PeVersionError::InvalidPath(path.to_path_buf()));
     }

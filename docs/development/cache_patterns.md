@@ -92,73 +92,59 @@ if let Some(entry) = query_cache.get(&key) {
 
 ## Implementation Guidelines
 
+These guidelines govern the sole active caching pattern in CLASSIC: owned-handle, typed lookup caching (currently `QueryCache` inside `SqlxDatabasePool` in `classic-database-core`).
+
+### Ownership and Lifecycle
+
+- **Scope caches to an owned handle, never process-global state.** Keep the cache as a field on the owning type (for example `query_cache: QueryCache` on `SqlxDatabasePool`) so callers control lifetime, invalidation, and memory bounds without cross-operation staleness.
+- **Do not introduce process-global `static` caches** for file reads, hashing, or runtime metrics; [ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md) and [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md) retired all process-global stores in favor of stateless disk reads and offline profiling.
+
 ### Thread Safety
 
-All cache patterns use `DashMap` for lock-free concurrent access. Key considerations:
+When an owned handle is shared across concurrent tasks, back the cache with `DashMap` (for example `Arc<DashMap<CacheKey, CacheEntry>>`):
 
 ```rust
-// DashMap iteration is safe during concurrent modifications
-for entry in CACHE.iter() {
-    let key = entry.key();
-    let value = entry.value();
-    // Process...
+// Look up a normalized typed key without holding shard guards across `.await`
+let key = CacheKey::new(game_table, formid, plugin);
+if let Some(entry) = query_cache.get_entry(&key) {
+    if !entry.is_expired() {
+        return Some(entry.value);
+    }
+    query_cache.remove_entry(&key);
 }
-
-// Entry API for conditional updates
-CACHE.entry(key.to_string())
-    .and_modify(|v| v.push(new_value))
-    .or_insert_with(|| vec![new_value]);
 ```
 
-### Memory Management
+- Avoid holding `DashMap` `Ref` / `RefMut` guards across `.await` points or while calling back into the same map, which can deadlock a shard.
 
-- Use `Arc<T>` for shared ownership of cached values
-- Consider capacity hints for expected load:
-  ```rust
-  DashMap::with_capacity(256)
-  ```
-- Implement `clear_*()` functions for testing and memory management
+### Memory Management and Invalidation
 
-### Lazy Initialization
-
-Use `once_cell::sync::Lazy` or `std::sync::LazyLock` for static caches:
-
-```rust
-// once_cell (works on stable Rust)
-static CACHE: Lazy<DashMap<K, V>> = Lazy::new(DashMap::new);
-
-// std::sync::LazyLock (Rust 1.80+)
-static CACHE: LazyLock<DashMap<K, V>> = LazyLock::new(DashMap::new);
-```
+- Bound every cache with both **TTL expiration** and **capacity eviction** so long-lived handles cannot grow without bound.
+- Prefer typed keys with pre-normalized components (such as `CacheKey` with lowercase `plugin` normalization) over ad-hoc formatted strings on hot paths.
+- Expose an explicit instance-level `clear_cache(...)` method on the owning handle so callers can evict expired or all entries deterministically.
 
 ### Testing
 
-Always provide cache clearing for test isolation. Unit tests live in a sibling
-`<stem>_tests.rs` file, not inline (see rule 11 in
-[`AGENTS.md`](../../AGENTS.md)).
+Because caches are owned by handle instances rather than stored in process-global statics, each test constructs its own handle and runs safely in parallel with no global-state serialization. Unit tests live in a sibling `<stem>_tests.rs` file, not inline (see rule 11 in [`AGENTS.md`](../../AGENTS.md)).
 
-In the parent source file (e.g. `src/my_cache.rs`):
+In the parent source file (e.g. `src/pool_sqlx.rs`):
 
 ```rust
 #[cfg(test)]
-#[path = "my_cache_tests.rs"]
+#[path = "pool_sqlx_tests.rs"]
 mod tests;
 ```
 
-In the sibling `src/my_cache_tests.rs`:
+In the sibling `src/pool_sqlx_tests.rs`:
 
 ```rust
 use super::*;
-use serial_test::serial;
 
 #[test]
-#[serial] // Prevents concurrent test interference with global state
-fn test_cache_operation() {
-    clear_cache(); // Start clean
+fn test_cache_eviction_and_clear() {
+    let pool = test_pool_with_small_cache(); // Isolated per-test handle
 
-    // Test code...
-
-    clear_cache(); // Clean up
+    // Exercise key normalization, TTL expiration, capacity eviction, and clear_cache()...
+    pool.clear_cache(false);
 }
 ```
 
@@ -166,16 +152,7 @@ fn test_cache_operation() {
 
 ## Why Not Consolidate?
 
-These cache patterns serve different purposes and have different requirements:
+CLASSIC no longer has multiple active caching patterns to consolidate:
 
-1. **Different invalidation strategies**: Mod-time vs manual vs TTL
-2. **Different value types**: Typed vs dynamic vs time series
-3. **Different access patterns**: Single lookup vs batch vs iteration
-4. **Domain-specific APIs**: Each pattern provides domain-appropriate methods
-
-Forcing consolidation would either:
-- Create an overly complex generic cache that's harder to use
-- Lose type safety and domain-specific optimizations
-- Require excessive configuration for simple use cases
-
-Instead, each pattern is optimized for its specific use case while following consistent conventions (DashMap, thread safety, clear functions, test isolation).
+1. **Retired patterns were removed instead of consolidated**: The three former process-global stores—File Mod-Time Cache (YAML) and Time Series Metrics ([ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md)), and Path Hash Cache ([ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md))—were deleted outright rather than unified into a shared cache crate. Small YAML/config reads and file hashing belong as direct stateless disk I/O (avoiding freshness hazards, extra dependencies, and global test interference), while runtime performance measurement belongs in Criterion, `dhat`, and `flamegraph`.
+2. **One domain-specific cache does not justify a generic layer**: The sole remaining cache—typed FormID lookup caching in `classic-database-core`—is tightly bound to SQLite pool handles, FormID/plugin key normalization, and TTL + capacity eviction. Extracting a generic caching abstraction into `classic-shared-core` would add indirection for a single consumer and reintroduce stateful infrastructure into a stateless foundation crate.
