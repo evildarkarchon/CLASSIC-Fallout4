@@ -1,13 +1,12 @@
-//! Source-backed contract audit for Phase 2 YAML dead code removal.
+//! Source-backed contract audit for YAML dead code and retired cache removal.
 
-const LIB_RS: &str = include_str!("../src/yaml/operations.rs");
-const INTEGRATION_TESTS_RS: &str = include_str!("yaml_operations_integration_tests.rs");
+const OPERATIONS_RS: &str = include_str!("../src/yaml/operations.rs");
 const YAML_BENCHMARKS_RS: &str = include_str!("../benches/yaml_benchmarks.rs");
 
 #[test]
-fn yaml_format_configuration_dead_api_stays_removed() {
+fn yaml_dead_api_and_global_cache_stay_removed() {
     assert!(
-        LIB_RS.contains("pub struct YamlOperations;"),
+        OPERATIONS_RS.contains("pub struct YamlOperations;"),
         "classic-shared-core should continue exposing zero-sized YamlOperations"
     );
 
@@ -18,21 +17,20 @@ fn yaml_format_configuration_dead_api_stays_removed() {
         "test_custom_format_config",
         "cache_enabled",
         "YamlFileCacheScope",
+        "load_yaml_file",
+        "GLOBAL_YAML_CACHE",
+        "file_cache",
     ] {
         assert!(
-            !LIB_RS.contains(forbidden),
+            !OPERATIONS_RS.contains(forbidden),
             "operations.rs should not reintroduce removed YAML API: {forbidden}"
+        );
+        assert!(
+            !YAML_BENCHMARKS_RS.contains(forbidden),
+            "yaml_benchmarks.rs should not depend on removed YAML API: {forbidden}"
         );
     }
 
-    assert!(
-        !INTEGRATION_TESTS_RS.contains("YamlFormatConfig"),
-        "integration tests should not depend on removed YamlFormatConfig"
-    );
-    assert!(
-        !YAML_BENCHMARKS_RS.contains("YamlFormatConfig"),
-        "benchmarks should not depend on removed YamlFormatConfig"
-    );
     assert!(
         YAML_BENCHMARKS_RS.contains("yaml_operations_benchmarks"),
         "benchmarks should keep the simplified yaml_operations_benchmarks entry point"

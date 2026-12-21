@@ -2,8 +2,7 @@
 //!
 //! This crate provides the stateless pure Rust foundation used across CLASSIC crates,
 //! including the single shared Tokio runtime (ONE RUNTIME RULE), [`GameId`], minimal
-//! path primitives in [`path_core`], domain-neutral generic YAML helpers in [`yaml`],
-//! and the loose version-parsing and PE version-extraction helpers in [`version`].
+//! path primitives in [`path_core`], and domain-neutral generic YAML helpers in [`yaml`].
 //!
 //! # Architecture
 //!
@@ -21,7 +20,6 @@ use tokio::runtime::Runtime;
 // Module declarations
 mod game_id;
 pub mod path_core;
-pub mod version;
 pub mod yaml;
 
 // Re-export key types

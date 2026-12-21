@@ -12,6 +12,7 @@ pub mod game_setup_workflow;
 pub mod ini;
 pub(crate) mod mod_ini;
 pub(crate) mod path_discovery;
+pub(crate) mod pe_version;
 pub mod texture_compliance;
 pub(crate) mod xse;
 pub mod xse_folder;

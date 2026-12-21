@@ -1,11 +1,9 @@
 //! Test-only PE synthesis for exercising [`extract_pe_version`](super::extract_pe_version).
 //!
-//! Compiled for this crate's own tests and, behind the `test-support` feature, for
-//! other crates' tests. Production builds never enable the feature.
-//!
-//! Real binaries are not committed as fixtures, and a zero-byte stand-in has no
-//! version resource. So tests that need a version-stamped `.exe` or `.dll` write
-//! the bytes built here instead.
+//! Compiled strictly under `#[cfg(test)]` for `classic-scangame-core`'s own
+//! unit and workflow tests. Real binaries are not committed as fixtures, and a
+//! zero-byte stand-in has no version resource, so tests that need a
+//! version-stamped `.exe` or `.dll` write the bytes built here instead.
 
 /// Section RVA of the single `.rsrc` section.
 const SECTION_RVA: u32 = 0x1000;
@@ -24,7 +22,7 @@ const VERSION_INFO_OFFSET: usize = 0x58;
 /// structure for PE parsers to reach `RT_VERSION/1/0x0409`, and the same version
 /// is written as both the file version and the product version.
 #[must_use]
-pub fn versioned_pe_bytes(file_version: (u16, u16, u16, u16)) -> Vec<u8> {
+pub(crate) fn versioned_pe_bytes(file_version: (u16, u16, u16, u16)) -> Vec<u8> {
     let rsrc = resource_section(file_version);
     let rsrc_len = u32::try_from(rsrc.len()).expect("resource section fits in u32");
     let raw_size = rsrc.len().next_multiple_of(FILE_ALIGNMENT);
