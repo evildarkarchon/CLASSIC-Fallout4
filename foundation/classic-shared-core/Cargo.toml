@@ -41,16 +41,12 @@ lasso = { workspace = true }
 
 # Logging
 log = { workspace = true }
-# YAML-file cache hit/miss trace events
-tracing = { workspace = true }
 
 # Serialization
 serde = { workspace = true }
 
-# Generic YAML parsing, loaders, and the process-global path/mtime-aware
-# YAML-file cache
+# Generic in-memory YAML parsing, serialization, and schema compatibility
 yaml-rust2 = { workspace = true }
-quick_cache = { workspace = true }
 
 # Loose version parsing (`version` module) and PE version-resource extraction
 # (`version::pe_version`)
@@ -62,7 +58,7 @@ pelite = { workspace = true }
 criterion = { version = "0.8.1", features = ["html_reports"] }
 serial_test = "3.2"
 serde_json = { workspace = true }
-tempfile = "3.14"
+tempfile = { workspace = true }
 
 [[bench]]
 name = "string_benchmarks"

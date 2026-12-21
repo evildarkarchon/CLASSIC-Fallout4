@@ -717,10 +717,6 @@ fn map_settings_error(
     error: SettingsError,
 ) -> ConfigError {
     match error {
-        SettingsError::IoError { path, source } => ConfigError::IOError {
-            context: format!("Failed to read {}", path.display()),
-            source,
-        },
         SettingsError::YamlParseError { message, .. } => ConfigError::ParseError {
             context: parse_context.to_string(),
             message,
@@ -739,14 +735,6 @@ fn map_settings_error(
         SettingsError::EmptyDocument { .. } => {
             ConfigError::EmptyDocument(empty_context.to_string())
         }
-        SettingsError::TaskJoinError { path, source } => ConfigError::ParseError {
-            context: parse_context.to_string(),
-            message: format!(
-                "Task join error while loading {}: {}",
-                path.display(),
-                source
-            ),
-        },
     }
 }
 

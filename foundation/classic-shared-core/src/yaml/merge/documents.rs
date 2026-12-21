@@ -1,17 +1,19 @@
 //! YAML document stream merge helpers.
 
-use crate::yaml::error::{Result, SettingsError, SettingsSource};
+use crate::yaml::error::SettingsError;
 use yaml_rust2::Yaml;
 
 /// Merge a YAML document stream into a single mapping.
-pub fn merge_yaml_documents(source: impl Into<String>, docs: &[Yaml]) -> Result<Yaml> {
-    merge_yaml_documents_with_source(SettingsSource::from(source.into()), docs)
-}
-
-pub(crate) fn merge_yaml_documents_with_source(
-    source: impl Into<SettingsSource>,
+///
+/// # Errors
+///
+/// Returns [`SettingsError::EmptyDocument`] if `docs` contains no valid
+/// documents, or [`SettingsError::InvalidYamlStructure`] if any document in
+/// the stream is not a YAML mapping.
+pub fn merge_yaml_documents(
+    source: impl Into<String>,
     docs: &[Yaml],
-) -> Result<Yaml> {
+) -> std::result::Result<Yaml, SettingsError> {
     let source = source.into();
 
     if docs.is_empty() || docs.iter().all(Yaml::is_badvalue) {

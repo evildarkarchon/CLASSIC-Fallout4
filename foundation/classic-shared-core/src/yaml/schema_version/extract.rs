@@ -5,7 +5,7 @@ use thiserror::Error;
 use yaml_rust2::Yaml;
 
 /// The YAML root-level key that identifies a shippable file's schema version.
-pub const SCHEMA_VERSION_KEY: &str = "schema_version";
+const SCHEMA_VERSION_KEY: &str = "schema_version";
 
 /// Errors produced while reading a `schema_version` header from a YAML document.
 #[derive(Debug, Error)]
