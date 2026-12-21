@@ -74,10 +74,10 @@ TEST_CASE("native destination action explicitly bootstraps missing User Settings
 
     REQUIRE(persist_unsolved_logs_destination_option(args, root.string()));
 
-    const auto snapshot = classic::settings::user_settings_open_gui_settings(root.string()).crash_log_scan;
+    const auto snapshot = classic::settings::user_settings_open_gui_settings(root.string());
     REQUIRE(std::string(snapshot.classification) == "current");
-    REQUIRE(snapshot.has_unsolved_logs_destination);
-    REQUIRE(std::string(snapshot.unsolved_logs_destination) == "D:/CLASSIC/First Run Unsolved");
+    REQUIRE(snapshot.crash_log_scan.has_unsolved_logs_destination);
+    REQUIRE(std::string(snapshot.crash_log_scan.unsolved_logs_destination) == "D:/CLASSIC/First Run Unsolved");
 
     std::error_code ec;
     fs::remove_all(root, ec);

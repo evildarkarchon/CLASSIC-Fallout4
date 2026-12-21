@@ -33,11 +33,20 @@ persistence, failed-log movement, or terminal ordering.
 Typed User Settings entry points open an explicit CLASSIC root and project
 Rust-owned snapshots and commit outcomes into DTOs. The important workflows are:
 
-- open typed Update Preferences (`user_settings_open_update_preferences`), or
-  every GUI-consumed group from one revision-cohesive snapshot
-  (`user_settings_open_gui_settings`) and read-only Rust-owned published
-  defaults (`user_settings_gui_published_defaults`). On `GameSetupSettingsDto`,
-  `has_resolved_papyrus_log` and `resolved_papyrus_log` project the Rust-owned
+- open CLI-scoped typed Update Preferences (`user_settings_open_update_preferences`),
+  returning the 6-field `UpdatePreferencesDto` (`update_check_enabled`,
+  `update_check_origin`, `source_location`, `classification`,
+  `commit_eligibility`, `diagnostics`) without copying raw YAML bytes across FFI,
+  or open every GUI-consumed group from one revision-cohesive
+  `GuiSettingsSnapshotDto` (`user_settings_open_gui_settings`) and read-only
+  Rust-owned published defaults (`user_settings_gui_published_defaults`).
+  `GuiSettingsSnapshotDto` keeps four cohesive nested groups
+  (`update_preferences` as `GuiUpdatePreferencesDto { update_check_enabled,
+  update_source }`, `crash_log_scan`, `game_setup`, and `frontend_state`) and
+  hoists `classification`, `revision`, `commit_eligibility`, and `diagnostics`
+  once at the snapshot root rather than duplicating them on each nested group.
+  On `GameSetupSettingsDto`, `has_resolved_papyrus_log` and
+  `resolved_papyrus_log` project the Rust-owned
   `GameSetupSettings::resolved_papyrus_log_path()` result
   ([ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md))
 - run single-pass interactive User Settings startup (`user_settings_prepare_interactive_startup`)
@@ -54,6 +63,10 @@ Stateless preview exports (`user_settings_preview_update`, `user_settings_previe
 `user_settings_open_game_setup_settings`), `UserSettingsUpdatePreviewDto`, and
 `UserSettingsUpdateFieldDto` were retired under ADR-0013 and ADR-0016; pure
 `preview_update` / `preview_bootstrap` stay Rust-only in `classic-user-settings-core`.
+Conformance-era `UpdatePreferencesDto` fields (`original_content`,
+`has_original_content`, `has_schema_version`, `schema_major`, `schema_minor`)
+were retired from `classic::settings` under ADR-0013 and locked out in
+`tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`).
 
 The bridge never interprets raw first-party User Settings key paths. Unknown
 content is preserved by the Rust owner, and operational failures retain stable

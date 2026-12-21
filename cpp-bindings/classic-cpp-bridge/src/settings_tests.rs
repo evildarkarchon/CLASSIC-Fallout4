@@ -65,21 +65,63 @@ fn test_user_settings_update_preferences_bridge_is_fail_closed_with_diagnostics(
     std::fs::write(root.path().join("CLASSIC Settings.yaml"), content).unwrap();
 
     let preferences = user_settings_open_update_preferences(&root.path().display().to_string());
+    let ffi::UpdatePreferencesDto {
+        update_check_enabled,
+        update_check_origin,
+        source_location,
+        classification,
+        commit_eligibility,
+        diagnostics,
+    } = preferences;
 
-    assert!(!preferences.update_check_enabled);
-    assert_eq!(preferences.update_check_origin, "degraded_fallback");
-    assert_eq!(preferences.source_location, "canonical");
-    assert_eq!(preferences.classification, "current");
-    assert!(preferences.has_schema_version);
-    assert_eq!(preferences.schema_major, 1);
-    assert_eq!(preferences.schema_minor, 0);
-    assert_eq!(preferences.commit_eligibility, "eligible");
-    assert_eq!(preferences.diagnostics.len(), 1);
-    assert_eq!(preferences.diagnostics[0].code, "invalid_type_update_check");
-    assert!(!preferences.diagnostics[0].message.is_empty());
-    assert!(preferences.has_original_content);
-    assert_eq!(preferences.original_content, content.as_bytes());
-    assert!(preferences.revision.starts_with("sha256:"));
+    assert!(!update_check_enabled);
+    assert_eq!(update_check_origin, "degraded_fallback");
+    assert_eq!(source_location, "canonical");
+    assert_eq!(classification, "current");
+    assert_eq!(commit_eligibility, "eligible");
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "invalid_type_update_check");
+    assert!(!diagnostics[0].message.is_empty());
+}
+
+#[test]
+fn test_user_settings_update_preferences_bridge_projects_cli_policy_across_classifications() {
+    let missing_root = tempfile::tempdir().unwrap();
+    let missing = user_settings_open_update_preferences(&missing_root.path().display().to_string());
+    assert!(missing.update_check_enabled);
+    assert_eq!(missing.update_check_origin, "default");
+    assert_eq!(missing.source_location, "missing");
+    assert_eq!(missing.classification, "missing");
+    assert_eq!(missing.commit_eligibility, "eligible");
+    assert!(missing.diagnostics.is_empty());
+
+    let legacy_root = tempfile::tempdir().unwrap();
+    let legacy_dir = legacy_root.path().join("CLASSIC Data");
+    std::fs::create_dir_all(&legacy_dir).unwrap();
+    std::fs::write(
+        legacy_dir.join("CLASSIC Settings.yaml"),
+        "CLASSIC_Settings:\n  Update Check: false\n",
+    )
+    .unwrap();
+    let legacy = user_settings_open_update_preferences(&legacy_root.path().display().to_string());
+    assert!(!legacy.update_check_enabled);
+    assert_eq!(legacy.update_check_origin, "document");
+    assert_eq!(legacy.source_location, "legacy");
+    assert_eq!(legacy.classification, "unversioned");
+    assert_eq!(legacy.commit_eligibility, "requires_migration");
+
+    let flat_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        flat_root.path().join("CLASSIC Settings.yaml"),
+        "fcx_mode: true\nupdate_check: false\n",
+    )
+    .unwrap();
+    let flat = user_settings_open_update_preferences(&flat_root.path().display().to_string());
+    assert!(!flat.update_check_enabled);
+    assert_eq!(flat.update_check_origin, "document");
+    assert_eq!(flat.source_location, "canonical");
+    assert_eq!(flat.classification, "legacy_flat");
+    assert_eq!(flat.commit_eligibility, "requires_migration");
 }
 
 #[test]
@@ -87,8 +129,8 @@ fn test_user_settings_frontend_state_bridge_maps_canonical_fixture() {
     let root = tempfile::tempdir().expect("create temporary CLASSIC root");
     install_user_settings_fixture(root.path(), "gui_geometry.yaml");
 
-    let frontend =
-        user_settings_open_gui_settings(&root.path().display().to_string()).frontend_state;
+    let snapshot = user_settings_open_gui_settings(&root.path().display().to_string());
+    let frontend = &snapshot.frontend_state;
 
     assert!(frontend.auto_switch_after_scan);
     assert_eq!(frontend.auto_switch_after_scan_origin, "document");
@@ -132,10 +174,10 @@ fn test_user_settings_frontend_state_bridge_maps_canonical_fixture() {
     assert_eq!(frontend.tui_results_panel_width_origin, "default");
     assert!(!frontend.tui_sort_ascending);
     assert_eq!(frontend.tui_sort_ascending_origin, "default");
-    assert_eq!(frontend.classification, "current");
-    assert!(frontend.revision.starts_with("sha256:"));
-    assert_eq!(frontend.commit_eligibility, "eligible");
-    assert!(frontend.diagnostics.is_empty());
+    assert_eq!(snapshot.classification, "current");
+    assert!(snapshot.revision.starts_with("sha256:"));
+    assert_eq!(snapshot.commit_eligibility, "eligible");
+    assert!(snapshot.diagnostics.is_empty());
 }
 
 #[test]
@@ -143,8 +185,8 @@ fn test_user_settings_frontend_state_bridge_preserves_invalid_fixture_fallbacks(
     let root = tempfile::tempdir().expect("create temporary CLASSIC root");
     install_user_settings_fixture(root.path(), "invalid_known_values.yaml");
 
-    let frontend =
-        user_settings_open_gui_settings(&root.path().display().to_string()).frontend_state;
+    let snapshot = user_settings_open_gui_settings(&root.path().display().to_string());
+    let frontend = &snapshot.frontend_state;
     let main = frontend
         .window_geometry
         .iter()
@@ -158,11 +200,11 @@ fn test_user_settings_frontend_state_bridge_preserves_invalid_fixture_fallbacks(
     assert_eq!(frontend.auto_switch_after_scan_origin, "default");
     assert_eq!(frontend.auto_refresh_interval_ms_origin, "default");
     assert_eq!(frontend.tui_active_tab_origin, "default");
-    assert_eq!(frontend.classification, "current");
-    assert!(frontend.revision.starts_with("sha256:"));
-    assert_eq!(frontend.commit_eligibility, "eligible");
+    assert_eq!(snapshot.classification, "current");
+    assert!(snapshot.revision.starts_with("sha256:"));
+    assert_eq!(snapshot.commit_eligibility, "eligible");
 
-    let diagnostic_codes = frontend
+    let diagnostic_codes = snapshot
         .diagnostics
         .iter()
         .map(|diagnostic| diagnostic.code.as_str())
@@ -248,45 +290,46 @@ fn test_user_settings_game_setup_snapshot_preserves_paths_origins_and_alias_diag
     );
     std::fs::write(root.path().join("CLASSIC Settings.yaml"), content).unwrap();
 
-    let snapshot = user_settings_open_gui_settings(&root.path().display().to_string()).game_setup;
+    let snapshot = user_settings_open_gui_settings(&root.path().display().to_string());
+    let setup = &snapshot.game_setup;
 
-    assert_eq!(snapshot.managed_game, "Fallout4VR");
-    assert_eq!(snapshot.managed_game_origin, "document");
-    assert_eq!(snapshot.game_version_selection, "VR");
-    assert_eq!(snapshot.game_version_selection_origin, "document");
-    assert!(snapshot.has_game_root);
-    assert_eq!(snapshot.game_root, r"C:\Games\Fallout 4 VR");
-    assert_eq!(snapshot.game_root_origin, "document");
-    assert!(snapshot.has_game_executable);
-    assert_eq!(snapshot.game_executable, "D:/Games/Fallout4VR.exe");
-    assert_eq!(snapshot.game_executable_origin, "document");
-    assert!(snapshot.has_documents_root);
+    assert_eq!(setup.managed_game, "Fallout4VR");
+    assert_eq!(setup.managed_game_origin, "document");
+    assert_eq!(setup.game_version_selection, "VR");
+    assert_eq!(setup.game_version_selection_origin, "document");
+    assert!(setup.has_game_root);
+    assert_eq!(setup.game_root, r"C:\Games\Fallout 4 VR");
+    assert_eq!(setup.game_root_origin, "document");
+    assert!(setup.has_game_executable);
+    assert_eq!(setup.game_executable, "D:/Games/Fallout4VR.exe");
+    assert_eq!(setup.game_executable_origin, "document");
+    assert!(setup.has_documents_root);
     assert_eq!(
-        snapshot.documents_root,
+        setup.documents_root,
         "C:/Users/Test/Documents/My Games/Fallout4VR"
     );
-    assert_eq!(snapshot.documents_root_origin, "document");
-    assert!(snapshot.has_ini_folder);
+    assert_eq!(setup.documents_root_origin, "document");
+    assert!(setup.has_ini_folder);
     assert_eq!(
-        snapshot.ini_folder,
+        setup.ini_folder,
         "C:/Users/Test/Documents/My Games/Fallout4VR"
     );
-    assert_eq!(snapshot.ini_folder_origin, "document");
-    assert!(snapshot.has_mods_root);
-    assert_eq!(snapshot.mods_root, "E:/Canonical Mods");
-    assert_eq!(snapshot.mods_root_origin, "document");
-    assert!(snapshot.has_custom_scan_input);
-    assert_eq!(snapshot.custom_scan_input, "G:/Canonical Crash Logs");
-    assert_eq!(snapshot.custom_scan_input_origin, "document");
-    assert!(snapshot.has_papyrus_log);
+    assert_eq!(setup.ini_folder_origin, "document");
+    assert!(setup.has_mods_root);
+    assert_eq!(setup.mods_root, "E:/Canonical Mods");
+    assert_eq!(setup.mods_root_origin, "document");
+    assert!(setup.has_custom_scan_input);
+    assert_eq!(setup.custom_scan_input, "G:/Canonical Crash Logs");
+    assert_eq!(setup.custom_scan_input_origin, "document");
+    assert!(setup.has_papyrus_log);
     assert_eq!(
-        snapshot.papyrus_log,
+        setup.papyrus_log,
         "C:/Users/Test/Documents/My Games/Fallout4VR/Logs/Script/Papyrus.0.log"
     );
-    assert_eq!(snapshot.papyrus_log_origin, "document");
-    assert!(snapshot.has_resolved_papyrus_log);
+    assert_eq!(setup.papyrus_log_origin, "document");
+    assert!(setup.has_resolved_papyrus_log);
     assert_eq!(
-        snapshot.resolved_papyrus_log,
+        setup.resolved_papyrus_log,
         "C:/Users/Test/Documents/My Games/Fallout4VR/Logs/Script/Papyrus.0.log"
     );
     assert_eq!(snapshot.classification, "current");
@@ -378,32 +421,29 @@ fn test_user_settings_crash_log_scan_snapshot_is_typed_and_preserves_origins() {
     );
     std::fs::write(root.path().join("CLASSIC Settings.yaml"), content).unwrap();
 
-    let snapshot =
-        user_settings_open_gui_settings(&root.path().display().to_string()).crash_log_scan;
+    let snapshot = user_settings_open_gui_settings(&root.path().display().to_string());
+    let scan = &snapshot.crash_log_scan;
 
-    assert!(snapshot.fcx_mode);
-    assert_eq!(snapshot.fcx_mode_origin, "document");
-    assert!(!snapshot.simplify_logs);
-    assert_eq!(snapshot.simplify_logs_origin, "document");
-    assert!(snapshot.show_statistics);
-    assert!(snapshot.formid_value_lookup);
-    assert_eq!(snapshot.formid_database_games, vec!["Fallout4"]);
-    assert_eq!(snapshot.formid_database_paths.len(), 2);
-    assert_eq!(snapshot.formid_database_paths[0].game, "Fallout4");
-    assert_eq!(
-        snapshot.formid_database_paths[0].path,
-        "databases/Fallout4.db"
-    );
-    assert_eq!(snapshot.formid_databases_origin, "document");
-    assert!(!snapshot.move_unsolved_logs);
-    assert!(snapshot.has_unsolved_logs_destination);
-    assert_eq!(snapshot.unsolved_logs_destination, "D:/CLASSIC/Unsolved");
-    assert!(snapshot.has_custom_scan_input);
-    assert_eq!(snapshot.custom_scan_input, "E:/Crash Logs");
-    assert_eq!(snapshot.game_version_selection, "NextGen");
-    assert_eq!(snapshot.game_version_selection_origin, "document");
-    assert_eq!(snapshot.max_concurrent_scans, 6);
-    assert_eq!(snapshot.max_concurrent_scans_origin, "document");
+    assert!(scan.fcx_mode);
+    assert_eq!(scan.fcx_mode_origin, "document");
+    assert!(!scan.simplify_logs);
+    assert_eq!(scan.simplify_logs_origin, "document");
+    assert!(scan.show_statistics);
+    assert!(scan.formid_value_lookup);
+    assert_eq!(scan.formid_database_games, vec!["Fallout4"]);
+    assert_eq!(scan.formid_database_paths.len(), 2);
+    assert_eq!(scan.formid_database_paths[0].game, "Fallout4");
+    assert_eq!(scan.formid_database_paths[0].path, "databases/Fallout4.db");
+    assert_eq!(scan.formid_databases_origin, "document");
+    assert!(!scan.move_unsolved_logs);
+    assert!(scan.has_unsolved_logs_destination);
+    assert_eq!(scan.unsolved_logs_destination, "D:/CLASSIC/Unsolved");
+    assert!(scan.has_custom_scan_input);
+    assert_eq!(scan.custom_scan_input, "E:/Crash Logs");
+    assert_eq!(scan.game_version_selection, "NextGen");
+    assert_eq!(scan.game_version_selection_origin, "document");
+    assert_eq!(scan.max_concurrent_scans, 6);
+    assert_eq!(scan.max_concurrent_scans_origin, "document");
     assert_eq!(snapshot.classification, "current");
     assert_eq!(snapshot.commit_eligibility, "eligible");
     assert!(snapshot.revision.starts_with("sha256:"));
@@ -446,9 +486,7 @@ fn test_user_settings_vr_formid_save_reports_the_legacy_key_removal_on_commit() 
     let root = tempfile::tempdir().unwrap();
     install_user_settings_fixture(root.path(), "vr_shared_and_legacy_formid_databases.yaml");
     let root_string = root.path().display().to_string();
-    let revision = user_settings_open_gui_settings(&root_string)
-        .crash_log_scan
-        .revision;
+    let revision = user_settings_open_gui_settings(&root_string).revision;
     let mut update = empty_user_settings_update();
     update.has_formid_database_save = true;
     update.formid_database_save_game = "Fallout4VR".to_string();
@@ -491,29 +529,40 @@ fn test_user_settings_gui_snapshot_opens_every_typed_group_at_one_revision() {
     install_user_settings_fixture(root.path(), "canonical_current_nested.yaml");
 
     let snapshot = user_settings_open_gui_settings(&root.path().display().to_string());
+    let ffi::GuiSettingsSnapshotDto {
+        update_preferences:
+            ffi::GuiUpdatePreferencesDto {
+                update_check_enabled,
+                update_source,
+            },
+        crash_log_scan,
+        game_setup,
+        frontend_state,
+        classification,
+        revision,
+        commit_eligibility,
+        diagnostics,
+    } = snapshot;
 
-    assert_eq!(snapshot.update_preferences.update_source, "GitHub");
-    assert!(snapshot.frontend_state.auto_switch_after_scan);
-    assert_eq!(
-        snapshot.update_preferences.revision,
-        snapshot.crash_log_scan.revision
-    );
-    assert_eq!(
-        snapshot.crash_log_scan.revision,
-        snapshot.game_setup.revision
-    );
-    assert_eq!(
-        snapshot.game_setup.revision,
-        snapshot.frontend_state.revision
-    );
+    assert!(update_check_enabled);
+    assert_eq!(update_source, "GitHub");
+    assert_eq!(crash_log_scan.game_version_selection, "auto");
+    assert_eq!(game_setup.managed_game, "Fallout4");
+    assert!(frontend_state.auto_switch_after_scan);
+    assert_eq!(classification, "current");
+    assert!(revision.starts_with("sha256:"));
+    assert_eq!(commit_eligibility, "eligible");
+    assert!(diagnostics.is_empty());
 }
 
 #[test]
 fn test_user_settings_gui_published_defaults_do_not_require_a_root() {
     let defaults = user_settings_gui_published_defaults();
 
-    assert_eq!(defaults.update_preferences.classification, "missing");
-    assert_eq!(defaults.update_preferences.revision, "missing");
+    assert_eq!(defaults.classification, "missing");
+    assert_eq!(defaults.revision, "missing");
+    assert_eq!(defaults.commit_eligibility, "eligible");
+    assert!(defaults.diagnostics.is_empty());
     assert!(defaults.update_preferences.update_check_enabled);
     assert_eq!(defaults.update_preferences.update_source, "GitHub");
     assert_eq!(defaults.crash_log_scan.game_version_selection, "auto");
@@ -529,9 +578,7 @@ fn test_user_settings_gui_preferences_round_trip_through_one_typed_update() {
     let root = tempfile::tempdir().unwrap();
     install_user_settings_fixture(root.path(), "canonical_current_nested.yaml");
     let root_string = root.path().display().to_string();
-    let revision = user_settings_open_gui_settings(&root_string)
-        .update_preferences
-        .revision;
+    let revision = user_settings_open_gui_settings(&root_string).revision;
     let mut update = empty_user_settings_update();
     update.has_update_source = true;
     update.update_source = "Both".to_string();
@@ -568,9 +615,7 @@ fn test_user_settings_frontend_geometry_transition_round_trips_and_preserves_unk
     );
     std::fs::write(&settings_path, content).unwrap();
     let root_string = root.path().display().to_string();
-    let revision = user_settings_open_gui_settings(&root_string)
-        .frontend_state
-        .revision;
+    let revision = user_settings_open_gui_settings(&root_string).revision;
     let transition = ffi::UserSettingsWindowGeometryUpdateDto {
         tab: "results_tab".to_string(),
         maximized: true,
@@ -585,9 +630,10 @@ fn test_user_settings_frontend_geometry_transition_round_trips_and_preserves_unk
     assert!(committed.revision.starts_with("sha256:"));
     assert_ne!(committed.revision, revision);
 
-    let reopened = user_settings_open_gui_settings(&root_string).frontend_state;
+    let reopened = user_settings_open_gui_settings(&root_string);
     assert_eq!(reopened.revision, committed.revision);
     let results = reopened
+        .frontend_state
         .window_geometry
         .iter()
         .find(|geometry| geometry.tab == "results_tab")
@@ -610,9 +656,7 @@ fn test_user_settings_frontend_geometry_transition_rejects_unknown_tab_token() {
     let content = "schema_version: \"1.0\"\nCLASSIC_Settings: {}\n";
     std::fs::write(&settings_path, content).unwrap();
     let root_string = root.path().display().to_string();
-    let revision = user_settings_open_gui_settings(&root_string)
-        .frontend_state
-        .revision;
+    let revision = user_settings_open_gui_settings(&root_string).revision;
     let transition = ffi::UserSettingsWindowGeometryUpdateDto {
         tab: "settings_dialog".to_string(),
         maximized: false,
@@ -638,9 +682,7 @@ fn test_user_settings_frontend_geometry_transition_preserves_dimension_diagnosti
     let content = "schema_version: \"1.0\"\nCLASSIC_Settings: {}\n";
     std::fs::write(&settings_path, content).unwrap();
     let root_string = root.path().display().to_string();
-    let revision = user_settings_open_gui_settings(&root_string)
-        .frontend_state
-        .revision;
+    let revision = user_settings_open_gui_settings(&root_string).revision;
     let transition = ffi::UserSettingsWindowGeometryUpdateDto {
         tab: "main_tab".to_string(),
         maximized: false,
@@ -695,9 +737,7 @@ fn test_user_settings_commit_update_maps_all_game_setup_fields() {
     let content = "schema_version: \"1.0\"\nCLASSIC_Settings: {}\n";
     std::fs::write(root.path().join("CLASSIC Settings.yaml"), content).unwrap();
     let root_string = root.path().display().to_string();
-    let revision = user_settings_open_gui_settings(&root_string)
-        .game_setup
-        .revision;
+    let revision = user_settings_open_gui_settings(&root_string).revision;
     let mut update = empty_user_settings_update();
     update.has_managed_game = true;
     update.managed_game = "Fallout4VR".to_string();
@@ -778,7 +818,7 @@ fn test_user_settings_commit_update_missing_bootstraps_and_detects_drift_as_conf
     assert!(content.contains("CLASSIC_Settings:"));
     let reopened = user_settings_open_gui_settings(&root_string);
     assert!(reopened.crash_log_scan.fcx_mode);
-    assert_eq!(reopened.update_preferences.revision, bootstrapped.revision);
+    assert_eq!(reopened.revision, bootstrapped.revision);
 
     // Passing "missing" against an already-existing document returns "conflict", not "rejected".
     let existing_conflict = user_settings_commit_update(&root_string, "missing", &update).unwrap();
@@ -825,9 +865,7 @@ fn test_user_settings_commit_update_applies_only_requested_fields_and_preserves_
     let settings_path = root.path().join("CLASSIC Settings.yaml");
     std::fs::write(&settings_path, content).unwrap();
     let root_string = root.path().display().to_string();
-    let revision = user_settings_open_gui_settings(&root_string)
-        .crash_log_scan
-        .revision;
+    let revision = user_settings_open_gui_settings(&root_string).revision;
     let mut update = empty_user_settings_update();
     update.has_fcx_mode = true;
     update.fcx_mode = true;
@@ -883,9 +921,7 @@ fn test_user_settings_commit_update_rejects_all_fields_with_specific_diagnostics
     let settings_path = root.path().join("CLASSIC Settings.yaml");
     std::fs::write(&settings_path, content).unwrap();
     let root_string = root.path().display().to_string();
-    let revision = user_settings_open_gui_settings(&root_string)
-        .crash_log_scan
-        .revision;
+    let revision = user_settings_open_gui_settings(&root_string).revision;
     let mut update = empty_user_settings_update();
     update.has_simplify_logs = true;
     update.simplify_logs = true;
@@ -937,9 +973,7 @@ fn test_user_settings_commit_update_requires_the_current_base_revision() {
     update.has_unsolved_logs_destination_value = true;
     update.unsolved_logs_destination = "D:/CLASSIC/Unsolved".to_string();
     let root_string = root.path().display().to_string();
-    let base_revision = user_settings_open_gui_settings(&root_string)
-        .crash_log_scan
-        .revision;
+    let base_revision = user_settings_open_gui_settings(&root_string).revision;
 
     let committed = user_settings_commit_update(&root_string, &base_revision, &update).unwrap();
 
@@ -971,12 +1005,12 @@ fn test_user_settings_commit_current_bootstraps_missing_and_patches_current_pres
     assert!(bootstrapped.expected_revision.is_empty());
     assert!(bootstrapped.actual_revision.is_empty());
     assert!(bootstrapped.diagnostics.is_empty());
-    let after_bootstrap = user_settings_open_gui_settings(&missing_root_str).crash_log_scan;
+    let after_bootstrap = user_settings_open_gui_settings(&missing_root_str);
     assert_eq!(after_bootstrap.classification, "current");
     assert_eq!(after_bootstrap.revision, bootstrapped.revision);
-    assert!(after_bootstrap.has_unsolved_logs_destination);
+    assert!(after_bootstrap.crash_log_scan.has_unsolved_logs_destination);
     assert_eq!(
-        after_bootstrap.unsolved_logs_destination,
+        after_bootstrap.crash_log_scan.unsolved_logs_destination,
         "D:/CLASSIC/First Run Unsolved"
     );
 
@@ -1142,30 +1176,17 @@ fn test_user_settings_prepare_interactive_startup_bootstraps_fresh_root_once() {
     assert!(first.bootstrap_revision.starts_with("sha256:"));
     assert!(first.bootstrap_diagnostics.is_empty());
     assert!(settings_path.exists());
-    assert_eq!(
-        first.snapshot.update_preferences.source_location,
-        "canonical"
-    );
-    assert_eq!(first.snapshot.update_preferences.classification, "current");
-    assert_eq!(
-        first.snapshot.update_preferences.commit_eligibility,
-        "eligible"
-    );
-    assert_eq!(
-        first.snapshot.update_preferences.revision,
-        first.bootstrap_revision
-    );
-    assert!(first.snapshot.update_preferences.diagnostics.is_empty());
+    assert_eq!(first.snapshot.classification, "current");
+    assert_eq!(first.snapshot.commit_eligibility, "eligible");
+    assert_eq!(first.snapshot.revision, first.bootstrap_revision);
+    assert!(first.snapshot.diagnostics.is_empty());
 
     let second = user_settings_prepare_interactive_startup(&root_string);
     assert_eq!(second.migration_status, "not_required");
     assert_eq!(second.bootstrap_status, "not_required");
     assert!(second.bootstrap_revision.is_empty());
     assert!(second.bootstrap_diagnostics.is_empty());
-    assert_eq!(
-        second.snapshot.update_preferences.revision,
-        first.bootstrap_revision
-    );
+    assert_eq!(second.snapshot.revision, first.bootstrap_revision);
 }
 
 #[test]
@@ -1195,24 +1216,14 @@ fn test_user_settings_prepare_interactive_startup_migrates_legacy_before_bootstr
         assert_eq!(outcome.bootstrap_status, "not_required", "{fixture}");
         assert!(outcome.bootstrap_revision.is_empty(), "{fixture}");
         assert!(outcome.bootstrap_diagnostics.is_empty(), "{fixture}");
-        assert_eq!(
-            outcome.snapshot.update_preferences.source_location, "canonical",
-            "{fixture}"
-        );
-        assert_eq!(
-            outcome.snapshot.update_preferences.classification, "current",
-            "{fixture}"
-        );
-        assert_eq!(
-            outcome.snapshot.update_preferences.commit_eligibility, "eligible",
-            "{fixture}"
-        );
         assert!(
-            outcome
-                .snapshot
-                .update_preferences
-                .revision
-                .starts_with("sha256:"),
+            root.path().join("CLASSIC Settings.yaml").exists(),
+            "{fixture}"
+        );
+        assert_eq!(outcome.snapshot.classification, "current", "{fixture}");
+        assert_eq!(outcome.snapshot.commit_eligibility, "eligible", "{fixture}");
+        assert!(
+            outcome.snapshot.revision.starts_with("sha256:"),
             "{fixture}"
         );
     }
@@ -1236,17 +1247,14 @@ fn test_user_settings_prepare_interactive_startup_leaves_degraded_documents_unto
         assert_eq!(outcome.bootstrap_status, "not_required", "{fixture}");
         assert!(outcome.bootstrap_diagnostics.is_empty(), "{fixture}");
         assert_eq!(
-            outcome.snapshot.update_preferences.classification, expected_classification,
+            outcome.snapshot.classification, expected_classification,
             "{fixture}"
         );
         assert_eq!(
-            outcome.snapshot.update_preferences.commit_eligibility, "blocked_untrusted",
+            outcome.snapshot.commit_eligibility, "blocked_untrusted",
             "{fixture}"
         );
-        assert!(
-            !outcome.snapshot.update_preferences.diagnostics.is_empty(),
-            "{fixture}"
-        );
+        assert!(!outcome.snapshot.diagnostics.is_empty(), "{fixture}");
         assert_eq!(
             std::fs::read(&settings_path).unwrap(),
             original,
@@ -1272,11 +1280,8 @@ fn test_user_settings_prepare_interactive_startup_reports_failed_bootstrap_with_
     assert!(!nonexistent.exists());
 
     let defaults = user_settings_gui_published_defaults();
-    assert_eq!(
-        outcome.snapshot.update_preferences.classification,
-        "missing"
-    );
-    assert_eq!(outcome.snapshot.update_preferences.revision, "missing");
+    assert_eq!(outcome.snapshot.classification, "missing");
+    assert_eq!(outcome.snapshot.revision, "missing");
     assert_eq!(
         outcome.snapshot.update_preferences.update_check_enabled,
         defaults.update_preferences.update_check_enabled
@@ -1307,8 +1312,5 @@ fn test_user_settings_prepare_interactive_startup_failed_migration_skips_bootstr
     assert!(outcome.bootstrap_diagnostics.is_empty());
     assert!(!root.path().join("CLASSIC Settings.yaml").exists());
     assert_eq!(std::fs::read(&legacy_path).unwrap(), original);
-    assert_eq!(
-        outcome.snapshot.update_preferences.commit_eligibility,
-        "requires_migration"
-    );
+    assert_eq!(outcome.snapshot.commit_eligibility, "requires_migration");
 }

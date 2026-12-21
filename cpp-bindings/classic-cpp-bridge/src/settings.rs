@@ -30,16 +30,8 @@ fn user_settings_open_update_preferences(classic_root: &str) -> ffi::UpdatePrefe
     user_settings_update_preferences_dto(&settings)
 }
 
-/// Projects Update Preferences from an already-opened cohesive User Settings snapshot.
+/// Projects CLI Update Preferences from an already-opened User Settings snapshot.
 fn user_settings_update_preferences_dto(settings: &UserSettings) -> ffi::UpdatePreferencesDto {
-    let source = settings.source();
-    let (has_schema_version, schema_major, schema_minor) = settings
-        .schema_version()
-        .map_or((false, 0, 0), |(major, minor)| (true, major, minor));
-    let (has_original_content, original_content) = settings
-        .original_bytes()
-        .map_or((false, Vec::new()), |content| (true, content.to_vec()));
-
     ffi::UpdatePreferencesDto {
         update_check_enabled: settings.update_preferences().update_check(),
         update_check_origin: settings
@@ -47,36 +39,28 @@ fn user_settings_update_preferences_dto(settings: &UserSettings) -> ffi::UpdateP
             .update_check_origin()
             .as_str()
             .to_string(),
+        source_location: settings.source().location().as_str().to_string(),
+        classification: settings.classification().as_str().to_string(),
+        commit_eligibility: settings.commit_eligibility().as_str().to_string(),
+        diagnostics: settings
+            .diagnostics()
+            .iter()
+            .map(user_settings_diagnostic_dto)
+            .collect(),
+    }
+}
+
+/// Projects GUI Update Preferences from an already-opened cohesive User Settings snapshot.
+fn user_settings_gui_update_preferences_dto(
+    settings: &UserSettings,
+) -> ffi::GuiUpdatePreferencesDto {
+    ffi::GuiUpdatePreferencesDto {
+        update_check_enabled: settings.update_preferences().update_check(),
         update_source: settings
             .update_preferences()
             .update_source()
             .as_str()
             .to_string(),
-        update_source_origin: settings
-            .update_preferences()
-            .update_source_origin()
-            .as_str()
-            .to_string(),
-        source_location: source.location().as_str().to_string(),
-        source_path: source
-            .path()
-            .map_or_else(String::new, |path| path.display().to_string()),
-        classification: settings.classification().as_str().to_string(),
-        has_schema_version,
-        schema_major,
-        schema_minor,
-        revision: settings.revision().token(),
-        commit_eligibility: settings.commit_eligibility().as_str().to_string(),
-        diagnostics: settings
-            .diagnostics()
-            .iter()
-            .map(|diagnostic| ffi::UserSettingsDiagnosticDto {
-                code: diagnostic.code().to_string(),
-                message: diagnostic.message().to_string(),
-            })
-            .collect(),
-        has_original_content,
-        original_content,
     }
 }
 
@@ -236,14 +220,6 @@ fn user_settings_crash_log_scan_settings_dto(
         game_version_selection_origin: scan.game_version_selection_origin().as_str().to_string(),
         max_concurrent_scans: scan.max_concurrent_scans(),
         max_concurrent_scans_origin: scan.max_concurrent_scans_origin().as_str().to_string(),
-        classification: settings.classification().as_str().to_string(),
-        revision: settings.revision().token(),
-        commit_eligibility: settings.commit_eligibility().as_str().to_string(),
-        diagnostics: settings
-            .diagnostics()
-            .iter()
-            .map(user_settings_diagnostic_dto)
-            .collect(),
     }
 }
 
@@ -305,14 +281,6 @@ fn user_settings_game_setup_settings_dto(settings: &UserSettings) -> ffi::GameSe
         papyrus_log_origin: setup.papyrus_log_origin().as_str().to_string(),
         has_resolved_papyrus_log,
         resolved_papyrus_log,
-        classification: settings.classification().as_str().to_string(),
-        revision: settings.revision().token(),
-        commit_eligibility: settings.commit_eligibility().as_str().to_string(),
-        diagnostics: settings
-            .diagnostics()
-            .iter()
-            .map(user_settings_diagnostic_dto)
-            .collect(),
     }
 }
 
@@ -346,14 +314,6 @@ fn user_settings_frontend_state_dto(settings: &UserSettings) -> ffi::FrontendSta
         tui_results_panel_width_origin: tui.results_panel_width_origin().as_str().to_string(),
         tui_sort_ascending: tui.sort_ascending(),
         tui_sort_ascending_origin: tui.sort_ascending_origin().as_str().to_string(),
-        classification: settings.classification().as_str().to_string(),
-        revision: settings.revision().token(),
-        commit_eligibility: settings.commit_eligibility().as_str().to_string(),
-        diagnostics: settings
-            .diagnostics()
-            .iter()
-            .map(user_settings_diagnostic_dto)
-            .collect(),
     }
 }
 
@@ -372,10 +332,18 @@ fn user_settings_gui_published_defaults() -> ffi::GuiSettingsSnapshotDto {
 /// Projects the GUI aggregate from one already-opened or default-only core snapshot.
 fn user_settings_gui_snapshot_dto(settings: &UserSettings) -> ffi::GuiSettingsSnapshotDto {
     ffi::GuiSettingsSnapshotDto {
-        update_preferences: user_settings_update_preferences_dto(settings),
+        update_preferences: user_settings_gui_update_preferences_dto(settings),
         crash_log_scan: user_settings_crash_log_scan_settings_dto(settings),
         game_setup: user_settings_game_setup_settings_dto(settings),
         frontend_state: user_settings_frontend_state_dto(settings),
+        classification: settings.classification().as_str().to_string(),
+        revision: settings.revision().token(),
+        commit_eligibility: settings.commit_eligibility().as_str().to_string(),
+        diagnostics: settings
+            .diagnostics()
+            .iter()
+            .map(user_settings_diagnostic_dto)
+            .collect(),
     }
 }
 
@@ -750,7 +718,7 @@ mod ffi {
         diagnostics: Vec<UserSettingsDiagnosticDto>,
     }
 
-    /// Typed Update Preferences plus User Settings source and diagnostic metadata.
+    /// Typed CLI Update Preferences plus User Settings source and diagnostic metadata.
     ///
     /// The boolean is already safety-adjusted by Rust: missing settings use the
     /// published default, while malformed, incompatible, or invalid values are
@@ -758,19 +726,19 @@ mod ffi {
     struct UpdatePreferencesDto {
         update_check_enabled: bool,
         update_check_origin: String,
-        update_source: String,
-        update_source_origin: String,
         source_location: String,
-        source_path: String,
         classification: String,
-        has_schema_version: bool,
-        schema_major: u32,
-        schema_minor: u32,
-        revision: String,
         commit_eligibility: String,
         diagnostics: Vec<UserSettingsDiagnosticDto>,
-        has_original_content: bool,
-        original_content: Vec<u8>,
+    }
+
+    /// Typed Update Preferences projected inside `GuiSettingsSnapshotDto`.
+    ///
+    /// Snapshot-level classification, revision, commit eligibility, and open-time
+    /// diagnostics live once on `GuiSettingsSnapshotDto`.
+    struct GuiUpdatePreferencesDto {
+        update_check_enabled: bool,
+        update_source: String,
     }
 
     /// One flattened FormID database path row.
@@ -785,9 +753,8 @@ mod ffi {
 
     /// Safety-adjusted Crash Log Scan settings plus their source provenance.
     ///
-    /// Optional strings use explicit presence flags. Open-time diagnostics are
-    /// returned unchanged so C++ callers can surface canonical/alias conflicts
-    /// and degraded fallbacks without parsing raw YAML.
+    /// Optional strings use explicit presence flags. Snapshot-level metadata and
+    /// open-time diagnostics live once on `GuiSettingsSnapshotDto`.
     struct CrashLogScanSettingsDto {
         fcx_mode: bool,
         fcx_mode_origin: String,
@@ -820,10 +787,6 @@ mod ffi {
         game_version_selection_origin: String,
         max_concurrent_scans: u32,
         max_concurrent_scans_origin: String,
-        classification: String,
-        revision: String,
-        commit_eligibility: String,
-        diagnostics: Vec<UserSettingsDiagnosticDto>,
     }
 
     /// Preservation-aware Game Setup settings plus per-field source provenance.
@@ -858,10 +821,6 @@ mod ffi {
         papyrus_log_origin: String,
         has_resolved_papyrus_log: bool,
         resolved_papyrus_log: String,
-        classification: String,
-        revision: String,
-        commit_eligibility: String,
-        diagnostics: Vec<UserSettingsDiagnosticDto>,
     }
 
     /// Widget-independent geometry for one maintained GUI tab.
@@ -881,9 +840,8 @@ mod ffi {
 
     /// Typed frontend preferences, GUI geometry, and remembered TUI state.
     ///
-    /// Geometry entries are returned in maintained GUI tab order. All scalar
-    /// values have a matching provenance token; document metadata and open-time
-    /// diagnostics follow the other typed User Settings DTOs.
+    /// Geometry entries are returned in maintained GUI tab order. Snapshot-level
+    /// metadata and open-time diagnostics live once on `GuiSettingsSnapshotDto`.
     struct FrontendStateDto {
         auto_switch_after_scan: bool,
         auto_switch_after_scan_origin: String,
@@ -896,21 +854,22 @@ mod ffi {
         tui_results_panel_width_origin: String,
         tui_sort_ascending: bool,
         tui_sort_ascending_origin: String,
-        classification: String,
-        revision: String,
-        commit_eligibility: String,
-        diagnostics: Vec<UserSettingsDiagnosticDto>,
     }
 
     /// Revision-cohesive typed groups consumed by the native GUI settings and scan flows.
     ///
-    /// Every nested DTO is projected from one `UserSettings::open`, so their revision and
-    /// diagnostics describe the same source bytes even when another process edits concurrently.
+    /// Every nested DTO is projected from one `UserSettings::open`, so the snapshot-root
+    /// classification, revision, commit eligibility, and diagnostics describe the same
+    /// source bytes even when another process edits concurrently.
     struct GuiSettingsSnapshotDto {
-        update_preferences: UpdatePreferencesDto,
+        update_preferences: GuiUpdatePreferencesDto,
         crash_log_scan: CrashLogScanSettingsDto,
         game_setup: GameSetupSettingsDto,
         frontend_state: FrontendStateDto,
+        classification: String,
+        revision: String,
+        commit_eligibility: String,
+        diagnostics: Vec<UserSettingsDiagnosticDto>,
     }
 
     /// Result of preparing User Settings for an interactive frontend in one pass (ADR-0016).

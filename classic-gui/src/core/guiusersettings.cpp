@@ -221,10 +221,10 @@ GuiUserSettingsSnapshot snapshotFrom(const classic::settings::GuiSettingsSnapsho
          optionalString(settings.game_setup.has_papyrus_log, settings.game_setup.papyrus_log),
          optionalString(settings.game_setup.has_resolved_papyrus_log, settings.game_setup.resolved_papyrus_log)},
         {settings.frontend_state.auto_switch_after_scan, std::move(windowGeometry)},
-        classic::toQString(settings.update_preferences.classification),
-        classic::toQString(settings.update_preferences.revision),
-        classic::toQString(settings.update_preferences.commit_eligibility),
-        diagnosticsFrom(settings.update_preferences.diagnostics),
+        classic::toQString(settings.classification),
+        classic::toQString(settings.revision),
+        classic::toQString(settings.commit_eligibility),
+        diagnosticsFrom(settings.diagnostics),
     };
 }
 

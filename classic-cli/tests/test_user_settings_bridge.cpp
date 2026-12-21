@@ -3,7 +3,7 @@
 // Standalone Catch2 bridge tests for the CXX User Settings surface:
 //   - user-settings.defaults (`user_settings_gui_published_defaults`)
 //   - user-settings.startup (`user_settings_prepare_interactive_startup`)
-//   - user-settings.open (`user_settings_open_gui_settings`)
+//   - user-settings.open (`user_settings_open_gui_settings`, `user_settings_open_update_preferences`)
 //   - user-settings.update (`user_settings_commit_update`, `user_settings_commit_current`)
 //   - user-settings.geometry (`user_settings_commit_frontend_geometry_transition`)
 
@@ -119,10 +119,13 @@ TEST_CASE("CXX user_settings_gui_published_defaults exposes every default value 
           "[bridge][user-settings][defaults]") {
     const auto snapshot = settings::user_settings_gui_published_defaults();
 
+    REQUIRE(std::string(snapshot.classification) == "missing");
+    REQUIRE(std::string(snapshot.revision) == "missing");
+    REQUIRE(std::string(snapshot.commit_eligibility) == "eligible");
+    REQUIRE(snapshot.diagnostics.empty());
+
     REQUIRE(snapshot.update_preferences.update_check_enabled == true);
-    REQUIRE(std::string(snapshot.update_preferences.update_check_origin) == "default");
     REQUIRE(std::string(snapshot.update_preferences.update_source) == "GitHub");
-    REQUIRE(std::string(snapshot.update_preferences.update_source_origin) == "default");
 
     REQUIRE_FALSE(snapshot.crash_log_scan.fcx_mode);
     REQUIRE(std::string(snapshot.crash_log_scan.fcx_mode_origin) == "default");
@@ -194,26 +197,29 @@ TEST_CASE("CXX user_settings_gui_published_defaults exposes every default value 
 
 TEST_CASE("CXX user_settings_open reads documents across classifications without mutating disk",
           "[bridge][user-settings][open]") {
-    SECTION("canonical current nested document preserves original bytes and sha256 revision") {
+    SECTION("canonical current nested document exposes root sha256 revision and CLI update preferences") {
         TemporaryDirectory temp("classic-bridge-settings-open-canonical");
         const auto file = temp.path() / "CLASSIC Settings.yaml";
         write_bytes(file, CANONICAL_CURRENT_NESTED);
         const auto before = snapshot_files(temp.path());
 
         const auto snapshot = settings::user_settings_open_gui_settings(temp.path().string());
-        const auto& update = snapshot.update_preferences;
-
-        REQUIRE(std::string(update.source_location) == "canonical");
-        REQUIRE(fs::path(std::string(update.source_path)) == file);
-        REQUIRE(std::string(update.classification) == "current");
-        REQUIRE(std::string(update.commit_eligibility) == "eligible");
-        REQUIRE(std::string(update.revision).rfind("sha256:", 0) == 0);
-        REQUIRE(update.has_original_content);
-        REQUIRE(std::string(update.original_content.begin(), update.original_content.end()) ==
-                CANONICAL_CURRENT_NESTED);
-        REQUIRE(update.diagnostics.empty());
+        REQUIRE(std::string(snapshot.classification) == "current");
+        REQUIRE(std::string(snapshot.commit_eligibility) == "eligible");
+        REQUIRE(std::string(snapshot.revision).rfind("sha256:", 0) == 0);
+        REQUIRE(snapshot.diagnostics.empty());
+        REQUIRE(snapshot.update_preferences.update_check_enabled);
+        REQUIRE(std::string(snapshot.update_preferences.update_source) == "GitHub");
         REQUIRE(formid_rows_for_game(snapshot.crash_log_scan.scan_formid_database_paths, "Fallout4") ==
                 std::vector<std::string>{"databases/Fallout4 FormIDs.db"});
+
+        const auto cli_update = settings::user_settings_open_update_preferences(temp.path().string());
+        REQUIRE(cli_update.update_check_enabled);
+        REQUIRE(std::string(cli_update.update_check_origin) == "document");
+        REQUIRE(std::string(cli_update.source_location) == "canonical");
+        REQUIRE(std::string(cli_update.classification) == "current");
+        REQUIRE(std::string(cli_update.commit_eligibility) == "eligible");
+        REQUIRE(cli_update.diagnostics.empty());
         REQUIRE(snapshot_files(temp.path()) == before);
     }
 
@@ -241,10 +247,14 @@ TEST_CASE("CXX user_settings_open reads documents across classifications without
         const auto before = snapshot_files(temp.path());
 
         const auto snapshot = settings::user_settings_open_gui_settings(temp.path().string());
-        REQUIRE(std::string(snapshot.update_preferences.source_location) == "legacy");
-        REQUIRE(fs::path(std::string(snapshot.update_preferences.source_path)) == legacy);
-        REQUIRE(std::string(snapshot.update_preferences.classification) == "unversioned");
-        REQUIRE(std::string(snapshot.update_preferences.commit_eligibility) == "requires_migration");
+        REQUIRE(std::string(snapshot.classification) == "unversioned");
+        REQUIRE(std::string(snapshot.commit_eligibility) == "requires_migration");
+        const auto legacy_update = settings::user_settings_open_update_preferences(temp.path().string());
+        REQUIRE_FALSE(legacy_update.update_check_enabled);
+        REQUIRE(std::string(legacy_update.update_check_origin) == "document");
+        REQUIRE(std::string(legacy_update.source_location) == "legacy");
+        REQUIRE(std::string(legacy_update.classification) == "unversioned");
+        REQUIRE(std::string(legacy_update.commit_eligibility) == "requires_migration");
         REQUIRE(snapshot_files(temp.path()) == before);
 
         TemporaryDirectory flat_temp("classic-bridge-settings-open-flat");
@@ -253,20 +263,32 @@ TEST_CASE("CXX user_settings_open reads documents across classifications without
                     "update_check: false\n"
                     "game_version: Original\n");
         const auto flat = settings::user_settings_open_gui_settings(flat_temp.path().string());
-        REQUIRE(std::string(flat.update_preferences.source_location) == "canonical");
-        REQUIRE(std::string(flat.update_preferences.classification) == "legacy_flat");
-        REQUIRE(std::string(flat.update_preferences.commit_eligibility) == "requires_migration");
+        REQUIRE(std::string(flat.classification) == "legacy_flat");
+        REQUIRE(std::string(flat.commit_eligibility) == "requires_migration");
+        const auto flat_update = settings::user_settings_open_update_preferences(flat_temp.path().string());
+        REQUIRE_FALSE(flat_update.update_check_enabled);
+        REQUIRE(std::string(flat_update.update_check_origin) == "document");
+        REQUIRE(std::string(flat_update.source_location) == "canonical");
+        REQUIRE(std::string(flat_update.classification) == "legacy_flat");
+        REQUIRE(std::string(flat_update.commit_eligibility) == "requires_migration");
     }
 
-    SECTION("missing document returns missing revision, no original bytes, and creates nothing") {
+    SECTION("missing document returns missing revision and creates nothing") {
         TemporaryDirectory temp("classic-bridge-settings-open-missing");
 
         const auto snapshot = settings::user_settings_open_gui_settings(temp.path().string());
-        REQUIRE(std::string(snapshot.update_preferences.source_location) == "missing");
-        REQUIRE(std::string(snapshot.update_preferences.source_path).empty());
-        REQUIRE(std::string(snapshot.update_preferences.classification) == "missing");
-        REQUIRE(std::string(snapshot.update_preferences.revision) == "missing");
-        REQUIRE_FALSE(snapshot.update_preferences.has_original_content);
+        REQUIRE(std::string(snapshot.classification) == "missing");
+        REQUIRE(std::string(snapshot.revision) == "missing");
+        REQUIRE(std::string(snapshot.commit_eligibility) == "eligible");
+        REQUIRE(snapshot.diagnostics.empty());
+
+        const auto cli_update = settings::user_settings_open_update_preferences(temp.path().string());
+        REQUIRE(cli_update.update_check_enabled);
+        REQUIRE(std::string(cli_update.update_check_origin) == "default");
+        REQUIRE(std::string(cli_update.source_location) == "missing");
+        REQUIRE(std::string(cli_update.classification) == "missing");
+        REQUIRE(std::string(cli_update.commit_eligibility) == "eligible");
+        REQUIRE(cli_update.diagnostics.empty());
         REQUIRE(snapshot_files(temp.path()).empty());
     }
 
@@ -277,18 +299,36 @@ TEST_CASE("CXX user_settings_open reads documents across classifications without
                     "CLASSIC_Settings:\n"
                     "  Broken: [one, two\n");
         const auto malformed = settings::user_settings_open_gui_settings(temp.path().string());
-        REQUIRE(std::string(malformed.update_preferences.classification) == "malformed");
-        REQUIRE(std::string(malformed.update_preferences.commit_eligibility) == "blocked_untrusted");
+        REQUIRE(std::string(malformed.classification) == "malformed");
+        REQUIRE(std::string(malformed.commit_eligibility) == "blocked_untrusted");
         REQUIRE_FALSE(malformed.update_preferences.update_check_enabled);
+        REQUIRE_FALSE(malformed.diagnostics.empty());
+
+        const auto malformed_cli = settings::user_settings_open_update_preferences(temp.path().string());
+        REQUIRE_FALSE(malformed_cli.update_check_enabled);
+        REQUIRE(std::string(malformed_cli.update_check_origin) == "degraded_fallback");
+        REQUIRE(std::string(malformed_cli.source_location) == "canonical");
+        REQUIRE(std::string(malformed_cli.classification) == "malformed");
+        REQUIRE(std::string(malformed_cli.commit_eligibility) == "blocked_untrusted");
+        REQUIRE_FALSE(malformed_cli.diagnostics.empty());
 
         write_bytes(temp.path() / "CLASSIC Settings.yaml",
                     "schema_version: \"99.0\"\n"
                     "CLASSIC_Settings:\n"
                     "  Update Check: true\n");
         const auto newer = settings::user_settings_open_gui_settings(temp.path().string());
-        REQUIRE(std::string(newer.update_preferences.classification) == "future_major");
-        REQUIRE(std::string(newer.update_preferences.commit_eligibility) == "blocked_untrusted");
+        REQUIRE(std::string(newer.classification) == "future_major");
+        REQUIRE(std::string(newer.commit_eligibility) == "blocked_untrusted");
         REQUIRE_FALSE(newer.update_preferences.update_check_enabled);
+        REQUIRE_FALSE(newer.diagnostics.empty());
+
+        const auto newer_cli = settings::user_settings_open_update_preferences(temp.path().string());
+        REQUIRE_FALSE(newer_cli.update_check_enabled);
+        REQUIRE(std::string(newer_cli.update_check_origin) == "degraded_fallback");
+        REQUIRE(std::string(newer_cli.source_location) == "canonical");
+        REQUIRE(std::string(newer_cli.classification) == "future_major");
+        REQUIRE(std::string(newer_cli.commit_eligibility) == "blocked_untrusted");
+        REQUIRE_FALSE(newer_cli.diagnostics.empty());
     }
 
     SECTION("alias-only, canonical-alias conflict, invalid known values, and GUI geometry") {
@@ -398,13 +438,13 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
         update.max_concurrent_scans = 4;
 
         const auto committed = settings::user_settings_commit_update(
-            temp.path().string(), initial.update_preferences.revision, update);
+            temp.path().string(), initial.revision, update);
         REQUIRE(std::string(committed.status) == "committed");
         REQUIRE(std::string(committed.revision).rfind("sha256:", 0) == 0);
         REQUIRE(committed.diagnostics.empty());
 
         const auto reopened = settings::user_settings_open_gui_settings(temp.path().string());
-        REQUIRE(std::string(reopened.update_preferences.revision) == std::string(committed.revision));
+        REQUIRE(std::string(reopened.revision) == std::string(committed.revision));
         REQUIRE_FALSE(reopened.update_preferences.update_check_enabled);
         REQUIRE(std::string(reopened.update_preferences.update_source) == "Both");
         REQUIRE_FALSE(reopened.frontend_state.auto_switch_after_scan);
@@ -450,7 +490,7 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
         valid.has_update_check = true;
         valid.update_check = false;
         const auto commit =
-            settings::user_settings_commit_update(temp.path().string(), initial.update_preferences.revision, valid);
+            settings::user_settings_commit_update(temp.path().string(), initial.revision, valid);
         REQUIRE(std::string(commit.status) == "committed");
         const auto written = read_bytes(file);
         REQUIRE(written.find("ThirdPartyPlugin") != std::string::npos);
@@ -497,23 +537,23 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
         write_bytes(file, external);
 
         const auto edit_conflict =
-            settings::user_settings_commit_update(temp.path().string(), initial.update_preferences.revision, update);
+            settings::user_settings_commit_update(temp.path().string(), initial.revision, update);
         REQUIRE(std::string(edit_conflict.status) == "conflict");
-        REQUIRE(std::string(edit_conflict.expected_revision) == std::string(initial.update_preferences.revision));
-        REQUIRE(std::string(edit_conflict.actual_revision) != std::string(initial.update_preferences.revision));
+        REQUIRE(std::string(edit_conflict.expected_revision) == std::string(initial.revision));
+        REQUIRE(std::string(edit_conflict.actual_revision) != std::string(initial.revision));
         REQUIRE(read_bytes(file) == external);
 
         write_bytes(file, "schema_version: [corrupt\n");
         const auto corrupt_conflict =
-            settings::user_settings_commit_update(temp.path().string(), initial.update_preferences.revision, update);
+            settings::user_settings_commit_update(temp.path().string(), initial.revision, update);
         REQUIRE(std::string(corrupt_conflict.status) == "conflict");
-        REQUIRE(std::string(corrupt_conflict.expected_revision) == std::string(initial.update_preferences.revision));
+        REQUIRE(std::string(corrupt_conflict.expected_revision) == std::string(initial.revision));
 
         fs::remove(file);
         const auto deleted_conflict =
-            settings::user_settings_commit_update(temp.path().string(), initial.update_preferences.revision, update);
+            settings::user_settings_commit_update(temp.path().string(), initial.revision, update);
         REQUIRE(std::string(deleted_conflict.status) == "conflict");
-        REQUIRE(std::string(deleted_conflict.expected_revision) == std::string(initial.update_preferences.revision));
+        REQUIRE(std::string(deleted_conflict.expected_revision) == std::string(initial.revision));
         REQUIRE(std::string(deleted_conflict.actual_revision) == "missing");
         REQUIRE_FALSE(fs::exists(file));
     }
@@ -534,7 +574,7 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
             const auto opened = settings::user_settings_open_gui_settings(temp.path().string());
 
             const auto rejected =
-                settings::user_settings_commit_update(temp.path().string(), opened.update_preferences.revision, update);
+                settings::user_settings_commit_update(temp.path().string(), opened.revision, update);
             REQUIRE(std::string(rejected.status) == "rejected");
             REQUIRE_FALSE(rejected.diagnostics.empty());
             REQUIRE(read_bytes(file) == raw);
@@ -555,7 +595,7 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
         skyrim_save.formid_database_save_paths.push_back("databases/Skyrim FormIDs.db");
         skyrim_save.formid_database_save_paths.push_back("D:/Added/Skyrim Extra.db");
         const auto skyrim_commit = settings::user_settings_commit_update(
-            temp.path().string(), initial.update_preferences.revision, skyrim_save);
+            temp.path().string(), initial.revision, skyrim_save);
         REQUIRE(std::string(skyrim_commit.status) == "committed");
         REQUIRE(skyrim_commit.diagnostics.empty());
         REQUIRE(read_bytes(file).find("Fallout4VR:") != std::string::npos);
@@ -598,7 +638,7 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
         const auto committed = settings::user_settings_commit_update(temp.path().string(), "missing", overrides);
         REQUIRE(std::string(committed.status) == "committed");
         const auto opened = settings::user_settings_open_gui_settings(temp.path().string());
-        REQUIRE(std::string(opened.update_preferences.classification) == "current");
+        REQUIRE(std::string(opened.classification) == "current");
         REQUIRE_FALSE(opened.update_preferences.update_check_enabled);
         REQUIRE(opened.crash_log_scan.max_concurrent_scans == 4u);
 
@@ -607,7 +647,7 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
             settings::user_settings_commit_update(temp.path().string(), "missing", overrides);
         REQUIRE(std::string(existing_conflict.status) == "conflict");
         REQUIRE(std::string(existing_conflict.expected_revision) == "missing");
-        REQUIRE(std::string(existing_conflict.actual_revision) == std::string(opened.update_preferences.revision));
+        REQUIRE(std::string(existing_conflict.actual_revision) == std::string(opened.revision));
 
         write_bytes(temp.path() / "CLASSIC Settings.yaml", "schema_version: \"1.0\"\nCLASSIC_Settings: [\n");
         REQUIRE(std::string(settings::user_settings_commit_update(temp.path().string(), "missing", overrides).status) ==
@@ -628,7 +668,7 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
                     "schema_version: \"1.0\"\n"
                     "CLASSIC_Settings:\n"
                     "  Custom Scan Folder: E:/Alias Crash Logs\n");
-        auto rev = settings::user_settings_open_gui_settings(compat_temp.path().string()).update_preferences.revision;
+        auto rev = settings::user_settings_open_gui_settings(compat_temp.path().string()).revision;
         REQUIRE(std::string(
                     settings::user_settings_commit_update(compat_temp.path().string(), rev, touch_update_check).status) ==
                 "committed");
@@ -643,7 +683,7 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
                     "  Staging Mods Folder: E:/Alias Mods\n"
                     "  SCAN Custom Path: D:/Canonical Crash Logs\n"
                     "  Custom Scan Folder: E:/Alias Crash Logs\n");
-        rev = settings::user_settings_open_gui_settings(compat_temp.path().string()).update_preferences.revision;
+        rev = settings::user_settings_open_gui_settings(compat_temp.path().string()).revision;
         REQUIRE(std::string(
                     settings::user_settings_commit_update(compat_temp.path().string(), rev, touch_update_check).status) ==
                 "committed");
@@ -659,7 +699,7 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
                     "  Update Check: sometimes\n"
                     "  Game Version: Future\n"
                     "  Max Concurrent Scans: -4\n");
-        rev = settings::user_settings_open_gui_settings(compat_temp.path().string()).update_preferences.revision;
+        rev = settings::user_settings_open_gui_settings(compat_temp.path().string()).revision;
         REQUIRE(std::string(
                     settings::user_settings_commit_update(compat_temp.path().string(), rev, touch_update_check).status) ==
                 "committed");
@@ -687,18 +727,18 @@ TEST_CASE("CXX user_settings_commit_frontend_geometry_transition commits and rep
         update.maximized = false;
 
         const auto outcome = settings::user_settings_commit_frontend_geometry_transition(
-            temp.path().string(), initial.update_preferences.revision, update);
+            temp.path().string(), initial.revision, update);
 
         REQUIRE(std::string(outcome.status) == "committed");
         REQUIRE(std::string(outcome.revision).rfind("sha256:", 0) == 0);
-        REQUIRE(std::string(outcome.revision) != std::string(initial.update_preferences.revision));
+        REQUIRE(std::string(outcome.revision) != std::string(initial.revision));
 
         const auto current = settings::user_settings_open_gui_settings(temp.path().string());
         const auto& main_tab = window_geometry_for_tab(current, "main_tab");
         REQUIRE_FALSE(main_tab.maximized);
         REQUIRE(main_tab.width == 900u);
         REQUIRE(main_tab.height == 650u);
-        REQUIRE(std::string(current.update_preferences.revision) == std::string(outcome.revision));
+        REQUIRE(std::string(current.revision) == std::string(outcome.revision));
     }
 
     SECTION("lock directory blocker raises rust::Error with commit_lock_open_failed prefix") {
@@ -716,7 +756,7 @@ TEST_CASE("CXX user_settings_commit_frontend_geometry_transition commits and rep
         bool caught_lock_error = false;
         try {
             (void)settings::user_settings_commit_frontend_geometry_transition(
-                temp.path().string(), initial.update_preferences.revision, update);
+                temp.path().string(), initial.revision, update);
         } catch (const rust::Error& error) {
             const std::string message(error.what());
             const auto split = message.find(": ");
@@ -743,7 +783,7 @@ TEST_CASE("CXX user_settings_commit_frontend_geometry_transition commits and rep
         bad_tab.width = 800;
         bad_tab.height = 600;
         const auto tab_rejected = settings::user_settings_commit_frontend_geometry_transition(
-            temp.path().string(), initial.update_preferences.revision, bad_tab);
+            temp.path().string(), initial.revision, bad_tab);
         REQUIRE(std::string(tab_rejected.status) == "rejected");
         REQUIRE(tab_rejected.diagnostics.size() == 1u);
         REQUIRE(std::string(tab_rejected.diagnostics[0].code) == "invalid_enum_gui_window");
@@ -753,7 +793,7 @@ TEST_CASE("CXX user_settings_commit_frontend_geometry_transition commits and rep
         bad_dims.width = 0;
         bad_dims.height = -1;
         const auto dims_rejected = settings::user_settings_commit_frontend_geometry_transition(
-            temp.path().string(), initial.update_preferences.revision, bad_dims);
+            temp.path().string(), initial.revision, bad_dims);
         REQUIRE(std::string(dims_rejected.status) == "rejected");
         REQUIRE(dims_rejected.diagnostics.size() == 2u);
         REQUIRE(read_bytes(file) == CANONICAL_CURRENT_NESTED);
@@ -787,8 +827,8 @@ TEST_CASE("CXX user_settings_commit_current handles one-shot bootstrap, patch, r
         REQUIRE(bootstrapped.diagnostics.empty());
 
         const auto opened_bootstrap = settings::user_settings_open_gui_settings(missing.path().string());
-        REQUIRE(std::string(opened_bootstrap.crash_log_scan.classification) == "current");
-        REQUIRE(std::string(opened_bootstrap.crash_log_scan.revision) == std::string(bootstrapped.revision));
+        REQUIRE(std::string(opened_bootstrap.classification) == "current");
+        REQUIRE(std::string(opened_bootstrap.revision) == std::string(bootstrapped.revision));
         REQUIRE(opened_bootstrap.crash_log_scan.has_unsolved_logs_destination);
         REQUIRE(std::string(opened_bootstrap.crash_log_scan.unsolved_logs_destination) == "D:/CLASSIC/OneShot");
 
@@ -887,18 +927,17 @@ TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before b
         REQUIRE(std::string(first.bootstrap_revision).rfind("sha256:", 0) == 0);
         REQUIRE(first.bootstrap_diagnostics.empty());
         REQUIRE(fs::exists(settings_path));
-        REQUIRE(std::string(first.snapshot.update_preferences.source_location) == "canonical");
-        REQUIRE(std::string(first.snapshot.update_preferences.classification) == "current");
-        REQUIRE(std::string(first.snapshot.update_preferences.commit_eligibility) == "eligible");
-        REQUIRE(std::string(first.snapshot.update_preferences.revision) == std::string(first.bootstrap_revision));
-        REQUIRE(first.snapshot.update_preferences.diagnostics.empty());
+        REQUIRE(std::string(first.snapshot.classification) == "current");
+        REQUIRE(std::string(first.snapshot.commit_eligibility) == "eligible");
+        REQUIRE(std::string(first.snapshot.revision) == std::string(first.bootstrap_revision));
+        REQUIRE(first.snapshot.diagnostics.empty());
 
         const auto second = settings::user_settings_prepare_interactive_startup(temp.path().string());
         REQUIRE(std::string(second.migration_status) == "not_required");
         REQUIRE(std::string(second.bootstrap_status) == "not_required");
         REQUIRE(std::string(second.bootstrap_revision).empty());
         REQUIRE(second.bootstrap_diagnostics.empty());
-        REQUIRE(std::string(second.snapshot.update_preferences.revision) == std::string(first.bootstrap_revision));
+        REQUIRE(std::string(second.snapshot.revision) == std::string(first.bootstrap_revision));
     }
 
     SECTION("legacy-location settings migrate before bootstrap and return canonical snapshot") {
@@ -916,9 +955,9 @@ TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before b
         REQUIRE(read_bytes(fs::path(std::string(outcome.migration_backup_path))) == CANONICAL_CURRENT_NESTED);
         REQUIRE(std::string(outcome.bootstrap_status) == "not_required");
         REQUIRE(outcome.bootstrap_diagnostics.empty());
-        REQUIRE(std::string(outcome.snapshot.update_preferences.source_location) == "canonical");
-        REQUIRE(std::string(outcome.snapshot.update_preferences.classification) == "current");
-        REQUIRE(std::string(outcome.snapshot.update_preferences.commit_eligibility) == "eligible");
+        REQUIRE(fs::exists(temp.path() / "CLASSIC Settings.yaml"));
+        REQUIRE(std::string(outcome.snapshot.classification) == "current");
+        REQUIRE(std::string(outcome.snapshot.commit_eligibility) == "eligible");
     }
 
     SECTION("malformed settings remain untouched and return blocked_untrusted diagnostics") {
@@ -931,9 +970,9 @@ TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before b
 
         REQUIRE(std::string(outcome.migration_status) == "not_required");
         REQUIRE(std::string(outcome.bootstrap_status) == "not_required");
-        REQUIRE(std::string(outcome.snapshot.update_preferences.classification) == "malformed");
-        REQUIRE(std::string(outcome.snapshot.update_preferences.commit_eligibility) == "blocked_untrusted");
-        REQUIRE_FALSE(outcome.snapshot.update_preferences.diagnostics.empty());
+        REQUIRE(std::string(outcome.snapshot.classification) == "malformed");
+        REQUIRE(std::string(outcome.snapshot.commit_eligibility) == "blocked_untrusted");
+        REQUIRE_FALSE(outcome.snapshot.diagnostics.empty());
         REQUIRE(read_bytes(settings_path) == broken);
     }
 
@@ -950,7 +989,7 @@ TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before b
         REQUIRE_FALSE(std::string(outcome.bootstrap_diagnostics[0].code).empty());
         REQUIRE_FALSE(std::string(outcome.bootstrap_diagnostics[0].message).empty());
         REQUIRE_FALSE(fs::exists(nonexistent));
-        REQUIRE(std::string(outcome.snapshot.update_preferences.classification) == "missing");
-        REQUIRE(std::string(outcome.snapshot.update_preferences.revision) == "missing");
+        REQUIRE(std::string(outcome.snapshot.classification) == "missing");
+        REQUIRE(std::string(outcome.snapshot.revision) == "missing");
     }
 }

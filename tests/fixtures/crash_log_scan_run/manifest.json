@@ -908,7 +908,12 @@
           "YamlOps",
           "yaml_ops_new",
           "yaml_ops_load_file",
-          "yaml_ops_get_string"
+          "yaml_ops_get_string",
+          "original_content",
+          "has_original_content",
+          "has_schema_version",
+          "schema_major",
+          "schema_minor"
         ]
       },
       {
