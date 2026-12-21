@@ -39,6 +39,21 @@ std::vector<std::string> formid_rows_for_game(const rust::Vec<settings::FormIdDa
     return paths;
 }
 
+/// Collects regular backup files written under `CLASSIC Backup/User Settings/Migrations`.
+std::vector<fs::path> migration_backup_files(const fs::path& root) {
+    std::vector<fs::path> backups;
+    const auto dir = root / "CLASSIC Backup" / "User Settings" / "Migrations";
+    if (!fs::exists(dir)) {
+        return backups;
+    }
+    for (const auto& entry : fs::directory_iterator(dir)) {
+        if (entry.is_regular_file()) {
+            backups.push_back(entry.path());
+        }
+    }
+    return backups;
+}
+
 /// Finds one named tab's geometry entry in a GUI snapshot.
 const settings::WindowGeometryDto& window_geometry_for_tab(const settings::GuiSettingsSnapshotDto& snapshot,
                                                            std::string_view tab) {
@@ -363,8 +378,6 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
         update.update_source = "Both";
         update.has_auto_switch_after_scan = true;
         update.auto_switch_after_scan = false;
-        update.has_managed_game = true;
-        update.managed_game = "Fallout4";
         update.has_game_version_selection = true;
         update.game_version_selection = "NextGen";
         update.has_game_root = true;
@@ -390,12 +403,9 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
         update.show_statistics = true;
         update.has_formid_value_lookup = true;
         update.formid_value_lookup = true;
-        update.has_formid_databases = true;
-        update.formid_database_games.push_back("Fallout4");
-        settings::FormIdDatabasePathDto row{};
-        row.game = "Fallout4";
-        row.path = "D:/Data/forms.db";
-        update.formid_database_paths.push_back(std::move(row));
+        update.has_formid_database_save = true;
+        update.formid_database_save_game = "Fallout4";
+        update.formid_database_save_paths.push_back("D:/Data/forms.db");
         update.has_move_unsolved_logs = true;
         update.move_unsolved_logs = false;
         update.has_unsolved_logs_destination = true;
@@ -404,20 +414,17 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
         update.has_custom_scan_input = true;
         update.has_custom_scan_input_value = true;
         update.custom_scan_input = "D:/CrashLogs";
-        update.has_papyrus_log_path = true;
-        update.has_papyrus_log_path_value = true;
-        update.papyrus_log_path = "D:/Logs/Papyrus.0.log";
         update.has_max_concurrent_scans = true;
         update.max_concurrent_scans = 4;
 
         const auto committed = settings::user_settings_commit_update(
             temp.path().string(), initial.revision, update);
         REQUIRE(std::string(committed.status) == "committed");
-        REQUIRE(std::string(committed.revision).rfind("sha256:", 0) == 0);
         REQUIRE(committed.diagnostics.empty());
 
         const auto reopened = settings::user_settings_open_gui_settings(temp.path().string());
-        REQUIRE(std::string(reopened.revision) == std::string(committed.revision));
+        REQUIRE(std::string(reopened.revision).rfind("sha256:", 0) == 0);
+        REQUIRE(std::string(reopened.revision) != std::string(initial.revision));
         REQUIRE_FALSE(reopened.update_preferences.update_check_enabled);
         REQUIRE(std::string(reopened.update_preferences.update_source) == "Both");
         REQUIRE_FALSE(reopened.frontend_state.auto_switch_after_scan);
@@ -433,7 +440,8 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
         REQUIRE(std::string(reopened.game_setup.game_root) == "D:/Games/Fallout4");
         REQUIRE(std::string(reopened.game_setup.mods_root) == "D:/Mods");
         REQUIRE(reopened.game_setup.has_resolved_papyrus_log);
-        REQUIRE(std::string(reopened.game_setup.resolved_papyrus_log) == "D:/Logs/Papyrus.0.log");
+        REQUIRE(fs::path(std::string(reopened.game_setup.resolved_papyrus_log)) ==
+                fs::path("D:/Documents/Fallout4") / "Logs" / "Script" / "Papyrus.0.log");
         REQUIRE(formid_rows_for_game(reopened.crash_log_scan.scan_formid_database_paths, "Fallout4") ==
                 std::vector<std::string>{"D:/Data/forms.db"});
         REQUIRE(formid_rows_for_game(reopened.crash_log_scan.scan_formid_database_paths, "Fallout4VR") ==
@@ -473,14 +481,19 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
         REQUIRE(written.find("Future Scan Knob") != std::string::npos);
         REQUIRE(written.find("future_flag") != std::string::npos);
 
+        const auto after_valid = settings::user_settings_open_gui_settings(temp.path().string());
         settings::UserSettingsUpdateDto invalid{};
         invalid.has_update_check = true;
         invalid.update_check = true;
         invalid.has_max_concurrent_scans = true;
         invalid.max_concurrent_scans = -9;
-        const auto rejected = settings::user_settings_commit_update(temp.path().string(), commit.revision, invalid);
+        const auto rejected =
+            settings::user_settings_commit_update(temp.path().string(), after_valid.revision, invalid);
         REQUIRE(std::string(rejected.status) == "rejected");
         REQUIRE_FALSE(rejected.diagnostics.empty());
+        REQUIRE_FALSE(std::string(rejected.diagnostics[0].field_path).empty());
+        REQUIRE_FALSE(std::string(rejected.diagnostics[0].code).empty());
+        REQUIRE_FALSE(std::string(rejected.diagnostics[0].message).empty());
         REQUIRE(read_bytes(file) == written);
     }
 
@@ -577,13 +590,14 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
         REQUIRE(read_bytes(file).find("Fallout4VR:") != std::string::npos);
 
         // Saving Fallout4VR rows writes to shared Fallout4 key and removes legacy Fallout4VR key.
+        const auto after_skyrim = settings::user_settings_open_gui_settings(temp.path().string());
         settings::UserSettingsUpdateDto vr_save{};
         vr_save.has_formid_database_save = true;
         vr_save.formid_database_save_game = "Fallout4VR";
         vr_save.formid_database_save_paths.push_back("databases/Fallout4 FormIDs.db");
         vr_save.formid_database_save_paths.push_back("D:/Added/VR Extra.db");
         const auto vr_commit =
-            settings::user_settings_commit_update(temp.path().string(), skyrim_commit.revision, vr_save);
+            settings::user_settings_commit_update(temp.path().string(), after_skyrim.revision, vr_save);
         REQUIRE(std::string(vr_commit.status) == "committed");
         REQUIRE(vr_commit.diagnostics.size() == 1u);
         REQUIRE(std::string(vr_commit.diagnostics[0].code) == "legacy_formid_databases_key_removed");
@@ -706,15 +720,15 @@ TEST_CASE("CXX user_settings_commit_frontend_geometry_transition commits and rep
             temp.path().string(), initial.revision, update);
 
         REQUIRE(std::string(outcome.status) == "committed");
-        REQUIRE(std::string(outcome.revision).rfind("sha256:", 0) == 0);
-        REQUIRE(std::string(outcome.revision) != std::string(initial.revision));
+        REQUIRE(outcome.diagnostics.empty());
 
         const auto current = settings::user_settings_open_gui_settings(temp.path().string());
         const auto& main_tab = window_geometry_for_tab(current, "main_tab");
         REQUIRE_FALSE(main_tab.maximized);
         REQUIRE(main_tab.width == 900u);
         REQUIRE(main_tab.height == 650u);
-        REQUIRE(std::string(current.revision) == std::string(outcome.revision));
+        REQUIRE(std::string(current.revision).rfind("sha256:", 0) == 0);
+        REQUIRE(std::string(current.revision) != std::string(initial.revision));
     }
 
     SECTION("lock directory blocker raises rust::Error with commit_lock_open_failed prefix") {
@@ -799,12 +813,11 @@ TEST_CASE("CXX user_settings_commit_current handles one-shot bootstrap, patch, r
 
         const auto bootstrapped = settings::user_settings_commit_current(missing.path().string(), set_dest);
         REQUIRE(std::string(bootstrapped.status) == "committed");
-        REQUIRE(std::string(bootstrapped.revision).rfind("sha256:", 0) == 0);
         REQUIRE(bootstrapped.diagnostics.empty());
 
         const auto opened_bootstrap = settings::user_settings_open_gui_settings(missing.path().string());
         REQUIRE(std::string(opened_bootstrap.classification) == "current");
-        REQUIRE(std::string(opened_bootstrap.revision) == std::string(bootstrapped.revision));
+        REQUIRE(std::string(opened_bootstrap.revision).rfind("sha256:", 0) == 0);
         REQUIRE(opened_bootstrap.crash_log_scan.has_unsolved_logs_destination);
         REQUIRE(std::string(opened_bootstrap.crash_log_scan.unsolved_logs_destination) == "D:/CLASSIC/OneShot");
 
@@ -897,23 +910,21 @@ TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before b
         const auto first = settings::user_settings_prepare_interactive_startup(temp.path().string());
 
         REQUIRE(std::string(first.migration_status) == "not_required");
-        REQUIRE(std::string(first.migration_backup_path).empty());
         REQUIRE(first.migration_diagnostics.empty());
         REQUIRE(std::string(first.bootstrap_status) == "bootstrapped");
-        REQUIRE(std::string(first.bootstrap_revision).rfind("sha256:", 0) == 0);
         REQUIRE(first.bootstrap_diagnostics.empty());
         REQUIRE(fs::exists(settings_path));
+        REQUIRE_FALSE(fs::exists(temp.path() / "CLASSIC Backup"));
         REQUIRE(std::string(first.snapshot.classification) == "current");
         REQUIRE(std::string(first.snapshot.commit_eligibility) == "eligible");
-        REQUIRE(std::string(first.snapshot.revision) == std::string(first.bootstrap_revision));
+        REQUIRE(std::string(first.snapshot.revision).rfind("sha256:", 0) == 0);
         REQUIRE(first.snapshot.diagnostics.empty());
 
         const auto second = settings::user_settings_prepare_interactive_startup(temp.path().string());
         REQUIRE(std::string(second.migration_status) == "not_required");
         REQUIRE(std::string(second.bootstrap_status) == "not_required");
-        REQUIRE(std::string(second.bootstrap_revision).empty());
         REQUIRE(second.bootstrap_diagnostics.empty());
-        REQUIRE(std::string(second.snapshot.revision) == std::string(first.bootstrap_revision));
+        REQUIRE(std::string(second.snapshot.revision) == std::string(first.snapshot.revision));
     }
 
     SECTION("legacy-location settings migrate before bootstrap and return canonical snapshot") {
@@ -926,9 +937,10 @@ TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before b
         const auto outcome = settings::user_settings_prepare_interactive_startup(temp.path().string());
 
         REQUIRE(std::string(outcome.migration_status) == "applied");
-        REQUIRE_FALSE(std::string(outcome.migration_backup_path).empty());
         REQUIRE(outcome.migration_diagnostics.empty());
-        REQUIRE(read_bytes(fs::path(std::string(outcome.migration_backup_path))) == CANONICAL_CURRENT_NESTED);
+        const auto backups = migration_backup_files(temp.path());
+        REQUIRE(backups.size() == 1u);
+        REQUIRE(read_bytes(backups[0]) == CANONICAL_CURRENT_NESTED);
         REQUIRE(std::string(outcome.bootstrap_status) == "not_required");
         REQUIRE(outcome.bootstrap_diagnostics.empty());
         REQUIRE(fs::exists(temp.path() / "CLASSIC Settings.yaml"));
@@ -960,7 +972,6 @@ TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before b
 
         REQUIRE(std::string(outcome.migration_status) == "not_required");
         REQUIRE(std::string(outcome.bootstrap_status) == "failed");
-        REQUIRE(std::string(outcome.bootstrap_revision).empty());
         REQUIRE(outcome.bootstrap_diagnostics.size() == 1u);
         REQUIRE_FALSE(std::string(outcome.bootstrap_diagnostics[0].code).empty());
         REQUIRE_FALSE(std::string(outcome.bootstrap_diagnostics[0].message).empty());

@@ -19,7 +19,7 @@ use classic_user_settings_core::{
     migrate_if_required, prepare_interactive_startup,
 };
 use classic_vocabulary::Vocabulary;
-use std::{collections::BTreeMap, path::Path};
+use std::path::Path;
 
 // ── Typed User Settings ─────────────────────────────────────────────
 
@@ -72,16 +72,11 @@ fn automatic_migration_dto(
         code: code.to_string(),
         message,
     };
-    let (status, backup_path, diagnostics) = match outcome {
-        AutomaticMigrationOutcome::NotRequired => ("not_required", String::new(), Vec::new()),
-        AutomaticMigrationOutcome::Applied(receipt) => (
-            "applied",
-            receipt.backup_path().display().to_string(),
-            Vec::new(),
-        ),
+    let (status, diagnostics) = match outcome {
+        AutomaticMigrationOutcome::NotRequired => ("not_required", Vec::new()),
+        AutomaticMigrationOutcome::Applied(_) => ("applied", Vec::new()),
         AutomaticMigrationOutcome::Unavailable(diagnostics) => (
             "unavailable",
-            String::new(),
             diagnostics
                 .iter()
                 .map(|item| diagnostic(item.code(), item.message().to_string()))
@@ -92,7 +87,6 @@ fn automatic_migration_dto(
             actual_revision,
         } => (
             "conflict",
-            String::new(),
             vec![diagnostic(
                 "migration_conflict",
                 format!(
@@ -105,13 +99,11 @@ fn automatic_migration_dto(
         ),
         AutomaticMigrationOutcome::Failed(error) => (
             "failed",
-            String::new(),
             vec![diagnostic(error.code(), error.message().to_string())],
         ),
     };
     ffi::UserSettingsAutomaticMigrationDto {
         status: status.to_string(),
-        backup_path,
         diagnostics,
     }
 }
@@ -137,17 +129,14 @@ fn user_settings_prepare_interactive_startup(
 ) -> ffi::InteractiveStartupSettingsDto {
     let outcome = prepare_interactive_startup(Path::new(classic_root));
     let migration = automatic_migration_dto(outcome.migration);
-    let (bootstrap_status, bootstrap_revision, bootstrap_diagnostics) = match outcome.bootstrap {
-        AutomaticBootstrapOutcome::NotRequired => ("not_required", String::new(), Vec::new()),
-        AutomaticBootstrapOutcome::Bootstrapped { revision } => {
-            ("bootstrapped", revision.token(), Vec::new())
-        }
+    let (bootstrap_status, bootstrap_diagnostics) = match outcome.bootstrap {
+        AutomaticBootstrapOutcome::NotRequired => ("not_required", Vec::new()),
+        AutomaticBootstrapOutcome::Bootstrapped { .. } => ("bootstrapped", Vec::new()),
         AutomaticBootstrapOutcome::Conflict {
             expected_revision,
             actual_revision,
         } => (
             "conflict",
-            String::new(),
             vec![ffi::UserSettingsDiagnosticDto {
                 code: "bootstrap_conflict".to_string(),
                 message: format!(
@@ -160,7 +149,6 @@ fn user_settings_prepare_interactive_startup(
         ),
         AutomaticBootstrapOutcome::Failed(error) => (
             "failed",
-            String::new(),
             vec![ffi::UserSettingsDiagnosticDto {
                 code: error.code().to_string(),
                 message: error.message().to_string(),
@@ -169,10 +157,8 @@ fn user_settings_prepare_interactive_startup(
     };
     ffi::InteractiveStartupSettingsDto {
         migration_status: migration.status,
-        migration_backup_path: migration.backup_path,
         migration_diagnostics: migration.diagnostics,
         bootstrap_status: bootstrap_status.to_string(),
-        bootstrap_revision,
         bootstrap_diagnostics,
         snapshot: user_settings_gui_snapshot_dto(&outcome.settings),
     }
@@ -304,20 +290,17 @@ fn user_settings_update_commit_outcome_dto(
     outcome: CoreUserSettingsUpdateCommitOutcome,
 ) -> ffi::UserSettingsCommitResultDto {
     match outcome {
-        CoreUserSettingsUpdateCommitOutcome::Committed {
-            settings,
-            diagnostics,
-        } => ffi::UserSettingsCommitResultDto {
-            status: "committed".to_string(),
-            revision: settings.revision().token(),
-            expected_revision: String::new(),
-            actual_revision: String::new(),
-            diagnostics: diagnostics.iter().map(update_diagnostic_dto).collect(),
-        },
+        CoreUserSettingsUpdateCommitOutcome::Committed { diagnostics, .. } => {
+            ffi::UserSettingsCommitResultDto {
+                status: "committed".to_string(),
+                expected_revision: String::new(),
+                actual_revision: String::new(),
+                diagnostics: diagnostics.iter().map(update_diagnostic_dto).collect(),
+            }
+        }
         CoreUserSettingsUpdateCommitOutcome::Rejected { diagnostics } => {
             ffi::UserSettingsCommitResultDto {
                 status: "rejected".to_string(),
-                revision: String::new(),
                 expected_revision: String::new(),
                 actual_revision: String::new(),
                 diagnostics: diagnostics.iter().map(update_diagnostic_dto).collect(),
@@ -328,7 +311,6 @@ fn user_settings_update_commit_outcome_dto(
             actual_revision,
         } => ffi::UserSettingsCommitResultDto {
             status: "conflict".to_string(),
-            revision: String::new(),
             expected_revision: expected_revision.token(),
             actual_revision: actual_revision.token(),
             diagnostics: Vec::new(),
@@ -388,7 +370,6 @@ fn user_settings_commit_frontend_geometry_transition(
     let Some(window) = GuiWindow::parse(&transition.tab) else {
         return Ok(ffi::UserSettingsCommitResultDto {
             status: "rejected".to_string(),
-            revision: String::new(),
             expected_revision: base_revision.to_string(),
             actual_revision: String::new(),
             diagnostics: vec![invalid_gui_window_diagnostic(&transition.tab)],
@@ -405,10 +386,9 @@ fn user_settings_commit_frontend_geometry_transition(
             height: transition.height,
         },
     ) {
-        Ok(CoreUserSettingsFrontendTransitionOutcome::Committed { settings }) => {
+        Ok(CoreUserSettingsFrontendTransitionOutcome::Committed { .. }) => {
             Ok(ffi::UserSettingsCommitResultDto {
                 status: "committed".to_string(),
-                revision: settings.revision().token(),
                 expected_revision: base_revision.to_string(),
                 actual_revision: String::new(),
                 diagnostics: Vec::new(),
@@ -417,7 +397,6 @@ fn user_settings_commit_frontend_geometry_transition(
         Ok(CoreUserSettingsFrontendTransitionOutcome::Rejected { diagnostics }) => {
             Ok(ffi::UserSettingsCommitResultDto {
                 status: "rejected".to_string(),
-                revision: String::new(),
                 expected_revision: base_revision.to_string(),
                 actual_revision: String::new(),
                 diagnostics: diagnostics.iter().map(update_diagnostic_dto).collect(),
@@ -428,7 +407,6 @@ fn user_settings_commit_frontend_geometry_transition(
             actual_revision,
         }) => Ok(ffi::UserSettingsCommitResultDto {
             status: "conflict".to_string(),
-            revision: String::new(),
             expected_revision: expected_revision.token(),
             actual_revision: actual_revision.token(),
             diagnostics: Vec::new(),
@@ -443,7 +421,6 @@ fn update_diagnostic_dto(
     diagnostic: &classic_user_settings_core::UpdateDiagnostic,
 ) -> ffi::UserSettingsUpdateDiagnosticDto {
     ffi::UserSettingsUpdateDiagnosticDto {
-        has_field_path: diagnostic.field_path().is_some(),
         field_path: diagnostic.field_path().unwrap_or_default().to_string(),
         code: diagnostic.code().to_string(),
         message: diagnostic.message().to_string(),
@@ -464,9 +441,6 @@ fn core_user_settings_update(update: &ffi::UserSettingsUpdateDto) -> CoreUserSet
     }
     if update.has_auto_switch_after_scan {
         core = core.with_auto_switch_after_scan(update.auto_switch_after_scan);
-    }
-    if update.has_managed_game {
-        core = core.with_managed_game(update.managed_game.clone());
     }
     if update.has_game_version_selection {
         core = core.with_game_version_selection(update.game_version_selection.clone());
@@ -514,21 +488,6 @@ fn core_user_settings_update(update: &ffi::UserSettingsUpdateDto) -> CoreUserSet
     if update.has_formid_value_lookup {
         core = core.with_formid_value_lookup(update.formid_value_lookup);
     }
-    if update.has_formid_databases {
-        let mut databases = update
-            .formid_database_games
-            .iter()
-            .cloned()
-            .map(|game| (game, Vec::new()))
-            .collect::<BTreeMap<_, _>>();
-        for entry in &update.formid_database_paths {
-            databases
-                .entry(entry.game.clone())
-                .or_default()
-                .push(entry.path.clone());
-        }
-        core = core.with_formid_databases(databases);
-    }
     if update.has_formid_database_save {
         core = core.with_formid_databases_for_game(
             update.formid_database_save_game.clone(),
@@ -552,13 +511,6 @@ fn core_user_settings_update(update: &ffi::UserSettingsUpdateDto) -> CoreUserSet
                 .then(|| update.custom_scan_input.clone()),
         );
     }
-    if update.has_papyrus_log_path {
-        core = core.with_papyrus_log_path(
-            update
-                .has_papyrus_log_path_value
-                .then(|| update.papyrus_log_path.clone()),
-        );
-    }
     if update.has_max_concurrent_scans {
         core = core.with_max_concurrent_scans(update.max_concurrent_scans);
     }
@@ -568,7 +520,6 @@ fn core_user_settings_update(update: &ffi::UserSettingsUpdateDto) -> CoreUserSet
 /// Returns a structured bridge-level rejection for a geometry tab token the core cannot name.
 fn invalid_gui_window_diagnostic(tab: &str) -> ffi::UserSettingsUpdateDiagnosticDto {
     ffi::UserSettingsUpdateDiagnosticDto {
-        has_field_path: true,
         field_path: "/UI/window_geometry".to_string(),
         code: "invalid_enum_gui_window".to_string(),
         message: format!(
@@ -631,11 +582,9 @@ mod ffi {
     /// Result of silently applying a required User Settings migration at startup.
     ///
     /// `status` is `not_required`, `applied`, `unavailable`, `conflict`, or `failed`.
-    /// `backup_path` is populated only for `applied`; `diagnostics` explains the
-    /// non-applied failure statuses and is empty otherwise.
+    /// `diagnostics` explains non-applied failure statuses and is empty otherwise.
     struct UserSettingsAutomaticMigrationDto {
         status: String,
-        backup_path: String,
         diagnostics: Vec<UserSettingsDiagnosticDto>,
     }
 
@@ -753,15 +702,11 @@ mod ffi {
     /// Result of preparing User Settings for an interactive frontend in one pass (ADR-0016).
     ///
     /// `migration_status` is `not_required`, `applied`, `unavailable`, `conflict`, or `failed`.
-    /// `migration_backup_path` is populated only when `migration_status` is `applied`.
     /// `bootstrap_status` is `not_required`, `bootstrapped`, `conflict`, or `failed`.
-    /// `bootstrap_revision` is populated only when `bootstrap_status` is `bootstrapped`.
     struct InteractiveStartupSettingsDto {
         migration_status: String,
-        migration_backup_path: String,
         migration_diagnostics: Vec<UserSettingsDiagnosticDto>,
         bootstrap_status: String,
-        bootstrap_revision: String,
         bootstrap_diagnostics: Vec<UserSettingsDiagnosticDto>,
         snapshot: GuiSettingsSnapshotDto,
     }
@@ -780,8 +725,7 @@ mod ffi {
     /// Caller-authored multi-field User Settings Update request.
     ///
     /// Each `has_*` flag distinguishes an omitted field from a requested false,
-    /// zero, empty mapping, or null optional string. FormID mappings are flattened
-    /// into game names plus path rows to avoid nested-vector CXX layouts.
+    /// zero, empty list, or null optional string.
     struct UserSettingsUpdateDto {
         has_update_check: bool,
         update_check: bool,
@@ -789,8 +733,6 @@ mod ffi {
         update_source: String,
         has_auto_switch_after_scan: bool,
         auto_switch_after_scan: bool,
-        has_managed_game: bool,
-        managed_game: String,
         has_game_version_selection: bool,
         game_version_selection: String,
         has_game_root: bool,
@@ -808,9 +750,6 @@ mod ffi {
         has_mods_folder: bool,
         has_mods_folder_value: bool,
         mods_folder: String,
-        has_papyrus_log_path: bool,
-        has_papyrus_log_path_value: bool,
-        papyrus_log_path: String,
         has_fcx_mode: bool,
         fcx_mode: bool,
         has_simplify_logs: bool,
@@ -819,9 +758,6 @@ mod ffi {
         show_statistics: bool,
         has_formid_value_lookup: bool,
         formid_value_lookup: bool,
-        has_formid_databases: bool,
-        formid_database_games: Vec<String>,
-        formid_database_paths: Vec<FormIdDatabasePathDto>,
         /// Requests the game-aware FormID database save
         /// (`UserSettingsUpdate::with_formid_databases_for_game`) for
         /// `formid_database_save_game`, replacing that game's rows with
@@ -844,8 +780,9 @@ mod ffi {
 
     /// One field-specific or commit-level update diagnostic: a rejection reason, or a
     /// non-rejecting effect report on a committed result.
+    ///
+    /// An empty `field_path` denotes a commit-level diagnostic with no specific field path.
     struct UserSettingsUpdateDiagnosticDto {
-        has_field_path: bool,
         field_path: String,
         code: String,
         message: String,
@@ -859,7 +796,6 @@ mod ffi {
     /// `committed`. Operational failures propagate as `rust::Error`.
     struct UserSettingsCommitResultDto {
         status: String,
-        revision: String,
         expected_revision: String,
         actual_revision: String,
         diagnostics: Vec<UserSettingsUpdateDiagnosticDto>,

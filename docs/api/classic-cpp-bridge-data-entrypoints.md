@@ -58,12 +58,23 @@ Rust-owned snapshots and commit outcomes into DTOs. The important workflows are:
     [ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md))
   - `frontend_state`: `FrontendStateDto` (`auto_switch_after_scan`,
     `window_geometry` of `WindowGeometryDto { tab, maximized, width, height }`)
-- run single-pass interactive User Settings startup (`user_settings_prepare_interactive_startup`)
-  for `classic-gui`, or silent startup migration alone (`user_settings_migrate_if_required`)
-  for non-interactive `classic-cli`
+- run single-pass interactive User Settings startup (`user_settings_prepare_interactive_startup`,
+  returning `InteractiveStartupSettingsDto { migration_status, migration_diagnostics,
+  bootstrap_status, bootstrap_diagnostics, snapshot }`) for `classic-gui`, or silent startup
+  migration alone (`user_settings_migrate_if_required`, returning
+  `UserSettingsAutomaticMigrationDto { status, diagnostics }`) for non-interactive `classic-cli`
 - validate and commit a revision-anchored post-consent update
   (`user_settings_commit_update`, where `"missing"` authorizes bootstrap-with-update)
-  or a one-shot non-interactive CLI flag write (`user_settings_commit_current`)
+  or a one-shot non-interactive CLI flag write (`user_settings_commit_current`), both sharing
+  the slimmed `UserSettingsUpdateDto` (the 18 actively written fields: `update_check`,
+  `update_source`, `auto_switch_after_scan`, `game_version_selection`, `game_root`,
+  `game_executable`, `documents_root`, `ini_folder`, `mods_folder`, `fcx_mode`,
+  `simplify_logs`, `show_statistics`, `formid_value_lookup`, game-aware `formid_database_save`,
+  `move_unsolved_logs`, `unsolved_logs_destination`, `custom_scan_input`, and
+  `max_concurrent_scans`) and returning `UserSettingsCommitResultDto { status,
+  expected_revision, actual_revision, diagnostics }` with
+  `UserSettingsUpdateDiagnosticDto { field_path, code, message }` (where an empty `field_path`
+  denotes a commit-level diagnostic without a specific field path)
 - commit one replay-safe GUI window geometry transition with a single Rust-owned
   conflict retry (`user_settings_commit_frontend_geometry_transition`)
 
@@ -72,12 +83,16 @@ Stateless preview exports (`user_settings_preview_update`, `user_settings_previe
 `user_settings_open_game_setup_settings`), `UserSettingsUpdatePreviewDto`, and
 `UserSettingsUpdateFieldDto` were retired under ADR-0013 and ADR-0016; pure
 `preview_update` / `preview_bootstrap` stay Rust-only in `classic-user-settings-core`.
-Conformance-era `UpdatePreferencesDto` fields (`original_content`,
-`has_original_content`, `has_schema_version`, `schema_major`, `schema_minor`)
-and TUI/unused `FrontendStateDto` fields (`tui_active_tab`,
-`tui_results_panel_width`, `tui_sort_ascending`, `auto_refresh_interval_ms`)
-were retired from `classic::settings` under ADR-0013 and locked out in
-`tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`).
+All 13 retired conformance-era fields across `UpdatePreferencesDto`, `FrontendStateDto`,
+`CrashLogScanSettingsDto`, and `UserSettingsUpdateDto` (`original_content`,
+`has_original_content`, `has_schema_version`, `schema_major`, `schema_minor`,
+`tui_active_tab`, `tui_results_panel_width`, `tui_sort_ascending`,
+`auto_refresh_interval_ms`, `formid_database_games`, `formid_database_paths`,
+`has_formid_databases`, `has_managed_game`) were retired from `classic::settings` under
+ADR-0013 and locked out in `tests/fixtures/crash_log_scan_run/manifest.json`
+(`forbiddenExports`), alongside the unread startup/commit/diagnostic fields
+(`backup_path`, `migration_backup_path`, `bootstrap_revision`, `has_papyrus_log_path`,
+`has_field_path`, and `UserSettingsCommitResultDto::revision`).
 
 The bridge never interprets raw first-party User Settings key paths. Unknown
 content is preserved by the Rust owner, and operational failures retain stable

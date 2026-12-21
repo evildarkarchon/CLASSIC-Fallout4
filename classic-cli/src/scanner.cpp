@@ -16,7 +16,6 @@
 #include "classic_cxx_bridge/message.h"
 #include "classic_cxx_bridge/runtime.h"
 #include "classic_cxx_bridge/scanner.h"
-#include "classic_cxx_bridge/settings.h"
 
 #include <chrono>
 #include <cstdio>
