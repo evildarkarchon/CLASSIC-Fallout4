@@ -40,15 +40,24 @@ Rust-owned snapshots and commit outcomes into DTOs. The important workflows are:
   or open every GUI-consumed group from one revision-cohesive
   `GuiSettingsSnapshotDto` (`user_settings_open_gui_settings`) and read-only
   Rust-owned published defaults (`user_settings_gui_published_defaults`).
-  `GuiSettingsSnapshotDto` keeps four cohesive nested groups
-  (`update_preferences` as `GuiUpdatePreferencesDto { update_check_enabled,
-  update_source }`, `crash_log_scan`, `game_setup`, and `frontend_state`) and
-  hoists `classification`, `revision`, `commit_eligibility`, and `diagnostics`
-  once at the snapshot root rather than duplicating them on each nested group.
-  On `GameSetupSettingsDto`, `has_resolved_papyrus_log` and
-  `resolved_papyrus_log` project the Rust-owned
-  `GameSetupSettings::resolved_papyrus_log_path()` result
-  ([ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md))
+  `GuiSettingsSnapshotDto` keeps four consumer-slimmed nested groups with no
+  unread `*_origin` provenance fields and hoists `classification`, `revision`,
+  `commit_eligibility`, and `diagnostics` once at the snapshot root:
+  - `update_preferences`: `GuiUpdatePreferencesDto { update_check_enabled, update_source }`
+  - `crash_log_scan`: `CrashLogScanSettingsDto` (`fcx_mode`, `simplify_logs`,
+    `show_statistics`, `formid_value_lookup`, Rust's game-aware
+    `scan_formid_database_paths` projection without raw stored FormID maps,
+    `move_unsolved_logs`, `has_unsolved_logs_destination`/`unsolved_logs_destination`,
+    `has_custom_scan_input`/`custom_scan_input`, `game_version_selection`,
+    `max_concurrent_scans`)
+  - `game_setup`: `GameSetupSettingsDto` (`managed_game`,
+    `has_game_root`/`game_root`, `has_game_executable`/`game_executable`,
+    `has_documents_root`/`documents_root`, `has_mods_root`/`mods_root`, and
+    `has_resolved_papyrus_log`/`resolved_papyrus_log` projecting the Rust-owned
+    `GameSetupSettings::resolved_papyrus_log_path()` result per
+    [ADR-0022](../adr/0022-deepen-papyrus-monitor-lifecycle-and-path-resolution.md))
+  - `frontend_state`: `FrontendStateDto` (`auto_switch_after_scan`,
+    `window_geometry` of `WindowGeometryDto { tab, maximized, width, height }`)
 - run single-pass interactive User Settings startup (`user_settings_prepare_interactive_startup`)
   for `classic-gui`, or silent startup migration alone (`user_settings_migrate_if_required`)
   for non-interactive `classic-cli`
@@ -65,6 +74,8 @@ Stateless preview exports (`user_settings_preview_update`, `user_settings_previe
 `preview_update` / `preview_bootstrap` stay Rust-only in `classic-user-settings-core`.
 Conformance-era `UpdatePreferencesDto` fields (`original_content`,
 `has_original_content`, `has_schema_version`, `schema_major`, `schema_minor`)
+and TUI/unused `FrontendStateDto` fields (`tui_active_tab`,
+`tui_results_panel_width`, `tui_sort_ascending`, `auto_refresh_interval_ms`)
 were retired from `classic::settings` under ADR-0013 and locked out in
 `tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`).
 

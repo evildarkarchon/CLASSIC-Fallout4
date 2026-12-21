@@ -913,7 +913,11 @@
           "has_original_content",
           "has_schema_version",
           "schema_major",
-          "schema_minor"
+          "schema_minor",
+          "tui_active_tab",
+          "tui_results_panel_width",
+          "tui_sort_ascending",
+          "auto_refresh_interval_ms"
         ]
       },
       {

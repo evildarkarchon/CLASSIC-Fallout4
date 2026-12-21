@@ -130,50 +130,49 @@ fn test_user_settings_frontend_state_bridge_maps_canonical_fixture() {
     install_user_settings_fixture(root.path(), "gui_geometry.yaml");
 
     let snapshot = user_settings_open_gui_settings(&root.path().display().to_string());
-    let frontend = &snapshot.frontend_state;
+    let ffi::FrontendStateDto {
+        auto_switch_after_scan,
+        window_geometry,
+    } = snapshot.frontend_state;
 
-    assert!(frontend.auto_switch_after_scan);
-    assert_eq!(frontend.auto_switch_after_scan_origin, "document");
-    assert_eq!(frontend.auto_refresh_interval_ms, 5_000);
-    assert_eq!(frontend.auto_refresh_interval_ms_origin, "document");
-    assert_eq!(frontend.window_geometry.len(), 4);
+    assert!(auto_switch_after_scan);
+    assert_eq!(window_geometry.len(), 4);
     assert_eq!(
-        frontend
-            .window_geometry
+        window_geometry
             .iter()
             .map(|geometry| geometry.tab.as_str())
             .collect::<Vec<_>>(),
         vec!["main_tab", "backups_tab", "articles_tab", "results_tab"]
     );
 
-    let main = &frontend.window_geometry[0];
-    assert_eq!((main.width, main.height, main.maximized), (705, 641, false));
-    assert_eq!(main.width_origin, "document");
-    assert_eq!(main.height_origin, "document");
-    assert_eq!(main.maximized_origin, "document");
+    let ffi::WindowGeometryDto {
+        tab: main_tab,
+        maximized: main_maximized,
+        width: main_width,
+        height: main_height,
+    } = &window_geometry[0];
+    assert_eq!(main_tab, "main_tab");
+    assert_eq!(
+        (*main_width, *main_height, *main_maximized),
+        (705, 641, false)
+    );
 
-    let backups = &frontend.window_geometry[1];
+    let backups = &window_geometry[1];
     assert_eq!(
         (backups.width, backups.height, backups.maximized),
         (750, 580, false)
     );
-    let articles = &frontend.window_geometry[2];
+    let articles = &window_geometry[2];
     assert_eq!(
         (articles.width, articles.height, articles.maximized),
         (550, 350, false)
     );
-    let results = &frontend.window_geometry[3];
+    let results = &window_geometry[3];
     assert_eq!(
         (results.width, results.height, results.maximized),
         (750, 450, true)
     );
 
-    assert_eq!(frontend.tui_active_tab, 0);
-    assert_eq!(frontend.tui_active_tab_origin, "default");
-    assert_eq!(frontend.tui_results_panel_width, 30);
-    assert_eq!(frontend.tui_results_panel_width_origin, "default");
-    assert!(!frontend.tui_sort_ascending);
-    assert_eq!(frontend.tui_sort_ascending_origin, "default");
     assert_eq!(snapshot.classification, "current");
     assert!(snapshot.revision.starts_with("sha256:"));
     assert_eq!(snapshot.commit_eligibility, "eligible");
@@ -193,13 +192,8 @@ fn test_user_settings_frontend_state_bridge_preserves_invalid_fixture_fallbacks(
         .find(|geometry| geometry.tab == "main_tab")
         .expect("main-tab geometry");
 
+    assert!(frontend.auto_switch_after_scan);
     assert_eq!((main.width, main.height, main.maximized), (640, 500, false));
-    assert_eq!(main.width_origin, "degraded_fallback");
-    assert_eq!(main.height_origin, "document");
-    assert_eq!(main.maximized_origin, "degraded_fallback");
-    assert_eq!(frontend.auto_switch_after_scan_origin, "default");
-    assert_eq!(frontend.auto_refresh_interval_ms_origin, "default");
-    assert_eq!(frontend.tui_active_tab_origin, "default");
     assert_eq!(snapshot.classification, "current");
     assert!(snapshot.revision.starts_with("sha256:"));
     assert_eq!(snapshot.commit_eligibility, "eligible");
@@ -271,7 +265,7 @@ fn empty_user_settings_update() -> ffi::UserSettingsUpdateDto {
 }
 
 #[test]
-fn test_user_settings_game_setup_snapshot_preserves_paths_origins_and_alias_diagnostics() {
+fn test_user_settings_game_setup_snapshot_preserves_paths_and_alias_diagnostics() {
     let root = tempfile::tempdir().unwrap();
     let content = concat!(
         "schema_version: \"1.0\"\n",
@@ -291,45 +285,41 @@ fn test_user_settings_game_setup_snapshot_preserves_paths_origins_and_alias_diag
     std::fs::write(root.path().join("CLASSIC Settings.yaml"), content).unwrap();
 
     let snapshot = user_settings_open_gui_settings(&root.path().display().to_string());
-    let setup = &snapshot.game_setup;
+    let ffi::GameSetupSettingsDto {
+        managed_game,
+        has_game_root,
+        game_root,
+        has_game_executable,
+        game_executable,
+        has_documents_root,
+        documents_root,
+        has_mods_root,
+        mods_root,
+        has_resolved_papyrus_log,
+        resolved_papyrus_log,
+    } = snapshot.game_setup;
 
-    assert_eq!(setup.managed_game, "Fallout4VR");
-    assert_eq!(setup.managed_game_origin, "document");
-    assert_eq!(setup.game_version_selection, "VR");
-    assert_eq!(setup.game_version_selection_origin, "document");
-    assert!(setup.has_game_root);
-    assert_eq!(setup.game_root, r"C:\Games\Fallout 4 VR");
-    assert_eq!(setup.game_root_origin, "document");
-    assert!(setup.has_game_executable);
-    assert_eq!(setup.game_executable, "D:/Games/Fallout4VR.exe");
-    assert_eq!(setup.game_executable_origin, "document");
-    assert!(setup.has_documents_root);
+    assert_eq!(managed_game, "Fallout4VR");
+    assert_eq!(snapshot.crash_log_scan.game_version_selection, "VR");
+    assert!(has_game_root);
+    assert_eq!(game_root, r"C:\Games\Fallout 4 VR");
+    assert!(has_game_executable);
+    assert_eq!(game_executable, "D:/Games/Fallout4VR.exe");
+    assert!(has_documents_root);
     assert_eq!(
-        setup.documents_root,
+        documents_root,
         "C:/Users/Test/Documents/My Games/Fallout4VR"
     );
-    assert_eq!(setup.documents_root_origin, "document");
-    assert!(setup.has_ini_folder);
+    assert!(has_mods_root);
+    assert_eq!(mods_root, "E:/Canonical Mods");
+    assert!(snapshot.crash_log_scan.has_custom_scan_input);
     assert_eq!(
-        setup.ini_folder,
-        "C:/Users/Test/Documents/My Games/Fallout4VR"
+        snapshot.crash_log_scan.custom_scan_input,
+        "G:/Canonical Crash Logs"
     );
-    assert_eq!(setup.ini_folder_origin, "document");
-    assert!(setup.has_mods_root);
-    assert_eq!(setup.mods_root, "E:/Canonical Mods");
-    assert_eq!(setup.mods_root_origin, "document");
-    assert!(setup.has_custom_scan_input);
-    assert_eq!(setup.custom_scan_input, "G:/Canonical Crash Logs");
-    assert_eq!(setup.custom_scan_input_origin, "document");
-    assert!(setup.has_papyrus_log);
+    assert!(has_resolved_papyrus_log);
     assert_eq!(
-        setup.papyrus_log,
-        "C:/Users/Test/Documents/My Games/Fallout4VR/Logs/Script/Papyrus.0.log"
-    );
-    assert_eq!(setup.papyrus_log_origin, "document");
-    assert!(setup.has_resolved_papyrus_log);
-    assert_eq!(
-        setup.resolved_papyrus_log,
+        resolved_papyrus_log,
         "C:/Users/Test/Documents/My Games/Fallout4VR/Logs/Script/Papyrus.0.log"
     );
     assert_eq!(snapshot.classification, "current");
@@ -371,7 +361,6 @@ fn test_game_setup_dto_projects_resolved_papyrus_log_override_fallback_and_absen
     )
     .unwrap();
     let fallback = user_settings_open_gui_settings(&root.path().display().to_string()).game_setup;
-    assert!(!fallback.has_papyrus_log);
     assert!(fallback.has_resolved_papyrus_log);
     assert_eq!(
         std::path::PathBuf::from(&fallback.resolved_papyrus_log),
@@ -393,13 +382,12 @@ fn test_game_setup_dto_projects_resolved_papyrus_log_override_fallback_and_absen
     )
     .unwrap();
     let explicit = user_settings_open_gui_settings(&root.path().display().to_string()).game_setup;
-    assert!(explicit.has_papyrus_log);
     assert!(explicit.has_resolved_papyrus_log);
     assert_eq!(explicit.resolved_papyrus_log, "E:/CustomLogs/Papyrus.0.log");
 }
 
 #[test]
-fn test_user_settings_crash_log_scan_snapshot_is_typed_and_preserves_origins() {
+fn test_user_settings_crash_log_scan_snapshot_is_typed_and_projects_scan_fields() {
     let root = tempfile::tempdir().unwrap();
     let content = concat!(
         "schema_version: \"1.0\"\n",
@@ -422,28 +410,45 @@ fn test_user_settings_crash_log_scan_snapshot_is_typed_and_preserves_origins() {
     std::fs::write(root.path().join("CLASSIC Settings.yaml"), content).unwrap();
 
     let snapshot = user_settings_open_gui_settings(&root.path().display().to_string());
-    let scan = &snapshot.crash_log_scan;
+    let ffi::CrashLogScanSettingsDto {
+        fcx_mode,
+        simplify_logs,
+        show_statistics,
+        formid_value_lookup,
+        scan_formid_database_paths,
+        move_unsolved_logs,
+        has_unsolved_logs_destination,
+        unsolved_logs_destination,
+        has_custom_scan_input,
+        custom_scan_input,
+        game_version_selection,
+        max_concurrent_scans,
+    } = snapshot.crash_log_scan;
 
-    assert!(scan.fcx_mode);
-    assert_eq!(scan.fcx_mode_origin, "document");
-    assert!(!scan.simplify_logs);
-    assert_eq!(scan.simplify_logs_origin, "document");
-    assert!(scan.show_statistics);
-    assert!(scan.formid_value_lookup);
-    assert_eq!(scan.formid_database_games, vec!["Fallout4"]);
-    assert_eq!(scan.formid_database_paths.len(), 2);
-    assert_eq!(scan.formid_database_paths[0].game, "Fallout4");
-    assert_eq!(scan.formid_database_paths[0].path, "databases/Fallout4.db");
-    assert_eq!(scan.formid_databases_origin, "document");
-    assert!(!scan.move_unsolved_logs);
-    assert!(scan.has_unsolved_logs_destination);
-    assert_eq!(scan.unsolved_logs_destination, "D:/CLASSIC/Unsolved");
-    assert!(scan.has_custom_scan_input);
-    assert_eq!(scan.custom_scan_input, "E:/Crash Logs");
-    assert_eq!(scan.game_version_selection, "NextGen");
-    assert_eq!(scan.game_version_selection_origin, "document");
-    assert_eq!(scan.max_concurrent_scans, 6);
-    assert_eq!(scan.max_concurrent_scans_origin, "document");
+    assert!(fcx_mode);
+    assert!(!simplify_logs);
+    assert!(show_statistics);
+    assert!(formid_value_lookup);
+    let scan_rows = scan_formid_database_paths
+        .iter()
+        .map(|row| (row.game.as_str(), row.path.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        scan_rows,
+        vec![
+            ("Fallout4", "databases/Fallout4.db"),
+            ("Fallout4", "D:/Databases/Community.db"),
+            ("Fallout4VR", "databases/Fallout4.db"),
+            ("Fallout4VR", "D:/Databases/Community.db"),
+        ]
+    );
+    assert!(!move_unsolved_logs);
+    assert!(has_unsolved_logs_destination);
+    assert_eq!(unsolved_logs_destination, "D:/CLASSIC/Unsolved");
+    assert!(has_custom_scan_input);
+    assert_eq!(custom_scan_input, "E:/Crash Logs");
+    assert_eq!(game_version_selection, "NextGen");
+    assert_eq!(max_concurrent_scans, 6);
     assert_eq!(snapshot.classification, "current");
     assert_eq!(snapshot.commit_eligibility, "eligible");
     assert!(snapshot.revision.starts_with("sha256:"));
@@ -508,9 +513,8 @@ fn test_user_settings_vr_formid_save_reports_the_legacy_key_removal_on_commit() 
     assert!(committed.revision.starts_with("sha256:"));
     assert_eq!(codes(&committed.diagnostics), expected);
     let reopened = user_settings_open_gui_settings(&root_string).crash_log_scan;
-    assert_eq!(reopened.formid_database_games, vec!["Fallout4", "Skyrim"]);
     let rows = reopened
-        .formid_database_paths
+        .scan_formid_database_paths
         .iter()
         .map(|row| (row.game.as_str(), row.path.as_str()))
         .collect::<Vec<_>>();
@@ -518,9 +522,13 @@ fn test_user_settings_vr_formid_save_reports_the_legacy_key_removal_on_commit() 
         rows,
         vec![
             ("Fallout4", "D:/VR.db"),
-            ("Skyrim", "databases/Skyrim FormIDs.db")
+            ("Fallout4VR", "D:/VR.db"),
+            ("Skyrim", "databases/Skyrim FormIDs.db"),
         ]
     );
+    let persisted = std::fs::read_to_string(root.path().join("CLASSIC Settings.yaml")).unwrap();
+    assert!(!persisted.contains("Fallout4VR:"));
+    assert!(persisted.contains("D:/VR.db"));
 }
 
 #[test]
@@ -773,14 +781,19 @@ fn test_user_settings_commit_update_maps_all_game_setup_fields() {
         setup.documents_root,
         "C:/Users/Test/Documents/My Games/Fallout4VR"
     );
-    assert_eq!(
-        setup.ini_folder,
-        "C:/Users/Test/Documents/My Games/Fallout4VR"
-    );
     assert_eq!(setup.mods_root, "E:/Mod Staging/Fallout4VR");
+    assert!(setup.has_resolved_papyrus_log);
     assert_eq!(
-        setup.papyrus_log,
+        setup.resolved_papyrus_log,
         "C:/Users/Test/Documents/My Games/Fallout4VR/Logs/Script/Papyrus.0.log"
+    );
+    let persisted = std::fs::read_to_string(root.path().join("CLASSIC Settings.yaml")).unwrap();
+    assert!(
+        persisted.lines().any(|line| {
+            line.trim_start().starts_with("INI Folder Path:")
+                && line.contains("C:/Users/Test/Documents/My Games/Fallout4VR")
+        }),
+        "expected persisted INI Folder Path in YAML:\n{persisted}"
     );
 }
 
@@ -888,12 +901,17 @@ fn test_user_settings_commit_update_applies_only_requested_fields_and_preserves_
     let reopened = user_settings_open_gui_settings(&root_string).crash_log_scan;
     assert_eq!(reopened.game_version_selection, "Original");
     assert!(reopened.fcx_mode);
-    assert_eq!(reopened.formid_database_games, vec!["Fallout4"]);
-    assert_eq!(reopened.formid_database_paths.len(), 1);
-    assert_eq!(reopened.formid_database_paths[0].game, "Fallout4");
+    let scan_rows = reopened
+        .scan_formid_database_paths
+        .iter()
+        .map(|row| (row.game.as_str(), row.path.as_str()))
+        .collect::<Vec<_>>();
     assert_eq!(
-        reopened.formid_database_paths[0].path,
-        "databases/Replacement.db"
+        scan_rows,
+        vec![
+            ("Fallout4", "databases/Replacement.db"),
+            ("Fallout4VR", "databases/Replacement.db"),
+        ]
     );
     assert_eq!(reopened.max_concurrent_scans, 8);
     let persisted = std::fs::read_to_string(&settings_path).unwrap();

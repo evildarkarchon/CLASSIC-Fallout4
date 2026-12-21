@@ -115,7 +115,7 @@ constexpr std::string_view UNKNOWN_ENTRIES =
 
 // ── user-settings.defaults ──────────────────────────────────────────────────
 
-TEST_CASE("CXX user_settings_gui_published_defaults exposes every default value and origin",
+TEST_CASE("CXX user_settings_gui_published_defaults exposes every default value",
           "[bridge][user-settings][defaults]") {
     const auto snapshot = settings::user_settings_gui_published_defaults();
 
@@ -128,57 +128,30 @@ TEST_CASE("CXX user_settings_gui_published_defaults exposes every default value 
     REQUIRE(std::string(snapshot.update_preferences.update_source) == "GitHub");
 
     REQUIRE_FALSE(snapshot.crash_log_scan.fcx_mode);
-    REQUIRE(std::string(snapshot.crash_log_scan.fcx_mode_origin) == "default");
     REQUIRE_FALSE(snapshot.crash_log_scan.simplify_logs);
-    REQUIRE(std::string(snapshot.crash_log_scan.simplify_logs_origin) == "default");
     REQUIRE_FALSE(snapshot.crash_log_scan.show_statistics);
-    REQUIRE(std::string(snapshot.crash_log_scan.show_statistics_origin) == "default");
     REQUIRE_FALSE(snapshot.crash_log_scan.formid_value_lookup);
-    REQUIRE(std::string(snapshot.crash_log_scan.formid_value_lookup_origin) == "default");
-    REQUIRE(snapshot.crash_log_scan.formid_database_games.empty());
-    REQUIRE(snapshot.crash_log_scan.formid_database_paths.empty());
-    REQUIRE(std::string(snapshot.crash_log_scan.formid_databases_origin) == "default");
+    REQUIRE(snapshot.crash_log_scan.scan_formid_database_paths.empty());
     REQUIRE(snapshot.crash_log_scan.move_unsolved_logs == true);
-    REQUIRE(std::string(snapshot.crash_log_scan.move_unsolved_logs_origin) == "default");
     REQUIRE_FALSE(snapshot.crash_log_scan.has_unsolved_logs_destination);
-    REQUIRE(std::string(snapshot.crash_log_scan.unsolved_logs_destination_origin) == "default");
     REQUIRE_FALSE(snapshot.crash_log_scan.has_custom_scan_input);
-    REQUIRE(std::string(snapshot.crash_log_scan.custom_scan_input_origin) == "default");
     REQUIRE(std::string(snapshot.crash_log_scan.game_version_selection) == "auto");
-    REQUIRE(std::string(snapshot.crash_log_scan.game_version_selection_origin) == "default");
     REQUIRE(snapshot.crash_log_scan.max_concurrent_scans == 0u);
-    REQUIRE(std::string(snapshot.crash_log_scan.max_concurrent_scans_origin) == "default");
 
     REQUIRE(std::string(snapshot.game_setup.managed_game) == "Fallout4");
-    REQUIRE(std::string(snapshot.game_setup.managed_game_origin) == "default");
-    REQUIRE(std::string(snapshot.game_setup.game_version_selection) == "auto");
-    REQUIRE(std::string(snapshot.game_setup.game_version_selection_origin) == "default");
     REQUIRE_FALSE(snapshot.game_setup.has_game_root);
     REQUIRE_FALSE(snapshot.game_setup.has_game_executable);
     REQUIRE_FALSE(snapshot.game_setup.has_documents_root);
-    REQUIRE_FALSE(snapshot.game_setup.has_ini_folder);
     REQUIRE_FALSE(snapshot.game_setup.has_mods_root);
-    REQUIRE_FALSE(snapshot.game_setup.has_custom_scan_input);
-    REQUIRE_FALSE(snapshot.game_setup.has_papyrus_log);
     REQUIRE_FALSE(snapshot.game_setup.has_resolved_papyrus_log);
     REQUIRE(std::string(snapshot.game_setup.resolved_papyrus_log).empty());
 
     REQUIRE(snapshot.frontend_state.auto_switch_after_scan == true);
-    REQUIRE(std::string(snapshot.frontend_state.auto_switch_after_scan_origin) == "default");
-    REQUIRE(snapshot.frontend_state.auto_refresh_interval_ms == 5000u);
-    REQUIRE(std::string(snapshot.frontend_state.auto_refresh_interval_ms_origin) == "default");
-    REQUIRE(snapshot.frontend_state.tui_active_tab == 0u);
-    REQUIRE(std::string(snapshot.frontend_state.tui_active_tab_origin) == "default");
-    REQUIRE(snapshot.frontend_state.tui_results_panel_width == 30u);
-    REQUIRE(std::string(snapshot.frontend_state.tui_results_panel_width_origin) == "default");
-    REQUIRE_FALSE(snapshot.frontend_state.tui_sort_ascending);
-    REQUIRE(std::string(snapshot.frontend_state.tui_sort_ascending_origin) == "default");
 
     const auto& main_tab = window_geometry_for_tab(snapshot, "main_tab");
     REQUIRE_FALSE(main_tab.maximized);
     REQUIRE(main_tab.width == 640u);
     REQUIRE(main_tab.height == 500u);
-    REQUIRE(std::string(main_tab.width_origin) == "default");
 
     const auto& backups_tab = window_geometry_for_tab(snapshot, "backups_tab");
     REQUIRE(backups_tab.width == 750u);
@@ -459,11 +432,15 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
         REQUIRE(reopened.crash_log_scan.max_concurrent_scans == 4u);
         REQUIRE(std::string(reopened.game_setup.game_root) == "D:/Games/Fallout4");
         REQUIRE(std::string(reopened.game_setup.mods_root) == "D:/Mods");
-        REQUIRE(std::string(reopened.game_setup.papyrus_log) == "D:/Logs/Papyrus.0.log");
         REQUIRE(reopened.game_setup.has_resolved_papyrus_log);
         REQUIRE(std::string(reopened.game_setup.resolved_papyrus_log) == "D:/Logs/Papyrus.0.log");
-        REQUIRE(formid_rows_for_game(reopened.crash_log_scan.formid_database_paths, "Fallout4") ==
+        REQUIRE(formid_rows_for_game(reopened.crash_log_scan.scan_formid_database_paths, "Fallout4") ==
                 std::vector<std::string>{"D:/Data/forms.db"});
+        REQUIRE(formid_rows_for_game(reopened.crash_log_scan.scan_formid_database_paths, "Fallout4VR") ==
+                std::vector<std::string>{"D:/Data/forms.db"});
+        const auto persisted = read_bytes(temp.path() / "CLASSIC Settings.yaml");
+        REQUIRE(persisted.find("INI Folder Path:") != std::string::npos);
+        REQUIRE(persisted.find("D:/INI") != std::string::npos);
     }
 
     SECTION("resolved_papyrus_log falls back to documents_root when explicit papyrus_log is absent") {
@@ -474,7 +451,6 @@ TEST_CASE("CXX user_settings_commit_update enforces validation, revision conflic
                     "  Documents Folder Path: 'D:/Documents/My Games/Fallout4'\n");
 
         const auto snapshot = settings::user_settings_open_gui_settings(temp.path().string());
-        REQUIRE_FALSE(snapshot.game_setup.has_papyrus_log);
         REQUIRE(snapshot.game_setup.has_resolved_papyrus_log);
         REQUIRE(fs::path(std::string(snapshot.game_setup.resolved_papyrus_log)) ==
                 fs::path("D:/Documents/My Games/Fallout4") / "Logs" / "Script" / "Papyrus.0.log");

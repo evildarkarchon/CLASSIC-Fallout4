@@ -183,8 +183,6 @@ fn user_settings_crash_log_scan_settings_dto(
     settings: &UserSettings,
 ) -> ffi::CrashLogScanSettingsDto {
     let scan = settings.crash_log_scan_settings();
-    let (formid_database_games, formid_database_paths) =
-        flatten_formid_databases(scan.formid_databases());
     let (has_unsolved_logs_destination, unsolved_logs_destination) = scan
         .unsolved_logs_destination()
         .map_or((false, String::new()), |value| (true, value.to_string()));
@@ -194,32 +192,17 @@ fn user_settings_crash_log_scan_settings_dto(
 
     ffi::CrashLogScanSettingsDto {
         fcx_mode: scan.fcx_mode(),
-        fcx_mode_origin: scan.fcx_mode_origin().as_str().to_string(),
         simplify_logs: scan.simplify_logs(),
-        simplify_logs_origin: scan.simplify_logs_origin().as_str().to_string(),
         show_statistics: scan.show_statistics(),
-        show_statistics_origin: scan.show_statistics_origin().as_str().to_string(),
         formid_value_lookup: scan.formid_value_lookup(),
-        formid_value_lookup_origin: scan.formid_value_lookup_origin().as_str().to_string(),
-        formid_database_games,
-        formid_database_paths,
-        formid_databases_origin: scan.formid_databases_origin().as_str().to_string(),
         scan_formid_database_paths: scan_formid_database_paths(scan),
         move_unsolved_logs: scan.move_unsolved_logs(),
-        move_unsolved_logs_origin: scan.move_unsolved_logs_origin().as_str().to_string(),
         has_unsolved_logs_destination,
         unsolved_logs_destination,
-        unsolved_logs_destination_origin: scan
-            .unsolved_logs_destination_origin()
-            .as_str()
-            .to_string(),
         has_custom_scan_input,
         custom_scan_input,
-        custom_scan_input_origin: scan.custom_scan_input_origin().as_str().to_string(),
         game_version_selection: scan.game_version_selection().as_str().to_string(),
-        game_version_selection_origin: scan.game_version_selection_origin().as_str().to_string(),
         max_concurrent_scans: scan.max_concurrent_scans(),
-        max_concurrent_scans_origin: scan.max_concurrent_scans_origin().as_str().to_string(),
     }
 }
 
@@ -235,17 +218,8 @@ fn user_settings_game_setup_settings_dto(settings: &UserSettings) -> ffi::GameSe
     let (has_documents_root, documents_root) = setup
         .documents_root()
         .map_or((false, String::new()), |value| (true, value.to_string()));
-    let (has_ini_folder, ini_folder) = setup
-        .ini_folder()
-        .map_or((false, String::new()), |value| (true, value.to_string()));
     let (has_mods_root, mods_root) = setup
         .mods_root()
-        .map_or((false, String::new()), |value| (true, value.to_string()));
-    let (has_custom_scan_input, custom_scan_input) = setup
-        .custom_scan_input()
-        .map_or((false, String::new()), |value| (true, value.to_string()));
-    let (has_papyrus_log, papyrus_log) = setup
-        .papyrus_log()
         .map_or((false, String::new()), |value| (true, value.to_string()));
     let (has_resolved_papyrus_log, resolved_papyrus_log) = setup
         .resolved_papyrus_log_path()
@@ -255,30 +229,14 @@ fn user_settings_game_setup_settings_dto(settings: &UserSettings) -> ffi::GameSe
 
     ffi::GameSetupSettingsDto {
         managed_game: setup.managed_game().as_str().to_string(),
-        managed_game_origin: setup.managed_game_origin().as_str().to_string(),
-        game_version_selection: setup.game_version_selection().as_str().to_string(),
-        game_version_selection_origin: setup.game_version_selection_origin().as_str().to_string(),
         has_game_root,
         game_root,
-        game_root_origin: setup.game_root_origin().as_str().to_string(),
         has_game_executable,
         game_executable,
-        game_executable_origin: setup.game_executable_origin().as_str().to_string(),
         has_documents_root,
         documents_root,
-        documents_root_origin: setup.documents_root_origin().as_str().to_string(),
-        has_ini_folder,
-        ini_folder,
-        ini_folder_origin: setup.ini_folder_origin().as_str().to_string(),
         has_mods_root,
         mods_root,
-        mods_root_origin: setup.mods_root_origin().as_str().to_string(),
-        has_custom_scan_input,
-        custom_scan_input,
-        custom_scan_input_origin: setup.custom_scan_input_origin().as_str().to_string(),
-        has_papyrus_log,
-        papyrus_log,
-        papyrus_log_origin: setup.papyrus_log_origin().as_str().to_string(),
         has_resolved_papyrus_log,
         resolved_papyrus_log,
     }
@@ -289,31 +247,15 @@ fn user_settings_frontend_state_dto(settings: &UserSettings) -> ffi::FrontendSta
     let frontend = settings.frontend_state();
     let preferences = frontend.preferences();
     let geometry = frontend.window_geometry();
-    let tui = frontend.tui();
 
     ffi::FrontendStateDto {
         auto_switch_after_scan: preferences.auto_switch_after_scan(),
-        auto_switch_after_scan_origin: preferences
-            .auto_switch_after_scan_origin()
-            .as_str()
-            .to_string(),
-        auto_refresh_interval_ms: preferences.auto_refresh_interval_ms(),
-        auto_refresh_interval_ms_origin: preferences
-            .auto_refresh_interval_ms_origin()
-            .as_str()
-            .to_string(),
         window_geometry: vec![
             frontend_window_geometry_dto("main_tab", geometry.main_tab()),
             frontend_window_geometry_dto("backups_tab", geometry.backups_tab()),
             frontend_window_geometry_dto("articles_tab", geometry.articles_tab()),
             frontend_window_geometry_dto("results_tab", geometry.results_tab()),
         ],
-        tui_active_tab: tui.active_tab(),
-        tui_active_tab_origin: tui.active_tab_origin().as_str().to_string(),
-        tui_results_panel_width: tui.results_panel_width(),
-        tui_results_panel_width_origin: tui.results_panel_width_origin().as_str().to_string(),
-        tui_sort_ascending: tui.sort_ascending(),
-        tui_sort_ascending_origin: tui.sort_ascending_origin().as_str().to_string(),
     }
 }
 
@@ -352,11 +294,8 @@ fn frontend_window_geometry_dto(tab: &str, geometry: &WindowGeometry) -> ffi::Wi
     ffi::WindowGeometryDto {
         tab: tab.to_string(),
         maximized: geometry.maximized(),
-        maximized_origin: geometry.maximized_origin().as_str().to_string(),
         width: geometry.width(),
-        width_origin: geometry.width_origin().as_str().to_string(),
         height: geometry.height(),
-        height_origin: geometry.height_origin().as_str().to_string(),
     }
 }
 
@@ -638,24 +577,6 @@ fn invalid_gui_window_diagnostic(tab: &str) -> ffi::UserSettingsUpdateDiagnostic
     }
 }
 
-/// Flattens game-keyed FormID paths into CXX-safe rows while retaining games whose
-/// configured path list is empty.
-fn flatten_formid_databases(
-    databases: &BTreeMap<String, Vec<String>>,
-) -> (Vec<String>, Vec<ffi::FormIdDatabasePathDto>) {
-    let games = databases.keys().cloned().collect();
-    let paths = databases
-        .iter()
-        .flat_map(|(game, paths)| {
-            paths.iter().map(|path| ffi::FormIdDatabasePathDto {
-                game: game.clone(),
-                path: path.clone(),
-            })
-        })
-        .collect();
-    (games, paths)
-}
-
 /// Projects the Rust-owned game-aware scan read for every supported game as CXX-safe rows.
 ///
 /// Each game's rows come from `CrashLogScanSettings::formid_databases_for_game`, so the
@@ -743,82 +664,52 @@ mod ffi {
 
     /// One flattened FormID database path row.
     ///
-    /// `CrashLogScanSettingsDto::formid_database_games` separately retains
-    /// configured games whose path list is empty. This avoids CXX's unsupported
-    /// `Vec<StructWithVec>` shape while preserving the complete Rust mapping.
+    /// Pairs a game identifier with one FormID database path to avoid CXX's
+    /// unsupported `Vec<StructWithVec>` layout.
     struct FormIdDatabasePathDto {
         game: String,
         path: String,
     }
 
-    /// Safety-adjusted Crash Log Scan settings plus their source provenance.
+    /// Safety-adjusted Crash Log Scan settings consumed by the native GUI.
     ///
     /// Optional strings use explicit presence flags. Snapshot-level metadata and
     /// open-time diagnostics live once on `GuiSettingsSnapshotDto`.
     struct CrashLogScanSettingsDto {
         fcx_mode: bool,
-        fcx_mode_origin: String,
         simplify_logs: bool,
-        simplify_logs_origin: String,
         show_statistics: bool,
-        show_statistics_origin: String,
         formid_value_lookup: bool,
-        formid_value_lookup_origin: String,
-        formid_database_games: Vec<String>,
-        formid_database_paths: Vec<FormIdDatabasePathDto>,
-        formid_databases_origin: String,
         /// FormID database rows that apply to each supported game's Crash Log Scan.
         ///
         /// Rust applies the game-aware read rule (`formid_databases_for_game`): a Fallout 4 VR
         /// row set is the shared `Fallout4` rows followed by legacy `Fallout4VR` rows,
         /// de-duplicated; every other game carries its own rows exactly. Rows are grouped in
-        /// supported-game order. Scan launch selects rows whose `game` equals the scanned game
-        /// and must never read `formid_database_paths` for that purpose.
+        /// supported-game order.
         scan_formid_database_paths: Vec<FormIdDatabasePathDto>,
         move_unsolved_logs: bool,
-        move_unsolved_logs_origin: String,
         has_unsolved_logs_destination: bool,
         unsolved_logs_destination: String,
-        unsolved_logs_destination_origin: String,
         has_custom_scan_input: bool,
         custom_scan_input: String,
-        custom_scan_input_origin: String,
         game_version_selection: String,
-        game_version_selection_origin: String,
         max_concurrent_scans: u32,
-        max_concurrent_scans_origin: String,
     }
 
-    /// Preservation-aware Game Setup settings plus per-field source provenance.
+    /// Preservation-aware Game Setup settings consumed by the native GUI.
     ///
     /// Optional path strings use explicit presence flags, remain byte-for-byte
     /// unchanged from valid persisted YAML, and are never normalized by the bridge.
     struct GameSetupSettingsDto {
         managed_game: String,
-        managed_game_origin: String,
-        game_version_selection: String,
-        game_version_selection_origin: String,
         has_game_root: bool,
         game_root: String,
-        game_root_origin: String,
         has_game_executable: bool,
         game_executable: String,
-        game_executable_origin: String,
         has_documents_root: bool,
         documents_root: String,
-        documents_root_origin: String,
-        has_ini_folder: bool,
-        ini_folder: String,
-        ini_folder_origin: String,
         has_mods_root: bool,
         mods_root: String,
-        mods_root_origin: String,
-        has_custom_scan_input: bool,
-        custom_scan_input: String,
-        custom_scan_input_origin: String,
-        has_papyrus_log: bool,
-        papyrus_log: String,
-        papyrus_log_origin: String,
         has_resolved_papyrus_log: bool,
         resolved_papyrus_log: String,
     }
@@ -826,34 +717,21 @@ mod ffi {
     /// Widget-independent geometry for one maintained GUI tab.
     ///
     /// `tab` is one of `main_tab`, `backups_tab`, `articles_tab`, or
-    /// `results_tab`. Each value is already defaulted or safely degraded by Rust;
-    /// the origin token tells C++ whether it came from the document.
+    /// `results_tab`. Each value is already defaulted or safely degraded by Rust.
     struct WindowGeometryDto {
         tab: String,
         maximized: bool,
-        maximized_origin: String,
         width: u32,
-        width_origin: String,
         height: u32,
-        height_origin: String,
     }
 
-    /// Typed frontend preferences, GUI geometry, and remembered TUI state.
+    /// Typed GUI frontend preferences and window geometry.
     ///
     /// Geometry entries are returned in maintained GUI tab order. Snapshot-level
     /// metadata and open-time diagnostics live once on `GuiSettingsSnapshotDto`.
     struct FrontendStateDto {
         auto_switch_after_scan: bool,
-        auto_switch_after_scan_origin: String,
-        auto_refresh_interval_ms: u64,
-        auto_refresh_interval_ms_origin: String,
         window_geometry: Vec<WindowGeometryDto>,
-        tui_active_tab: u8,
-        tui_active_tab_origin: String,
-        tui_results_panel_width: u16,
-        tui_results_panel_width_origin: String,
-        tui_sort_ascending: bool,
-        tui_sort_ascending_origin: String,
     }
 
     /// Revision-cohesive typed groups consumed by the native GUI settings and scan flows.

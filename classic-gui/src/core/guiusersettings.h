@@ -49,9 +49,7 @@ struct GuiGameSetupSettings {
     std::optional<QString> gameRoot;
     std::optional<QString> gameExecutable;
     std::optional<QString> documentsRoot;
-    std::optional<QString> iniFolder;
     std::optional<QString> modsRoot;
-    std::optional<QString> papyrusLog;
     std::optional<QString> resolvedPapyrusLog;
 };
 

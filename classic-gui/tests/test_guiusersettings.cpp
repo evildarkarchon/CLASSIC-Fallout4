@@ -168,7 +168,8 @@ void GuiUserSettingsTests::accepted_changes_commit_as_one_preservation_aware_upd
     QCOMPARE(after.scan.customScanInput.value(), QStringLiteral("E:/CustomLogs"));
     QCOMPARE(after.scan.maxConcurrentScans, 8);
     QCOMPARE(after.gameSetup.modsRoot.value(), QStringLiteral("E:/Mods/Fallout4"));
-    QCOMPARE(after.gameSetup.papyrusLog.value(), QStringLiteral("E:/Documents/Fallout4/Logs/Script/Papyrus.0.log"));
+    QCOMPARE(after.gameSetup.resolvedPapyrusLog.value(),
+             QStringLiteral("E:/Documents/Fallout4/Logs/Script/Papyrus.0.log"));
     QCOMPARE(after.scan.scanFormIdDatabases.value(QStringLiteral("Fallout4")),
              QStringList{QStringLiteral("databases/replacement.db")});
     QCOMPARE(after.scan.scanFormIdDatabases.value(QStringLiteral("Skyrim")),
@@ -177,6 +178,8 @@ void GuiUserSettingsTests::accepted_changes_commit_as_one_preservation_aware_upd
     QFile persisted(root.filePath(QStringLiteral("CLASSIC Settings.yaml")));
     QVERIFY(persisted.open(QIODevice::ReadOnly));
     const QByteArray content = persisted.readAll();
+    QVERIFY(content.contains("INI Folder Path:"));
+    QVERIFY(content.contains("E:/Documents/Fallout4"));
     QVERIFY(content.contains("Future Setting:"));
     QVERIFY(content.contains("keep: true"));
     QVERIFY(content.contains("Audio Notifications:"));
@@ -398,11 +401,8 @@ void GuiUserSettingsTests::open_projects_every_saved_setup_path()
     QCOMPARE(snapshot.gameSetup.gameRoot.value(), QStringLiteral("D:/Games/Fallout 4"));
     QCOMPARE(snapshot.gameSetup.gameExecutable.value(), QStringLiteral("D:/Games/Fallout 4/Fallout4.exe"));
     QCOMPARE(snapshot.gameSetup.documentsRoot.value(), QStringLiteral("D:/Documents/My Games/Fallout4"));
-    QCOMPARE(snapshot.gameSetup.iniFolder.value(), QStringLiteral("D:/Documents/My Games/Fallout4"));
     QCOMPARE(snapshot.gameSetup.modsRoot.value(), QStringLiteral("D:/Mod Organizer 2/mods"));
     QCOMPARE(snapshot.scan.customScanInput.value(), QStringLiteral("D:/CLASSIC/Crash Logs"));
-    QCOMPARE(snapshot.gameSetup.papyrusLog.value(),
-             QStringLiteral("D:/Documents/My Games/Fallout4/Logs/Script/Papyrus.0.log"));
     QCOMPARE(snapshot.gameSetup.resolvedPapyrusLog.value(),
              QStringLiteral("D:/Documents/My Games/Fallout4/Logs/Script/Papyrus.0.log"));
     QVERIFY(snapshot.diagnostics.empty());
@@ -414,7 +414,6 @@ void GuiUserSettingsTests::open_projects_resolved_papyrus_log_override_fallback_
     QVERIFY(root.isValid());
 
     const auto emptyDefaults = classic::gui::GuiUserSettings::open(root.path());
-    QVERIFY(!emptyDefaults.gameSetup.papyrusLog.has_value());
     QVERIFY(!emptyDefaults.gameSetup.resolvedPapyrusLog.has_value());
 
     writeSettings(root.path(),
@@ -422,7 +421,6 @@ void GuiUserSettingsTests::open_projects_resolved_papyrus_log_override_fallback_
                                     "CLASSIC_Settings:\n"
                                     "  Documents Folder Path: 'D:/Documents/My Games/Fallout4'\n"));
     const auto fallback = classic::gui::GuiUserSettings::open(root.path());
-    QVERIFY(!fallback.gameSetup.papyrusLog.has_value());
     QVERIFY(fallback.gameSetup.resolvedPapyrusLog.has_value());
     QCOMPARE(QDir::fromNativeSeparators(fallback.gameSetup.resolvedPapyrusLog.value()),
              QStringLiteral("D:/Documents/My Games/Fallout4/Logs/Script/Papyrus.0.log"));
@@ -433,7 +431,6 @@ void GuiUserSettingsTests::open_projects_resolved_papyrus_log_override_fallback_
                                     "  Documents Folder Path: 'D:/Documents/My Games/Fallout4'\n"
                                     "  Papyrus Log Path: 'E:/Overrides/Papyrus.0.log'\n"));
     const auto explicitOverride = classic::gui::GuiUserSettings::open(root.path());
-    QCOMPARE(explicitOverride.gameSetup.papyrusLog.value(), QStringLiteral("E:/Overrides/Papyrus.0.log"));
     QCOMPARE(explicitOverride.gameSetup.resolvedPapyrusLog.value(), QStringLiteral("E:/Overrides/Papyrus.0.log"));
 }
 
@@ -460,11 +457,23 @@ void GuiUserSettingsTests::accepted_paths_commit_as_one_user_settings_update()
     QCOMPARE(after.gameSetup.gameRoot.value(), QStringLiteral("E:/Games/Fallout 4 VR"));
     QCOMPARE(after.gameSetup.gameExecutable.value(), QStringLiteral("E:/Games/Fallout 4 VR/Fallout4VR.exe"));
     QCOMPARE(after.gameSetup.documentsRoot.value(), QStringLiteral("E:/Documents/My Games/Fallout4VR"));
-    QCOMPARE(after.gameSetup.iniFolder.value(), QStringLiteral("E:/Documents/My Games/Fallout4VR"));
     QCOMPARE(after.gameSetup.modsRoot.value(), QStringLiteral("E:/Mod Organizer 2/mods"));
     QCOMPARE(after.scan.customScanInput.value(), QStringLiteral("E:/CLASSIC/Crash Logs"));
-    QCOMPARE(after.gameSetup.papyrusLog.value(),
+    QCOMPARE(after.gameSetup.resolvedPapyrusLog.value(),
              QStringLiteral("E:/Documents/My Games/Fallout4VR/Logs/Script/Papyrus.0.log"));
+
+    QFile persisted(root.filePath(QStringLiteral("CLASSIC Settings.yaml")));
+    QVERIFY(persisted.open(QIODevice::ReadOnly));
+    const QString yaml = QString::fromUtf8(persisted.readAll());
+    bool foundIniFolder = false;
+    for (const QString& line : yaml.split(QLatin1Char('\n'))) {
+        if (line.trimmed().startsWith(QStringLiteral("INI Folder Path:")) &&
+            line.contains(QStringLiteral("E:/Documents/My Games/Fallout4VR"))) {
+            foundIniFolder = true;
+            break;
+        }
+    }
+    QVERIFY2(foundIniFolder, qPrintable(QStringLiteral("Expected persisted INI Folder Path in YAML:\n") + yaml));
 }
 
 void GuiUserSettingsTests::one_remembered_path_action_preserves_the_other_displayed_path()
