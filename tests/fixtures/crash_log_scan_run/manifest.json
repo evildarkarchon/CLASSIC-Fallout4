@@ -513,6 +513,23 @@
         ]
       },
       {
+        "path": "business-logic/classic-web-core/src/lib.rs",
+        "symbols": [
+          "WebError",
+          "WebResult",
+          "CLASSIC_VERSION",
+          "USER_AGENT_PREFIX",
+          "get_user_agent",
+          "get_user_agent_with_suffix",
+          "validate_url",
+          "is_valid_url",
+          "extract_domain",
+          "ModSite",
+          "join_url",
+          "build_url_with_query"
+        ]
+      },
+      {
         "path": "business-logic/classic-path-core/src/lib.rs",
         "symbols": [
           "notification_cache_dir",

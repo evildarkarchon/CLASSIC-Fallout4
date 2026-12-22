@@ -44,7 +44,7 @@ log = { workspace = true }
 semver = "1.0"
 
 # URL parsing
-url = "2.5"
+url = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

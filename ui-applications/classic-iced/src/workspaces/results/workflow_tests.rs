@@ -1,39 +1,42 @@
+use classic_web_core::{SafeLinkTarget, classify_safe_link};
 use tempfile::TempDir;
 
 use super::*;
 
+/// Verifies `classic_web_core::classify_safe_link` accepts canonical HTTPS and local `file:` URIs
+/// while rejecting unsafe or malformed link schemes.
 #[test]
 fn classify_results_link_accepts_https_and_file_and_rejects_other_schemes() {
     assert_eq!(
-        classify_results_link("https://www.nexusmods.com/fallout4"),
-        Ok(ResultsLinkTarget::Https(
+        classify_safe_link("https://www.nexusmods.com/fallout4"),
+        Ok(SafeLinkTarget::Https(
             "https://www.nexusmods.com/fallout4".to_string()
         ))
     );
     assert_eq!(
-        classify_results_link("  HTTPS://github.com/evildarkarchon/CLASSIC-Fallout4  "),
-        Ok(ResultsLinkTarget::Https(
-            "HTTPS://github.com/evildarkarchon/CLASSIC-Fallout4".to_string()
+        classify_safe_link("  HTTPS://github.com/evildarkarchon/CLASSIC-Fallout4  "),
+        Ok(SafeLinkTarget::Https(
+            "https://github.com/evildarkarchon/CLASSIC-Fallout4".to_string()
         ))
     );
 
     #[cfg(windows)]
     {
         assert_eq!(
-            classify_results_link("file:///C:/Users/Test%20User/crash-AUTOSCAN.md"),
-            Ok(ResultsLinkTarget::File(PathBuf::from(
+            classify_safe_link("file:///C:/Users/Test%20User/crash-AUTOSCAN.md"),
+            Ok(SafeLinkTarget::File(PathBuf::from(
                 r"C:\Users\Test User\crash-AUTOSCAN.md"
             )))
         );
         assert_eq!(
-            classify_results_link("FILE://localhost/D:/Fallout%204/Logs/crash.log"),
-            Ok(ResultsLinkTarget::File(PathBuf::from(
+            classify_safe_link("FILE://localhost/D:/Fallout%204/Logs/crash.log"),
+            Ok(SafeLinkTarget::File(PathBuf::from(
                 r"D:\Fallout 4\Logs\crash.log"
             )))
         );
         assert_eq!(
-            classify_results_link("file://fileserver/share/report.md"),
-            Ok(ResultsLinkTarget::File(PathBuf::from(
+            classify_safe_link("file://fileserver/share/report.md"),
+            Ok(SafeLinkTarget::File(PathBuf::from(
                 r"\\fileserver\share\report.md"
             )))
         );
@@ -54,7 +57,7 @@ fn classify_results_link_accepts_https_and_file_and_rejects_other_schemes() {
         "relative/path.md",
     ] {
         assert!(
-            classify_results_link(rejected).is_err(),
+            classify_safe_link(rejected).is_err(),
             "expected `{rejected}` to be rejected"
         );
     }

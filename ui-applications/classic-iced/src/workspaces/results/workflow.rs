@@ -18,8 +18,6 @@ use crate::shell::workflow::delay_task;
 use super::view::RESULTS_SEARCH_INPUT_ID;
 use super::{Effect, Message, watcher};
 
-pub use super::{ResultsLinkTarget, classify_results_link, parse_file_uri};
-
 /// Duration a non-blocking inline Results notice remains visible before auto-clearing.
 pub const RESULTS_NOTICE_AUTO_CLEAR_DELAY: Duration = Duration::from_secs(5);
 

@@ -464,6 +464,17 @@ fn watcher_pause_shortcuts_links_clipboard_and_open_folder_signals() {
             "https://www.nexusmods.com/fallout4".to_string()
         ))
     );
+    assert_eq!(
+        ws.reduce(
+            Message::LinkClicked(
+                "  HTTPS://github.com/evildarkarchon/CLASSIC-Fallout4  ".to_string()
+            ),
+            active
+        ),
+        Outcome::signal(ShellSignal::OpenExternalUrl(
+            "https://github.com/evildarkarchon/CLASSIC-Fallout4".to_string()
+        ))
+    );
     assert!(matches!(
         ws.reduce(
             Message::LinkClicked("file:///C:/Logs/crash.log".to_string()),

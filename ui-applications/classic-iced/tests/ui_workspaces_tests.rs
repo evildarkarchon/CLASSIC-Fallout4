@@ -1065,6 +1065,23 @@ fn articles_workspace_renders_3x3_curated_grid_from_core_and_opens_https_urls() 
                 "Articles grid must render core title `{}`",
                 article.title
             );
+            assert!(
+                sim.find(article.description).is_ok(),
+                "Articles grid must render core description for `{}`",
+                article.title
+            );
+            assert!(
+                sim.find(article.host).is_ok(),
+                "Articles grid must render core host `{}` for `{}`",
+                article.host,
+                article.title
+            );
+            let badge = article.category.label().to_ascii_uppercase();
+            assert!(
+                sim.find(badge.as_str()).is_ok(),
+                "Articles grid must render category badge `{badge}` for `{}`",
+                article.title
+            );
         }
         sim.snapshot(&app.theme(app.main_window_id().unwrap()))
             .expect("tiny-skia snapshot of Articles 3x3 grid should succeed");

@@ -16,10 +16,10 @@ use classic_scanlog_core::report_discovery::{
     CatalogRefreshPlan, RefreshOutcome, SelectedReportStatus,
 };
 use classic_user_settings_core::UserSettings;
+use classic_web_core::{SafeLinkTarget, classify_safe_link};
 use iced::Subscription;
 use iced::widget::markdown;
 
-use crate::shell::desktop::validate_https_url;
 use crate::shell::modals::{ActiveModal, DecisionKind};
 use crate::shell::signal::ShellSignal;
 use crate::shell::state::is_iced_state_persist_eligible;
@@ -64,143 +64,6 @@ pub const fn clamp_zoom_percent(percent: u16) -> u16 {
 #[must_use]
 pub fn report_timestamp_display(entry: &CatalogEntry) -> &str {
     entry.display_timestamp.as_deref().unwrap_or("Unknown date")
-}
-
-/// Classified safe link destination from a Results Markdown click.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ResultsLinkTarget {
-    Https(String),
-    File(PathBuf),
-}
-
-/// Classifies a Markdown link URI into a safe `https:` URL or local `file:` path, rejecting all
-/// other URI schemes (`http:`, `javascript:`, `ms-msdt:`, `ftp:`, etc.).
-pub fn classify_results_link(uri: &str) -> Result<ResultsLinkTarget, String> {
-    let trimmed = uri.trim();
-    if trimmed.is_empty() {
-        return Err("Refused to open empty link.".to_string());
-    }
-
-    if let Some(prefix) = trimmed.get(..8)
-        && prefix.eq_ignore_ascii_case("https://")
-    {
-        let validated = validate_https_url(trimmed)?;
-        return Ok(ResultsLinkTarget::Https(validated.to_string()));
-    }
-
-    if let Some(prefix) = trimmed.get(..5)
-        && prefix.eq_ignore_ascii_case("file:")
-    {
-        let path = parse_file_uri(trimmed)?;
-        return Ok(ResultsLinkTarget::File(path));
-    }
-
-    Err(format!(
-        "Refused to open unsupported link scheme (only https: and file: links are allowed): `{trimmed}`"
-    ))
-}
-
-/// Parses a `file:` URI into a local [`PathBuf`], handling percent-decoding, `localhost`,
-/// Windows drive letters (`/C:/...` -> `C:\...`), and Windows UNC paths (`file://server/share/...`).
-pub fn parse_file_uri(uri: &str) -> Result<PathBuf, String> {
-    let trimmed = uri.trim();
-    let Some(rest) = trimmed
-        .get(..5)
-        .filter(|prefix| prefix.eq_ignore_ascii_case("file:"))
-        .map(|_| &trimmed[5..])
-    else {
-        return Err(format!("Not a file: URI: `{trimmed}`"));
-    };
-
-    // Strip optional query / fragment suffix.
-    let without_suffix = rest.split(['?', '#']).next().unwrap_or(rest);
-
-    let raw_path = if let Some(after_slashes) = without_suffix.strip_prefix("//") {
-        if let Some(after_localhost) = after_slashes
-            .get(..10)
-            .filter(|s| s.eq_ignore_ascii_case("localhost/"))
-            .map(|_| &after_slashes[9..])
-        {
-            after_localhost.to_string()
-        } else if after_slashes.starts_with('/') {
-            after_slashes.to_string()
-        } else if !after_slashes.is_empty() {
-            // UNC authority (e.g. file://server/share/file.md)
-            #[cfg(windows)]
-            {
-                let decoded = percent_decode(after_slashes)?;
-                let unc = format!(r"\\{}", decoded.replace('/', r"\"));
-                if unc.trim_matches('\\').is_empty() {
-                    return Err(format!("Malformed empty file: URI: `{trimmed}`"));
-                }
-                return Ok(PathBuf::from(unc));
-            }
-            #[cfg(not(windows))]
-            {
-                format!("/{after_slashes}")
-            }
-        } else {
-            return Err(format!("Malformed empty file: URI: `{trimmed}`"));
-        }
-    } else {
-        without_suffix.to_string()
-    };
-
-    let decoded = percent_decode(&raw_path)?;
-    if decoded.is_empty() || decoded == "/" {
-        return Err(format!("Malformed empty file: URI: `{trimmed}`"));
-    }
-
-    #[cfg(windows)]
-    {
-        let normalized = strip_leading_slash_for_windows_drive(&decoded).replace('/', r"\");
-        if normalized.is_empty() {
-            return Err(format!("Malformed empty file: URI: `{trimmed}`"));
-        }
-        Ok(PathBuf::from(normalized))
-    }
-    #[cfg(not(windows))]
-    {
-        Ok(PathBuf::from(decoded))
-    }
-}
-
-#[cfg(windows)]
-fn strip_leading_slash_for_windows_drive(path: &str) -> &str {
-    let bytes = path.as_bytes();
-    if bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' {
-        &path[1..]
-    } else {
-        path
-    }
-}
-
-fn percent_decode(input: &str) -> Result<String, String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).map_err(|_| format!("Invalid UTF-8 in file: URI path `{input}`"))
-}
-
-const fn hex_val(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 /// Finds the end byte offset of the next blank-line-delimited Markdown chunk starting at `start`
@@ -830,13 +693,13 @@ impl ResultsWorkspace {
                     Outcome::effect(Effect::ScheduleNoticeClear { generation })
                 }
             },
-            Message::LinkClicked(uri) => match classify_results_link(&uri) {
-                Ok(ResultsLinkTarget::Https(url)) => {
+            Message::LinkClicked(uri) => match classify_safe_link(&uri) {
+                Ok(SafeLinkTarget::Https(url)) => {
                     Outcome::signal(ShellSignal::OpenExternalUrl(url))
                 }
-                Ok(ResultsLinkTarget::File(path)) => Outcome::effect(Effect::OpenFileLink(path)),
+                Ok(SafeLinkTarget::File(path)) => Outcome::effect(Effect::OpenFileLink(path)),
                 Err(warning) => {
-                    let generation = self.set_notice(warning, true);
+                    let generation = self.set_notice(warning.to_string(), true);
                     Outcome::effect(Effect::ScheduleNoticeClear { generation })
                 }
             },
