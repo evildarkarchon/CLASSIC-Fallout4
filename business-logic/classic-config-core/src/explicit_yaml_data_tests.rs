@@ -1114,3 +1114,136 @@ async fn explicit_loader_rejects_malformed_version_registry_as_main_invalid_role
         );
     }
 }
+
+#[tokio::test]
+async fn explicit_loader_rejects_empty_criteria_empty_error_patterns_and_blank_plugin_any() {
+    let cases = [
+        (
+            "empty Mods_FREQ criteria.any",
+            GAME_YAML.replace(
+                "Mods_FREQ: []",
+                r#"Mods_FREQ:
+  - id: empty-any
+    name: Empty Any
+    description: Must not silently drop
+    criteria:
+      any: []"#,
+            ),
+            "Mods_FREQ[0].criteria.any",
+        ),
+        (
+            "empty Mods_SOLU criteria.all",
+            GAME_YAML.replace(
+                "Mods_SOLU: []",
+                r#"Mods_SOLU:
+  - id: empty-all
+    name: Empty All
+    description: Must not silently drop
+    criteria:
+      all: []"#,
+            ),
+            "Mods_SOLU[0].criteria.all",
+        ),
+        (
+            "empty Crashlog_Error_Check main_error_contains_any",
+            GAME_YAML.replace(
+                "Crashlog_Error_Check: []",
+                r#"Crashlog_Error_Check:
+  - id: empty-error-rule
+    name: Empty Error Rule
+    severity: 3
+    main_error_contains_any: []"#,
+            ),
+            "Crashlog_Error_Check[0].main_error_contains_any",
+        ),
+        (
+            "whitespace-only Mods_CORE exclude_when.plugin_any",
+            GAME_YAML.replace(
+                "Mods_FREQ: []",
+                r#"Mods_CORE:
+  - detect: CoreMod.esp
+    name: Core Mod
+    description: Core description
+    exclude_when:
+      plugin_any:
+        - "   "
+Mods_FREQ: []"#,
+            ),
+            "Mods_CORE[0].exclude_when.plugin_any",
+        ),
+    ];
+
+    for (label, malformed_game, expected_fragment) in cases {
+        let temp = tempdir().expect("temporary directory should be created");
+        let (main_path, game_path, ignore_path) = write_explicit_files(
+            temp.path(),
+            MAIN_YAML.as_bytes(),
+            malformed_game.as_bytes(),
+            EMPTY_IGNORE_YAML.as_bytes(),
+        );
+
+        let error = load_explicit_yaml_data(ExplicitYamlDataRequest {
+            main_path,
+            game_path: game_path.clone(),
+            ignore_path,
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        })
+        .await
+        .expect_err(&format!("case `{label}` must be rejected strictly"));
+
+        match error {
+            ExplicitYamlDataLoadError::InvalidRoleData {
+                role: ExplicitYamlDataRole::Game,
+                path,
+                reason,
+            } => {
+                assert_eq!(path, game_path, "case `{label}`");
+                assert!(
+                    reason.contains(expected_fragment),
+                    "case `{label}` expected `{expected_fragment}` in `{reason}`"
+                );
+            }
+            other => panic!("case `{label}` expected InvalidRoleData(Game), got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn explicit_loader_trims_mods_core_exclude_when_plugin_any() {
+    let temp = tempdir().expect("temporary directory should be created");
+    let game_with_padded_exclude = GAME_YAML.replace(
+        "Mods_FREQ: []",
+        r#"Mods_CORE:
+  - detect: CoreMod.esp
+    name: Core Mod
+    description: Core description
+    exclude_when:
+      plugin_any:
+        - "  SomeWorldspace.esm  "
+Mods_FREQ: []"#,
+    );
+    let (main_path, game_path, ignore_path) = write_explicit_files(
+        temp.path(),
+        MAIN_YAML.as_bytes(),
+        game_with_padded_exclude.as_bytes(),
+        EMPTY_IGNORE_YAML.as_bytes(),
+    );
+
+    let snapshot = load_explicit_yaml_data(ExplicitYamlDataRequest {
+        main_path,
+        game_path,
+        ignore_path,
+        game: GameId::Fallout4,
+        selected_game_version: "Original".to_string(),
+    })
+    .await
+    .expect("padded non-empty exclude_when.plugin_any should load and trim");
+
+    assert_eq!(
+        snapshot.yaml_data().game_mods_core[0].exclude_when,
+        Some(crate::CoreModExclude::PluginAny(vec![
+            "SomeWorldspace.esm".to_string()
+        ]))
+    );
+}

@@ -3630,3 +3630,207 @@ fn load_installed_version_registry_or_embedded_returns_installed_or_falls_back_f
         "empty installation root must fall back fail-soft to embedded defaults"
     );
 }
+
+#[test]
+fn installed_selection_falls_back_to_bundled_on_drift_cases_and_malformed_settings_rules() {
+    let cases = [
+        (
+            "empty Mods_FREQ criteria.any",
+            GAME_YAML.replace(
+                "Mods_FREQ: []",
+                r#"Mods_FREQ:
+  - id: empty-any
+    name: Empty Any
+    description: Must fall back to bundled
+    criteria:
+      any: []"#,
+            ),
+        ),
+        (
+            "empty Mods_SOLU criteria.all",
+            GAME_YAML.replace(
+                "Mods_SOLU: []",
+                r#"Mods_SOLU:
+  - id: empty-all
+    name: Empty All
+    description: Must fall back to bundled
+    criteria:
+      all: []"#,
+            ),
+        ),
+        (
+            "empty Crashlog_Error_Check main_error_contains_any",
+            GAME_YAML.replace(
+                "Crashlog_Error_Check: []",
+                r#"Crashlog_Error_Check:
+  - id: empty-error
+    name: Empty Error
+    severity: 2
+    main_error_contains_any: []"#,
+            ),
+        ),
+        (
+            "whitespace-only Mods_CORE exclude_when.plugin_any",
+            GAME_YAML.replace(
+                "Mods_FREQ: []",
+                r#"Mods_CORE:
+  - detect: CoreMod.esp
+    name: Core Mod
+    description: Core description
+    exclude_when:
+      plugin_any:
+        - "   "
+Mods_FREQ: []"#,
+            ),
+        ),
+        (
+            "invalid settings_rules placement alongside valid bucket",
+            GAME_YAML.replace(
+                "Mods_SOLU: []",
+                r#"Mods_SOLU: []
+Crashgen_Registry:
+  "Buffout 4":
+    settings_rules:
+      preflight:
+        - id: bad_placement
+          action:
+            placement: invalid_placement
+            bucket: error_information
+            message: "bad placement""#,
+            ),
+        ),
+        (
+            "invalid settings_rules target.type alongside valid value_type",
+            GAME_YAML.replace(
+                "Mods_SOLU: []",
+                r#"Mods_SOLU: []
+Crashgen_Registry:
+  "Buffout 4":
+    settings_rules:
+      checks:
+        - id: bad_type
+          target:
+            section: Fixes
+            key: ActorIsHostileToActor
+            type: invalid_type
+            value_type: bool
+          expect:
+            equals: true
+          messages:
+            fail: "bad type""#,
+            ),
+        ),
+    ];
+
+    for (label, invalid_updated_game) in cases {
+        let installation = tempdir().expect("installation root should be created");
+        let cache_root = tempdir().expect("cache root should be created");
+        write_bundled_install(installation.path());
+        write_existing_local_ignore(installation.path());
+        let cache = cache_dir(cache_root.path());
+        std::fs::create_dir_all(&cache).expect("cache directory should be created");
+        let updated_game_path = cache.join("CLASSIC Fallout4.yaml");
+        std::fs::write(&updated_game_path, &invalid_updated_game)
+            .expect("invalid updated game should be written");
+
+        let inspected = inspect_installed_yaml_data_with_env(
+            InstalledYamlDataInspectionRequest {
+                installation_root: installation.path().to_path_buf(),
+                game: GameId::Fallout4,
+            },
+            isolated_cache_env(cache_root.path()),
+        )
+        .unwrap_or_else(|err| panic!("case `{label}` inspection should fall back: {err}"));
+        assert_eq!(
+            inspected.game_file().provenance(),
+            InstalledYamlDataProvenance::Bundled,
+            "case `{label}` inspection must fall back to Bundled"
+        );
+        assert!(
+            inspected.diagnostics().iter().any(|diagnostic| {
+                diagnostic.role() == Some(InstalledYamlDataRole::Game)
+                    && diagnostic.candidate() == Some(InstalledYamlDataProvenance::Updated)
+                    && diagnostic.path() == Some(updated_game_path.as_path())
+                    && diagnostic.kind() == InstalledYamlDataDiagnosticKind::InvalidRoleData
+            }),
+            "case `{label}` inspection must report InvalidRoleData for Updated game candidate, got {:?}",
+            inspected.diagnostics()
+        );
+
+        let outcome = load_installed_yaml_data_with_env(
+            InstalledYamlDataLoadRequest {
+                installation_root: installation.path().to_path_buf(),
+                game: GameId::Fallout4,
+                selected_game_version: "Original".to_string(),
+            },
+            isolated_cache_env(cache_root.path()),
+        )
+        .unwrap_or_else(|err| panic!("case `{label}` load should fall back: {err}"));
+        let InstalledYamlDataLoadOutcome::Ready(snapshot) = outcome else {
+            panic!("case `{label}` expected Ready snapshot from bundled fallback");
+        };
+        assert_eq!(
+            snapshot.game_file().provenance(),
+            InstalledYamlDataProvenance::Bundled,
+            "case `{label}` load must fall back to Bundled"
+        );
+    }
+}
+
+#[test]
+fn installed_loading_trims_mods_core_exclude_when_plugin_any_and_deduplicates_mods_conf() {
+    let installation = tempdir().expect("installation root should be created");
+    let cache_root = tempdir().expect("cache root should be created");
+    write_bundled_install(installation.path());
+    write_existing_local_ignore(installation.path());
+    let cache = cache_dir(cache_root.path());
+    std::fs::create_dir_all(&cache).expect("cache directory should be created");
+    let updated_game = GAME_YAML.replace(
+        "Mods_FREQ: []",
+        r#"Mods_CONF:
+  - mod_a: Alpha.esp
+    mod_b: Beta.esp
+    name_a: Alpha
+    name_b: Beta
+    description: First definition
+  - mod_a: beta.esp
+    mod_b: ALPHA.ESP
+    name_a: Beta
+    name_b: Alpha
+    description: Duplicate reversed definition
+Mods_CORE:
+  - detect: CoreMod.esp
+    name: Core Mod
+    description: Core description
+    exclude_when:
+      plugin_any:
+        - "  SomeWorldspace.esm  "
+Mods_FREQ: []"#,
+    );
+    std::fs::write(cache.join("CLASSIC Fallout4.yaml"), updated_game)
+        .expect("updated game should be written");
+
+    let outcome = load_installed_yaml_data_with_env(
+        InstalledYamlDataLoadRequest {
+            installation_root: installation.path().to_path_buf(),
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        },
+        isolated_cache_env(cache_root.path()),
+    )
+    .expect("updated game with padded plugin_any and duplicate Mods_CONF should load");
+    let InstalledYamlDataLoadOutcome::Ready(snapshot) = outcome else {
+        panic!("expected Ready snapshot");
+    };
+    assert_eq!(
+        snapshot.game_file().provenance(),
+        InstalledYamlDataProvenance::Updated
+    );
+    assert_eq!(snapshot.yaml_data().game_mods_conf.len(), 1);
+    assert_eq!(
+        snapshot.yaml_data().game_mods_core[0].exclude_when,
+        Some(crate::CoreModExclude::PluginAny(vec![
+            "SomeWorldspace.esm".to_string()
+        ]))
+    );
+}
