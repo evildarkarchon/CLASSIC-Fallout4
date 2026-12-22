@@ -443,5 +443,6 @@ void ScanWorkerCancellationTests::a_failed_progress_view_ends_the_run_without_pr
     QVERIFY(!backupDirectory.exists() || backupDirectory.entryList(QDir::Files | QDir::NoDotAndDotDot).isEmpty());
 }
 
-QTEST_MAIN(ScanWorkerCancellationTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-scanworker-cancellation", ScanWorkerCancellationTests)
 #include "test_scanworker_cancellation.moc"

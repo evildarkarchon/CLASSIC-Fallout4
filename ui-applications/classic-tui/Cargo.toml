@@ -10,6 +10,7 @@ repository = "https://github.com/evildarkarchon/CLASSIC-Fallout4"
 [[bin]]
 name = "classic-tui"
 path = "src/main.rs"
+test = false
 
 [dependencies]
 ratatui = "0.30"

@@ -256,5 +256,6 @@ void MarkdownViewerTests::anchorClicked_rejects_unsafe_schemes_and_malformed_lin
     QVERIFY(viewer.plainText().contains(QStringLiteral("Safe content")));
 }
 
-QTEST_MAIN(MarkdownViewerTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-markdownviewer", MarkdownViewerTests)
 #include "test_markdownviewer.moc"

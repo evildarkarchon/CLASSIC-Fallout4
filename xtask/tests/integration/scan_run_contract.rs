@@ -5,7 +5,7 @@
 //! files, export surfaces — with no conformance pack present), seeds one or
 //! more violations, and asserts the findings.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::process::Command;

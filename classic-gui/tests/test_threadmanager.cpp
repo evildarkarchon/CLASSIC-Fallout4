@@ -63,5 +63,6 @@ void ThreadManagerTests::stopWorker_on_missing_name_is_noop()
     QVERIFY(!manager.isRunning(QStringLiteral("missing")));
 }
 
-QTEST_GUILESS_MAIN(ThreadManagerTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_GUILESS_TEST("classic-gui-test-threadmanager", ThreadManagerTests)
 #include "test_threadmanager.moc"

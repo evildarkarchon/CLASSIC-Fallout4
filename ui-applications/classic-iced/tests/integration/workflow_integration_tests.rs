@@ -46,8 +46,10 @@ use futures::StreamExt as _;
 use iced::window;
 use tempfile::TempDir;
 
-const FIXTURE_CRASH_LOG: &str =
-    include_str!("../../../tests/fixtures/crash_log_scan_run/valid-crash.log");
+const FIXTURE_CRASH_LOG: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/crash_log_scan_run/valid-crash.log"
+));
 
 fn write_minimal_installation(root: &Path, ignore_yaml: &str) -> PathBuf {
     let data_dir = root.join("CLASSIC Data");

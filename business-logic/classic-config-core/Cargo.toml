@@ -50,7 +50,7 @@ thiserror = {workspace = true}
 log = {workspace = true}
 
 [dev-dependencies]
-serial_test = "4.0.1"
+serial_test = {workspace = true}
 tempfile = {workspace = true}
 
 [lints.rust]

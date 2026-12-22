@@ -158,5 +158,6 @@ void GameFilesWorkerTests::do_scan_reports_non_compliant_dds_and_ba2_textures_in
     }
 }
 
-QTEST_MAIN(GameFilesWorkerTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-gamefilesworker", GameFilesWorkerTests)
 #include "test_gamefilesworker.moc"

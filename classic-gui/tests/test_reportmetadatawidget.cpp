@@ -50,5 +50,6 @@ void ReportMetadataWidgetTests::setMetadata_and_clear_update_labels()
     QCOMPARE(sizeLabel->text(), QStringLiteral("<b>Size:</b> --"));
 }
 
-QTEST_MAIN(ReportMetadataWidgetTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-reportmetadata", ReportMetadataWidgetTests)
 #include "test_reportmetadatawidget.moc"

@@ -47,5 +47,6 @@ void SignalHubTests::scanProgress_signal_carries_expected_payload()
     QCOMPARE(args.at(1).toString(), QStringLiteral("Scanning report..."));
 }
 
-QTEST_GUILESS_MAIN(SignalHubTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_GUILESS_TEST("classic-gui-test-signalhub", SignalHubTests)
 #include "test_signalhub.moc"

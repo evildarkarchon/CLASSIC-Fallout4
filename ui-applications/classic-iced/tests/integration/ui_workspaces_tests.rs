@@ -6,7 +6,7 @@
 //! - Resizable split pane drag clamping (`20..=60%`) without per-tick disk persistence,
 //! - Destructive `Delete` confirmation modal (`Cancel` default / Escape, `Delete Permanently`).
 
-mod common;
+use crate::common;
 
 use std::fs::FileTimes;
 use std::path::{Path, PathBuf};

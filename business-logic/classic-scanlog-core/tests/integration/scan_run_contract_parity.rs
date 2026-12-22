@@ -16,8 +16,10 @@ const FIXTURE_ROOT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../tests/fixtures/crash_log_scan_run"
 );
-const MANIFEST_JSON: &str =
-    include_str!("../../../tests/fixtures/crash_log_scan_run/manifest.json");
+const MANIFEST_JSON: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/crash_log_scan_run/manifest.json"
+));
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

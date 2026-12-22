@@ -9,7 +9,7 @@
 use crate::error::{Result, UpdateError};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
 use std::time::Duration;
 
 /// Canonical first-party GitHub repository owner.
@@ -33,7 +33,17 @@ const GITHUB_TOKEN_ENV: &str = "GITHUB_TOKEN";
 /// Process-wide pooled HTTP client shared by zero-setup production calls.
 static SHARED_HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
 
+/// Ensures rustls uses the workspace's `ring` crypto provider once per process.
+/// Required when `reqwest` uses `rustls-no-provider`.
+fn ensure_rustls_crypto_provider() {
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
 fn build_http_client(timeout: Duration) -> Result<Client> {
+    ensure_rustls_crypto_provider();
     Ok(Client::builder()
         .timeout(timeout)
         .user_agent(format!("CLASSIC-Update/{}", env!("CARGO_PKG_VERSION")))

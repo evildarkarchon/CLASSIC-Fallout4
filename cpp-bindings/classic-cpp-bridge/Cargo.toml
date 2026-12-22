@@ -64,7 +64,7 @@ classic-web-core = { path = "../../business-logic/classic-web-core" }
 [dev-dependencies]
 classic-scangame-core = { path = "../../business-logic/classic-scangame-core", features = ["test-support"] }
 tempfile = { workspace = true }
-serial_test = "3.2"
+serial_test = { workspace = true }
 # Parse the crate's own #[cxx::bridge] modules in tests/opaque_map_read_only.rs.
 syn = { version = "2.0", features = ["full"] }
 proc-macro2 = "1.0"

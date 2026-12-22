@@ -28,7 +28,8 @@ classic-config-core = { path = "../classic-config-core" }
 tokio = { workspace = true, features = ["full"] }
 
 # HTTP client
-reqwest = { workspace = true, features = ["json"] }
+reqwest = { workspace = true }
+rustls = { workspace = true }
 
 # Serialization for GitHub API
 serde = { workspace = true }

@@ -742,5 +742,6 @@ void GuiUserSettingsTests::
     QCOMPARE(outcome.snapshot.frontend.autoSwitchAfterScan, defaults.frontend.autoSwitchAfterScan);
 }
 
-QTEST_MAIN(GuiUserSettingsTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-gui-user-settings", GuiUserSettingsTests)
 #include "test_guiusersettings.moc"

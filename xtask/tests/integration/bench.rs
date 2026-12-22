@@ -5,7 +5,7 @@
 //! over the same trees (the percentile helper patched only to stop calling
 //! `float("ns")`), not from re-deriving them here.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -5,6 +5,11 @@ edition = "2024"
 publish = false
 description = "CLASSIC repository tooling, run as `cargo xtask <command>`"
 
+[[bin]]
+name = "xtask"
+path = "src/main.rs"
+test = false
+
 # The workspace lint table does not set `missing_docs`, so it stays off here.
 # Cargo forbids per-crate lint overrides next to `workspace = true`.
 [lints]

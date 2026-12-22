@@ -962,5 +962,6 @@ void ScanSettingsWiringTests::mainwindow_populates_articles_from_rust_bridge_and
              "MainWindow::connectSignals() must wire MarkdownViewer::linkRejected to MainWindow::setStatusMessage");
 }
 
-QTEST_MAIN(ScanSettingsWiringTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-scan-settings-wiring", ScanSettingsWiringTests)
 #include "test_scan_settings_wiring.moc"

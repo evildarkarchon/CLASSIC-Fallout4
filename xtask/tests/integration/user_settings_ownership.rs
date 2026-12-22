@@ -5,7 +5,7 @@
 //! The retired Python suite (`tools/user_settings_ownership/tests`) is the
 //! behavioural spec; its cases are folded into the tables below.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::process::Command;
