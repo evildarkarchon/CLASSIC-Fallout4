@@ -100,7 +100,7 @@ not pause or the pending recovery was already taken.
 
 ## Explicit YAML Data load errors (`typed-mutation-free-explicit-yaml-data`)
 
-`classic_config_core::load_explicit_yaml_data` keeps unsupported games and every file role attributable without message parsing. Its stable core variants are `UnsupportedGame`, `Read`, `InvalidUtf8`, `Parse`, and `InvalidRoleData`.
+`classic_config_core::load_explicit_yaml_data` is synchronous ([ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md)) and keeps unsupported games and every file role attributable without message parsing. Its stable core variants are `UnsupportedGame`, `Read`, `InvalidUtf8`, `Parse`, and `InvalidRoleData`.
 
 | Surface | Failure shape |
 | --- | --- |

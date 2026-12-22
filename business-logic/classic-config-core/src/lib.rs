@@ -1,14 +1,10 @@
 //! classic-config-core: Pure Rust configuration loading business logic
 //!
-//! This crate provides high-performance YAML configuration loading with:
-//! - yaml-rust2 for parsing (pure Rust, YAML 1.2 compliant)
-//! - Parallel file I/O with Tokio
-//! - Efficient memory representation
+//! This crate provides synchronous, single-pass YAML Data loading and
+//! Crashgen Expectation evaluation with:
+//! - `yaml-rust2` for strict `&Yaml` parsing (pure Rust, YAML 1.2 compliant)
+//! - Synchronous file I/O with no async runtime dependency
 //! - Pure Rust business logic only
-//!
-//! ## ONE RUNTIME RULE
-//! This crate relies on the shared global Tokio runtime owned by `classic-shared-core`.
-//! Callers drive async operations on that shared runtime rather than constructing a second one.
 
 pub mod atomic_install;
 pub mod client_schema_ranges;

@@ -466,7 +466,9 @@
           "load_from_yaml_files",
           "resolve_registry_version_info",
           "format_registry_game_version",
-          "resolve_game_executable_name"
+          "resolve_game_executable_name",
+          "InvalidInput",
+          "IOError"
         ]
       },
       {
@@ -486,7 +488,40 @@
           "resolve_registry_version_info",
           "format_registry_game_version",
           "resolve_game_executable_name",
-          "get_runtime"
+          "get_runtime",
+          "crashgen_expectation_parser",
+          "parse_crashgen_expectations",
+          "CrashgenExpectationParseResult",
+          "CrashgenExpectationParseDiagnostic",
+          "RuleReportBucket"
+        ]
+      },
+      {
+        "path": "business-logic/classic-config-core/src/crashgen_expectation_parser.rs",
+        "symbols": [
+          "parse_crashgen_expectations",
+          "CrashgenExpectationParseResult",
+          "CrashgenExpectationParseDiagnostic"
+        ],
+        "optional": true
+      },
+      {
+        "path": "business-logic/classic-config-core/src/crashgen_rules.rs",
+        "symbols": [
+          "RuleReportBucket"
+        ]
+      },
+      {
+        "path": "business-logic/classic-config-core/src/crashgen_registry_yaml.rs",
+        "symbols": [
+          "yaml_to_json"
+        ]
+      },
+      {
+        "path": "business-logic/classic-scanlog-core/src/crashgen_settings_analyzer.rs",
+        "symbols": [
+          "from_parsed_configuration",
+          "CrashgenExpectationParseDiagnostic"
         ]
       },
       {

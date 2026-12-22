@@ -239,20 +239,24 @@ pub enum ExplicitYamlDataLoadError {
 ///
 /// This operation never resolves installation paths or cache state and never generates,
 /// repairs, resets, backs up, or falls back from any selected file.
-pub async fn load_explicit_yaml_data(
+pub fn load_explicit_yaml_data(
     request: ExplicitYamlDataRequest,
 ) -> Result<ExplicitYamlDataSnapshot, ExplicitYamlDataLoadError> {
     let game_data_role = game_data_role(request.game)?;
 
     // Each path is read exactly once; every later operation borrows these owned bytes.
-    let (main_bytes, game_bytes, ignore_bytes) = tokio::join!(
-        read_role_file(ExplicitYamlDataRole::Main, &request.main_path),
-        read_role_file(ExplicitYamlDataRole::Game, &request.game_path),
-        read_role_file(ExplicitYamlDataRole::LocalIgnore, &request.ignore_path),
-    );
-    let main = OwnedExplicitYamlFile::new(main_bytes?);
-    let game_file = OwnedExplicitYamlFile::new(game_bytes?);
-    let ignore = OwnedExplicitYamlFile::new(ignore_bytes?);
+    let main = OwnedExplicitYamlFile::new(read_role_file(
+        ExplicitYamlDataRole::Main,
+        &request.main_path,
+    )?);
+    let game_file = OwnedExplicitYamlFile::new(read_role_file(
+        ExplicitYamlDataRole::Game,
+        &request.game_path,
+    )?);
+    let ignore = OwnedExplicitYamlFile::new(read_role_file(
+        ExplicitYamlDataRole::LocalIgnore,
+        &request.ignore_path,
+    )?);
 
     let main_content = main.utf8(ExplicitYamlDataRole::Main, &request.main_path)?;
     let game_content = game_file.utf8(ExplicitYamlDataRole::Game, &request.game_path)?;
@@ -352,17 +356,15 @@ fn parse_role_content(
     })
 }
 
-async fn read_role_file(
+fn read_role_file(
     role: ExplicitYamlDataRole,
     path: &Path,
 ) -> Result<Vec<u8>, ExplicitYamlDataLoadError> {
-    tokio::fs::read(path)
-        .await
-        .map_err(|source| ExplicitYamlDataLoadError::Read {
-            role,
-            path: path.to_path_buf(),
-            source,
-        })
+    std::fs::read(path).map_err(|source| ExplicitYamlDataLoadError::Read {
+        role,
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 pub(crate) const fn registered_game_data_role(game: GameId) -> Option<GameDataRole> {

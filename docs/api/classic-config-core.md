@@ -93,7 +93,7 @@ Typed, mutation-free loading for caller-selected Main, game, and Local Ignore YA
 - `GameDataRole` - the registered YAML Data role selected from `GameId`
 - `ExplicitYamlDataRole` - Main, game, or Local Ignore error attribution
 - `ExplicitYamlDataLoadError` - typed unsupported-game, read, decoding, parse, and role-validation failures
-- `load_explicit_yaml_data()` - async entry point for the deterministic explicit-file operation
+- `load_explicit_yaml_data()` - synchronous entry point for the deterministic explicit-file operation
 
 ### `installed_yaml_data`
 
@@ -160,7 +160,7 @@ Changing a token is breaking for consumers; rewording a label is not. Labels nev
 
 ### Re-exports from `lib.rs`
 
-- crashgen rule-model and Crashgen Expectation Parser types/functions from `crashgen_rules` and `crashgen_expectation_parser`
+- crashgen rule-model types and evaluator from `crashgen_rules` (`crashgen_expectation_parser` and `RuleReportBucket` retired under [ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md))
 - Installed YAML Data request/result/snapshot/provenance/diagnostic/error types and loading/inspection functions from `installed_yaml_data`
 - `yaml_cache_dir`, `yaml_cache_dir_with_env`, `ensure_yaml_cache_dir`, `ensure_yaml_cache_dir_with_env` from `yaml_cache`
 - `GameLocalFacts`, `read_game_local_facts`, `game_local_yaml_path` from `game_local` (`persist_game_local_paths` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md))
@@ -296,7 +296,7 @@ All three files must be valid UTF-8 YAML streams that satisfy the repository's m
 After schema compatibility succeeds, the implemented semantic checks are:
 
 - Main requires a `CLASSIC_Info` mapping whose non-empty string `version` satisfies the schema-2 release-SemVer shape: optional leading `v`/`V`, no `CLASSIC ` display prefix, prerelease suffix, or build metadata. Present `version_date`, Fallout 4 autoscan text, and `catch_log_records` values must retain the scalar or string-list shapes consumed by the typed model. Whenever a top-level `Version_Registry` key is present, it is validated strictly through `VersionRegistry::from_parsed_yaml()` (rejecting malformed sections with `InvalidRoleData` so broken **YAML Data Update Channel** releases fall back cleanly from `Updated` to `Bundled`); omitting `Version_Registry` stays valid for minimal scan/golden fixtures and resolves to `VersionRegistry::embedded_arc()` inside the snapshot ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md)).
-- Game requires a `Game_Info` mapping with a non-empty string `Main_Root_Name`; after normalization to lowercase ASCII alphanumeric characters, that value must equal `fallout4` and identify the registered Fallout 4 data role. Every consumed scalar, string-list, `Mods_CONF`, `Mods_CORE`, `Mods_FREQ`, `Mods_SOLU`, `Crashlog_Error_Check`, `Crashlog_Stack_Check`, and `Crashgen_Registry` value is validated before model construction, including nested criteria, count rules, registry metadata, and settings-rule diagnostics, so malformed entries cannot be silently discarded or defaulted by the general production parser. `Mods_CONF[].fix` is optional; omission becomes `None`, while a present value must be a non-empty string.
+- Game requires a `Game_Info` mapping with a non-empty string `Main_Root_Name`; after normalization to lowercase ASCII alphanumeric characters, that value must equal `fallout4` and identify the registered Fallout 4 data role. Every consumed scalar, string-list, `Mods_CONF`, `Mods_CORE`, `Mods_FREQ`, `Mods_SOLU`, `Crashlog_Error_Check`, `Crashlog_Stack_Check`, and `Crashgen_Registry` value (including nested `settings_rules` parsed directly from `&Yaml` without JSON translation) is validated and parsed in one single strict pass, rejecting empty `criteria.any`/`criteria.all`, empty `main_error_contains_any`, whitespace-only `exclude_when.plugin_any`, non-string mapping keys, and malformed settings rules rather than silently discarding or defaulting them ([ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md)). `Mods_CONF[].fix` is optional; omission becomes `None`, while a present value must be a non-empty string.
 - Local Ignore requires `CLASSIC_Ignore_Fallout4` to be a sequence containing only strings. An empty sequence is valid; a missing key, scalar, mapping, null, or sequence containing a non-string is malformed.
 
 The remaining keys are interpreted by `YamlDataCore` according to the schema and fallback rules below. Optional fields remain optional, but any consumed field that is present must have the strict shape and semantics expected by the typed model.
@@ -460,14 +460,14 @@ This type is intentionally still raw. Downstream crates such as [`classic-scanlo
 
 ## `ConfigError`
 
-Typed error enum used by `YamlDataCore` loading APIs.
+Typed error enum used by `YamlDataCore::from_yaml_content`.
 
 Variants:
 
-- `InvalidInput(String)`
-- `IOError { context, source }`
 - `ParseError { context, message }`
 - `EmptyDocument(String)`
+
+*(The unreachable `InvalidInput` and `IOError` variants retired under [ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md) and are locked out in `forbiddenExports`.)*
 
 ## Snapshot-Scoped Version Registry Backfill
 
@@ -482,31 +482,27 @@ The former crate-root registry-forwarding helpers (`resolve_registry_version_inf
 ### Explicit YAML Data flow
 
 1. Validate that the request's `GameId` has a registered `GameDataRole`; unsupported games fail before file I/O.
-2. Read the exact Main, game, and Local Ignore paths once each, concurrently on the shared Tokio runtime.
+2. Read the exact Main, game, and Local Ignore paths once each synchronously via `std::fs::read`.
 3. Retain each byte buffer and derive its SHA-256 and byte length.
 4. Decode and merge each YAML stream from its retained bytes.
-5. Enforce config-owned Main/game schema compatibility and semantic validation for all three roles.
-6. Build one `YamlDataCore` from the validated documents using the registered data key and caller-supplied game-version mode.
+5. Enforce config-owned Main/game schema compatibility and run the single-pass strict role parsers (`ParsedMainYaml`, `ParsedGameYaml`, `ParsedIgnoreYaml`) across all three roles.
+6. Assemble one `YamlDataCore` infallibly from the parsed role records (`YamlDataCore::from_parsed`) using the registered data key, caller-supplied game-version mode, and snapshot-owned `VersionRegistry`.
 7. Return an immutable snapshot that owns the parsed model, registered role, retained bytes, and their identities.
 
 ## `YamlDataCore` flow
 
-1. The caller provides either the 2-dir or legacy 3-dir layout plus `game` and `selected_game_version`.
-2. The crate resolves file paths and checks that all three YAML files exist.
-3. It reads all three files in parallel with `tokio::join!`.
-4. It parses and merges every YAML document from each file.
-5. `YamlOperations` from [`classic_shared_core::yaml`](classic-shared-core.md#yamloperations) extracts nested values.
-6. `Crashgen_Registry` is parsed into `HashMap<String, CrashgenEntryRaw>`.
-7. Metadata fallbacks are applied from [`classic-version-registry-core`](../../business-logic/classic-version-registry-core):
+1. `load_installed_yaml_data`, `load_explicit_yaml_data`, and `YamlDataCore::from_yaml_content` parse and merge each YAML stream into a single mapping document.
+2. The shared single-pass strict role parsers convert the merged `&Yaml` documents directly into typed `ParsedMainYaml`, `ParsedGameYaml` (including strict `&Yaml`-native `Crashgen_Registry` and `settings_rules`), and `ParsedIgnoreYaml` records without retaining raw `Yaml` ASTs or translating through `serde_json::Value` ([ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md)).
+3. `YamlDataCore::from_parsed` assembles the combined model and applies metadata fallbacks from the snapshot's [`VersionRegistry`](classic-version-registry-core.md):
    - `crashgen_name`
    - `crashgen_latest_og`
    - `xse_acronym`
    - `game_version`
-8. If `Game_Info.CRASHGEN_Ignore` is missing, the crate may fall back to `Crashgen_Registry.<selected|default>.ignore_keys`.
+4. If `Game_Info.CRASHGEN_Ignore` is absent, `YamlDataCore::from_parsed` falls back to `Crashgen_Registry.<selected|default>.ignore_keys`.
 
 The exact consumed keys and merge rules are documented in [`classic-config-core-yaml-schema.md`](classic-config-core-yaml-schema.md).
 
-One subtle rule from the implementation: explicit values already present in `Game_Info` win over registry fallback values, and a present-but-malformed `Game_Info.CRASHGEN_Ignore` path still blocks registry fallback.
+One subtle rule from the implementation: explicit values already present in `Game_Info` win over registry fallback values, and an explicit empty `Game_Info.CRASHGEN_Ignore: []` counts as configured so registry fallback does not run.
 
 ---
 
@@ -516,39 +512,34 @@ The crate uses distinct error styles depending on API family.
 
 ### Explicit YAML Data
 
-`load_explicit_yaml_data()` returns `ExplicitYamlDataLoadError`. It preserves the typed game or file role and exact requested path wherever applicable, and it separates filesystem, UTF-8, YAML parsing, and role-validation failures. Model-construction errors originate in consumed Game data and are therefore returned as Game-role validation failures rather than as an unattributed category. The loader does not hide a failed explicit source behind fallback.
+`load_explicit_yaml_data()` returns `ExplicitYamlDataLoadError`. It preserves the typed game or file role and exact requested path wherever applicable, and it separates filesystem, UTF-8, YAML parsing, and role-validation failures. Strict role-parsing failures are returned as `InvalidRoleData` attributed to the offending role and path. The loader does not hide a failed explicit source behind fallback.
 
 ## `YamlDataCore`
 
-These APIs return `Result<_, ConfigError>`.
+`YamlDataCore::from_yaml_content` returns `Result<YamlDataCore, ConfigError>`.
 
 Use `ConfigError` when you need to distinguish:
 
-- bad caller input
-- missing files / I/O failures
-- YAML syntax errors
-- empty YAML documents
+- YAML syntax errors or strict structural/role validation failures (`ParseError { context, message }`)
+- empty YAML documents (`EmptyDocument(String)`)
 
-Malformed optional substructures inside `Crashgen_Registry` are usually not fatal. The parser logs debug messages and skips or defaults malformed pieces instead of rejecting the whole document.
+Malformed structured sections (including `Mods_CONF`, `Mods_CORE`, `Mods_FREQ`, `Mods_SOLU`, `Crashlog_Error_Check`, `Crashlog_Stack_Check`, and `Crashgen_Registry` / `settings_rules`) fail strictly with path-contextualized errors rather than being silently skipped or defaulted ([ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md)). Only `Mods_CONF` duplicate canonical pairs remain non-fatal deduplication with a warning log.
 
 ---
 
-## Async And Runtime Notes
+## Synchronous Execution And Runtime Notes
 
-This crate performs async file I/O and assumes the shared CLASSIC Tokio runtime model.
+`classic-config-core` is fully synchronous and carries zero dependency on `tokio`, `anyhow`, or `serde_json` ([ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md); enforced by `tests/integration_tests/dependency_boundary.rs`).
 
-- The crate exposes async APIs such as `load_explicit_yaml_data()`. Installed selection (`load_installed_yaml_data`, `inspect_installed_yaml_data`, `load_installed_help_popup_main`) is synchronous by design so its Local Ignore critical section cannot be interleaved and interactive frontends can run help reads via `spawn_blocking`.
-- The crate-level docs explicitly say it relies on the shared global runtime owned by [`classic-shared-core`](../../foundation/classic-shared-core) rather than creating its own runtime (`classic_config_core::get_runtime` was removed under [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md)).
-- The CXX bridge calls these async APIs via `classic_shared_core::get_runtime().block_on(...)` rather than constructing separate runtimes.
-
-That shared-runtime rule matters for contributors: if you extend this crate, keep new async work compatible with the existing runtime model.
+- Every file-reading entry point (`load_installed_yaml_data`, `inspect_installed_yaml_data`, `load_installed_help_popup_main`, `load_installed_version_registry`, `load_explicit_yaml_data`, `read_game_local_facts`, `install_atomic`, `rollback`) is synchronous. Installed selection and Local Ignore reset are synchronous by design so the reset critical section cannot be interleaved.
+- Callers executing on the shared Tokio runtime owned by [`classic-shared-core`](../../foundation/classic-shared-core) invoke blocking config operations via `spawn_blocking` when needed (for example interactive frontend help-text reads).
+- The CXX bridge calls synchronous `classic-config-core` helpers directly without runtime hops.
 
 ---
 
 ## Related Crates And Integration Points
 
-- [`classic-shared-core`](../../foundation/classic-shared-core) - shared Tokio runtime via `classic_shared_core::get_runtime` and `GameId`
-- [`classic-shared-core`](classic-shared-core.md#generic-yaml-yaml) - stateless in-memory YAML parsing (`parse_yaml_content`), document merging (`merge_yaml_documents`), stateless `YamlOperations`, and `schema_version` compatibility used by YAML Data loading ([ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md); the former `classic-settings-core` re-export facade retired in issue #257)
+- [`classic-shared-core`](classic-shared-core.md) - `GameId`, OS cache root (`path_core`), and stateless in-memory YAML parsing (`parse_yaml_content`), document merging (`merge_yaml_documents`), stateless `YamlOperations`, and `schema_version` compatibility ([ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md); the former `classic-settings-core` re-export facade retired in issue #257)
 - [`classic-durable-publication`](classic-durable-publication.md) - staging, verified backup, cross-process locking (`LockPolicy`), and atomic publish sequence for the Local Ignore reset critical section (backup location, conflict policy, and lock path stay in this crate), no-clobber `publish_if_absent` for missing Local Ignore creation, plus `install_verified`, `rollback_installed`, the `.prev` rollback generation, and the shared install lock underneath `install_atomic` and `rollback`
 - [`classic-vocabulary`](classic-vocabulary.md) - the Vocabulary Token contract this crate implements for its Installed YAML Data and Local Ignore enums
 - [`classic-version-registry-core`](../../business-logic/classic-version-registry-core) - version metadata and fallback resolution
@@ -569,15 +560,14 @@ use classic_config_core::{ExplicitYamlDataRequest, load_explicit_yaml_data};
 use classic_shared_core::GameId;
 use std::path::PathBuf;
 
-# async fn example() -> Result<(), classic_config_core::ExplicitYamlDataLoadError> {
+# fn example() -> Result<(), classic_config_core::ExplicitYamlDataLoadError> {
 let snapshot = load_explicit_yaml_data(ExplicitYamlDataRequest {
     main_path: PathBuf::from("fixtures/CLASSIC Main.yaml"),
     game_path: PathBuf::from("fixtures/CLASSIC Fallout4.yaml"),
     ignore_path: PathBuf::from("fixtures/CLASSIC Ignore.yaml"),
     game: GameId::Fallout4VR,
     selected_game_version: "VR".to_string(),
-})
-.await?;
+})?;
 
 assert_eq!(snapshot.yaml_data().classic_version, "9.1.0");
 println!("Main SHA-256: {}", snapshot.main_identity().sha256_hex());
@@ -659,7 +649,6 @@ This section defines the shared Rust rule model used for crashgen settings valid
 Use the crashgen rule model when you need to:
 
 - represent crashgen settings rules as typed Rust data
-- parse Crashgen Expectation payloads from YAML Data or structured JSON documents into typed Rust data
 - evaluate those rules against installed plugins, section-aware settings, config layout facts, and optional crashgen version data
 - share one rule model across config loading, scanlog analysis, and TOML/config validation
 - build or transform `CrashgenSettingsRules` values in tests or registry builders
@@ -690,7 +679,8 @@ Do not use this module for parsing TOML settings files, formatting final autosca
 - `PreflightActionKind` - `NoticeAndSkipRemaining`, `Notice`, `Issue`
 - `ConfigLayout` - `Og`, `Vr`, `Unknown`
 - `AutoscanReportPlacement` - `Settings` (default) or `ErrorInformation` (promoted destination)
-- `RuleReportBucket` - deprecated compatibility alias for `AutoscanReportPlacement`
+
+*(The deprecated `RuleReportBucket` alias retired under [ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md).)*
 
 ### Main function
 
@@ -698,18 +688,11 @@ Do not use this module for parsing TOML settings files, formatting final autosca
 
 ### Crashgen Expectation Parser
 
-`crashgen_expectation_parser` owns the carrier-neutral parsing seam for Crashgen Expectations. YAML loading translates its local carrier shape into a JSON-like `serde_json::Value`, then call:
+Under [ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md), the **Crashgen Expectation Parser** lives crate-internally inside `crashgen_registry_yaml::parse_crashgen_registry(&Yaml)` and parses `Crashgen_Registry.*.settings_rules` directly from `&yaml_rust2::Yaml` in a single strict pass (the former `crashgen_expectation_parser` module, `parse_crashgen_expectations`, `CrashgenExpectationParseResult`, `CrashgenExpectationParseDiagnostic`, and lossy `yaml_to_json` carrier translation were retired).
 
-- `parse_crashgen_expectations(document, default_version) -> CrashgenExpectationParseResult`
+Parser behavior is strict and fail-fast: non-string mapping keys, wrong types, missing required fields, and invalid values fail with `Crashgen_Registry.<name>.settings_rules...` path context rather than being silently skipped or defaulted. `settings_rules.version` wins over the sibling `settings_rules_version`, which in turn wins over default `1`; invalid versions fail strictly.
 
-`CrashgenExpectationParseResult` contains:
-
-- `rules: Option<CrashgenSettingsRules>` - `None` only when the root payload is not a mapping
-- `diagnostics: Vec<CrashgenExpectationParseDiagnostic>` - non-fatal parse diagnostics for skipped/defaulted fields
-
-Parser behavior is intentionally tolerant. Malformed optional values are defaulted, malformed individual rules are skipped, and the parser returns diagnostics rather than failing the whole Crashgen Registry entry. `default_version` carries the YAML sibling `settings_rules_version`; a `version` value inside the parsed document wins when present.
-
-Canonical document field names follow YAML Data: `placement` for Autoscan Report Placement and `target.type` for target value type. Compatibility aliases `bucket` and `target.value_type` are still accepted. Precedence is valid canonical field first, then valid compatibility alias, then the historical default.
+Canonical YAML Data field names are `placement` for Autoscan Report Placement and `target.type` for target value type; compatibility aliases `bucket` and `target.value_type` remain accepted under [ADR-0003](../adr/0003-autoscan-report-placement-yaml-data.md). Precedence is valid canonical key first, then valid compatibility alias when the canonical key is absent, then the default (`AutoscanReportPlacement::Settings` / `TargetValueType::Bool`) when both are absent. Any present key with an invalid or wrong-typed value fails fast rather than falling back silently.
 
 ### `CrashgenSettingsRules`
 
@@ -823,7 +806,6 @@ There is no separate summary or error channel. Callers interpret `outcomes` dire
 - `TargetValueType::parse(&str) -> Option<TargetValueType>`
 - `PreflightActionKind::parse(&str) -> Option<PreflightActionKind>`
 - `AutoscanReportPlacement::parse(&str) -> Option<AutoscanReportPlacement>`
-- `RuleReportBucket::parse(&str) -> Option<AutoscanReportPlacement>` through the deprecated alias
 
 These return `None` for unsupported strings. Useful in loaders and parsers, but they do not report detailed parse errors.
 
@@ -846,11 +828,11 @@ Template rendering is intentionally small in scope. `apply_template()` only repl
 The rule evaluator does not expose a dedicated error enum and `evaluate_rules()` is intentionally infallible. Contributor-facing implications:
 
 - enum parse helpers return `Option<_>`, not `Result<_>`
-- malformed or incomplete Crashgen Expectation payloads are filtered or defaulted by `parse_crashgen_expectations()`
+- malformed or incomplete Crashgen Expectation payloads are rejected strictly with path-contextualized errors during single-pass `&Yaml` parsing inside `classic-config-core` ([ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md)) rather than filtered or defaulted
 - missing settings do not produce an evaluator error; the corresponding check is skipped
 - unsupported template tokens remain unchanged because only three placeholders are recognized
 
-Diagnostics for malformed rule definitions belong to the Crashgen Expectation Parser, not the evaluator. Existing loaders may ignore diagnostics for compatibility, but unit tests should assert them when parser behavior changes.
+Structural validation of rule definitions belongs to the internal `&Yaml` Crashgen Expectation Parser in `crashgen_registry_yaml.rs`, not the evaluator.
 
 ### Current ownership boundaries
 
@@ -867,9 +849,8 @@ Keep `Vr` support intact unless the downstream callers and rule schema are chang
 
 ### YAML ownership for the rule schema
 
-- `classic-config-core` (this crate) parses `Crashgen_Registry.*.settings_rules` YAML into `CrashgenSettingsRules` via `CrashgenEntryRaw`; those rules, not deprecated `checks`, drive scanlog/scangame validation
-- any other carrier converts its own transport shape into a neutral document and calls the same Crashgen Expectation Parser
-- keep the rule-model module focused on typed parsing/evaluation, not CXX bridge wrappers or TOML settings parsing
+- `classic-config-core` (this crate) parses `Crashgen_Registry.*.settings_rules` directly from `&yaml_rust2::Yaml` into `CrashgenSettingsRules` via `CrashgenEntryRaw`; those rules, not deprecated `checks`, drive scanlog/scangame validation
+- keep the rule-model module focused on typed evaluation, not CXX bridge wrappers or TOML settings parsing
 
 ### Rule-model usage example
 
@@ -950,8 +931,7 @@ Note the import path: the types come from `classic_config_core::`, not the forme
 If you extend the rule model, update this section when you change:
 
 - public types or enum variants in `src/crashgen_rules.rs`
-- public parser result or diagnostic types in `src/crashgen_expectation_parser.rs`
-- accepted Crashgen Expectation field names or compatibility aliases
+- accepted Crashgen Expectation field names or compatibility aliases in `src/crashgen_registry_yaml.rs`
 - predicate semantics or evaluation order
 - value-coercion rules in `value_matches()`
 - template placeholder behavior
@@ -1012,3 +992,7 @@ Under [ADR-0017](../adr/0017-single-installed-yaml-data-selector.md) (tightening
 ### Retirement of legacy registry-forwarding helpers (ADR-0023)
 
 Under [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md), `resolve_registry_version_info`, `format_registry_game_version`, and `resolve_game_executable_name` were deleted from `yamldata` and `classic-config-core`'s crate root and locked out in `tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`). All canonical game-key normalization, version lookup, compact formatting, and executable-name resolution now live directly on `VersionRegistry` and `GameVersion` in [`classic-version-registry-core`](classic-version-registry-core.md).
+
+### Single-pass strict parsing and retired exports (ADR-0030)
+
+Under [ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md), YAML Data validation, parsing, and Crashgen Expectation interpretation were unified into a single strict `&yaml_rust2::Yaml` pass, `load_explicit_yaml_data` became synchronous (`std::fs::read`), and `classic-config-core` dropped `serde_json`, `tokio`, and `anyhow`. The deleted `crashgen_expectation_parser` module (`parse_crashgen_expectations`, `CrashgenExpectationParseResult`, `CrashgenExpectationParseDiagnostic`), `yaml_to_json`, deprecated `RuleReportBucket`, and unreachable `ConfigError::{InvalidInput, IOError}` variants are locked out in `tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`).
