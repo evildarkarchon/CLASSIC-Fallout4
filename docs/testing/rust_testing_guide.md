@@ -202,14 +202,11 @@ fn test_concurrent_access() {
 
 ### Well-Covered Crates (No Action Needed)
 
-| Crate | Line Coverage |
-|-------|---------------|
-| classic-message-core | 100% |
-
-Historical rows: `classic-pybridge-core` (100%), `classic-constants-core`
-(89%), and `classic-shared-core` `performance_core` (98-100%, retired under
-ADR-0028) were measured before those crates or modules left the workspace; they
-are kept only as a record and no longer name maintained code.
+Historical rows: `classic-message-core` (100%, retired under ADR-0029),
+`classic-pybridge-core` (100%), `classic-constants-core` (89%), and
+`classic-shared-core` `performance_core` (98-100%, retired under ADR-0028) were
+measured before those crates or modules left the workspace; they are kept only
+as a record and no longer name maintained code.
 
 ### Running Coverage Locally
 

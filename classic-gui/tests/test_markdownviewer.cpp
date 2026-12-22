@@ -1,9 +1,11 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QLabel>
+#include <QList>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTextBrowser>
+#include <QUrl>
 #include <QtTest/QtTest>
 
 #include "widgets/markdownviewer.h"
@@ -18,6 +20,9 @@ private slots:
     void clear_removes_content();
     void zoom_controls_update_label_and_font_with_bounds();
     void copy_all_button_copies_text_emits_signal_and_resets_label();
+    void anchorClicked_opens_canonical_https_url_via_injected_opener();
+    void anchorClicked_opens_local_file_url_via_injected_opener();
+    void anchorClicked_rejects_unsafe_schemes_and_malformed_links_without_opening();
 };
 
 namespace {
@@ -62,6 +67,8 @@ void MarkdownViewerTests::constructor_sets_default_state_and_stylesheet()
 
     QCOMPARE(zoomLabel->text(), QStringLiteral("100%"));
     QVERIFY(browser->document()->defaultStyleSheet().contains(QStringLiteral("body {")));
+    QVERIFY(!browser->openLinks());
+    QVERIFY(!browser->openExternalLinks());
 }
 
 void MarkdownViewerTests::toolbar_buttons_have_sufficient_width_for_theme_padding()
@@ -162,6 +169,91 @@ void MarkdownViewerTests::copy_all_button_copies_text_emits_signal_and_resets_la
     QCOMPARE(copyButton->text(), QStringLiteral("Copied!"));
 
     QTRY_COMPARE_WITH_TIMEOUT(copyButton->text(), QStringLiteral("Copy All"), 2500);
+}
+
+void MarkdownViewerTests::anchorClicked_opens_canonical_https_url_via_injected_opener()
+{
+    MarkdownViewer viewer;
+    auto* browser = viewer.findChild<QTextBrowser*>();
+    QVERIFY(browser);
+
+    viewer.setMarkdownContent(QStringLiteral("# Report\n\n[GitHub](HTTPS://GitHub.com/evildarkarchon/CLASSIC-Fallout4)"));
+
+    QList<QUrl> opened;
+    viewer.setLinkOpener([&opened](const QUrl& url) {
+        opened.push_back(url);
+        return true;
+    });
+
+    QSignalSpy rejectedSpy(&viewer, &MarkdownViewer::linkRejected);
+    emit browser->anchorClicked(QUrl(QStringLiteral("HTTPS://GitHub.com/evildarkarchon/CLASSIC-Fallout4")));
+
+    QCOMPARE(opened.size(), 1);
+    QCOMPARE(opened.first(), QUrl(QStringLiteral("https://github.com/evildarkarchon/CLASSIC-Fallout4")));
+    QCOMPARE(rejectedSpy.count(), 0);
+    QVERIFY(viewer.plainText().contains(QStringLiteral("Report")));
+}
+
+void MarkdownViewerTests::anchorClicked_opens_local_file_url_via_injected_opener()
+{
+    MarkdownViewer viewer;
+    auto* browser = viewer.findChild<QTextBrowser*>();
+    QVERIFY(browser);
+
+    viewer.setMarkdownContent(
+        QStringLiteral("# Report\n\n[Crash Log](file:///C:/Users/Test%20User/crash-AUTOSCAN.md#summary)"));
+
+    QList<QUrl> opened;
+    viewer.setLinkOpener([&opened](const QUrl& url) {
+        opened.push_back(url);
+        return true;
+    });
+
+    QSignalSpy rejectedSpy(&viewer, &MarkdownViewer::linkRejected);
+    emit browser->anchorClicked(QUrl(QStringLiteral("file:///C:/Users/Test%20User/crash-AUTOSCAN.md#summary")));
+
+    QCOMPARE(opened.size(), 1);
+    QCOMPARE(opened.first(), QUrl::fromLocalFile(QStringLiteral("C:\\Users\\Test User\\crash-AUTOSCAN.md")));
+    QCOMPARE(rejectedSpy.count(), 0);
+    QVERIFY(viewer.plainText().contains(QStringLiteral("Report")));
+}
+
+void MarkdownViewerTests::anchorClicked_rejects_unsafe_schemes_and_malformed_links_without_opening()
+{
+    MarkdownViewer viewer;
+    auto* browser = viewer.findChild<QTextBrowser*>();
+    QVERIFY(browser);
+
+    viewer.setMarkdownContent(QStringLiteral("# Report\n\nSafe content"));
+
+    QList<QUrl> opened;
+    viewer.setLinkOpener([&opened](const QUrl& url) {
+        opened.push_back(url);
+        return true;
+    });
+
+    QSignalSpy rejectedSpy(&viewer, &MarkdownViewer::linkRejected);
+    const QList<QUrl> unsafeUrls{
+        QUrl(QStringLiteral("http://www.nexusmods.com/fallout4/mods/56255")),
+        QUrl(QStringLiteral("javascript:alert(1)")),
+        QUrl(QStringLiteral("ms-msdt:/id PCWDiagnostic")),
+        QUrl(QStringLiteral("mailto:user@example.com")),
+        QUrl(QStringLiteral("relative/path.md")),
+        QUrl(QStringLiteral("file:///")),
+        QUrl(QStringLiteral("file:///C:/")),
+        QUrl(),
+    };
+
+    for (int i = 0; i < unsafeUrls.size(); ++i) {
+        emit browser->anchorClicked(unsafeUrls[i]);
+        QCOMPARE(opened.size(), 0);
+        QCOMPARE(rejectedSpy.count(), i + 1);
+        const QString reason = rejectedSpy.at(i).at(0).toString();
+        QVERIFY2(!reason.trimmed().isEmpty(),
+                 qPrintable(QStringLiteral("Expected non-empty rejection reason for URL index %1").arg(i)));
+    }
+
+    QVERIFY(viewer.plainText().contains(QStringLiteral("Safe content")));
 }
 
 QTEST_MAIN(MarkdownViewerTests)

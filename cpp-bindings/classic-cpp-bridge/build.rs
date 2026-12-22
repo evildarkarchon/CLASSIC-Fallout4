@@ -11,6 +11,7 @@ fn main() {
         "src/update.rs",
         "src/message.rs",
         "src/markdown.rs",
+        "src/links.rs",
     ])
     .include("include")
     .std("c++17")

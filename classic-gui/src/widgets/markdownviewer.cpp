@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QFile>
 #include <QFont>
 #include <QHBoxLayout>
@@ -10,9 +11,13 @@
 #include <QShortcut>
 #include <QTextStream>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
+#include <utility>
 
+#include "classic_cxx_bridge/links.h"
 #include "classic_cxx_bridge/markdown.h"
+#include "classic_cxx_bridge/message.h"
 #include "core/rust_qt_bridge.h"
 #include "rust/cxx.h"
 
@@ -20,6 +25,7 @@
 
 MarkdownViewer::MarkdownViewer(QWidget* parent)
     : QWidget(parent)
+    , m_linkOpener([](const QUrl& url) { return QDesktopServices::openUrl(url); })
 {
     setupUi();
     applyContentStylesheet();
@@ -68,8 +74,11 @@ void MarkdownViewer::setupUi()
     // Text browser
     m_browser = new QTextBrowser();
     m_browser->setReadOnly(true);
-    m_browser->setOpenExternalLinks(true);
+    m_browser->setOpenLinks(false);
+    m_browser->setOpenExternalLinks(false);
     mainLayout->addWidget(m_browser, 1);
+
+    connect(m_browser, &QTextBrowser::anchorClicked, this, &MarkdownViewer::handleAnchorClicked);
 
     // Button connections
     connect(m_btnCopyAll, &QPushButton::clicked, this, [this]() {
@@ -177,7 +186,36 @@ QString MarkdownViewer::plainText() const
     return m_browser->toPlainText();
 }
 
+void MarkdownViewer::setLinkOpener(LinkOpener opener)
+{
+    m_linkOpener = opener ? std::move(opener) : [](const QUrl& url) { return QDesktopServices::openUrl(url); };
+}
+
 // ── Helpers ───────────────────────────────────────────────────────
+
+void MarkdownViewer::handleAnchorClicked(const QUrl& url)
+{
+    const auto classified = classic::links::classify_safe_link(classic::toRustString(url.toString(QUrl::FullyEncoded)));
+    switch (classified.kind) {
+    case classic::links::SafeLinkKind::Https: {
+        const QUrl target(classic::toQString(classified.target));
+        m_linkOpener(target);
+        break;
+    }
+    case classic::links::SafeLinkKind::File: {
+        const QUrl target = QUrl::fromLocalFile(classic::toQString(classified.target));
+        m_linkOpener(target);
+        break;
+    }
+    case classic::links::SafeLinkKind::Rejected:
+    default: {
+        const QString reason = classic::toQString(classified.error);
+        classic::message::log_warning(classic::toRustString(reason));
+        emit linkRejected(reason);
+        break;
+    }
+    }
+}
 
 void MarkdownViewer::applyZoom()
 {

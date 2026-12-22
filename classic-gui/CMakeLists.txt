@@ -96,6 +96,7 @@ corrosion_add_cxxbridge(classic_cxx_bridge
         update.rs
         message.rs
         markdown.rs
+        links.rs
 )
 
 target_include_directories(classic_cxx_bridge PUBLIC

@@ -53,6 +53,7 @@
 
 #include "classic_cxx_bridge/config.h"
 #include "classic_cxx_bridge/files.h"
+#include "classic_cxx_bridge/links.h"
 #include "classic_cxx_bridge/message.h"
 #include "classic_cxx_bridge/scangame.h"
 #include "classic_cxx_bridge/scanner.h"
@@ -528,37 +529,24 @@ void MainWindow::setupArticlesTab()
     headerLabel->setAlignment(Qt::AlignCenter);
     mainLayout->addWidget(headerLabel);
 
-    // 3x3 grid of URL buttons
+    // 3x3 grid of URL buttons populated from Rust core
     auto* grid = new QGridLayout();
     grid->setSpacing(8);
 
-    // Article data: {text, url} in row-major order
-    struct ArticleLink {
-        const char* text;
-        const char* url;
-    };
-    static constexpr ArticleLink links[] = {
-        {"BUFFOUT 4 INSTALLATION", "https://www.nexusmods.com/fallout4/articles/3115"},
-        {"FALLOUT 4 SETUP TIPS", "https://www.nexusmods.com/fallout4/articles/4141"},
-        {"IMPORTANT PATCHES LIST", "https://www.nexusmods.com/fallout4/articles/3769"},
-        {"BUFFOUT 4 NEXUS", "https://www.nexusmods.com/fallout4/mods/47359"},
-        {"CLASSIC NEXUS", "https://www.nexusmods.com/fallout4/mods/56255"},
-        {"CLASSIC GITHUB", "https://github.com/evildarkarchon/CLASSIC-Fallout4"},
-        {"DDS TEXTURE SCANNER", "https://www.nexusmods.com/fallout4/mods/71588"},
-        {"BETHINI PIE", "https://www.nexusmods.com/site/mods/631"},
-        {"WRYE BASH", "https://www.nexusmods.com/fallout4/mods/20032"},
-    };
+    const auto articles = classic::links::curated_articles();
+    for (std::size_t i = 0; i < articles.size(); ++i) {
+        const QString title = classic::toQString(articles[i].title);
+        const QString url = classic::toQString(articles[i].url);
+        const QString description = classic::toQString(articles[i].description);
 
-    for (int i = 0; i < 9; ++i) {
-        auto* btn = new QPushButton(QString::fromUtf8(links[i].text));
+        auto* btn = new QPushButton(title);
         btn->setFixedHeight(36);
         btn->setCursor(Qt::PointingHandCursor);
+        btn->setToolTip(description);
 
-        // Capture URL by value for the lambda
-        QString url = QString::fromUtf8(links[i].url);
         connect(btn, &QPushButton::clicked, this, [url]() { QDesktopServices::openUrl(QUrl(url)); });
 
-        grid->addWidget(btn, i / 3, i % 3);
+        grid->addWidget(btn, static_cast<int>(i / 3), static_cast<int>(i % 3));
     }
 
     mainLayout->addLayout(grid);
@@ -672,6 +660,9 @@ void MainWindow::connectSignals()
     // BackupController → MainWindow
     connect(m_backupController, &BackupController::operationCompleted, this, &MainWindow::onBackupCompleted);
     connect(m_backupController, &BackupController::operationError, this, &MainWindow::onBackupError);
+
+    // MarkdownViewer → MainWindow (safe-link rejection feedback)
+    connect(m_markdownViewer, &MarkdownViewer::linkRejected, this, &MainWindow::setStatusMessage);
 
     // About button -- show the About dialog
     connect(m_btnAbout, &QPushButton::clicked, this, [this]() {

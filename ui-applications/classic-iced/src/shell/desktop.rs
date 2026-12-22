@@ -147,30 +147,17 @@ impl PickerResult {
     }
 }
 
-/// Validates that a remote URL uses the `https://` scheme before passing it to the OS shell.
-pub fn validate_https_url(url: &str) -> Result<&str, String> {
-    let trimmed = url.trim();
-    if trimmed.len() <= "https://".len() {
-        return Err(format!(
-            "Refused to open empty or malformed URL: `{trimmed}`"
-        ));
-    }
-    let Some(prefix) = trimmed.get(..8) else {
-        return Err(format!("Refused to open non-HTTPS URL: `{trimmed}`"));
-    };
-    if !prefix.eq_ignore_ascii_case("https://") {
-        return Err(format!(
-            "Refused to open non-HTTPS URL scheme (expected https://): `{trimmed}`"
-        ));
-    }
-    Ok(trimmed)
+/// Validates that a remote URL uses the `https://` scheme via `classic-web-core` before passing it
+/// to the OS shell, returning its canonical normalized string.
+pub fn validate_https_url(url: &str) -> Result<String, String> {
+    classic_web_core::validate_https_url(url).map_err(|err| err.to_string())
 }
 
 /// Opens a validated `https://` URL in the user's default browser via `open::that_detached`
 /// (`shellexecute-on-windows`).
 pub fn open_https_url_blocking(url: &str) -> Result<(), String> {
     let validated = validate_https_url(url)?;
-    open::that_detached(validated).map_err(|err| format!("Failed to open `{validated}`: {err}"))
+    open::that_detached(&validated).map_err(|err| format!("Failed to open `{validated}`: {err}"))
 }
 
 /// Opens a local file or folder directly via `open::that_detached`, falling back to its existing

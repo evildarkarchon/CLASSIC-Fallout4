@@ -4,11 +4,11 @@ use super::*;
 fn validate_https_url_accepts_https_and_rejects_other_schemes() {
     assert_eq!(
         validate_https_url("https://github.com/evildarkarchon/CLASSIC-Fallout4"),
-        Ok("https://github.com/evildarkarchon/CLASSIC-Fallout4")
+        Ok("https://github.com/evildarkarchon/CLASSIC-Fallout4".to_string())
     );
     assert_eq!(
         validate_https_url("  HTTPS://rsms.me/inter/  "),
-        Ok("HTTPS://rsms.me/inter/")
+        Ok("https://rsms.me/inter/".to_string())
     );
 
     for bad in [

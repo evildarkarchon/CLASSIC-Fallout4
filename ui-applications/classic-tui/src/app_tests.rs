@@ -1,4 +1,6 @@
-use super::{App, AsyncMessage, LastScanRun, Overlay, PapyrusMonitorStatus, TabIndex};
+use super::{
+    App, AsyncMessage, LastScanRun, Overlay, PapyrusMonitorStatus, TabIndex, open_url_default,
+};
 use crate::widgets::path_input::PathValidationState;
 use classic_scanlog_core::scan_run::contract::{
     Cancellation, Event as ScanRunEvent, LocalIgnoreRecoveryDecision, LogDisposition, LogEvent,
@@ -2389,4 +2391,330 @@ fn dropping_app_immediately_cancels_active_papyrus_polling_task() {
         closed.is_none(),
         "no further messages should be delivered after App drops"
     );
+}
+
+/// Builds a test `App` with one rendered Markdown link in the Results viewer.
+fn app_with_single_results_link(url: &str) -> App {
+    let mut app = App::new_for_testing();
+    app.active_tab = TabIndex::Results;
+    app.results.rendered_lines = vec![ratatui::text::Line::from("link")];
+    app.results.total_lines = 1;
+    app.results.rendered_links = vec![crate::results_markdown::MarkdownLink {
+        index: 0,
+        line_index: 0,
+        start_col: 0,
+        end_col: 4,
+        url: url.to_string(),
+        label: "link".to_string(),
+    }];
+    app
+}
+
+/// Recorded `url_opener` and `folder_opener` invocations captured on the current test thread.
+#[derive(Default)]
+struct LinkOpenerSpyCalls {
+    urls: Vec<String>,
+    folders: Vec<PathBuf>,
+}
+
+thread_local! {
+    static LINK_OPENER_SPY: std::cell::RefCell<LinkOpenerSpyCalls> =
+        std::cell::RefCell::new(LinkOpenerSpyCalls::default());
+}
+
+fn record_url_call(url: &str) -> Result<(), String> {
+    LINK_OPENER_SPY.with(|spy| spy.borrow_mut().urls.push(url.to_string()));
+    Ok(())
+}
+
+fn record_folder_call(path: &Path) -> Result<(), String> {
+    LINK_OPENER_SPY.with(|spy| spy.borrow_mut().folders.push(path.to_path_buf()));
+    Ok(())
+}
+
+/// Builds a test `App` with one rendered Markdown link wired to the thread-local opener spy,
+/// clearing any previously recorded calls on the current thread.
+fn app_with_spied_results_link(url: &str) -> App {
+    LINK_OPENER_SPY.with(|spy| {
+        let mut spy = spy.borrow_mut();
+        spy.urls.clear();
+        spy.folders.clear();
+    });
+    let mut app = app_with_single_results_link(url);
+    app.set_url_opener(record_url_call);
+    app.set_folder_opener(record_folder_call);
+    app
+}
+
+/// Takes the `(url_calls, folder_calls)` captured by the thread-local opener spy.
+fn take_spied_link_calls() -> (Vec<String>, Vec<PathBuf>) {
+    LINK_OPENER_SPY.with(|spy| {
+        let mut spy = spy.borrow_mut();
+        (
+            std::mem::take(&mut spy.urls),
+            std::mem::take(&mut spy.folders),
+        )
+    })
+}
+
+/// Verifies that `results_open_link_index` classifies and canonicalizes `https:` links
+/// before routing them to `url_opener`, leaving `folder_opener` uncalled.
+#[test]
+fn results_open_link_index_routes_canonical_https_to_url_opener() {
+    let mut app = app_with_spied_results_link("  HTTPS://Example.COM/Fallout4/Guide  ");
+
+    app.results_open_link_index(0);
+
+    let (opened_urls, opened_paths) = take_spied_link_calls();
+    assert_eq!(
+        opened_urls,
+        vec!["https://example.com/Fallout4/Guide".to_string()]
+    );
+    assert!(opened_paths.is_empty());
+    assert_eq!(
+        app.scan_status,
+        "Opened link: https://example.com/Fallout4/Guide"
+    );
+}
+
+/// Verifies that a `url_opener` error on a valid `https:` link is reported in `scan_status`.
+#[test]
+fn results_open_link_index_reports_url_opener_failure() {
+    fn fail_url(_url: &str) -> Result<(), String> {
+        Err("browser unavailable".to_string())
+    }
+
+    let mut app = app_with_single_results_link("https://www.nexusmods.com/fallout4");
+    app.set_url_opener(fail_url);
+
+    app.results_open_link_index(0);
+
+    assert_eq!(app.scan_status, "Failed to open link: browser unavailable");
+}
+
+/// Verifies that unsafe schemes, malformed `file:` URIs, root-only `file:///`, empty strings,
+/// and relative paths invoke neither opener and surface the rejection reason in `scan_status`.
+#[test]
+fn results_open_link_index_rejects_unsafe_and_malformed_links() {
+    let cases: &[(&str, &str)] = &[
+        ("http://example.com/guide", "Unsupported link scheme `http`"),
+        (
+            "ftp://example.com/archive.zip",
+            "Unsupported link scheme `ftp`",
+        ),
+        (
+            "javascript:alert(1)",
+            "Unsupported link scheme `javascript`",
+        ),
+        (
+            "mailto:support@example.com",
+            "Unsupported link scheme `mailto`",
+        ),
+        (
+            "ms-msdt:/id%20PCWDiagnostic",
+            "Unsupported link scheme `ms-msdt`",
+        ),
+        (
+            "data:text/html,<h1>x</h1>",
+            "Unsupported link scheme `data`",
+        ),
+        ("file://", "Invalid file: URI path"),
+        ("file:///", "Invalid file: URI path"),
+        ("relative/path/report.md", "Invalid link URL"),
+        ("   ", "Refused to open empty link"),
+    ];
+
+    for (raw_uri, expected_fragment) in cases {
+        let mut app = app_with_spied_results_link(raw_uri);
+
+        app.results_open_link_index(0);
+
+        let (url_calls, folder_calls) = take_spied_link_calls();
+        assert!(
+            url_calls.is_empty(),
+            "url_opener must not be called for rejected URI `{raw_uri}`"
+        );
+        assert!(
+            folder_calls.is_empty(),
+            "folder_opener must not be called for rejected URI `{raw_uri}`"
+        );
+        assert!(
+            app.scan_status.contains(expected_fragment),
+            "expected scan_status for `{raw_uri}` to contain `{expected_fragment}`, got: `{}`",
+            app.scan_status
+        );
+    }
+}
+
+/// Encodes a local filesystem path as a percent-encoded `file:///` URI for link-routing tests.
+fn path_to_file_uri(path: &Path) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let mut encoded = String::with_capacity(normalized.len() + 16);
+    encoded.push_str("file://");
+    if !normalized.starts_with('/') {
+        encoded.push('/');
+    }
+    for byte in normalized.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => {
+                encoded.push(*byte as char);
+            }
+            _ => {
+                use std::fmt::Write as _;
+                let _ = write!(&mut encoded, "%{byte:02X}");
+            }
+        }
+    }
+    encoded
+}
+
+/// Verifies that an existing `file:` link (including percent-encoded spaces) is decoded and
+/// routed to `folder_opener` without calling `url_opener`.
+#[test]
+fn results_open_link_index_routes_existing_file_link_to_folder_opener() {
+    let temp = tempfile::tempdir().unwrap();
+    let logs_dir = temp.path().join("Fallout 4 Logs");
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    let report_file = logs_dir.join("crash report-AUTOSCAN.md");
+    std::fs::write(&report_file, "# Crash Report").unwrap();
+
+    let uri = path_to_file_uri(&report_file);
+    let mut app = app_with_spied_results_link(&uri);
+
+    app.results_open_link_index(0);
+
+    let (url_calls, folder_calls) = take_spied_link_calls();
+    assert!(url_calls.is_empty());
+    assert_eq!(folder_calls, vec![report_file.clone()]);
+    assert_eq!(
+        app.scan_status,
+        format!("Opened file: {}", report_file.display())
+    );
+}
+
+/// Verifies that a missing `file:` target whose parent directory exists falls back to opening
+/// the parent directory via `folder_opener` and reports the fallback in `scan_status`.
+#[test]
+fn results_open_link_index_falls_back_to_existing_parent_for_missing_file_link() {
+    let temp = tempfile::tempdir().unwrap();
+    let parent_dir = temp.path().join("Crash Logs");
+    std::fs::create_dir_all(&parent_dir).unwrap();
+    let missing_file = parent_dir.join("deleted-report-AUTOSCAN.md");
+
+    let uri = path_to_file_uri(&missing_file);
+    let mut app = app_with_spied_results_link(&uri);
+
+    app.results_open_link_index(0);
+
+    let (url_calls, folder_calls) = take_spied_link_calls();
+    assert!(url_calls.is_empty());
+    assert_eq!(folder_calls, vec![parent_dir.clone()]);
+    assert_eq!(
+        app.scan_status,
+        format!(
+            "Target \"deleted-report-AUTOSCAN.md\" not found — opened parent folder: {}",
+            parent_dir.display()
+        )
+    );
+}
+
+/// Verifies that a missing `file:` target whose parent directory also does not exist invokes
+/// neither opener and reports a clear missing-path error in `scan_status`.
+#[test]
+fn results_open_link_index_reports_missing_path_when_target_and_parent_are_absent() {
+    let temp = tempfile::tempdir().unwrap();
+    let missing_file = temp
+        .path()
+        .join("nonexistent-dir")
+        .join("missing-report-AUTOSCAN.md");
+
+    let uri = path_to_file_uri(&missing_file);
+    let mut app = app_with_spied_results_link(&uri);
+
+    app.results_open_link_index(0);
+
+    let (url_calls, folder_calls) = take_spied_link_calls();
+    assert!(url_calls.is_empty());
+    assert!(folder_calls.is_empty());
+    assert_eq!(
+        app.scan_status,
+        format!("Path does not exist: `{}`", missing_file.display())
+    );
+}
+
+/// Verifies that a `folder_opener` failure on a `file:` link (direct target or parent fallback)
+/// surfaces a clear error in `scan_status`.
+#[test]
+fn results_open_link_index_reports_folder_opener_failure_for_file_links() {
+    fn fail_folder(_path: &Path) -> Result<(), String> {
+        Err("shell denied".to_string())
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let existing_file = temp.path().join("report.md");
+    std::fs::write(&existing_file, "# Report").unwrap();
+
+    let mut app = app_with_single_results_link(&path_to_file_uri(&existing_file));
+    app.set_folder_opener(fail_folder);
+    app.results_open_link_index(0);
+    assert_eq!(
+        app.scan_status,
+        format!("Failed to open `{}`: shell denied", existing_file.display())
+    );
+
+    let missing_file = temp.path().join("absent.md");
+    let mut app_fallback = app_with_single_results_link(&path_to_file_uri(&missing_file));
+    app_fallback.set_folder_opener(fail_folder);
+    app_fallback.results_open_link_index(0);
+    assert_eq!(
+        app_fallback.scan_status,
+        format!(
+            "Failed to open parent folder `{}`: shell denied",
+            temp.path().display()
+        )
+    );
+}
+
+/// Verifies that `open_url_default` rejects non-HTTPS, hostless, empty, and malformed inputs
+/// via `classic_web_core::validate_https_url` before ever invoking `open::that`.
+#[test]
+fn open_url_default_rejects_non_https_and_malformed_inputs_before_open() {
+    let cases: &[(&str, &str)] = &[
+        ("http://example.com", "Unsupported link scheme `http`"),
+        (
+            "ftp://example.com/file.zip",
+            "Unsupported link scheme `ftp`",
+        ),
+        (
+            "javascript:alert(1)",
+            "Unsupported link scheme `javascript`",
+        ),
+        (
+            "mailto:user@example.com",
+            "Unsupported link scheme `mailto`",
+        ),
+        (
+            "ms-msdt:/id%20PCWDiagnostic",
+            "Unsupported link scheme `ms-msdt`",
+        ),
+        ("data:text/plain,hello", "Unsupported link scheme `data`"),
+        (
+            "file:///C:/Windows/System32/calc.exe",
+            "Unsupported link scheme `file`",
+        ),
+        ("   ", "Refused to open empty link"),
+        ("relative/path.html", "Invalid link URL"),
+        ("https://", "Invalid link URL"),
+        ("https://:8080/path", "Invalid link URL"),
+        ("://missing-scheme", "Invalid link URL"),
+    ];
+
+    for (raw_url, expected_fragment) in cases {
+        let error = open_url_default(raw_url)
+            .expect_err(&format!("open_url_default must reject `{raw_url}`"));
+        assert!(
+            error.contains(expected_fragment),
+            "expected error for `{raw_url}` to contain `{expected_fragment}`, got: `{error}`"
+        );
+    }
 }

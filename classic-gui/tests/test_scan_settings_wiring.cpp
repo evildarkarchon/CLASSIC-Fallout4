@@ -53,6 +53,13 @@ private slots:
     // decisions plus cancellation through Rust's retained continuation.
     void installed_yaml_data_propagates_from_worker_to_the_window_warning_but_not_the_progress_row();
     void mainwindow_routes_help_through_installed_yaml_data_and_gui_has_no_yaml_ops();
+    /// Verifies bundled font registration logs via classic::message::log_warning with no correlationId
+    /// and main.cpp has no CLASSIC_CORRELATION_ID plumbing or unreachable catch around init_runtime().
+    void gui_startup_and_typography_retire_binding_contract_logging();
+    /// Verifies MainWindow populates the Articles tab from classic::links::curated_articles()
+    /// with description tooltips, holds zero hardcoded article URLs, and wires MarkdownViewer::linkRejected
+    /// to MainWindow::setStatusMessage.
+    void mainwindow_populates_articles_from_rust_bridge_and_wires_link_rejected();
 };
 
 void ScanSettingsWiringTests::mainwindow_sources_initial_policy_from_rust_defaults()
@@ -879,6 +886,80 @@ void ScanSettingsWiringTests::mainwindow_routes_help_through_installed_yaml_data
                  qPrintable(QStringLiteral("Direct CLASSIC Main.yaml reference found in %1").arg(filePath)));
     }
     QVERIFY2(scannedFiles > 0, "GUI production source audit must inspect at least one source file");
+}
+
+void ScanSettingsWiringTests::gui_startup_and_typography_retire_binding_contract_logging()
+{
+    const QString typographyHeaderPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/app/typography.h");
+    QFile typographyHeaderFile(typographyHeaderPath);
+    QVERIFY2(typographyHeaderFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(typographyHeaderPath)));
+    const QString typographyHeader = QString::fromUtf8(typographyHeaderFile.readAll());
+    QVERIFY2(typographyHeader.contains(QStringLiteral("void registerBundledFonts();")),
+             "typography.h should declare registerBundledFonts() without a correlationId parameter");
+    QVERIFY2(!typographyHeader.contains(QStringLiteral("correlationId")),
+             "typography.h must not reference correlationId");
+
+    const QString typographySourcePath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/app/typography.cpp");
+    QFile typographySourceFile(typographySourcePath);
+    QVERIFY2(typographySourceFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(typographySourcePath)));
+    const QString typographySource = QString::fromUtf8(typographySourceFile.readAll());
+    QVERIFY2(typographySource.contains(QStringLiteral("void registerBundledFonts()")),
+             "typography.cpp should define registerBundledFonts() without a correlationId parameter");
+    QVERIFY2(typographySource.contains(QStringLiteral("classic::message::log_warning(")),
+             "typography.cpp should log bundled font registration failures via classic::message::log_warning");
+    QVERIFY2(!typographySource.contains(QStringLiteral("log_startup_binding_contract_failed")),
+             "typography.cpp must not call retired startup binding-contract logging");
+
+    const QString mainPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/main.cpp");
+    QFile mainFile(mainPath);
+    QVERIFY2(mainFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(mainPath)));
+    const QString mainSource = QString::fromUtf8(mainFile.readAll());
+    QVERIFY2(mainSource.contains(QStringLiteral("classic::gui::registerBundledFonts();")),
+             "main.cpp should call classic::gui::registerBundledFonts() without correlationId");
+    QVERIFY2(!mainSource.contains(QStringLiteral("CLASSIC_CORRELATION_ID")) &&
+                 !mainSource.contains(QStringLiteral("startupCorrelationId")),
+             "main.cpp must not retain CLASSIC_CORRELATION_ID startup plumbing");
+    QVERIFY2(!mainSource.contains(QStringLiteral("log_startup_binding_contract_validated")) &&
+                 !mainSource.contains(QStringLiteral("log_startup_binding_contract_failed")) &&
+                 !mainSource.contains(QStringLiteral("log_startup_acceleration_status")),
+             "main.cpp must not call retired startup binding-contract exports");
+    QVERIFY2(!mainSource.contains(QStringLiteral("catch (const rust::Error&")),
+             "main.cpp must not wrap infallible init_runtime() in an unreachable rust::Error catch block");
+}
+
+void ScanSettingsWiringTests::mainwindow_populates_articles_from_rust_bridge_and_wires_link_rejected()
+{
+    const QString mainWindowPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/app/mainwindow.cpp");
+    QFile mainWindowFile(mainWindowPath);
+    QVERIFY2(mainWindowFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(mainWindowPath)));
+    const QString source = QString::fromUtf8(mainWindowFile.readAll());
+
+    QVERIFY2(source.contains(QStringLiteral("#include \"classic_cxx_bridge/links.h\"")),
+             "mainwindow.cpp should include classic_cxx_bridge/links.h");
+    QVERIFY2(!source.contains(QStringLiteral("https://www.nexusmods.com/")) &&
+                 !source.contains(QStringLiteral("https://github.com/evildarkarchon/CLASSIC-Fallout4")) &&
+                 !source.contains(QStringLiteral("struct ArticleLink")),
+             "mainwindow.cpp must not hardcode curated article URLs or an ArticleLink table");
+
+    const qsizetype articlesStart = source.indexOf(QStringLiteral("void MainWindow::setupArticlesTab()"));
+    QVERIFY2(articlesStart >= 0, "MainWindow::setupArticlesTab() must exist");
+    const qsizetype nextFn = source.indexOf(QStringLiteral("\nvoid MainWindow::"), articlesStart + 1);
+    const QString articlesBody = source.mid(articlesStart, (nextFn < 0 ? source.size() : nextFn) - articlesStart);
+
+    QVERIFY2(articlesBody.contains(QStringLiteral("classic::links::curated_articles()")),
+             "setupArticlesTab() must populate buttons from classic::links::curated_articles()");
+    QVERIFY2(articlesBody.contains(QStringLiteral(".description")) &&
+                 articlesBody.contains(QStringLiteral("setToolTip(")),
+             "setupArticlesTab() must attach each curated article's description as the button tooltip");
+
+    const QRegularExpression linkRejectedWire(QStringLiteral(
+        R"(connect\(\s*m_markdownViewer\s*,\s*&MarkdownViewer::linkRejected\s*,\s*this\s*,\s*&MainWindow::setStatusMessage\s*\))"));
+    QVERIFY2(linkRejectedWire.match(source).hasMatch(),
+             "MainWindow::connectSignals() must wire MarkdownViewer::linkRejected to MainWindow::setStatusMessage");
 }
 
 QTEST_MAIN(ScanSettingsWiringTests)

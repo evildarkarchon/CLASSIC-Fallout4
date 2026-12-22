@@ -18,6 +18,7 @@ Reference: [`AGENTS.md`](../../AGENTS.md).
 | `classic::settings` | `src/settings.rs` | typed User Settings snapshots, single-pass interactive startup, silent migration, unified post-consent and current-document commits, and frontend geometry transitions |
 | `classic::config` | `src/config.rs` | Installation Root discovery, Game Local YAML path persistence, and Installed YAML Data Help popup loading |
 | `classic::files` | `src/files.rs` | stateless game-target backup (`create_game_backup`, `restore_game_backup`, `remove_game_backup`, `prepare_open_backups_dir`; [ADR-0026](../adr/0026-deepen-stateless-game-target-backups.md)), stateful **Autoscan Report Catalog** (`CxxReportCatalog`), and encoding-aware report reading (delegating to `classic_scanlog_core::report_discovery`, [ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md)) |
+| `classic::links` | `src/links.rs` | curated Fallout 4 article projection (`curated_articles`) and total safe-link classification (`classify_safe_link`) delegating to `classic_web_core` ([ADR-0029](../adr/0029-collapse-web-and-message-core-seams.md); `classic::web` stays retired under ADR-0018) |
 | `classic::markdown` | `src/markdown.rs` | Qt dark-theme HTML rendering via `pulldown-cmark` (delegating report Markdown normalization to `classic_scan_presentation::normalize_report_content`) |
 | `classic::scanner` | `src/scanner.rs` | final tagged Crash Log Scan Run contract, the Crash Log Scan Launch that builds its requests, and Papyrus Monitor polling |
 | `classic::update` | `src/update.rs` | first-party **App Update Notification** and **YAML Data Update Channel** operations projecting frozen **Vocabulary Tokens**, **Display Content**, and **YAML Data Update Approval** (ADR-0018) |
@@ -177,6 +178,28 @@ with canonically sorted **Autoscan Report** entries (`path`, `filename`,
 `display_timestamp`, `display_size`, `is_new` — excluding **Game Setup Reports**),
 existing `watchable_directories`, and `selected_overwritten` / `selected_disappeared`
 flags. `read_report_file(...)` delegates to `classic_scanlog_core::read_report_file`.
+
+---
+
+## `classic::links`
+
+Under [ADR-0029](../adr/0029-collapse-web-and-message-core-seams.md) and
+[ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md),
+`classic::links` exposes strictly the two consumer-driven entry points backing
+`classic-gui`'s Articles tab and `MarkdownViewer` safe-link guard while keeping
+retired `classic::web` (`pub mod web`, `web_get_user_agent`) locked in
+`forbiddenExports`:
+
+- `curated_articles() -> Vec<CuratedArticleDto>` — projects the 9 curated
+  Fallout 4 articles from `classic_web_core::curated_articles()` as
+  `CuratedArticleDto { title, url, description }` (omitting unread `host` and
+  `category` fields).
+- `classify_safe_link(uri: &str) -> ClassifiedLinkDto` — total return value
+  `ClassifiedLinkDto { kind: SafeLinkKind, target, error }` over
+  `classic_web_core::classify_safe_link`, returning `SafeLinkKind::Https` with
+  canonical URL in `target`, `SafeLinkKind::File` with resolved local path in
+  `target`, or `SafeLinkKind::Rejected` with empty `target` and non-empty
+  `error`.
 
 ---
 

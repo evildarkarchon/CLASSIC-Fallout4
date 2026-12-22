@@ -623,7 +623,6 @@ name = "classic-cpp-bridge"
 version = "9.2.0"
 dependencies = [
  "classic-config-core",
- "classic-message-core",
  "classic-resource-core",
  "classic-scan-launch",
  "classic-scan-presentation",
@@ -633,8 +632,10 @@ dependencies = [
  "classic-update-core",
  "classic-user-settings-core",
  "classic-vocabulary",
+ "classic-web-core",
  "cxx",
  "cxx-build",
+ "env_logger",
  "futures",
  "log",
  "proc-macro2",
@@ -724,16 +725,6 @@ dependencies = [
  "tracing-log",
  "tracing-subscriber",
  "winresource",
-]
-
-[[package]]
-name = "classic-message-core"
-version = "9.2.0"
-dependencies = [
- "env_logger",
- "log",
- "serde",
- "serial_test 4.0.1",
 ]
 
 [[package]]
@@ -921,10 +912,6 @@ version = "9.2.0"
 name = "classic-web-core"
 version = "9.2.0"
 dependencies = [
- "anyhow",
- "classic-shared-core",
- "serde",
- "serde_json",
  "thiserror 2.0.21",
  "url",
 ]
