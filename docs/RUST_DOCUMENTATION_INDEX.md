@@ -36,7 +36,7 @@ For old-to-new workspace translations, see the [Workspace Migration Matrix](work
 - [`docs/api/classic-message-core.md`](api/classic-message-core.md) — shared message DTOs, routing enums, and startup/log formatting helpers
 - [`docs/api/classic-user-settings-core.md`](api/classic-user-settings-core.md) — typed, preservation-aware User Settings discovery, cohesive Update/Crash Log Scan/Game Setup/Frontend State groups, reversible migration plans, verified migration backups/restores, and non-persisting update previews
 - [`docs/api/classic-version-registry-core.md`](api/classic-version-registry-core.md) — snapshot-scoped Version Registry, canonical game/mode and executable-name resolution, 3-/4-part header parsing, and Crashgen floor/exception evaluation (ADR-0023)
-- [`docs/api/classic-web-core.md`](api/classic-web-core.md) — small URL, user-agent, and mod-site helper layer
+- [`docs/api/classic-web-core.md`](api/classic-web-core.md) — zero-internal-dependency curated Fallout 4 articles and `url::Url`-backed safe-link validation/classification ([ADR-0029](adr/0029-collapse-web-and-message-core-seams.md))
 - [`docs/api/classic-update-core.md`](api/classic-update-core.md) — async GitHub release/update-check client and DTO layer
 - [`docs/api/classic-config-core.md`](api/classic-config-core.md) — CLASSIC settings, Main/Game/Ignore YAML loading, AND the absorbed crashgen rule model (formerly its own crate, merged in v9.1.0 Phase 2)
 - [`docs/api/classic-path-core.md`](api/classic-path-core.md) — game-path, documents-path, custom-scan/settings validation, and cache-directory helpers

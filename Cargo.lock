@@ -921,10 +921,6 @@ version = "9.2.0"
 name = "classic-web-core"
 version = "9.2.0"
 dependencies = [
- "anyhow",
- "classic-shared-core",
- "serde",
- "serde_json",
  "thiserror 2.0.21",
  "url",
 ]
