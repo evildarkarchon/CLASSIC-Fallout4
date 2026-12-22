@@ -1,10 +1,11 @@
 //! Deterministic loading of caller-selected YAML Data files.
 
 use crate::client_schemas;
-use crate::yamldata::{
-    YamlDataCore, parse_and_merge_yaml_content, parse_game_yaml_strict, parse_ignore_yaml_strict,
+use crate::yaml_role_parser::{
+    parse_and_merge_yaml_content, parse_game_yaml_strict, parse_ignore_yaml_strict,
     parse_main_yaml_strict,
 };
+use crate::yamldata::YamlDataCore;
 use classic_shared_core::GameId;
 use classic_shared_core::yaml::{
     Compatibility, SchemaCompat, extract_schema_version, schema_compat_check,

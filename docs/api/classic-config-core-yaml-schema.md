@@ -168,7 +168,7 @@ Under legacy `schema_version: "1.x"` the value was decorated (`CLASSIC v9.1.0`);
 | `Game_Info.Main_Root_Name` | string | populates `game_root_name`; drives Version Registry fallback lookups |
 | `Game_Info.CRASHGEN_LogName` | string | populates `crashgen_name`; if empty, falls back to Version Registry crashgen metadata |
 | `Game_Info.CRASHGEN_LatestVer` | string | populates `crashgen_latest_og`; if empty, falls back to Version Registry crashgen metadata |
-| `Game_Info.CRASHGEN_Ignore` | sequence of strings | populates `crashgen_ignore`; fallback to `Crashgen_Registry.<selected-or-default>.ignore_keys` only happens when this path is missing, not when it exists but is null or malformed |
+| `Game_Info.CRASHGEN_Ignore` | sequence of non-empty strings | populates `crashgen_ignore`; fallback to `Crashgen_Registry.<selected-or-default>.ignore_keys` runs only when this key is absent (an explicit empty `[]` counts as configured and suppresses fallback); null, non-sequence, non-string, or blank items are rejected strictly across all entry points |
 | `Game_Info.XSE_Acronym` | string | populates `xse_acronym`; if empty, falls back to Version Registry XSE metadata |
 | `Game_Info.GameVersion` | string | populates `game_version`; if empty, falls back to Version Registry version text |
 | `Warnings_CRASHGEN.Warn_NOPlugins` | string | populates `warn_noplugins` |

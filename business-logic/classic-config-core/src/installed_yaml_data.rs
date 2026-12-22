@@ -5,10 +5,11 @@ use crate::explicit_yaml_data::{
     GameDataRole, YamlDataContentIdentity, game_data_key, registered_game_data_role,
 };
 use crate::yaml_cache::yaml_cache_dir_with_env;
-use crate::yamldata::{
-    ParsedGameYaml, ParsedIgnoreYaml, ParsedMainYaml, YamlDataCore, parse_and_merge_yaml_content,
+use crate::yaml_role_parser::{
+    ParsedGameYaml, ParsedIgnoreYaml, ParsedMainYaml, parse_and_merge_yaml_content,
     parse_game_yaml_strict, parse_ignore_yaml_strict, parse_main_yaml_strict,
 };
+use crate::yamldata::YamlDataCore;
 use classic_durable_publication as durable_publication;
 use classic_shared_core::GameId;
 use classic_shared_core::yaml::{
@@ -1476,6 +1477,9 @@ pub enum InstalledYamlDataLoadError {
         source: std::io::Error,
     },
     /// Selected documents could not be projected into parsed YAML Data.
+    ///
+    /// Retained for compatibility; under single-pass strict role parsing, final
+    /// `YamlDataCore::from_parsed` assembly is infallible once candidates are selected.
     #[error("selected Installed YAML Data is invalid: {message}")]
     InvalidSelectedData {
         /// Projection failure details.
@@ -1532,11 +1536,13 @@ where
     let cache_dir = resolve_cache_dir_with_diagnostics(env, &mut diagnostics);
 
     let (provenance, value) = select_file_with(
-        InstalledYamlDataRole::Main,
-        "CLASSIC Main.yaml",
-        client_schemas::MAIN_YAML,
-        cache_dir.as_deref(),
-        &bundled_dir,
+        RoleSelectionSpec {
+            role: InstalledYamlDataRole::Main,
+            file_name: "CLASSIC Main.yaml",
+            accepted: client_schemas::MAIN_YAML,
+            cache_dir: cache_dir.as_deref(),
+            bundled_dir: &bundled_dir,
+        },
         &mut diagnostics,
         parse_main_yaml_strict,
         |owned| {
@@ -2119,20 +2125,24 @@ where
     let cache_dir = resolve_cache_dir_with_diagnostics(env, &mut diagnostics);
 
     let main = select_file(
-        InstalledYamlDataRole::Main,
-        "CLASSIC Main.yaml",
-        client_schemas::MAIN_YAML,
-        cache_dir.as_deref(),
-        &bundled_dir,
+        RoleSelectionSpec {
+            role: InstalledYamlDataRole::Main,
+            file_name: "CLASSIC Main.yaml",
+            accepted: client_schemas::MAIN_YAML,
+            cache_dir: cache_dir.as_deref(),
+            bundled_dir: &bundled_dir,
+        },
         &mut diagnostics,
         parse_main_yaml_strict,
     )?;
     let game_file = select_file(
-        InstalledYamlDataRole::Game,
-        game_file_name(game_data_role),
-        client_schemas::GAME_FALLOUT4_YAML,
-        cache_dir.as_deref(),
-        &bundled_dir,
+        RoleSelectionSpec {
+            role: InstalledYamlDataRole::Game,
+            file_name: game_file_name(game_data_role),
+            accepted: client_schemas::GAME_FALLOUT4_YAML,
+            cache_dir: cache_dir.as_deref(),
+            bundled_dir: &bundled_dir,
+        },
         &mut diagnostics,
         parse_game_yaml_strict,
     )?;
@@ -2176,34 +2186,31 @@ where
     }
 }
 
+#[derive(Clone, Copy)]
+struct RoleSelectionSpec<'a> {
+    role: InstalledYamlDataRole,
+    file_name: &'a str,
+    accepted: SchemaCompat,
+    cache_dir: Option<&'a Path>,
+    bundled_dir: &'a Path,
+}
+
 /// Select one installed role using canonical, absent-only previous, then bundled precedence.
 ///
 /// Rejected candidates are appended to `diagnostics`; the function never mutates a candidate.
 fn select_file<P, R>(
-    role: InstalledYamlDataRole,
-    file_name: &str,
-    accepted: SchemaCompat,
-    cache_dir: Option<&Path>,
-    bundled_dir: &Path,
+    spec: RoleSelectionSpec<'_>,
     diagnostics: &mut Vec<InstalledYamlDataDiagnostic>,
     parse_role: R,
 ) -> Result<OwnedInstalledYamlDataFile<P>, InstalledYamlDataInspectionError>
 where
     R: Fn(&Yaml) -> Result<P, String>,
 {
-    select_file_with(
-        role,
-        file_name,
-        accepted,
-        cache_dir,
-        bundled_dir,
-        diagnostics,
-        parse_role,
-        Ok,
-    )
-    .map_err(|()| InstalledYamlDataInspectionError::NoUsableSource {
-        role,
-        diagnostics: diagnostics.clone(),
+    select_file_with(spec, diagnostics, parse_role, Ok).map_err(|()| {
+        InstalledYamlDataInspectionError::NoUsableSource {
+            role: spec.role,
+            diagnostics: diagnostics.clone(),
+        }
     })
 }
 
@@ -2211,13 +2218,8 @@ where
 ///
 /// Rejected candidates are appended to `diagnostics`; the function never mutates or deletes a
 /// candidate and never promotes `.prev`.
-#[allow(clippy::too_many_arguments)]
 fn select_file_with<P, T, R, F>(
-    role: InstalledYamlDataRole,
-    file_name: &str,
-    accepted: SchemaCompat,
-    cache_dir: Option<&Path>,
-    bundled_dir: &Path,
+    spec: RoleSelectionSpec<'_>,
     diagnostics: &mut Vec<InstalledYamlDataDiagnostic>,
     parse_role: R,
     extra_validate: F,
@@ -2226,13 +2228,12 @@ where
     R: Fn(&Yaml) -> Result<P, String>,
     F: Fn(OwnedInstalledYamlDataFile<P>) -> Result<T, String>,
 {
-    if let Some(cache_dir) = cache_dir {
-        let canonical = cache_dir.join(file_name);
+    if let Some(cache_dir) = spec.cache_dir {
+        let canonical = cache_dir.join(spec.file_name);
         match inspect_candidate_with(
-            role,
+            spec,
             InstalledYamlDataProvenance::Updated,
             &canonical,
-            accepted,
             &parse_role,
             &extra_validate,
         ) {
@@ -2240,10 +2241,9 @@ where
             CandidateAttempt::Missing => {
                 let previous = durable_publication::rollback_generation_path(&canonical);
                 match inspect_candidate_with(
-                    role,
+                    spec,
                     InstalledYamlDataProvenance::Previous,
                     &previous,
-                    accepted,
                     &parse_role,
                     &extra_validate,
                 ) {
@@ -2256,12 +2256,11 @@ where
         }
     }
 
-    let bundled = bundled_dir.join(file_name);
+    let bundled = spec.bundled_dir.join(spec.file_name);
     match inspect_candidate_with(
-        role,
+        spec,
         InstalledYamlDataProvenance::Bundled,
         &bundled,
-        accepted,
         &parse_role,
         &extra_validate,
     ) {
@@ -2272,7 +2271,7 @@ where
         }
         CandidateAttempt::Missing => {
             diagnostics.push(candidate_diagnostic(
-                role,
+                spec.role,
                 InstalledYamlDataProvenance::Bundled,
                 &bundled,
                 InstalledYamlDataDiagnosticKind::Missing,
@@ -2296,10 +2295,9 @@ enum CandidateAttempt<T> {
 ///
 /// `Missing` is reserved for `NotFound`; every other failure retains structured attribution.
 fn inspect_candidate_with<P, T, R, F>(
-    role: InstalledYamlDataRole,
+    spec: RoleSelectionSpec<'_>,
     provenance: InstalledYamlDataProvenance,
     path: &Path,
-    accepted: SchemaCompat,
     parse_role: &R,
     extra_validate: &F,
 ) -> CandidateAttempt<T>
@@ -2314,7 +2312,7 @@ where
         }
         Err(source) => {
             return CandidateAttempt::Rejected(candidate_diagnostic(
-                role,
+                spec.role,
                 provenance,
                 path,
                 InstalledYamlDataDiagnosticKind::Read,
@@ -2326,7 +2324,7 @@ where
         Ok(content) => content,
         Err(source) => {
             return CandidateAttempt::Rejected(candidate_diagnostic(
-                role,
+                spec.role,
                 provenance,
                 path,
                 InstalledYamlDataDiagnosticKind::InvalidUtf8,
@@ -2334,7 +2332,7 @@ where
             ));
         }
     };
-    let yaml = match parse_candidate(role, provenance, path, content) {
+    let yaml = match parse_candidate(spec.role, provenance, path, content) {
         Ok(yaml) => yaml,
         Err(diagnostic) => return CandidateAttempt::Rejected(diagnostic),
     };
@@ -2342,7 +2340,7 @@ where
         Ok(version) => version,
         Err(source) => {
             return CandidateAttempt::Rejected(candidate_diagnostic(
-                role,
+                spec.role,
                 provenance,
                 path,
                 InstalledYamlDataDiagnosticKind::InvalidSchema,
@@ -2351,10 +2349,11 @@ where
         }
     };
     if let incompatible @ (Compatibility::IncompatibleMajor { .. }
-    | Compatibility::IncompatibleMinor { .. }) = schema_compat_check(&schema_version, &accepted)
+    | Compatibility::IncompatibleMinor { .. }) =
+        schema_compat_check(&schema_version, &spec.accepted)
     {
         return CandidateAttempt::Rejected(candidate_diagnostic(
-            role,
+            spec.role,
             provenance,
             path,
             InstalledYamlDataDiagnosticKind::IncompatibleSchema,
@@ -2365,7 +2364,7 @@ where
         Ok(parsed) => parsed,
         Err(source) => {
             return CandidateAttempt::Rejected(candidate_diagnostic(
-                role,
+                spec.role,
                 provenance,
                 path,
                 InstalledYamlDataDiagnosticKind::InvalidRoleData,
@@ -2377,7 +2376,7 @@ where
 
     let owned = OwnedInstalledYamlDataFile {
         inspected: InspectedYamlDataFile {
-            role,
+            role: spec.role,
             provenance,
             schema_version,
             identity: YamlDataContentIdentity::from_bytes(&bytes),
@@ -2389,7 +2388,7 @@ where
     match extra_validate(owned) {
         Ok(value) => CandidateAttempt::Selected(value),
         Err(reason) => CandidateAttempt::Rejected(candidate_diagnostic(
-            role,
+            spec.role,
             provenance,
             path,
             InstalledYamlDataDiagnosticKind::InvalidRoleData,

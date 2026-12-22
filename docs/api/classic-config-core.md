@@ -378,7 +378,7 @@ For an unchanged file, reset publishes the malformed bytes at a uniquely owned `
 
 Aliasing rather than redeclaring does widen what this type offers by the shared type's own inherent API: `Hash`, `as_str()`, and `Display`. **`Display` and `Debug` do not render alike** — `as_str()`/`Display` produce the lowercase `"publish"` used for tokens, while `Debug` produces `Publish`. `LocalIgnoreResetError`'s messages interpolate `{stage:?}`, so they still read `at Publish`; a test pins that spelling precisely because a `{stage}` typo would now silently lowercase a published message rather than failing to compile. The CXX bridge does not derive its output from the widened surface.
 
-`InstalledYamlDataLoadError::UnsupportedGame` is returned before cache or installation file access. `NoUsableSource { role, diagnostics }` identifies a required Main or game role after every allowed candidate is exhausted. Unrecoverable Local Ignore reads remain `LocalIgnoreRead`; malformed content is not a fatal error. `LocalIgnoreDefaultInvalid` rejects an unusable selected-Main template only when a missing Local Ignore must be generated; it does not replace a recovery-required outcome for an existing malformed file. `LocalIgnoreCreate` reports staging or no-clobber publication failure, and `InvalidSelectedData` covers an invalid final projection into `YamlDataCore`. No failure publishes a partial snapshot.
+`InstalledYamlDataLoadError::UnsupportedGame` is returned before cache or installation file access. `NoUsableSource { role, diagnostics }` identifies a required Main or game role after every allowed candidate is exhausted. Unrecoverable Local Ignore reads remain `LocalIgnoreRead`; malformed content is not a fatal error. `LocalIgnoreDefaultInvalid` rejects an unusable selected-Main template only when a missing Local Ignore must be generated; it does not replace a recovery-required outcome for an existing malformed file. `LocalIgnoreCreate` reports staging or no-clobber publication failure. `InvalidSelectedData` is retained on the error enum for compatibility; under single-pass strict role parsing ([ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md)), `YamlDataCore::from_parsed` assembly is infallible once Main, game, and Local Ignore records have been parsed, so malformed role data fails during candidate selection or Local Ignore recovery rather than final projection. No failure publishes a partial snapshot.
 
 `load_installed_yaml_data_with_env` injects only cache-environment lookup for isolated tests and tooling. It never consults the developer's process cache when the caller supplies an isolated environment callback; bundled and Local Ignore paths always derive from the request's one installation root.
 
@@ -387,7 +387,7 @@ Aliasing rather than redeclaring does widen what this type offers by the shared 
 `load_installed_help_popup_main(installation_root: &Path) -> Result<InstalledHelpPopupMain, InstalledHelpPopupMainError>` (and its environment-injectable test twin `load_installed_help_popup_main_with_env`) loads `CLASSIC_Interface.help_popup_main` synchronously through the same **Installation Root** selector used by scans and update inspection ([ADR-0017](../adr/0017-single-installed-yaml-data-selector.md)):
 
 - Candidate precedence is identical: `Updated` → absent-only read-only `Previous` (`.prev`, never promoted) → `Bundled` (`<installation_root>/CLASSIC Data/databases/CLASSIC Main.yaml`).
-- Every candidate passes `client_schemas::MAIN_YAML` compatibility and full `validate_main` semantic checks, plus a help-specific requirement that `CLASSIC_Interface.help_popup_main` is a non-empty string after trimming.
+- Every candidate passes `client_schemas::MAIN_YAML` compatibility and single-pass strict Main role parsing (`yaml_role_parser::parse_main_yaml_strict`), plus a help-specific requirement that `CLASSIC_Interface.help_popup_main` is a non-empty string after trimming.
 - A cached candidate lacking usable help text records an `InstalledYamlDataDiagnosticKind::InvalidRoleData` diagnostic, preserves the cache file untouched on disk, and falls back to `Bundled` without making help text a scan-blocking requirement.
 - An empty `installation_root` or failure across every allowed candidate returns `InstalledHelpPopupMainError::NoUsableSource { diagnostics }`.
 - `InstalledHelpPopupMain` exposes `text() -> &str`, `provenance() -> InstalledYamlDataProvenance`, and `diagnostics() -> &[InstalledYamlDataDiagnostic]`.
@@ -399,7 +399,7 @@ Aliasing rather than redeclaring does widen what this type offers by the shared 
 `load_installed_version_registry(installation_root: &Path) -> Result<InstalledVersionRegistry, InstalledVersionRegistryError>` (and its environment-injectable test twin `load_installed_version_registry_with_env`) loads an Installation Root's `Version_Registry` synchronously through the same Main-only selector pattern as `load_installed_help_popup_main*` ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md)):
 
 - Candidate precedence is identical: `Updated` → absent-only read-only `Previous` (`.prev`, never promoted) → `Bundled` (`<installation_root>/CLASSIC Data/databases/CLASSIC Main.yaml`), with zero current-working-directory fallback.
-- Every candidate passes `client_schemas::MAIN_YAML` compatibility and full `validate_main` semantic checks, plus a requirement that `Version_Registry` is **present** (omitting `Version_Registry` records an `InstalledYamlDataDiagnosticKind::InvalidRoleData` diagnostic and falls back to the next candidate).
+- Every candidate passes `client_schemas::MAIN_YAML` compatibility and single-pass strict Main role parsing (`yaml_role_parser::parse_main_yaml_strict`), plus a requirement that `Version_Registry` is **present** (omitting `Version_Registry` records an `InstalledYamlDataDiagnosticKind::InvalidRoleData` diagnostic and falls back to the next candidate).
 - An empty `installation_root` or failure across every allowed candidate returns `InstalledVersionRegistryError::NoUsableSource { diagnostics }`.
 - `InstalledVersionRegistry` exposes `registry() -> &Arc<VersionRegistry>`, `into_registry(self) -> Arc<VersionRegistry>`, `provenance() -> InstalledYamlDataProvenance`, and `diagnostics() -> &[InstalledYamlDataDiagnostic]`.
 
@@ -750,7 +750,7 @@ Preflight rules run before check rules. Fields:
 - `PreflightRule`: `id`, `when`, `action`
 - `PreflightAction`: `kind`, `bucket`, `severity`, `message`, `fix`
 
-`PreflightAction.bucket` is a deprecated compatibility field name that carries an `AutoscanReportPlacement` value. New YAML and JSON payloads should call this concept `placement`; the Rust field name stays `bucket` for one transition.
+`PreflightAction.bucket` is a deprecated compatibility field name that carries an `AutoscanReportPlacement` value. New YAML Data payloads should call this concept `placement`; the Rust field name stays `bucket` for one transition.
 
 `AutoscanReportPlacement` meanings:
 
@@ -985,7 +985,7 @@ on the C++ bridge.
 Under [ADR-0017](../adr/0017-single-installed-yaml-data-selector.md) (tightening [ADR-0006](../adr/0006-rust-owns-installed-yaml-data.md)), the former crate-private `shippable` module tree (`loader`, `main_version`, `main_help`) and all of its re-exports (`CandidateRejection`, `YamlLoadError`, `MainYamlVersionError`, `MainYamlHelpError`, `load_main_yaml_version*`, `load_help_popup_main*`) were deleted outright with no deprecated shims:
 
 - `installed_yaml_data` is the sole on-disk selector for **Installed YAML Data** across the workspace, including [`load_installed_help_popup_main`](#installed-help-popup-text) for help popup prose.
-- Release-SemVer shape validation for `CLASSIC_Info.version` (`validate_release_semver_shape`) lives privately inside `explicit_yaml_data` for Main role validation.
+- Release-SemVer shape validation for `CLASSIC_Info.version` (`validate_release_semver_shape`) lives privately inside the crate-internal `yaml_role_parser` module for single-pass strict Main role parsing.
 - `client_schemas::shippable_schema_entries()` declares canonical first-party filenames directly without `ShippableFile`.
 - `cargo xtask scan-run-contract`'s `forbiddenExports` audit locks out the retired `shippable`, `generation`, and `self_heal` symbols (`pub mod shippable`, `load_shippable_yaml`, `load_shippable_yaml_with_env`, `ShippableFile`, `LoadedShippable`, `LoadSource`, `load_main_yaml_version`, `load_help_popup_main_with_bundled_dir`, `YamlLoadError`, `FileGenerator`, and `self_heal`) so they cannot reappear on `classic-config-core`.
 

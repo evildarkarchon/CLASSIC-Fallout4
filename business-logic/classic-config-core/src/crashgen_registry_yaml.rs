@@ -1,3 +1,4 @@
+use crate::yaml_role_parser::yaml_hash_get;
 use crate::{
     AutoscanReportPlacement, CheckRule, ConfigLayout, CrashgenEntryRaw, CrashgenSettingsRules,
     ExpectedValue, Predicate, PreflightAction, PreflightActionKind, PreflightRule, RuleMessages,
@@ -53,7 +54,7 @@ pub(crate) fn parse_crashgen_registry(
             "settings_rules_version",
             &format!("{entry_path}.settings_rules_version"),
         )?;
-        let settings_rules = match hash_get(entry_map, "settings_rules") {
+        let settings_rules = match yaml_hash_get(entry_map, "settings_rules") {
             Some(rules_yaml) => Some(parse_settings_rules(
                 rules_yaml,
                 settings_rules_version,
@@ -85,13 +86,8 @@ fn ensure_string_keys(map: &Hash, path: &str) -> Result<(), String> {
     }
 }
 
-fn hash_get<'a>(map: &'a Hash, key: &str) -> Option<&'a Yaml> {
-    map.iter()
-        .find_map(|(candidate, value)| (candidate.as_str() == Some(key)).then_some(value))
-}
-
 fn parse_required_string(map: &Hash, field: &str, path: &str) -> Result<String, String> {
-    let value = hash_get(map, field).ok_or_else(|| format!("`{path}` is required"))?;
+    let value = yaml_hash_get(map, field).ok_or_else(|| format!("`{path}` is required"))?;
     value
         .as_str()
         .map(ToString::to_string)
@@ -99,7 +95,7 @@ fn parse_required_string(map: &Hash, field: &str, path: &str) -> Result<String, 
 }
 
 fn parse_optional_string(map: &Hash, field: &str, path: &str) -> Result<Option<String>, String> {
-    let Some(value) = hash_get(map, field) else {
+    let Some(value) = yaml_hash_get(map, field) else {
         return Ok(None);
     };
     value
@@ -109,7 +105,7 @@ fn parse_optional_string(map: &Hash, field: &str, path: &str) -> Result<Option<S
 }
 
 fn parse_optional_string_list(map: &Hash, field: &str, path: &str) -> Result<Vec<String>, String> {
-    let Some(value) = hash_get(map, field) else {
+    let Some(value) = yaml_hash_get(map, field) else {
         return Ok(Vec::new());
     };
     let items = value
@@ -126,7 +122,7 @@ fn parse_optional_string_list(map: &Hash, field: &str, path: &str) -> Result<Vec
 }
 
 fn parse_optional_u32(map: &Hash, field: &str, path: &str) -> Result<Option<u32>, String> {
-    let Some(value) = hash_get(map, field) else {
+    let Some(value) = yaml_hash_get(map, field) else {
         return Ok(None);
     };
     match value {
@@ -176,7 +172,7 @@ fn parse_rule_sequence<T>(
     path: &str,
     parse_item: impl Fn(&Yaml, &str) -> Result<T, String>,
 ) -> Result<Vec<T>, String> {
-    let Some(value) = hash_get(root, field) else {
+    let Some(value) = yaml_hash_get(root, field) else {
         return Ok(Vec::new());
     };
     let items = value
@@ -200,7 +196,7 @@ fn parse_preflight_rule(value: &Yaml, path: &str) -> Result<PreflightRule, Strin
 
     let action_path = format!("{path}.action");
     let action_value =
-        hash_get(rule, "action").ok_or_else(|| format!("`{action_path}` is required"))?;
+        yaml_hash_get(rule, "action").ok_or_else(|| format!("`{action_path}` is required"))?;
     let action_map = action_value
         .as_hash()
         .ok_or_else(|| format!("`{action_path}` must be a mapping"))?;
@@ -249,7 +245,7 @@ fn parse_check_rule(value: &Yaml, path: &str) -> Result<CheckRule, String> {
 
     let target_path = format!("{path}.target");
     let target_value =
-        hash_get(rule, "target").ok_or_else(|| format!("`{target_path}` is required"))?;
+        yaml_hash_get(rule, "target").ok_or_else(|| format!("`{target_path}` is required"))?;
     let target_map = target_value
         .as_hash()
         .ok_or_else(|| format!("`{target_path}` must be a mapping"))?;
@@ -263,12 +259,12 @@ fn parse_check_rule(value: &Yaml, path: &str) -> Result<CheckRule, String> {
 
     let expect_path = format!("{path}.expect");
     let expect_value =
-        hash_get(rule, "expect").ok_or_else(|| format!("`{expect_path}` is required"))?;
+        yaml_hash_get(rule, "expect").ok_or_else(|| format!("`{expect_path}` is required"))?;
     let expect = parse_expected_value(expect_value, &expect_path)?;
 
     let messages_path = format!("{path}.messages");
     let messages_value =
-        hash_get(rule, "messages").ok_or_else(|| format!("`{messages_path}` is required"))?;
+        yaml_hash_get(rule, "messages").ok_or_else(|| format!("`{messages_path}` is required"))?;
     let messages_map = messages_value
         .as_hash()
         .ok_or_else(|| format!("`{messages_path}` must be a mapping"))?;
@@ -302,10 +298,21 @@ fn parse_check_rule(value: &Yaml, path: &str) -> Result<CheckRule, String> {
 }
 
 fn parse_optional_predicate(rule: &Hash, path: &str) -> Result<Predicate, String> {
-    match hash_get(rule, "when") {
+    match yaml_hash_get(rule, "when") {
         Some(value) => parse_predicate(value, path),
         None => Ok(Predicate::Always),
     }
+}
+
+fn parse_predicate_list(operand: &Yaml, path: &str) -> Result<Vec<Predicate>, String> {
+    let items = operand
+        .as_vec()
+        .ok_or_else(|| format!("`{path}` must be a sequence"))?;
+    let mut parsed = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        parsed.push(parse_predicate(item, &format!("{path}[{index}]"))?);
+    }
+    Ok(parsed)
 }
 
 fn parse_predicate(value: &Yaml, path: &str) -> Result<Predicate, String> {
@@ -329,26 +336,8 @@ fn parse_predicate(value: &Yaml, path: &str) -> Result<Predicate, String> {
         .expect("ensure_string_keys verified all keys are strings");
 
     match operator {
-        "all" => {
-            let items = operand
-                .as_vec()
-                .ok_or_else(|| format!("`{path}.all` must be a sequence"))?;
-            let mut parsed = Vec::with_capacity(items.len());
-            for (index, item) in items.iter().enumerate() {
-                parsed.push(parse_predicate(item, &format!("{path}.all[{index}]"))?);
-            }
-            Ok(Predicate::All(parsed))
-        }
-        "any" => {
-            let items = operand
-                .as_vec()
-                .ok_or_else(|| format!("`{path}.any` must be a sequence"))?;
-            let mut parsed = Vec::with_capacity(items.len());
-            for (index, item) in items.iter().enumerate() {
-                parsed.push(parse_predicate(item, &format!("{path}.any[{index}]"))?);
-            }
-            Ok(Predicate::Any(parsed))
-        }
+        "all" => parse_predicate_list(operand, &format!("{path}.all")).map(Predicate::All),
+        "any" => parse_predicate_list(operand, &format!("{path}.any")).map(Predicate::Any),
         "not" => parse_predicate(operand, &format!("{path}.not"))
             .map(|predicate| Predicate::Not(Box::new(predicate))),
         "plugin_any" => {
@@ -393,8 +382,8 @@ fn parse_expected_value(value: &Yaml, path: &str) -> Result<ExpectedValue, Strin
         .ok_or_else(|| format!("`{path}` must be a mapping"))?;
     ensure_string_keys(map, path)?;
 
-    let any = hash_get(map, "any");
-    let equals = hash_get(map, "equals");
+    let any = yaml_hash_get(map, "any");
+    let equals = yaml_hash_get(map, "equals");
     if any.is_some() && equals.is_some() {
         return Err(format!("`{path}` cannot specify both `any` and `equals`"));
     }
@@ -421,46 +410,54 @@ fn parse_autoscan_report_placement(
     action_map: &Hash,
     action_path: &str,
 ) -> Result<AutoscanReportPlacement, String> {
-    let placement = parse_optional_parsed_string(
+    parse_optional_enum_with_alias(
         action_map,
-        "placement",
-        &format!("{action_path}.placement"),
+        action_path,
+        ("placement", "bucket"),
         AutoscanReportPlacement::parse,
+        AutoscanReportPlacement::Settings,
         "Autoscan Report placement",
-    )?;
-    let bucket = parse_optional_parsed_string(
-        action_map,
-        "bucket",
-        &format!("{action_path}.bucket"),
-        AutoscanReportPlacement::parse,
-        "Autoscan Report placement",
-    )?;
-
-    Ok(placement
-        .or(bucket)
-        .unwrap_or(AutoscanReportPlacement::Settings))
+    )
 }
 
 fn parse_target_value_type(
     target_map: &Hash,
     target_path: &str,
 ) -> Result<TargetValueType, String> {
-    let target_type = parse_optional_parsed_string(
+    parse_optional_enum_with_alias(
         target_map,
-        "type",
-        &format!("{target_path}.type"),
+        target_path,
+        ("type", "value_type"),
         TargetValueType::parse,
+        TargetValueType::Bool,
         "target value type",
+    )
+}
+
+fn parse_optional_enum_with_alias<T>(
+    map: &Hash,
+    map_path: &str,
+    (canonical_field, alias_field): (&str, &str),
+    parse: impl Fn(&str) -> Option<T>,
+    default: T,
+    kind_label: &str,
+) -> Result<T, String> {
+    let canonical = parse_optional_parsed_string(
+        map,
+        canonical_field,
+        &format!("{map_path}.{canonical_field}"),
+        &parse,
+        kind_label,
     )?;
-    let value_type = parse_optional_parsed_string(
-        target_map,
-        "value_type",
-        &format!("{target_path}.value_type"),
-        TargetValueType::parse,
-        "target value type",
+    let alias = parse_optional_parsed_string(
+        map,
+        alias_field,
+        &format!("{map_path}.{alias_field}"),
+        &parse,
+        kind_label,
     )?;
 
-    Ok(target_type.or(value_type).unwrap_or(TargetValueType::Bool))
+    Ok(canonical.or(alias).unwrap_or(default))
 }
 
 fn parse_optional_enum<T: Copy>(
@@ -481,7 +478,7 @@ fn parse_optional_parsed_string<T>(
     parse: impl Fn(&str) -> Option<T>,
     kind_label: &str,
 ) -> Result<Option<T>, String> {
-    let Some(value) = hash_get(map, field) else {
+    let Some(value) = yaml_hash_get(map, field) else {
         return Ok(None);
     };
     let text = value

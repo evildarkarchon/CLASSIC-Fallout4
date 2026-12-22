@@ -17,6 +17,7 @@ pub mod game_local;
 pub mod installation_root;
 pub mod installed_yaml_data;
 pub mod yaml_cache;
+pub(crate) mod yaml_role_parser;
 pub mod yamldata;
 
 // YAML Data install and one-step rollback (#248, ADR-0017). These write into
