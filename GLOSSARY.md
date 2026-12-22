@@ -17,7 +17,7 @@ A YAML Data rule describing valid Crashgen configuration or compatibility guidan
 _Avoid_: settings rule, hardcoded check
 
 **Crashgen Expectation Parser**:
-The interpretation step that turns a Crashgen Expectation payload from YAML Data or a caller into normalized Crashgen Expectations before evaluation. It owns compatibility aliases and malformed-input tolerance, not scan outcome evaluation.
+The interpretation step that turns **Crashgen Expectation** entries from **YAML Data** into normalized **Crashgen Expectations** before evaluation. It owns compatibility aliases and strict structural parsing, not scan outcome evaluation.
 _Avoid_: settings rules parser, bridge rule parser, rule DTO conversion
 
 **Crashgen Expectation Outcome**:
