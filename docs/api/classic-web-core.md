@@ -27,7 +27,7 @@ Do not use this crate for:
 - opening URLs or local files in the OS shell (shell dispatch stays in frontends)
 - storing frontend-specific presentation styling (for example, uppercase badge casing or layout grids remain frontend **Display Layout**)
 
-Note on CXX bridge status: `classic::web` (`web.rs`, `web_get_user_agent`) remains permanently retired and locked in `forbiddenExports` under [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md) and [ADR-0018](../adr/0018-deepened-first-party-update-channels.md).
+Note on CXX bridge status: `cpp-bindings/classic-cpp-bridge/src/links.rs` exposes the consumer-driven `classic::links` surface (`curated_articles` and `classify_safe_link`) for `classic-gui`'s Articles tab and `MarkdownViewer` safe-link guard ([ADR-0029](../adr/0029-collapse-web-and-message-core-seams.md)). `classic::web` (`pub mod web`, `web.rs`, `web_get_user_agent`) remains permanently retired and locked in `forbiddenExports` under [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md) and [ADR-0018](../adr/0018-deepened-first-party-update-channels.md).
 
 ---
 
@@ -143,6 +143,7 @@ Direct dependencies (zero internal workspace dependencies):
 
 Current consumers:
 
+- `cpp-bindings/classic-cpp-bridge` (`classic::links` in `src/links.rs`) — exposes `curated_articles()` (`CuratedArticleDto { title, url, description }`) and `classify_safe_link(uri)` (`ClassifiedLinkDto { kind: SafeLinkKind, target, error }`) for `classic-gui`'s Articles tab and `MarkdownViewer` link guard
 - `ui-applications/classic-iced` — consumes `curated_articles()` (with `category`, `description`, and `host`) for the Articles workspace, `validate_https_url` for desktop URL launching, and `classify_safe_link` / `SafeLinkTarget` for Results Markdown links
 - `ui-applications/classic-tui` — consumes `CURATED_ARTICLES` for the Articles tab
 

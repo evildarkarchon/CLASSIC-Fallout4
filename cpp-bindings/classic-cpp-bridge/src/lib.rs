@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! C++ Qt App  <-->  CXX FFI  <-->  classic-cpp-bridge (staticlib)  <-->  Rust core crates
-//!                                   10 bridge modules
+//!                                   11 bridge modules
 //!                                   Opaque types + shared DTOs
 //!                                   shared-runtime helpers for async wrapping
 //! ```
@@ -36,6 +36,7 @@
 //! - [`markdown`] - Markdown-to-HTML conversion for report display
 //!
 //! ## Utilities (Wave 5)
+//! - [`links`] - Curated Fallout 4 articles and safe-link classification
 //! - [`update`] - First-party App Update Notification and YAML Data Update Channel
 //! - [`message`] - Logging
 
@@ -43,6 +44,8 @@
 pub mod config;
 #[cfg(windows)]
 pub mod files;
+#[cfg(windows)]
+pub mod links;
 #[cfg(windows)]
 pub mod markdown;
 #[cfg(windows)]

@@ -4,12 +4,16 @@
 #include <QPushButton>
 #include <QShortcut>
 #include <QTextBrowser>
+#include <QUrl>
 #include <QWidget>
+#include <functional>
 
 class MarkdownViewer : public QWidget {
     Q_OBJECT
 
 public:
+    using LinkOpener = std::function<bool(const QUrl&)>;
+
     explicit MarkdownViewer(QWidget* parent = nullptr);
 
     void setMarkdownContent(const QString& markdown);
@@ -18,14 +22,17 @@ public:
     void zoomOut();
     void zoomReset();
     QString plainText() const;
+    void setLinkOpener(LinkOpener opener);
 
 signals:
     void copyAllRequested();
+    void linkRejected(const QString& reason);
 
 private:
     void setupUi();
     void applyZoom();
     void applyContentStylesheet();
+    void handleAnchorClicked(const QUrl& url);
 
     QTextBrowser* m_browser = nullptr;
     QPushButton* m_btnCopyAll = nullptr;
@@ -33,6 +40,7 @@ private:
     QPushButton* m_btnZoomOut = nullptr;
     QPushButton* m_btnZoomReset = nullptr;
     QLabel* m_zoomLabel = nullptr;
+    LinkOpener m_linkOpener;
 
     int m_zoomPercent = 100;
     static constexpr int kZoomMin = 80;

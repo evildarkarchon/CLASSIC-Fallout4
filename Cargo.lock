@@ -632,6 +632,7 @@ dependencies = [
  "classic-update-core",
  "classic-user-settings-core",
  "classic-vocabulary",
+ "classic-web-core",
  "cxx",
  "cxx-build",
  "env_logger",

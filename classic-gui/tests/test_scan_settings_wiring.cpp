@@ -56,6 +56,10 @@ private slots:
     /// Verifies bundled font registration logs via classic::message::log_warning with no correlationId
     /// and main.cpp has no CLASSIC_CORRELATION_ID plumbing or unreachable catch around init_runtime().
     void gui_startup_and_typography_retire_binding_contract_logging();
+    /// Verifies MainWindow populates the Articles tab from classic::links::curated_articles()
+    /// with description tooltips, holds zero hardcoded article URLs, and wires MarkdownViewer::linkRejected
+    /// to MainWindow::setStatusMessage.
+    void mainwindow_populates_articles_from_rust_bridge_and_wires_link_rejected();
 };
 
 void ScanSettingsWiringTests::mainwindow_sources_initial_policy_from_rust_defaults()
@@ -924,6 +928,38 @@ void ScanSettingsWiringTests::gui_startup_and_typography_retire_binding_contract
              "main.cpp must not call retired startup binding-contract exports");
     QVERIFY2(!mainSource.contains(QStringLiteral("catch (const rust::Error&")),
              "main.cpp must not wrap infallible init_runtime() in an unreachable rust::Error catch block");
+}
+
+void ScanSettingsWiringTests::mainwindow_populates_articles_from_rust_bridge_and_wires_link_rejected()
+{
+    const QString mainWindowPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/app/mainwindow.cpp");
+    QFile mainWindowFile(mainWindowPath);
+    QVERIFY2(mainWindowFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(mainWindowPath)));
+    const QString source = QString::fromUtf8(mainWindowFile.readAll());
+
+    QVERIFY2(source.contains(QStringLiteral("#include \"classic_cxx_bridge/links.h\"")),
+             "mainwindow.cpp should include classic_cxx_bridge/links.h");
+    QVERIFY2(!source.contains(QStringLiteral("https://www.nexusmods.com/")) &&
+                 !source.contains(QStringLiteral("https://github.com/evildarkarchon/CLASSIC-Fallout4")) &&
+                 !source.contains(QStringLiteral("struct ArticleLink")),
+             "mainwindow.cpp must not hardcode curated article URLs or an ArticleLink table");
+
+    const qsizetype articlesStart = source.indexOf(QStringLiteral("void MainWindow::setupArticlesTab()"));
+    QVERIFY2(articlesStart >= 0, "MainWindow::setupArticlesTab() must exist");
+    const qsizetype nextFn = source.indexOf(QStringLiteral("\nvoid MainWindow::"), articlesStart + 1);
+    const QString articlesBody = source.mid(articlesStart, (nextFn < 0 ? source.size() : nextFn) - articlesStart);
+
+    QVERIFY2(articlesBody.contains(QStringLiteral("classic::links::curated_articles()")),
+             "setupArticlesTab() must populate buttons from classic::links::curated_articles()");
+    QVERIFY2(articlesBody.contains(QStringLiteral(".description")) &&
+                 articlesBody.contains(QStringLiteral("setToolTip(")),
+             "setupArticlesTab() must attach each curated article's description as the button tooltip");
+
+    const QRegularExpression linkRejectedWire(QStringLiteral(
+        R"(connect\(\s*m_markdownViewer\s*,\s*&MarkdownViewer::linkRejected\s*,\s*this\s*,\s*&MainWindow::setStatusMessage\s*\))"));
+    QVERIFY2(linkRejectedWire.match(source).hasMatch(),
+             "MainWindow::connectSignals() must wire MarkdownViewer::linkRejected to MainWindow::setStatusMessage");
 }
 
 QTEST_MAIN(ScanSettingsWiringTests)
