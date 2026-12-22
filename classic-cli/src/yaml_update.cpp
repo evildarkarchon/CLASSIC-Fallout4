@@ -84,29 +84,6 @@ bool read_update_check_setting(const std::string& classic_root) {
     return preferences.update_check_enabled;
 }
 
-// ── Runtime / logging bootstrap ───────────────────────────────────────
-
-bool init_runtime_for_yaml_update() {
-    try {
-        classic::message::init_logging();
-        classic::runtime::init_runtime();
-        return true;
-    } catch (const rust::Error& e) {
-        fmt::print(stderr, "Fatal: failed to initialize runtime: {}\n", std::string(e.what()));
-        return false;
-    }
-}
-
-bool init_logging_for_yaml_rollback() {
-    try {
-        classic::message::init_logging();
-        return true;
-    } catch (const rust::Error& e) {
-        fmt::print(stderr, "Fatal: failed to initialize logging: {}\n", std::string(e.what()));
-        return false;
-    }
-}
-
 void write_yaml_presentation_lines(const std::vector<CliYamlUpdateLine>& lines) {
     for (const auto& line : lines) {
         fmt::print(line.error ? stderr : stdout, "{}\n", line.text);
@@ -273,9 +250,8 @@ int run_check_yaml_updates(const CliArgs& /*args*/, const CliProcessLocation& lo
     }
     migrate_user_settings_silently(*installation_root);
 
-    if (!init_runtime_for_yaml_update()) {
-        return 2;
-    }
+    classic::message::init_logging();
+    classic::runtime::init_runtime();
 
     const bool enabled = read_update_check_setting(*installation_root);
 
@@ -310,9 +286,8 @@ int run_apply_yaml_updates(const CliArgs& /*args*/, const CliProcessLocation& lo
     }
     migrate_user_settings_silently(*installation_root);
 
-    if (!init_runtime_for_yaml_update()) {
-        return 2;
-    }
+    classic::message::init_logging();
+    classic::runtime::init_runtime();
 
     const bool enabled = read_update_check_setting(*installation_root);
 
@@ -355,9 +330,7 @@ int run_apply_yaml_updates(const CliArgs& /*args*/, const CliProcessLocation& lo
 
 int run_rollback_yaml_updates(const CliArgs& /*args*/) {
     // Rollback is synchronous and local-only in Rust; logging alone suffices.
-    if (!init_logging_for_yaml_rollback()) {
-        return 2;
-    }
+    classic::message::init_logging();
 
     try {
         const auto rollback = classic::update::rollback_yaml_data_updates();

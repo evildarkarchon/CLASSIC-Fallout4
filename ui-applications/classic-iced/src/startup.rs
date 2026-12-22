@@ -89,7 +89,7 @@ pub fn init_logging(data_dir: &Path) -> Option<WorkerGuard> {
     let file = fs::File::create(&log_path).ok()?;
     let (writer, guard) = tracing_appender::non_blocking(file);
 
-    // Bridge `log::*` records (from `classic-message-core`, `wgpu`, `winit`, etc.) into `tracing`.
+    // Bridge `log::*` records (from `classic-update-core`, `wgpu`, `winit`, etc.) into `tracing`.
     let _ = tracing_log::LogTracer::init();
 
     let env_filter =

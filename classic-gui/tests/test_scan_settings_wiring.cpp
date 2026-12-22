@@ -53,6 +53,9 @@ private slots:
     // decisions plus cancellation through Rust's retained continuation.
     void installed_yaml_data_propagates_from_worker_to_the_window_warning_but_not_the_progress_row();
     void mainwindow_routes_help_through_installed_yaml_data_and_gui_has_no_yaml_ops();
+    /// Verifies bundled font registration logs via classic::message::log_warning with no correlationId
+    /// and main.cpp has no CLASSIC_CORRELATION_ID plumbing or unreachable catch around init_runtime().
+    void gui_startup_and_typography_retire_binding_contract_logging();
 };
 
 void ScanSettingsWiringTests::mainwindow_sources_initial_policy_from_rust_defaults()
@@ -879,6 +882,48 @@ void ScanSettingsWiringTests::mainwindow_routes_help_through_installed_yaml_data
                  qPrintable(QStringLiteral("Direct CLASSIC Main.yaml reference found in %1").arg(filePath)));
     }
     QVERIFY2(scannedFiles > 0, "GUI production source audit must inspect at least one source file");
+}
+
+void ScanSettingsWiringTests::gui_startup_and_typography_retire_binding_contract_logging()
+{
+    const QString typographyHeaderPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/app/typography.h");
+    QFile typographyHeaderFile(typographyHeaderPath);
+    QVERIFY2(typographyHeaderFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(typographyHeaderPath)));
+    const QString typographyHeader = QString::fromUtf8(typographyHeaderFile.readAll());
+    QVERIFY2(typographyHeader.contains(QStringLiteral("void registerBundledFonts();")),
+             "typography.h should declare registerBundledFonts() without a correlationId parameter");
+    QVERIFY2(!typographyHeader.contains(QStringLiteral("correlationId")),
+             "typography.h must not reference correlationId");
+
+    const QString typographySourcePath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/app/typography.cpp");
+    QFile typographySourceFile(typographySourcePath);
+    QVERIFY2(typographySourceFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(typographySourcePath)));
+    const QString typographySource = QString::fromUtf8(typographySourceFile.readAll());
+    QVERIFY2(typographySource.contains(QStringLiteral("void registerBundledFonts()")),
+             "typography.cpp should define registerBundledFonts() without a correlationId parameter");
+    QVERIFY2(typographySource.contains(QStringLiteral("classic::message::log_warning(")),
+             "typography.cpp should log bundled font registration failures via classic::message::log_warning");
+    QVERIFY2(!typographySource.contains(QStringLiteral("log_startup_binding_contract_failed")),
+             "typography.cpp must not call retired startup binding-contract logging");
+
+    const QString mainPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/main.cpp");
+    QFile mainFile(mainPath);
+    QVERIFY2(mainFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(mainPath)));
+    const QString mainSource = QString::fromUtf8(mainFile.readAll());
+    QVERIFY2(mainSource.contains(QStringLiteral("classic::gui::registerBundledFonts();")),
+             "main.cpp should call classic::gui::registerBundledFonts() without correlationId");
+    QVERIFY2(!mainSource.contains(QStringLiteral("CLASSIC_CORRELATION_ID")) &&
+                 !mainSource.contains(QStringLiteral("startupCorrelationId")),
+             "main.cpp must not retain CLASSIC_CORRELATION_ID startup plumbing");
+    QVERIFY2(!mainSource.contains(QStringLiteral("log_startup_binding_contract_validated")) &&
+                 !mainSource.contains(QStringLiteral("log_startup_binding_contract_failed")) &&
+                 !mainSource.contains(QStringLiteral("log_startup_acceleration_status")),
+             "main.cpp must not call retired startup binding-contract exports");
+    QVERIFY2(!mainSource.contains(QStringLiteral("catch (const rust::Error&")),
+             "main.cpp must not wrap infallible init_runtime() in an unreachable rust::Error catch block");
 }
 
 QTEST_MAIN(ScanSettingsWiringTests)

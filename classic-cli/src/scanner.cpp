@@ -19,7 +19,6 @@
 
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fmt/core.h>
 #include <iostream>
@@ -57,21 +56,6 @@ static std::string filename_from_path(const std::string& path) {
 
 static std::string rust_string_to_std(const rust::String& value) {
     return std::string(value.data(), value.size());
-}
-
-static std::string startup_correlation_id() {
-    char* env_value = nullptr;
-    size_t env_len = 0;
-    if (_dupenv_s(&env_value, &env_len, "CLASSIC_CORRELATION_ID") != 0 || env_value == nullptr) {
-        return {};
-    }
-
-    std::string correlation_id(env_value);
-    free(env_value);
-    if (correlation_id.empty()) {
-        return {};
-    }
-    return correlation_id;
 }
 
 /// Writes one durable presentation line to its requested console channel.
@@ -257,22 +241,9 @@ int run_scan(const CliArgs& args, const CliProcessLocation& location) {
     migrate_user_settings_silently(*installation_root);
     const DataDirs dirs{*installation_root};
 
-    const std::string correlation_id = startup_correlation_id();
-
-    // Initialize Rust runtime + logging
-    try {
-        classic::message::init_logging();
-        classic::runtime::init_runtime();
-        classic::message::log_startup_binding_contract_validated("classic-cli.startup", 3, correlation_id);
-        classic::message::log_startup_acceleration_status(1, 1, "MANDATORY", correlation_id);
-    } catch (const rust::Error& e) {
-        classic::message::log_startup_binding_contract_failed(
-            "classic-cli.startup", "classic::runtime::init_runtime", "runtime_init",
-            "Run classic-cli/build_cli.ps1 to rebuild the C++ bridge and verify runtime dependencies.", e.what(),
-            correlation_id);
-        fmt::print(stderr, "Fatal: failed to initialize runtime: {}\n", std::string(e.what()));
-        return 2;
-    }
+    // Initialize Rust logging + runtime
+    classic::message::init_logging();
+    classic::runtime::init_runtime();
 
     fmt::print("Data root: {}\n", dirs.root);
     fmt::print("\n");
