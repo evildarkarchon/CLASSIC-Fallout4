@@ -828,6 +828,18 @@
           "FileOperationResult"
         ],
         "optional": true
+      },
+      {
+        "path": "business-logic/classic-message-core/src/lib.rs",
+        "symbols": [
+          "Message",
+          "MessageType",
+          "MessageTarget",
+          "format_log_message",
+          "ContractEvent",
+          "Logger"
+        ],
+        "optional": true
       }
     ],
     "cxx": [
@@ -1050,6 +1062,14 @@
         "symbols": [
           "pub mod dds",
           "DDSHeader"
+        ]
+      },
+      {
+        "path": "cpp-bindings/classic-cpp-bridge/src/message.rs",
+        "symbols": [
+          "log_startup_binding_contract_validated",
+          "log_startup_binding_contract_failed",
+          "log_startup_acceleration_status"
         ]
       }
     ]

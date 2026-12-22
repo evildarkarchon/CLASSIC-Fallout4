@@ -67,17 +67,6 @@ void write_presentation_lines(const std::vector<CliAppUpdateLine>& lines) {
     }
 }
 
-bool init_runtime_for_app_update() {
-    try {
-        classic::message::init_logging();
-        classic::runtime::init_runtime();
-        return true;
-    } catch (const rust::Error& e) {
-        fmt::print(stderr, "Fatal: failed to initialize runtime: {}\n", std::string(e.what()));
-        return false;
-    }
-}
-
 } // namespace
 
 CliAppUpdatePresentation present_app_update_check(const classic::update::AppUpdateCheckDto& check) {
@@ -130,9 +119,8 @@ int run_check_app_update(const CliArgs& /*args*/, const CliProcessLocation& loca
         return 0;
     }
 
-    if (!init_runtime_for_app_update()) {
-        return 2;
-    }
+    classic::message::init_logging();
+    classic::runtime::init_runtime();
 
     // `CLASSIC_CLI_VERSION` is injected by CMake from CLASSIC_Info.version
     // in `CLASSIC Data/databases/CLASSIC Main.yaml` (see classic-cli/

@@ -623,7 +623,6 @@ name = "classic-cpp-bridge"
 version = "9.2.0"
 dependencies = [
  "classic-config-core",
- "classic-message-core",
  "classic-resource-core",
  "classic-scan-launch",
  "classic-scan-presentation",
@@ -635,6 +634,7 @@ dependencies = [
  "classic-vocabulary",
  "cxx",
  "cxx-build",
+ "env_logger",
  "futures",
  "log",
  "proc-macro2",
@@ -724,16 +724,6 @@ dependencies = [
  "tracing-log",
  "tracing-subscriber",
  "winresource",
-]
-
-[[package]]
-name = "classic-message-core"
-version = "9.2.0"
-dependencies = [
- "env_logger",
- "log",
- "serde",
- "serial_test 4.0.1",
 ]
 
 [[package]]

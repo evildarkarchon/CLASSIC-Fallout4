@@ -1,6 +1,7 @@
 #include "typography.h"
 
 #include <array>
+#include <string>
 
 #include <QApplication>
 #include <QFont>
@@ -23,18 +24,15 @@ constexpr std::array<QLatin1String, 4> kBundledInterFaces = {
 
 } // namespace
 
-void registerBundledFonts(const std::string& correlationId)
+void registerBundledFonts()
 {
     for (const QLatin1String& resourcePath : kBundledInterFaces) {
         const int fontId = QFontDatabase::addApplicationFont(resourcePath);
         if (fontId == -1) {
-            classic::message::log_startup_binding_contract_failed(
-                "classic-gui.startup", std::string(resourcePath.data(), static_cast<std::size_t>(resourcePath.size())),
-                "font_registration",
-                "Rebuild classic-gui so the bundled Inter font resource is "
-                "refreshed; the GUI will fall back to Segoe UI Variable or "
-                "Segoe UI for this session.",
-                "QFontDatabase::addApplicationFont returned -1", correlationId);
+            const std::string path(resourcePath.data(), static_cast<std::size_t>(resourcePath.size()));
+            classic::message::log_warning(
+                "Failed to register bundled Inter font resource '" + path +
+                "' (QFontDatabase::addApplicationFont returned -1); falling back to system UI fonts.");
         }
     }
 }
