@@ -566,5 +566,6 @@ void RecoveryPromptNonBlockingTests::real_scan_worker_abandonment_keeps_the_even
     QCOMPARE(run.cancelled, 1);
 }
 
-QTEST_MAIN(RecoveryPromptNonBlockingTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-recovery-prompt-nonblocking", RecoveryPromptNonBlockingTests)
 #include "test_recoverypromptnonblocking.moc"

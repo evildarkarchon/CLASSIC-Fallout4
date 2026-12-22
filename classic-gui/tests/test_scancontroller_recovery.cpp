@@ -310,5 +310,6 @@ void ScanControllerRecoveryTests::worker_thread_settlement_marshals_prompt_and_s
     }
 }
 
-QTEST_MAIN(ScanControllerRecoveryTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-scancontroller-recovery", ScanControllerRecoveryTests)
 #include "test_scancontroller_recovery.moc"

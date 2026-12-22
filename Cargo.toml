@@ -55,7 +55,10 @@ anyhow = "1.0.104"
 thiserror = "2.0.21"
 
 # Database
-sqlx = {version = "0.9.1", features = ["runtime-tokio", "sqlite"]}
+# No default features: `classic-database-core` uses runtime SQLite queries only
+# (no `query!`/`migrate!` compile-time macros), so disabling default features
+# avoids compiling `sqlx-macros-core` and a duplicate host `libsqlite3-sys`/`tokio`.
+sqlx = {version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"]}
 
 # File I/O
 chardetng = "1.0.0" # Character encoding detection (Phase 5 - PapyrusLog)
@@ -90,7 +93,11 @@ serde = {version = "1.0.229", features = ["derive"]}
 serde_json = "1.0.154"
 
 # Network (Phase 5 - Update system)
-reqwest = {version = "0.13.5", features = ["json"]} # Async HTTP client
+# Use `rustls-no-provider` with the workspace's `ring` provider (shared with `ureq`)
+# instead of reqwest's default `aws-lc-rs`, eliminating the ~2-minute CMake/C build
+# of `aws-lc-sys` on every clean Rust, CLI, and GUI build.
+reqwest = {version = "0.13.5", default-features = false, features = ["rustls-no-provider", "charset", "http2", "system-proxy", "json"]} # Async HTTP client
+rustls = {version = "0.23", default-features = false, features = ["ring"]}
 url = "2.5"
 
 # Logging
@@ -125,6 +132,7 @@ tiny_http = "0.12.0"
 ureq = {version = "3.5.2", default-features = false, features = ["rustls"]}
 
 # Testing
+serial_test = "4.0.1"
 tempfile = "3.27.0"
 
 [workspace.lints.rust]
@@ -134,8 +142,30 @@ unused = "deny"
 [workspace.lints.cargo]
 unused_dependencies = "deny"
 
+# Dev and test builds keep line-table debuginfo for workspace crates (full file:line
+# backtraces) while omitting bulky PDB debuginfo for third-party dependencies.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Optimize a few pure-compute leaf crates in dev/test builds so software
+# rasterization (`classic-iced`) and regex scanning (`classic-scanlog-core` /
+# `classic-cpp-bridge`) execute at near-release speed during `cargo test`.
+[profile.dev.package.tiny-skia]
+opt-level = 2
+
+[profile.dev.package.regex-automata]
+opt-level = 2
+
+[profile.dev.package.aho-corasick]
+opt-level = 2
+
+# ThinLTO recovers cross-CGU optimization in parallel at link time; leaving
+# `codegen-units` at Cargo's default (16) instead of 1 preserves parallel LLVM
+# codegen across cores without sacrificing release runtime performance.
 [profile.release]
-codegen-units = 1
 lto = "thin"
 opt-level = 3
 strip = true

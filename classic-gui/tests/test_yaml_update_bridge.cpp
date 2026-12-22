@@ -238,5 +238,6 @@ void YamlUpdateBridgeTests::config_load_help_popup_main_round_trips_across_cxx_b
     QVERIFY2(missingThrew, "Missing Installation Root must throw a non-empty rust::Error");
 }
 
-QTEST_MAIN(YamlUpdateBridgeTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-yaml-update-bridge", YamlUpdateBridgeTests)
 #include "test_yaml_update_bridge.moc"

@@ -1092,5 +1092,6 @@ void DisplayLabelAuditTests::the_audit_covers_every_gui_source_file()
                             .arg(unaudited.join(QStringLiteral(", ")))));
 }
 
-QTEST_MAIN(DisplayLabelAuditTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-display-label-audit", DisplayLabelAuditTests)
 #include "test_display_label_audit.moc"

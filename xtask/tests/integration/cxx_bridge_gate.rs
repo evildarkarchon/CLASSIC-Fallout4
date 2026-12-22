@@ -1,7 +1,7 @@
 //! Fixture-tree tests for `cargo xtask cxx-bridge-gate`, driven through
 //! `cxx_bridge_gate::run` (the subcommand seam).
 
-mod common;
+use crate::common;
 
 use common::FixtureRepo;
 use xtask::{Outcome, cxx_bridge_gate};

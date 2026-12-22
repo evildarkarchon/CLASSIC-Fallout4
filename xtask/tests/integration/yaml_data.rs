@@ -2,7 +2,7 @@
 //! `yaml_data::run_with_progress` (the subcommand seam). They port the
 //! retired Python suites under `tools/publish_yaml_data/tests/`.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

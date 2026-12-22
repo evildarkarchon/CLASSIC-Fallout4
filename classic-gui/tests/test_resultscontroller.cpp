@@ -670,5 +670,6 @@ void ResultsControllerTests::legacy_game_setup_reports_are_excluded_from_results
     QCOMPARE(list->item(0)->text(), QStringLiteral("crash-2025-04-01-00-00-00-AUTOSCAN.md"));
 }
 
-QTEST_MAIN(ResultsControllerTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-resultscontroller", ResultsControllerTests)
 #include "test_resultscontroller.moc"

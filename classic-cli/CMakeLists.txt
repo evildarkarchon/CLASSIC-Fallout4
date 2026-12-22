@@ -21,6 +21,7 @@ include(FetchContent)
 FetchContent_Declare(Corrosion
     GIT_REPOSITORY https://github.com/corrosion-rs/corrosion.git
     GIT_TAG v0.6.1
+    GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(Corrosion)
 
@@ -61,17 +62,47 @@ target_include_directories(classic_cxx_bridge PUBLIC
     "${CMAKE_SOURCE_DIR}/../cpp-bindings/classic-cpp-bridge/include"
 )
 
+# ── Shared CLI libraries (compile each source file once) ────────────
+# Bridge-free primitives shared by `classic-cli`, `classic-cli-tests`, and
+# `classic-cli-bridge-tests`.
+add_library(classic-cli-common STATIC
+    src/thread_pool.cpp
+    src/progress.cpp
+    src/cli_args.cpp
+)
+target_include_directories(classic-cli-common PUBLIC src/)
+target_link_libraries(classic-cli-common PUBLIC
+    fmt::fmt
+    CLI11::CLI11
+)
+if(MSVC)
+    target_compile_options(classic-cli-common PRIVATE /utf-8 /W4)
+endif()
+
+# Bridge-linked sources shared by `classic-cli` and `classic-cli-bridge-tests`.
+# `src/app_update.cpp` and `src/scanner.cpp` stay per-target because
+# `classic-cli-bridge-tests` intentionally defines a sentinel
+# `CLASSIC_CLI_VERSION="not-a-version"`.
+add_library(classic-cli-bridge-lib STATIC
+    src/scan_run_cli.cpp
+    src/yaml_update.cpp
+    src/installation_root.cpp
+    src/user_settings_action.cpp
+)
+target_include_directories(classic-cli-bridge-lib PUBLIC src/)
+target_link_libraries(classic-cli-bridge-lib PUBLIC
+    classic-cli-common
+    classic_cxx_bridge
+)
+if(MSVC)
+    target_compile_options(classic-cli-bridge-lib PRIVATE /utf-8 /W4)
+endif()
+
 # ── CLI executable ──────────────────────────────────────────────────
 add_executable(classic-cli
     src/main.cpp
-    src/cli_args.cpp
     src/scanner.cpp
-    src/scan_run_cli.cpp
-    src/progress.cpp
-    src/yaml_update.cpp
     src/app_update.cpp
-    src/installation_root.cpp
-    src/user_settings_action.cpp
 )
 
 target_include_directories(classic-cli PRIVATE src/)
@@ -111,9 +142,7 @@ target_compile_definitions(classic-cli PRIVATE
 )
 
 target_link_libraries(classic-cli PRIVATE
-    fmt::fmt
-    CLI11::CLI11
-    classic_cxx_bridge
+    classic-cli-bridge-lib
 )
 
 # ── MSVC-specific flags ─────────────────────────────────────────────
@@ -178,23 +207,23 @@ if(BUILD_TESTING AND Catch2_FOUND)
         # Reads CLI sources as text rather than linking them, so it belongs here
         # even though the code it audits lives in the bridge-linked target.
         tests/test_display_label_audit.cpp
-        # Source files under test (bridge-free only)
-        src/thread_pool.cpp
-        src/progress.cpp
-        src/cli_args.cpp
     )
 
     target_include_directories(classic-cli-tests PRIVATE src/)
 
     target_link_libraries(classic-cli-tests PRIVATE
         Catch2::Catch2WithMain
-        fmt::fmt
-        CLI11::CLI11
+        classic-cli-common
     )
 
     if(MSVC)
         target_compile_options(classic-cli-tests PRIVATE /utf-8 /W4)
     endif()
+
+    target_precompile_headers(classic-cli-tests PRIVATE
+        <catch2/catch_test_macros.hpp>
+        <fmt/core.h>
+    )
 
     # Auto-discover TEST_CASEs and register them with CTest
     include(Catch)
@@ -213,15 +242,8 @@ if(BUILD_TESTING AND Catch2_FOUND)
         tests/test_installation_root.cpp
         tests/test_cxx_bridge_surfaces.cpp
         tests/test_user_settings_bridge.cpp
-        src/yaml_update.cpp
-        src/app_update.cpp
-        src/installation_root.cpp
-        # Linked so the Installation Root test can drive `run_scan` itself; the not-found path
-        # returns before the runtime or any scan work starts.
         src/scanner.cpp
-        src/progress.cpp
-        src/scan_run_cli.cpp
-        src/user_settings_action.cpp
+        src/app_update.cpp
     )
 
     target_include_directories(classic-cli-bridge-tests PRIVATE src/)
@@ -280,8 +302,7 @@ if(BUILD_TESTING AND Catch2_FOUND)
 
     target_link_libraries(classic-cli-bridge-tests PRIVATE
         Catch2::Catch2WithMain
-        fmt::fmt
-        classic_cxx_bridge
+        classic-cli-bridge-lib
     )
 
     # The sentinel is intentionally invalid: the disabled-policy test proves
@@ -294,6 +315,11 @@ if(BUILD_TESTING AND Catch2_FOUND)
     if(MSVC)
         target_compile_options(classic-cli-bridge-tests PRIVATE /utf-8 /W4)
     endif()
+
+    target_precompile_headers(classic-cli-bridge-tests PRIVATE
+        <catch2/catch_test_macros.hpp>
+        <fmt/core.h>
+    )
 
     catch_discover_tests(classic-cli-bridge-tests)
 

@@ -3,7 +3,7 @@
 //! one), 1 failure with `path:line: rule: message` findings then a summary on
 //! stderr, 2 usage error.
 
-mod common;
+use crate::common;
 
 use std::process::{Command, Output};
 

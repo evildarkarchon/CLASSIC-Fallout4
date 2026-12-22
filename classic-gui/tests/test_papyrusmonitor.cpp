@@ -390,5 +390,6 @@ void PapyrusMonitorTests::mainwindow_rekeys_and_stops_on_signal_hub_settings_cha
              qPrintable(QStringLiteral("Expected stop-on-clear status message, got: %1").arg(progressBar->format())));
 }
 
-QTEST_MAIN(PapyrusMonitorTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-papyrusmonitor", PapyrusMonitorTests)
 #include "test_papyrusmonitor.moc"

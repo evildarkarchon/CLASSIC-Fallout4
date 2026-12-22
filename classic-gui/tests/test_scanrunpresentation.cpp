@@ -996,5 +996,6 @@ void ScanRunPresentationTests::invalid_execution_envelope_is_presented_as_an_inf
              QStringLiteral("Crash Log Scan Run returned neither a result nor an infrastructure error."));
 }
 
-QTEST_MAIN(ScanRunPresentationTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-scan-run-presentation", ScanRunPresentationTests)
 #include "test_scanrunpresentation.moc"

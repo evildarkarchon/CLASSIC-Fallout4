@@ -454,5 +454,6 @@ void ScanWorkerLaunchTests::launch_malformed_settings_falls_back_to_defaults_wit
     QVERIFY(!classic::gui::formatScanRunLaunchWarning(view).isEmpty());
 }
 
-QTEST_MAIN(ScanWorkerLaunchTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-scanworker-launch", ScanWorkerLaunchTests)
 #include "test_scanworker_launch.moc"

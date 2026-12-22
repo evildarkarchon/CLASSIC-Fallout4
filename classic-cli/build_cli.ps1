@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Build the CLASSIC C++ CLI scanner.
 
@@ -467,6 +467,10 @@ try {
             }
 
             $ctestRunArgs = @("--test-dir", $buildDirName, "--output-on-failure", "--no-tests=error")
+            $hasParallelArg = @($CTestArgs | Where-Object { $_ -match '^(-j|--parallel)(=|$)' }).Count -gt 0
+            if (-not $hasParallelArg) {
+                $ctestRunArgs += @("--parallel", [Environment]::ProcessorCount.ToString())
+            }
             if ($ctestRegex) {
                 $ctestRunArgs += @("-R", $ctestRegex)
             }

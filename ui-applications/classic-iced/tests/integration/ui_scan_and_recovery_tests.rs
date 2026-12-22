@@ -3,7 +3,7 @@
 //! `"Cancelling…"`, `Local Ignore Recovery Decision` modal (ADR-0007 / ADR-0009), two-tier
 //! `Scan Summary`, and unified first-run `Game Setup Intake` modal.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 

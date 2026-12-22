@@ -2,7 +2,7 @@
 //! navigation rail, `Help`/`About`/`Degraded User Settings` modals, modal focus/scroll/Escape
 //! trapping, close-time `UI.iced` persistence, and CLI `--version`/`--help` probes.
 
-mod common;
+use crate::common;
 
 use std::process::Command;
 

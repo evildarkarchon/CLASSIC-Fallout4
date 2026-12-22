@@ -174,5 +174,6 @@ void ReportListWidgetTests::selection_and_toolbar_buttons_emit_expected_signals(
     QCOMPARE(openFolderSpy.takeFirst().at(0).toString(), widget.currentReportPath());
 }
 
-QTEST_MAIN(ReportListWidgetTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-reportlist", ReportListWidgetTests)
 #include "test_reportlistwidget.moc"

@@ -266,5 +266,6 @@ void MainWindowGeometryTests::manual_path_dialog_validates_before_accepting()
              "ManualPathDialog should show validation feedback when path checks fail");
 }
 
-QTEST_MAIN(MainWindowGeometryTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-mainwindow-geometry", MainWindowGeometryTests)
 #include "test_mainwindow_geometry.moc"

@@ -390,10 +390,10 @@ The GitHub Actions CI workflow includes dedicated Rust jobs that run independent
 3. **Rust Build** (60 min timeout)
    - `cargo build --workspace --release`
 
-4. **Rust Tests** (30 min timeout) - **NEW**
+4. **Rust Tests**
    - Two test phases:
-     1. `cargo test --workspace --release` - Default feature tests
-     2. `cargo test --workspace --release --all-features` - All-features tests
+     1. `cargo test --workspace` - Full workspace unit, integration, and doc-tests (with `debug_assertions` enabled; dev-dependencies unify `classic-scangame-core/test-support`)
+     2. `cargo test -p classic-scanlog-core --features mimalloc` - Targeted optional-feature pass without rebuilding unrelated crates
    - Full backtrace enabled (`RUST_BACKTRACE=full`)
    - Output captured (`--nocapture`)
 

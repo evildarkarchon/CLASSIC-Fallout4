@@ -16,14 +16,14 @@ succeeded in its lightweight `CI` (`ci-pass`) summary job.
 | CXX bridge has no orphan exports | `cargo xtask cxx-bridge-gate` | `ci-cpp.yml`, job `cxx-bridge-gate` (`windows-latest`), step "Check for orphan CXX bridge exports" |
 | User Settings exclusive ownership | `cargo xtask user-settings-ownership` | `ci-rust.yml`, job `lint`, step "Check User Settings exclusive ownership" |
 | Crash Log Scan Run contract variants | `cargo xtask scan-run-contract` | `ci-rust.yml`, job `lint`, step "Validate Crash Log Scan Run variant coverage" |
-| Opaque CXX map reachability | `cargo test -p classic-cpp-bridge --test opaque_map_read_only` | `ci-rust.yml`, job `test`, through `cargo test --workspace --release` |
-| Bundled YAML Data schema version | `cargo test -p classic-config-core --lib client_schemas` | `ci-rust.yml`, job `test`, through `cargo test --workspace --release` |
+| Opaque CXX map reachability | `cargo test -p classic-cpp-bridge --test opaque_map_read_only` | `ci-rust.yml`, job `test`, through `cargo test --workspace` |
+| Bundled YAML Data schema version | `cargo test -p classic-config-core --lib client_schemas` | `ci-rust.yml`, job `test`, through `cargo test --workspace` |
 | Single Tokio runtime | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | `ci-rust.yml`, job `lint`, step "Run clippy" |
 | YAML Data publishes cleanly | `cargo xtask yaml-data validate --databases-dir "CLASSIC Data/databases" --schema-ranges "CLASSIC Data/databases/client-schema-ranges.yaml"` | `ci-rust.yml`, job `xtask-linux` (`ubuntu-latest`), step "Validate YAML Data" |
 | App-notification source publishes cleanly | `cargo xtask app-notification validate --source "CLASSIC Data/app-notification.yaml"`, then `cargo xtask app-notification dry-run --workflow-tag app-notification-v0.0.0` | `ci-rust.yml`, job `xtask-linux` (`ubuntu-latest`), steps "Validate app-notification source" and "Dry-run app-notification publish" |
-| A valid cached Documents path wins over platform discovery | `cargo test -p classic-scangame-core --lib path_discovery::docs_path` | `ci-rust.yml`, job `test`, through `cargo test --workspace --release` (the two tests are Windows-only; the job runs on `windows-latest`) |
-| Frontends write no core-owned scan-run phrase or Display Label table (TUI) | `cargo test -p classic-tui --test shared_runtime_audit` | `ci-rust.yml`, job `test`, through `cargo test --workspace --release` |
-| Frontends write no core-owned scan-run phrase or Display Label table (Iced GUI) | `cargo test -p classic-iced --test shared_runtime_audit` | `ci-rust.yml`, job `test`, through `cargo test --workspace --release` |
+| A valid cached Documents path wins over platform discovery | `cargo test -p classic-scangame-core --lib path_discovery::docs_path` | `ci-rust.yml`, job `test`, through `cargo test --workspace` (the two tests are Windows-only; the job runs on `windows-latest`) |
+| Frontends write no core-owned scan-run phrase or Display Label table (TUI) | `cargo test -p classic-tui --test shared_runtime_audit` | `ci-rust.yml`, job `test`, through `cargo test --workspace` |
+| Frontends write no core-owned scan-run phrase or Display Label table (Iced GUI) | `cargo test -p classic-iced --test shared_runtime_audit` | `ci-rust.yml`, job `test`, through `cargo test --workspace` |
 | Frontends write no core-owned scan-run phrase or Display Label table (CLI) | `classic-cli/build_cli.ps1 -Test` (the `[display-label][audit]` cases in `classic-cli-tests`) | `ci-cpp.yml`, job `cli-tests` (both compilers), step "Build and test CLI" |
 | Frontends write no core-owned scan-run phrase or Display Label table (GUI) | `classic-gui/build_gui.ps1 -Test -CTestName classic-gui-test-display-label-audit` | `ci-cpp.yml`, job `gui-tests` (both compilers), step "Build and test GUI" |
 

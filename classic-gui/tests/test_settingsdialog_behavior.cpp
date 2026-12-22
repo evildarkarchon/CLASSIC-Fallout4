@@ -519,5 +519,6 @@ void SettingsDialogBehaviorTests::update_handlers_render_display_content_and_res
     QVERIFY(checkNow->isEnabled());
 }
 
-QTEST_MAIN(SettingsDialogBehaviorTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-settings-dialog-behavior", SettingsDialogBehaviorTests)
 #include "test_settingsdialog_behavior.moc"

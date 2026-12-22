@@ -45,22 +45,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
 
-      - name: Cache cargo index
-        uses: actions/cache@v5
-        with:
-          path: ~/.cargo/git
-          key: ${{ runner.os }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-index-
-
       - name: Cache cargo build
         uses: actions/cache@v5
         with:
           path: target
-          key: ${{ runner.os }}-cargo-build-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('foundation/**/*.rs', 'business-logic/**/*.rs', 'cpp-bindings/**/*.rs', 'ui-applications/**/*.rs') }}
+          key: ${{ runner.os }}-cargo-clippy-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('foundation/**/*.rs', 'business-logic/**/*.rs', 'cpp-bindings/**/*.rs', 'ui-applications/**/*.rs', 'xtask/**/*.rs') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-build-${{ hashFiles('**/Cargo.lock') }}-
-            ${{ runner.os }}-cargo-build-
+            ${{ runner.os }}-cargo-clippy-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-clippy-
 
       - name: Check User Settings exclusive ownership
         run: cargo xtask user-settings-ownership
@@ -91,22 +83,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
 
-      - name: Cache cargo index
-        uses: actions/cache@v5
-        with:
-          path: ~/.cargo/git
-          key: ${{ runner.os }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-index-
-
       - name: Cache cargo build
         uses: actions/cache@v5
         with:
           path: target
-          key: ${{ runner.os }}-cargo-build-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('foundation/**/*.rs', 'business-logic/**/*.rs', 'cpp-bindings/**/*.rs', 'ui-applications/**/*.rs') }}
+          key: ${{ runner.os }}-cargo-build-release-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('foundation/**/*.rs', 'business-logic/**/*.rs', 'cpp-bindings/**/*.rs', 'ui-applications/**/*.rs') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-build-${{ hashFiles('**/Cargo.lock') }}-
-            ${{ runner.os }}-cargo-build-
+            ${{ runner.os }}-cargo-build-release-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-build-release-
 
       - name: Build all Rust workspace
         run: cargo build --workspace --release
@@ -132,28 +116,26 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
 
-      - name: Cache cargo index
-        uses: actions/cache@v5
-        with:
-          path: ~/.cargo/git
-          key: ${{ runner.os }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-index-
-
       - name: Cache cargo build
         uses: actions/cache@v5
         with:
           path: target
-          key: ${{ runner.os }}-cargo-test-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('foundation/**/*.rs', 'business-logic/**/*.rs', 'cpp-bindings/**/*.rs', 'ui-applications/**/*.rs') }}
+          key: ${{ runner.os }}-cargo-test-dev-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('foundation/**/*.rs', 'business-logic/**/*.rs', 'cpp-bindings/**/*.rs', 'ui-applications/**/*.rs', 'xtask/**/*.rs') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-test-${{ hashFiles('**/Cargo.lock') }}-
-            ${{ runner.os }}-cargo-test-
+            ${{ runner.os }}-cargo-test-dev-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-test-dev-
 
       - name: Run Rust tests
-        run: cargo test --workspace --release -- --nocapture
+        run: cargo test --workspace -- --nocapture
 
-      - name: Run Rust tests with all features
-        run: cargo test --workspace --release --all-features -- --nocapture
+      # `classic-scangame-core/test-support` is already unified via dev-dependencies
+      # in the workspace pass above, and `classic-shared-core/dhat-heap` only gates
+      # a benchmark harness (checked by `lint`'s `clippy --all-targets --all-features`).
+      # Running `--all-features` at workspace scope would invalidate the root crate
+      # and recompile every crate in the workspace a second time; test the only
+      # library-bearing optional feature directly instead.
+      - name: Run Rust optional-feature tests (mimalloc)
+        run: cargo test -p classic-scanlog-core --features mimalloc -- --nocapture
 
   # Blocking: the YAML Data and app-notification publishes run
   # `cargo xtask yaml-data` / `cargo xtask app-notification` on ubuntu-latest,

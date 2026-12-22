@@ -395,5 +395,6 @@ void YamlUpdateWiringTests::native_yaml_update_callers_use_first_party_bridge_he
     QVERIFY2(!containsRetiredWebSurface(workerSource), "YamlUpdateWorker must not reference retired classic::web");
 }
 
-QTEST_MAIN(YamlUpdateWiringTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-yaml-update-wiring", YamlUpdateWiringTests)
 #include "test_yaml_update_wiring.moc"

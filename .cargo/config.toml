@@ -15,3 +15,9 @@ xtask = "run --package xtask --"
 # Note: The release-with-debug profile is defined in Cargo.toml
 # and preserves debug symbols for profiling while maintaining
 # release-level optimizations.
+
+# Use Rust's bundled LLD (`rust-lld`) on Windows MSVC instead of single-threaded
+# `link.exe`. Ships inside every `x86_64-pc-windows-msvc` toolchain with no
+# external LLVM installation required and significantly speeds up test/binary linking.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"

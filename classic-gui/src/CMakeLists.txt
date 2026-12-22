@@ -1,12 +1,11 @@
-# ── ClassicGui Qt 6 Executable ────────────────────────────────────────
+# ── ClassicGui Core Library & Qt 6 Executable ─────────────────────────
 #
-# All source files for the CLASSIC C++ Qt GUI application.
+# Production sources live in a single static library (`classic-gui-core`) so
+# `ClassicGui` and the bridge-linked Qt test runner compile and MOC each source
+# file once rather than once per test target.
 # AUTOMOC/AUTOUIC/AUTORCC are enabled at the project level.
 
-qt_add_executable(ClassicGui WIN32
-    # Entry point
-    main.cpp
-
+add_library(classic-gui-core STATIC
     # Application windows and dialogs
     app/mainwindow.h
     app/mainwindow.cpp
@@ -73,8 +72,61 @@ qt_add_executable(ClassicGui WIN32
     controllers/backupcontroller.cpp
     controllers/resultscontroller.h
     controllers/resultscontroller.cpp
+)
 
-    # Qt resources
+# Allow includes like "core/signalhub.h", "app/mainwindow.h"
+target_include_directories(classic-gui-core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+target_link_libraries(classic-gui-core PUBLIC
+    Qt6::Widgets
+    Qt6::Network
+    classic_cxx_bridge
+)
+
+# ── Windows system libraries required by Rust staticlib ──────────────
+if(WIN32)
+    target_link_libraries(classic-gui-core PUBLIC
+        ws2_32
+        bcrypt
+        userenv
+        ntdll
+        advapi32
+        crypt32
+        secur32
+        ncrypt
+        shell32
+        ole32
+        synchronization
+    )
+endif()
+
+if(MSVC)
+    target_compile_options(classic-gui-core PRIVATE /utf-8 /W4)
+endif()
+
+target_precompile_headers(classic-gui-core PRIVATE
+    <QApplication>
+    <QDialog>
+    <QDir>
+    <QFile>
+    <QHBoxLayout>
+    <QLabel>
+    <QObject>
+    <QPushButton>
+    <QString>
+    <QTimer>
+    <QVBoxLayout>
+    <QWidget>
+)
+
+qt_add_executable(ClassicGui WIN32
+    # Entry point
+    main.cpp
+
+    # Qt resources (linked directly into the executable so static initializers
+    # are never stripped from a static archive)
     ../resources/resources.qrc
 )
 
@@ -101,12 +153,6 @@ if(WIN32)
     endif()
 endif()
 
-# ── Include directories ──────────────────────────────────────────────
-# Allow includes like "core/signalhub.h", "app/mainwindow.h"
-target_include_directories(ClassicGui PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}
-)
-
 # ── App version macro ────────────────────────────────────────────────
 # `CLASSIC_APP_VERSION` is set by the parent CMakeLists.txt by parsing
 # `CLASSIC_Info.version` from `CLASSIC Main.yaml` at configure time.
@@ -122,27 +168,8 @@ target_compile_definitions(ClassicGui PRIVATE
 
 # ── Link libraries ───────────────────────────────────────────────────
 target_link_libraries(ClassicGui PRIVATE
-    Qt6::Widgets
-    Qt6::Network
-    classic_cxx_bridge
+    classic-gui-core
 )
-
-# ── Windows system libraries required by Rust staticlib ──────────────
-if(WIN32)
-    target_link_libraries(ClassicGui PRIVATE
-        ws2_32
-        bcrypt
-        userenv
-        ntdll
-        advapi32
-        crypt32
-        secur32
-        ncrypt
-        shell32
-        ole32
-        synchronization
-    )
-endif()
 
 # ── MSVC-specific flags ─────────────────────────────────────────────
 if(MSVC)

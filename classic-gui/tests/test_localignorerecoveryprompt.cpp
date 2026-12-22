@@ -247,5 +247,6 @@ void LocalIgnoreRecoveryPromptTests::unavailable_reset_leaves_the_remaining_deci
              classic::gui::ScanRunLocalIgnoreRecoveryChoice::Cancel);
 }
 
-QTEST_MAIN(LocalIgnoreRecoveryPromptTests)
+#include "test_suite_registry.h"
+CLASSIC_GUI_REGISTER_QT_TEST("classic-gui-test-local-ignore-recovery-prompt", LocalIgnoreRecoveryPromptTests)
 #include "test_localignorerecoveryprompt.moc"
