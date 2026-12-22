@@ -4,9 +4,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use classic_config_core::{
-    AutoscanReportPlacement, ConfigLayout, CrashgenExpectationParseDiagnostic,
-    CrashgenSettingsRules, CrashgenSettingsSnapshot, EvaluationContext, ExpectedValue, OutcomeKind,
-    Predicate, RuleSeverity, TargetValueType, evaluate_rules,
+    AutoscanReportPlacement, ConfigLayout, CrashgenSettingsRules, CrashgenSettingsSnapshot,
+    EvaluationContext, ExpectedValue, OutcomeKind, Predicate, RuleSeverity, TargetValueType,
+    evaluate_rules,
 };
 
 use crate::analyzer::{AnalyzerError, AnalyzerErrorCode, AnalyzerKind, AnalyzerResult};
@@ -90,31 +90,6 @@ impl CrashgenSettingsAnalyzer {
     /// invalid targets, and mismatched expected-value types are rejected before
     /// any Crash Log is analyzed.
     pub fn new(crashgen_name: String, entry: CrashgenEntry) -> AnalyzerResult<Self> {
-        Self::from_parsed_configuration(crashgen_name, entry, Vec::new())
-    }
-
-    /// Constructs an analyzer from carrier-neutral parser output and rejects diagnostics.
-    ///
-    /// Binding adapters used this constructor (none do since ADR-0010) after
-    /// converting their local input carrier through
-    /// `classic_config_core::parse_crashgen_expectations`. This
-    /// keeps strict analyzer-construction policy and its error text in Rust core
-    /// while the general configuration parser remains intentionally tolerant.
-    pub fn from_parsed_configuration(
-        crashgen_name: String,
-        entry: CrashgenEntry,
-        diagnostics: Vec<CrashgenExpectationParseDiagnostic>,
-    ) -> AnalyzerResult<Self> {
-        if !diagnostics.is_empty() {
-            let details = diagnostics
-                .into_iter()
-                .map(|diagnostic| format!("{}: {}", diagnostic.path, diagnostic.message))
-                .collect::<Vec<_>>()
-                .join("; ");
-            return Err(invalid_configuration(format!(
-                "Crashgen Expectations configuration is invalid: {details}"
-            )));
-        }
         if crashgen_name.trim().is_empty() {
             return Err(invalid_configuration(
                 "crashgen name must not be empty".to_string(),

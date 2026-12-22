@@ -1002,7 +1002,12 @@ impl YamlDataCore {
                 .get_vec_value(ignore_data, &format!("CLASSIC_Ignore_{data_game}")),
 
             // Per-crashgen registry (game YAML)
-            crashgen_registry: parse_crashgen_registry(game_data),
+            crashgen_registry: parse_crashgen_registry(game_data).map_err(|message| {
+                ConfigError::ParseError {
+                    context: "Failed to parse game YAML".to_string(),
+                    message,
+                }
+            })?,
         };
 
         data.apply_metadata_fallbacks(

@@ -819,6 +819,20 @@ Crashgen_Registry:
     checks: [valid, 42]
 "#,
         ),
+        (
+            "Mods_SOLU: []",
+            r#"Mods_SOLU: []
+Crashgen_Registry:
+  default:
+    settings_rules:
+      preflight:
+        - id: bad_placement
+          action:
+            placement: not_valid
+            bucket: error_information
+            message: "bad placement"
+"#,
+        ),
         ("XSE_Acronym: \"F4SE\"", "XSE_Acronym: [F4SE]"),
     ];
 

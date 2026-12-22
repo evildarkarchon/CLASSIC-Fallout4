@@ -13,7 +13,6 @@
 pub mod atomic_install;
 pub mod client_schema_ranges;
 pub mod client_schemas;
-pub mod crashgen_expectation_parser;
 pub(crate) mod crashgen_registry_yaml;
 pub mod crashgen_rules;
 pub mod explicit_yaml_data;
@@ -30,9 +29,6 @@ pub mod yamldata;
 // `installed_yaml_data`.
 pub use atomic_install::{
     InstallOutcome, RollbackOutcome, YamlInstallError, install_atomic, rollback,
-};
-pub use crashgen_expectation_parser::{
-    CrashgenExpectationParseDiagnostic, CrashgenExpectationParseResult, parse_crashgen_expectations,
 };
 pub use crashgen_rules::*;
 pub use explicit_yaml_data::{

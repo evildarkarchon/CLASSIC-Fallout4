@@ -2,10 +2,9 @@ use std::collections::{HashSet, hash_map::RandomState};
 use std::sync::Arc;
 
 use classic_config_core::{
-    AutoscanReportPlacement, CheckRule, ConfigLayout, CrashgenExpectationParseDiagnostic,
-    CrashgenSettingsRules, CrashgenSettingsSnapshot, ExpectedValue, OutcomeKind, Predicate,
-    PreflightAction, PreflightActionKind, PreflightRule, RuleMessages, RuleSeverity, RuleTarget,
-    TargetValueType,
+    AutoscanReportPlacement, CheckRule, ConfigLayout, CrashgenSettingsRules,
+    CrashgenSettingsSnapshot, ExpectedValue, OutcomeKind, Predicate, PreflightAction,
+    PreflightActionKind, PreflightRule, RuleMessages, RuleSeverity, RuleTarget, TargetValueType,
 };
 
 use super::*;
@@ -196,26 +195,6 @@ fn construction_rejects_unsupported_rule_versions_with_a_stable_error() {
     assert_eq!(
         error.message(),
         "unsupported Crashgen Expectations version 2"
-    );
-}
-
-#[test]
-fn parsed_configuration_diagnostics_fail_construction_in_core() {
-    let error = CrashgenSettingsAnalyzer::from_parsed_configuration(
-        "Buffout 4".to_string(),
-        CrashgenEntry::default_entry(),
-        vec![CrashgenExpectationParseDiagnostic {
-            path: "$.preflight[0].action.kind".to_string(),
-            message: "unknown action kind".to_string(),
-        }],
-    )
-    .unwrap_err();
-
-    assert_eq!(error.analyzer(), AnalyzerKind::CrashgenSettings);
-    assert_eq!(error.code(), AnalyzerErrorCode::InvalidConfiguration);
-    assert_eq!(
-        error.message(),
-        "Crashgen Expectations configuration is invalid: $.preflight[0].action.kind: unknown action kind"
     );
 }
 

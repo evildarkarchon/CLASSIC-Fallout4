@@ -1,53 +1,66 @@
-use crate::{CrashgenEntryRaw, CrashgenSettingsRules, parse_crashgen_expectations};
-use serde_json::{Map, Number, Value};
+use crate::{
+    AutoscanReportPlacement, CheckRule, ConfigLayout, CrashgenEntryRaw, CrashgenSettingsRules,
+    ExpectedValue, Predicate, PreflightAction, PreflightActionKind, PreflightRule, RuleMessages,
+    RuleSeverity, RuleTarget, TargetValueType,
+};
 use std::collections::HashMap;
 use yaml_rust2::Yaml;
+use yaml_rust2::yaml::Hash;
 
-/// Parse the `Crashgen_Registry` top-level key from a game YAML document.
+/// Strictly parse the `Crashgen_Registry` top-level key from a game YAML document.
 ///
 /// Returns a map of crashgen name to raw entry data, including the `"default"` key if present.
-/// Missing or malformed entries are silently skipped, with debug logs for malformed fields.
-pub(crate) fn parse_crashgen_registry(game_data: &Yaml) -> HashMap<String, CrashgenEntryRaw> {
-    let mut result = HashMap::new();
+/// Every present field, alias, and `settings_rules` subtree is parsed directly from `&Yaml`
+/// in one strict pass without JSON translation.
+pub(crate) fn parse_crashgen_registry(
+    game_data: &Yaml,
+) -> Result<HashMap<String, CrashgenEntryRaw>, String> {
+    let registry_yaml = &game_data["Crashgen_Registry"];
+    if matches!(registry_yaml, Yaml::BadValue) {
+        return Ok(HashMap::new());
+    }
+    let registry = registry_yaml
+        .as_hash()
+        .ok_or_else(|| "`Crashgen_Registry` must be a mapping".to_string())?;
 
-    let Some(registry_node) = game_data["Crashgen_Registry"].as_hash() else {
-        return result;
-    };
+    let mut result = HashMap::with_capacity(registry.len());
+    for (name_yaml, entry_yaml) in registry {
+        let name = name_yaml
+            .as_str()
+            .filter(|name| !name.trim().is_empty())
+            .ok_or_else(|| "`Crashgen_Registry` keys must be non-empty strings".to_string())?;
+        let entry_path = format!("Crashgen_Registry.{name}");
+        let entry_map = entry_yaml
+            .as_hash()
+            .ok_or_else(|| format!("`{entry_path}` must be a mapping"))?;
+        ensure_string_keys(entry_map, &entry_path)?;
 
-    for (name_yaml, entry_yaml) in registry_node {
-        let Some(name) = name_yaml.as_str() else {
-            log::debug!(
-                "Skipping Crashgen_Registry entry with non-string key: {:?}",
-                name_yaml
-            );
-            continue;
+        let display_section = parse_optional_string(
+            entry_map,
+            "display_section",
+            &format!("{entry_path}.display_section"),
+        )?
+        .unwrap_or_default();
+        let ignore_keys = parse_optional_string_list(
+            entry_map,
+            "ignore_keys",
+            &format!("{entry_path}.ignore_keys"),
+        )?;
+        let checks =
+            parse_optional_string_list(entry_map, "checks", &format!("{entry_path}.checks"))?;
+        let settings_rules_version = parse_optional_u32(
+            entry_map,
+            "settings_rules_version",
+            &format!("{entry_path}.settings_rules_version"),
+        )?;
+        let settings_rules = match hash_get(entry_map, "settings_rules") {
+            Some(rules_yaml) => Some(parse_settings_rules(
+                rules_yaml,
+                settings_rules_version,
+                &format!("{entry_path}.settings_rules"),
+            )?),
+            None => None,
         };
-
-        if entry_yaml.as_hash().is_none() {
-            log::debug!(
-                "Skipping Crashgen_Registry.{} because entry is malformed (expected mapping): {:?}",
-                name,
-                entry_yaml
-            );
-            continue;
-        }
-
-        let display_field = &entry_yaml["display_section"];
-        let display_section = display_field.as_str().unwrap_or("").to_string();
-        if !matches!(display_field, Yaml::BadValue) && display_field.as_str().is_none() {
-            log::debug!(
-                "Crashgen_Registry.{}.display_section is malformed (expected string), using empty string: {:?}",
-                name,
-                display_field
-            );
-        }
-
-        let ignore_keys = parse_string_list_field(name, "ignore_keys", &entry_yaml["ignore_keys"]);
-        let checks = parse_string_list_field(name, "checks", &entry_yaml["checks"]);
-        let settings_rules_version =
-            parse_version_field(name, &entry_yaml["settings_rules_version"]);
-        let settings_rules =
-            parse_settings_rules(name, settings_rules_version, &entry_yaml["settings_rules"]);
 
         result.insert(
             name.to_string(),
@@ -61,221 +74,444 @@ pub(crate) fn parse_crashgen_registry(game_data: &Yaml) -> HashMap<String, Crash
         );
     }
 
-    result
+    Ok(result)
 }
 
-/// Validate every present `Crashgen_Registry` value before tolerant parsing can discard it.
-pub(crate) fn validate_crashgen_registry(game_data: &Yaml) -> Result<(), String> {
-    let registry_yaml = &game_data["Crashgen_Registry"];
-    if matches!(registry_yaml, Yaml::BadValue) {
-        return Ok(());
+fn ensure_string_keys(map: &Hash, path: &str) -> Result<(), String> {
+    if map.keys().all(|key| key.as_str().is_some()) {
+        Ok(())
+    } else {
+        Err(format!("`{path}` must contain only string keys"))
     }
-    let registry = registry_yaml
-        .as_hash()
-        .ok_or_else(|| "`Crashgen_Registry` must be a mapping".to_string())?;
+}
 
-    for (name_yaml, entry_yaml) in registry {
-        let name = name_yaml
+fn hash_get<'a>(map: &'a Hash, key: &str) -> Option<&'a Yaml> {
+    map.iter()
+        .find_map(|(candidate, value)| (candidate.as_str() == Some(key)).then_some(value))
+}
+
+fn parse_required_string(map: &Hash, field: &str, path: &str) -> Result<String, String> {
+    let value = hash_get(map, field).ok_or_else(|| format!("`{path}` is required"))?;
+    value
+        .as_str()
+        .map(ToString::to_string)
+        .ok_or_else(|| format!("`{path}` must be a string"))
+}
+
+fn parse_optional_string(map: &Hash, field: &str, path: &str) -> Result<Option<String>, String> {
+    let Some(value) = hash_get(map, field) else {
+        return Ok(None);
+    };
+    value
+        .as_str()
+        .map(|text| Some(text.to_string()))
+        .ok_or_else(|| format!("`{path}` must be a string"))
+}
+
+fn parse_optional_string_list(map: &Hash, field: &str, path: &str) -> Result<Vec<String>, String> {
+    let Some(value) = hash_get(map, field) else {
+        return Ok(Vec::new());
+    };
+    let items = value
+        .as_vec()
+        .ok_or_else(|| format!("`{path}` must be a sequence of strings"))?;
+    let mut parsed = Vec::with_capacity(items.len());
+    for item in items {
+        let text = item
             .as_str()
-            .filter(|name| !name.trim().is_empty())
-            .ok_or_else(|| "`Crashgen_Registry` keys must be non-empty strings".to_string())?;
-        entry_yaml
-            .as_hash()
-            .ok_or_else(|| format!("`Crashgen_Registry.{name}` must be a mapping"))?;
-
-        validate_optional_registry_string(entry_yaml, name, "display_section")?;
-        validate_optional_registry_string_list(entry_yaml, name, "ignore_keys")?;
-        validate_optional_registry_string_list(entry_yaml, name, "checks")?;
-        let version = validate_optional_registry_version(entry_yaml, name)?;
-
-        let settings_rules = &entry_yaml["settings_rules"];
-        if !matches!(settings_rules, Yaml::BadValue) {
-            if settings_rules.as_hash().is_none() {
-                return Err(format!(
-                    "`Crashgen_Registry.{name}.settings_rules` must be a mapping"
-                ));
-            }
-            let parsed = parse_crashgen_expectations(&yaml_to_json(settings_rules), version);
-            if let Some(diagnostic) = parsed.diagnostics.first() {
-                return Err(format!(
-                    "`Crashgen_Registry.{name}.settings_rules{}` is invalid: {}",
-                    diagnostic.path.trim_start_matches('$'),
-                    diagnostic.message
-                ));
-            }
-            if parsed.rules.is_none() {
-                return Err(format!(
-                    "`Crashgen_Registry.{name}.settings_rules` did not produce typed rules"
-                ));
-            }
-        }
+            .ok_or_else(|| format!("`{path}` must contain only strings"))?;
+        parsed.push(text.to_string());
     }
-
-    Ok(())
+    Ok(parsed)
 }
 
-/// Validate one optional scalar string field in a registry entry.
-fn validate_optional_registry_string(
-    entry_yaml: &Yaml,
-    entry_name: &str,
-    field_name: &str,
-) -> Result<(), String> {
-    let value = &entry_yaml[field_name];
-    if matches!(value, Yaml::BadValue) || value.as_str().is_some() {
-        Ok(())
-    } else {
-        Err(format!(
-            "`Crashgen_Registry.{entry_name}.{field_name}` must be a string"
-        ))
-    }
-}
-
-/// Validate one optional string-list field without silently dropping items.
-fn validate_optional_registry_string_list(
-    entry_yaml: &Yaml,
-    entry_name: &str,
-    field_name: &str,
-) -> Result<(), String> {
-    let value = &entry_yaml[field_name];
-    if matches!(value, Yaml::BadValue) {
-        return Ok(());
-    }
-    let items = value.as_vec().ok_or_else(|| {
-        format!("`Crashgen_Registry.{entry_name}.{field_name}` must be a sequence of strings")
-    })?;
-    if items.iter().all(|item| item.as_str().is_some()) {
-        Ok(())
-    } else {
-        Err(format!(
-            "`Crashgen_Registry.{entry_name}.{field_name}` must contain only strings"
-        ))
-    }
-}
-
-/// Validate and return optional registry rule-version metadata.
-fn validate_optional_registry_version(
-    entry_yaml: &Yaml,
-    entry_name: &str,
-) -> Result<Option<u32>, String> {
-    let value = &entry_yaml["settings_rules_version"];
+fn parse_optional_u32(map: &Hash, field: &str, path: &str) -> Result<Option<u32>, String> {
+    let Some(value) = hash_get(map, field) else {
+        return Ok(None);
+    };
     match value {
-        Yaml::BadValue => Ok(None),
-        Yaml::Integer(value) => u32::try_from(*value).map(Some).map_err(|_| {
-            format!(
-                "`Crashgen_Registry.{entry_name}.settings_rules_version` must fit an unsigned 32-bit integer"
-            )
-        }),
-        Yaml::String(value) => value.trim().parse::<u32>().map(Some).map_err(|_| {
-            format!(
-                "`Crashgen_Registry.{entry_name}.settings_rules_version` must be an unsigned 32-bit integer"
-            )
-        }),
-        _ => Err(format!(
-            "`Crashgen_Registry.{entry_name}.settings_rules_version` must be an integer or numeric string"
-        )),
-    }
-}
-
-fn parse_string_list_field(entry_name: &str, field_name: &str, field_yaml: &Yaml) -> Vec<String> {
-    if let Some(items) = field_yaml.as_vec() {
-        items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, item)| match item.as_str() {
-                Some(text) => Some(text.to_string()),
-                None => {
-                    log::debug!(
-                        "Skipping non-string Crashgen_Registry.{}.{} item at index {}: {:?}",
-                        entry_name,
-                        field_name,
-                        index,
-                        item
-                    );
-                    None
-                }
-            })
-            .collect()
-    } else {
-        if !matches!(field_yaml, Yaml::BadValue) {
-            log::debug!(
-                "Crashgen_Registry.{}.{} is malformed (expected array), using empty list: {:?}",
-                entry_name,
-                field_name,
-                field_yaml
-            );
-        }
-        Vec::new()
-    }
-}
-
-fn parse_version_field(entry_name: &str, field_yaml: &Yaml) -> Option<u32> {
-    match field_yaml {
-        Yaml::Integer(value) if *value >= 0 => Some(*value as u32),
-        Yaml::String(value) => value.trim().parse::<u32>().ok(),
-        Yaml::BadValue => None,
-        other => {
-            log::debug!(
-                "Crashgen_Registry.{}.settings_rules_version is malformed (expected int/string): {:?}",
-                entry_name,
-                other
-            );
-            None
-        }
+        Yaml::Integer(number) => u32::try_from(*number)
+            .map(Some)
+            .map_err(|_| format!("`{path}` must fit an unsigned 32-bit integer")),
+        Yaml::String(text) => text
+            .trim()
+            .parse::<u32>()
+            .map(Some)
+            .map_err(|_| format!("`{path}` must be an unsigned 32-bit integer")),
+        _ => Err(format!("`{path}` must be an integer or numeric string")),
     }
 }
 
 fn parse_settings_rules(
-    entry_name: &str,
-    settings_rules_version: Option<u32>,
-    field_yaml: &Yaml,
-) -> Option<CrashgenSettingsRules> {
-    if field_yaml.as_hash().is_none() {
-        if !matches!(field_yaml, Yaml::BadValue) {
-            log::debug!(
-                "Crashgen_Registry.{}.settings_rules is malformed (expected mapping): {:?}",
-                entry_name,
-                field_yaml
-            );
-        }
-        return None;
-    }
+    value: &Yaml,
+    default_version: Option<u32>,
+    path: &str,
+) -> Result<CrashgenSettingsRules, String> {
+    let root = value
+        .as_hash()
+        .ok_or_else(|| format!("`{path}` must be a mapping"))?;
+    ensure_string_keys(root, path)?;
 
-    let document = yaml_to_json(field_yaml);
-    let result = parse_crashgen_expectations(&document, settings_rules_version);
-    for diagnostic in &result.diagnostics {
-        log::debug!(
-            "Crashgen_Registry.{}.settings_rules{}: {}",
-            entry_name,
-            diagnostic.path.trim_start_matches('$'),
-            diagnostic.message
-        );
-    }
-    result.rules
+    let version = parse_optional_u32(root, "version", &format!("{path}.version"))?
+        .or(default_version)
+        .unwrap_or(1);
+    let preflight = parse_rule_sequence(
+        root,
+        "preflight",
+        &format!("{path}.preflight"),
+        parse_preflight_rule,
+    )?;
+    let checks = parse_rule_sequence(root, "checks", &format!("{path}.checks"), parse_check_rule)?;
+
+    Ok(CrashgenSettingsRules {
+        version,
+        preflight,
+        checks,
+    })
 }
 
-fn yaml_to_json(yaml: &Yaml) -> Value {
-    match yaml {
-        Yaml::Real(value) => value
-            .parse::<f64>()
-            .ok()
-            .and_then(Number::from_f64)
-            .map(Value::Number)
-            .unwrap_or(Value::Null),
-        Yaml::Integer(value) => Value::Number(Number::from(*value)),
-        Yaml::String(value) => Value::String(value.clone()),
-        Yaml::Boolean(value) => Value::Bool(*value),
-        Yaml::Array(items) => Value::Array(items.iter().map(yaml_to_json).collect()),
-        Yaml::Hash(items) => {
-            let mut map = Map::new();
-            for (key, value) in items {
-                if let Some(key) = key.as_str() {
-                    map.insert(key.to_string(), yaml_to_json(value));
-                }
-            }
-            Value::Object(map)
-        }
-        Yaml::Alias(_) | Yaml::Null | Yaml::BadValue => Value::Null,
+fn parse_rule_sequence<T>(
+    root: &Hash,
+    field: &str,
+    path: &str,
+    parse_item: impl Fn(&Yaml, &str) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
+    let Some(value) = hash_get(root, field) else {
+        return Ok(Vec::new());
+    };
+    let items = value
+        .as_vec()
+        .ok_or_else(|| format!("`{path}` must be a sequence"))?;
+    let mut parsed = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        parsed.push(parse_item(item, &format!("{path}[{index}]"))?);
     }
+    Ok(parsed)
+}
+
+fn parse_preflight_rule(value: &Yaml, path: &str) -> Result<PreflightRule, String> {
+    let rule = value
+        .as_hash()
+        .ok_or_else(|| format!("`{path}` must be a mapping"))?;
+    ensure_string_keys(rule, path)?;
+
+    let id = parse_required_string(rule, "id", &format!("{path}.id"))?;
+    let when = parse_optional_predicate(rule, &format!("{path}.when"))?;
+
+    let action_path = format!("{path}.action");
+    let action_value =
+        hash_get(rule, "action").ok_or_else(|| format!("`{action_path}` is required"))?;
+    let action_map = action_value
+        .as_hash()
+        .ok_or_else(|| format!("`{action_path}` must be a mapping"))?;
+    ensure_string_keys(action_map, &action_path)?;
+
+    let kind = parse_optional_enum(
+        action_map,
+        "kind",
+        &format!("{action_path}.kind"),
+        PreflightActionKind::parse,
+        PreflightActionKind::Notice,
+        "action kind",
+    )?;
+    let bucket = parse_autoscan_report_placement(action_map, &action_path)?;
+    let severity = parse_optional_enum(
+        action_map,
+        "severity",
+        &format!("{action_path}.severity"),
+        RuleSeverity::parse,
+        RuleSeverity::Info,
+        "severity",
+    )?;
+    let message = parse_required_string(action_map, "message", &format!("{action_path}.message"))?;
+    let fix = parse_optional_string(action_map, "fix", &format!("{action_path}.fix"))?;
+
+    Ok(PreflightRule {
+        id,
+        when,
+        action: PreflightAction {
+            kind,
+            bucket,
+            severity,
+            message,
+            fix,
+        },
+    })
+}
+
+fn parse_check_rule(value: &Yaml, path: &str) -> Result<CheckRule, String> {
+    let rule = value
+        .as_hash()
+        .ok_or_else(|| format!("`{path}` must be a mapping"))?;
+    ensure_string_keys(rule, path)?;
+
+    let id = parse_required_string(rule, "id", &format!("{path}.id"))?;
+
+    let target_path = format!("{path}.target");
+    let target_value =
+        hash_get(rule, "target").ok_or_else(|| format!("`{target_path}` is required"))?;
+    let target_map = target_value
+        .as_hash()
+        .ok_or_else(|| format!("`{target_path}` must be a mapping"))?;
+    ensure_string_keys(target_map, &target_path)?;
+
+    let section = parse_required_string(target_map, "section", &format!("{target_path}.section"))?;
+    let key = parse_required_string(target_map, "key", &format!("{target_path}.key"))?;
+    let value_type = parse_target_value_type(target_map, &target_path)?;
+
+    let when = parse_optional_predicate(rule, &format!("{path}.when"))?;
+
+    let expect_path = format!("{path}.expect");
+    let expect_value =
+        hash_get(rule, "expect").ok_or_else(|| format!("`{expect_path}` is required"))?;
+    let expect = parse_expected_value(expect_value, &expect_path)?;
+
+    let messages_path = format!("{path}.messages");
+    let messages_value =
+        hash_get(rule, "messages").ok_or_else(|| format!("`{messages_path}` is required"))?;
+    let messages_map = messages_value
+        .as_hash()
+        .ok_or_else(|| format!("`{messages_path}` must be a mapping"))?;
+    ensure_string_keys(messages_map, &messages_path)?;
+
+    let fail = parse_required_string(messages_map, "fail", &format!("{messages_path}.fail"))?;
+    let fix = parse_optional_string(messages_map, "fix", &format!("{messages_path}.fix"))?;
+    let pass = parse_optional_string(messages_map, "pass", &format!("{messages_path}.pass"))?;
+
+    let severity = parse_optional_enum(
+        rule,
+        "severity",
+        &format!("{path}.severity"),
+        RuleSeverity::parse,
+        RuleSeverity::Warning,
+        "severity",
+    )?;
+
+    Ok(CheckRule {
+        id,
+        target: RuleTarget {
+            section,
+            key,
+            value_type,
+        },
+        when,
+        expect,
+        messages: RuleMessages { fail, fix, pass },
+        severity,
+    })
+}
+
+fn parse_optional_predicate(rule: &Hash, path: &str) -> Result<Predicate, String> {
+    match hash_get(rule, "when") {
+        Some(value) => parse_predicate(value, path),
+        None => Ok(Predicate::Always),
+    }
+}
+
+fn parse_predicate(value: &Yaml, path: &str) -> Result<Predicate, String> {
+    let map = value
+        .as_hash()
+        .ok_or_else(|| format!("`{path}` must be a mapping"))?;
+    ensure_string_keys(map, path)?;
+
+    if map.is_empty() {
+        return Err(format!("`{path}` must contain a predicate operator"));
+    }
+    if map.len() > 1 {
+        return Err(format!(
+            "`{path}` must contain exactly one predicate operator"
+        ));
+    }
+
+    let (key_yaml, operand) = map.iter().next().expect("map is non-empty");
+    let operator = key_yaml
+        .as_str()
+        .expect("ensure_string_keys verified all keys are strings");
+
+    match operator {
+        "all" => {
+            let items = operand
+                .as_vec()
+                .ok_or_else(|| format!("`{path}.all` must be a sequence"))?;
+            let mut parsed = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                parsed.push(parse_predicate(item, &format!("{path}.all[{index}]"))?);
+            }
+            Ok(Predicate::All(parsed))
+        }
+        "any" => {
+            let items = operand
+                .as_vec()
+                .ok_or_else(|| format!("`{path}.any` must be a sequence"))?;
+            let mut parsed = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                parsed.push(parse_predicate(item, &format!("{path}.any[{index}]"))?);
+            }
+            Ok(Predicate::Any(parsed))
+        }
+        "not" => parse_predicate(operand, &format!("{path}.not"))
+            .map(|predicate| Predicate::Not(Box::new(predicate))),
+        "plugin_any" => {
+            let items = operand
+                .as_vec()
+                .ok_or_else(|| format!("`{path}.plugin_any` must be a sequence"))?;
+            let mut plugins = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let text = item
+                    .as_str()
+                    .ok_or_else(|| format!("`{path}.plugin_any[{index}]` must be a string"))?;
+                plugins.push(text.to_lowercase());
+            }
+            Ok(Predicate::PluginAny(plugins))
+        }
+        "config_layout_is" => {
+            let text = operand
+                .as_str()
+                .ok_or_else(|| format!("`{path}.config_layout_is` must be a string"))?;
+            ConfigLayout::parse(text)
+                .map(Predicate::ConfigLayoutIs)
+                .ok_or_else(|| {
+                    format!("`{path}.config_layout_is` has invalid config layout `{text}`")
+                })
+        }
+        "crashgen_version_lt" => {
+            let text = operand
+                .as_str()
+                .ok_or_else(|| format!("`{path}.crashgen_version_lt` must be a version string"))?;
+            parse_version_tuple(text, &format!("{path}.crashgen_version_lt"))
+                .map(Predicate::CrashgenVersionLt)
+        }
+        other => Err(format!(
+            "`{path}` contains unrecognized predicate `{other}`"
+        )),
+    }
+}
+
+fn parse_expected_value(value: &Yaml, path: &str) -> Result<ExpectedValue, String> {
+    let map = value
+        .as_hash()
+        .ok_or_else(|| format!("`{path}` must be a mapping"))?;
+    ensure_string_keys(map, path)?;
+
+    let any = hash_get(map, "any");
+    let equals = hash_get(map, "equals");
+    if any.is_some() && equals.is_some() {
+        return Err(format!("`{path}` cannot specify both `any` and `equals`"));
+    }
+
+    if let Some(any_value) = any {
+        return match any_value {
+            Yaml::Boolean(true) => Ok(ExpectedValue::Any),
+            _ => Err(format!("`{path}.any` must be true")),
+        };
+    }
+
+    let equals_value = equals.ok_or_else(|| format!("`{path}.equals` is required"))?;
+    match equals_value {
+        Yaml::Boolean(flag) => Ok(ExpectedValue::Bool(*flag)),
+        Yaml::Integer(number) => Ok(ExpectedValue::Int(*number)),
+        Yaml::String(text) => Ok(ExpectedValue::String(text.clone())),
+        _ => Err(format!(
+            "`{path}.equals` must be a boolean, integer, or string"
+        )),
+    }
+}
+
+fn parse_autoscan_report_placement(
+    action_map: &Hash,
+    action_path: &str,
+) -> Result<AutoscanReportPlacement, String> {
+    let placement = parse_optional_parsed_string(
+        action_map,
+        "placement",
+        &format!("{action_path}.placement"),
+        AutoscanReportPlacement::parse,
+        "Autoscan Report placement",
+    )?;
+    let bucket = parse_optional_parsed_string(
+        action_map,
+        "bucket",
+        &format!("{action_path}.bucket"),
+        AutoscanReportPlacement::parse,
+        "Autoscan Report placement",
+    )?;
+
+    Ok(placement
+        .or(bucket)
+        .unwrap_or(AutoscanReportPlacement::Settings))
+}
+
+fn parse_target_value_type(
+    target_map: &Hash,
+    target_path: &str,
+) -> Result<TargetValueType, String> {
+    let target_type = parse_optional_parsed_string(
+        target_map,
+        "type",
+        &format!("{target_path}.type"),
+        TargetValueType::parse,
+        "target value type",
+    )?;
+    let value_type = parse_optional_parsed_string(
+        target_map,
+        "value_type",
+        &format!("{target_path}.value_type"),
+        TargetValueType::parse,
+        "target value type",
+    )?;
+
+    Ok(target_type.or(value_type).unwrap_or(TargetValueType::Bool))
+}
+
+fn parse_optional_enum<T: Copy>(
+    map: &Hash,
+    field: &str,
+    path: &str,
+    parse: impl Fn(&str) -> Option<T>,
+    default: T,
+    kind_label: &str,
+) -> Result<T, String> {
+    Ok(parse_optional_parsed_string(map, field, path, parse, kind_label)?.unwrap_or(default))
+}
+
+fn parse_optional_parsed_string<T>(
+    map: &Hash,
+    field: &str,
+    path: &str,
+    parse: impl Fn(&str) -> Option<T>,
+    kind_label: &str,
+) -> Result<Option<T>, String> {
+    let Some(value) = hash_get(map, field) else {
+        return Ok(None);
+    };
+    let text = value
+        .as_str()
+        .ok_or_else(|| format!("`{path}` must be a string"))?;
+    parse(text)
+        .map(Some)
+        .ok_or_else(|| format!("`{path}` has invalid {kind_label} `{text}`"))
+}
+
+fn parse_version_tuple(value: &str, path: &str) -> Result<(u32, u32, u32), String> {
+    let parts: Vec<&str> = value.split('.').collect();
+    if parts.len() != 3 {
+        return Err(format!(
+            "`{path}` must be a MAJOR.MINOR.PATCH version string"
+        ));
+    }
+    let major = parts[0]
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| format!("`{path}` must be a MAJOR.MINOR.PATCH version string"))?;
+    let minor = parts[1]
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| format!("`{path}` must be a MAJOR.MINOR.PATCH version string"))?;
+    let patch = parts[2]
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| format!("`{path}` must be a MAJOR.MINOR.PATCH version string"))?;
+    Ok((major, minor, patch))
 }
 
 #[cfg(test)]

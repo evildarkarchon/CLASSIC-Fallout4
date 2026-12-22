@@ -1206,3 +1206,42 @@ Game_Info:
     assert_eq!(config.crashgen_name, "CustomCrashgen");
     assert_eq!(config.crashgen_latest_og, "9.8.7");
 }
+
+#[test]
+fn test_from_yaml_content_rejects_invalid_crashgen_registry_settings_rules_with_parse_error() {
+    let invalid_game = r#"
+Game_Info:
+  Main_Root_Name: "Fallout 4"
+Crashgen_Registry:
+  "Buffout 4":
+    settings_rules:
+      preflight:
+        - id: bad_placement
+          action:
+            placement: not_a_valid_placement
+            bucket: error_information
+            message: "invalid placement"
+"#;
+
+    let error = YamlDataCore::from_yaml_content(
+        minimal_main_yaml(),
+        invalid_game,
+        minimal_ignore_yaml(),
+        "Fallout4".to_string(),
+        "auto".to_string(),
+    )
+    .expect_err("invalid Crashgen_Registry.settings_rules must fail with ConfigError::ParseError");
+
+    match error {
+        ConfigError::ParseError { context, message } => {
+            assert_eq!(context, "Failed to parse game YAML");
+            assert!(
+                message.contains(
+                    "Crashgen_Registry.Buffout 4.settings_rules.preflight[0].action.placement"
+                ),
+                "unexpected error message: {message}"
+            );
+        }
+        other => panic!("expected ConfigError::ParseError, got {other:?}"),
+    }
+}

@@ -39,7 +39,6 @@ yaml-rust2 = {workspace = true}
 # Ordered collections (preserves YAML key order for Python parity)
 indexmap = {workspace = true}
 
-serde_json = {workspace = true}
 sha2 = {workspace = true}
 
 # Error handling

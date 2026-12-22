@@ -169,10 +169,6 @@ impl AutoscanReportPlacement {
     }
 }
 
-/// Deprecated compatibility alias for Autoscan Report placement.
-#[deprecated(note = "use AutoscanReportPlacement")]
-pub type RuleReportBucket = AutoscanReportPlacement;
-
 /// Preflight action payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreflightAction {

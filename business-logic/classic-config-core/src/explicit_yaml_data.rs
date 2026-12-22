@@ -553,7 +553,8 @@ pub(crate) fn validate_game(yaml: &Yaml, path: &Path) -> Result<(), ExplicitYaml
     validate_mod_solution_section(yaml, "Mods_SOLU", path)?;
     validate_suspect_error_rules(yaml, path)?;
     validate_suspect_stack_rules(yaml, path)?;
-    crate::crashgen_registry_yaml::validate_crashgen_registry(yaml)
+    crate::crashgen_registry_yaml::parse_crashgen_registry(yaml)
+        .map(|_| ())
         .map_err(|reason| game_validation_error(path, reason))
 }
 
