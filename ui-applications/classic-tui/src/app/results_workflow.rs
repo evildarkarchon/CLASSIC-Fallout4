@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use classic_scanlog_core::{CatalogDirectories, SelectedReportStatus, read_report_file_sync};
+use classic_web_core::{SafeLinkTarget, classify_safe_link};
 
 use super::{App, Overlay, ResultsFocus, STATUS_CLEAR_SECONDS, TabIndex};
 use crate::results_markdown::render_markdown;
@@ -268,13 +269,54 @@ impl App {
         }
 
         self.results_set_active_link(index);
-        let link = &self.results.rendered_links[index];
-        match (self.url_opener)(&link.url) {
-            Ok(()) => {
-                self.scan_status = format!("Opened link: {}", link.url);
+        let raw_url = self.results.rendered_links[index].url.clone();
+        match classify_safe_link(&raw_url) {
+            Ok(SafeLinkTarget::Https(url)) => match (self.url_opener)(&url) {
+                Ok(()) => {
+                    self.scan_status = format!("Opened link: {url}");
+                }
+                Err(error) => {
+                    self.scan_status = format!("Failed to open link: {error}");
+                }
+            },
+            Ok(SafeLinkTarget::File(path)) => {
+                if path.exists() {
+                    match (self.folder_opener)(&path) {
+                        Ok(()) => {
+                            self.scan_status = format!("Opened file: {}", path.display());
+                        }
+                        Err(error) => {
+                            self.scan_status =
+                                format!("Failed to open `{}`: {error}", path.display());
+                        }
+                    }
+                } else if let Some(parent) = path.parent()
+                    && parent.exists()
+                {
+                    match (self.folder_opener)(parent) {
+                        Ok(()) => {
+                            let target_name = path
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| path.display().to_string());
+                            self.scan_status = format!(
+                                "Target \"{target_name}\" not found — opened parent folder: {}",
+                                parent.display()
+                            );
+                        }
+                        Err(error) => {
+                            self.scan_status = format!(
+                                "Failed to open parent folder `{}`: {error}",
+                                parent.display()
+                            );
+                        }
+                    }
+                } else {
+                    self.scan_status = format!("Path does not exist: `{}`", path.display());
+                }
             }
             Err(error) => {
-                self.scan_status = format!("Failed to open link: {error}");
+                self.scan_status = error.to_string();
             }
         }
         self.status_clear_at = Some(Instant::now() + Duration::from_secs(3));

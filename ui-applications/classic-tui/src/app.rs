@@ -25,7 +25,7 @@ use classic_user_settings_core::{
     UserSettings, UserSettingsFrontendTransitionOutcome, UserSettingsUpdate,
     UserSettingsUpdateCommitOutcome, import_legacy_tui_state, prepare_interactive_startup,
 };
-use classic_web_core::CURATED_ARTICLES;
+use classic_web_core::{CURATED_ARTICLES, validate_https_url};
 use ratatui::Terminal;
 use ratatui::backend::Backend;
 use ratatui::layout::Rect;
@@ -101,7 +101,8 @@ fn completed_with_scanned_logs(result: &RunResult) -> bool {
 }
 
 fn open_url_default(url: &str) -> Result<(), String> {
-    open::that(url).map_err(|error| error.to_string())
+    let validated = validate_https_url(url).map_err(|error| error.to_string())?;
+    open::that(&validated).map_err(|error| error.to_string())
 }
 
 fn open_url_noop(_url: &str) -> Result<(), String> {
