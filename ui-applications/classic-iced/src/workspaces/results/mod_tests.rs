@@ -513,6 +513,105 @@ fn watcher_pause_shortcuts_links_clipboard_and_open_folder_signals() {
 }
 
 #[test]
+fn link_clicked_routes_canonical_https_file_links_and_rejects_unsafe_schemes() {
+    let (temp, settings, mut ws) = setup_results();
+    let active = ctx(temp.path(), &settings, true, false, true);
+
+    assert_eq!(
+        ws.reduce(
+            Message::LinkClicked("https://www.nexusmods.com/fallout4".to_string()),
+            active
+        ),
+        Outcome::signal(ShellSignal::OpenExternalUrl(
+            "https://www.nexusmods.com/fallout4".to_string()
+        ))
+    );
+    assert_eq!(
+        ws.reduce(
+            Message::LinkClicked(
+                "  HTTPS://github.com/evildarkarchon/CLASSIC-Fallout4  ".to_string()
+            ),
+            active
+        ),
+        Outcome::signal(ShellSignal::OpenExternalUrl(
+            "https://github.com/evildarkarchon/CLASSIC-Fallout4".to_string()
+        ))
+    );
+
+    #[cfg(windows)]
+    {
+        for (raw_uri, expected_path) in [
+            (
+                "file:///C:/Users/Test%20User/crash-AUTOSCAN.md",
+                PathBuf::from(r"C:\Users\Test User\crash-AUTOSCAN.md"),
+            ),
+            (
+                "FILE://localhost/D:/Fallout%204/Logs/crash.log",
+                PathBuf::from(r"D:\Fallout 4\Logs\crash.log"),
+            ),
+            (
+                "file://fileserver/share/report.md",
+                PathBuf::from(r"\\fileserver\share\report.md"),
+            ),
+        ] {
+            assert_eq!(
+                ws.reduce(Message::LinkClicked(raw_uri.to_string()), active),
+                Outcome::effect(Effect::OpenFileLink(expected_path)),
+                "expected `{raw_uri}` to emit Effect::OpenFileLink with resolved path"
+            );
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        assert_eq!(
+            ws.reduce(
+                Message::LinkClicked("file:///tmp/Test%20User/crash-AUTOSCAN.md".to_string()),
+                active
+            ),
+            Outcome::effect(Effect::OpenFileLink(PathBuf::from(
+                "/tmp/Test User/crash-AUTOSCAN.md"
+            )))
+        );
+    }
+
+    for rejected in [
+        "",
+        "   ",
+        "http://example.com",
+        "ftp://example.com/file.zip",
+        "javascript:alert(1)",
+        "mailto:user@example.com",
+        "ms-msdt:/id/PCWDiagnostic",
+        "data:text/html,<script>alert(1)</script>",
+        "file://",
+        "file:///",
+        "https://",
+        "relative/path.md",
+    ] {
+        ws.notice = None;
+        let outcome = ws.reduce(Message::LinkClicked(rejected.to_string()), active);
+        assert!(
+            outcome.signals.is_empty(),
+            "rejected URI `{rejected}` must not emit shell signals"
+        );
+        assert!(
+            matches!(
+                outcome.effects.as_slice(),
+                [Effect::ScheduleNoticeClear { .. }]
+            ),
+            "rejected URI `{rejected}` must schedule a warning notice clear"
+        );
+        assert!(
+            ws.notice
+                .as_ref()
+                .is_some_and(|n| n.is_warning && !n.message.is_empty()),
+            "rejected URI `{rejected}` must set a non-empty warning notice"
+        );
+    }
+}
+
+#[test]
 fn request_open_reports_waits_for_unlisted_newest_report_before_selecting() {
     let (temp, settings, mut ws) = setup_results();
     let dir = temp.path().join("Crash Logs");

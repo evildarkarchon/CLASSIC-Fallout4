@@ -2410,36 +2410,67 @@ fn app_with_single_results_link(url: &str) -> App {
     app
 }
 
+/// Recorded `url_opener` and `folder_opener` invocations captured on the current test thread.
+#[derive(Default)]
+struct LinkOpenerSpyCalls {
+    urls: Vec<String>,
+    folders: Vec<PathBuf>,
+}
+
+thread_local! {
+    static LINK_OPENER_SPY: std::cell::RefCell<LinkOpenerSpyCalls> =
+        std::cell::RefCell::new(LinkOpenerSpyCalls::default());
+}
+
+fn record_url_call(url: &str) -> Result<(), String> {
+    LINK_OPENER_SPY.with(|spy| spy.borrow_mut().urls.push(url.to_string()));
+    Ok(())
+}
+
+fn record_folder_call(path: &Path) -> Result<(), String> {
+    LINK_OPENER_SPY.with(|spy| spy.borrow_mut().folders.push(path.to_path_buf()));
+    Ok(())
+}
+
+/// Builds a test `App` with one rendered Markdown link wired to the thread-local opener spy,
+/// clearing any previously recorded calls on the current thread.
+fn app_with_spied_results_link(url: &str) -> App {
+    LINK_OPENER_SPY.with(|spy| {
+        let mut spy = spy.borrow_mut();
+        spy.urls.clear();
+        spy.folders.clear();
+    });
+    let mut app = app_with_single_results_link(url);
+    app.set_url_opener(record_url_call);
+    app.set_folder_opener(record_folder_call);
+    app
+}
+
+/// Takes the `(url_calls, folder_calls)` captured by the thread-local opener spy.
+fn take_spied_link_calls() -> (Vec<String>, Vec<PathBuf>) {
+    LINK_OPENER_SPY.with(|spy| {
+        let mut spy = spy.borrow_mut();
+        (
+            std::mem::take(&mut spy.urls),
+            std::mem::take(&mut spy.folders),
+        )
+    })
+}
+
 /// Verifies that `results_open_link_index` classifies and canonicalizes `https:` links
 /// before routing them to `url_opener`, leaving `folder_opener` uncalled.
 #[test]
 fn results_open_link_index_routes_canonical_https_to_url_opener() {
-    static OPENED_URLS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    static OPENED_PATHS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-
-    fn record_url(url: &str) -> Result<(), String> {
-        OPENED_URLS.lock().unwrap().push(url.to_string());
-        Ok(())
-    }
-    fn record_folder(path: &Path) -> Result<(), String> {
-        OPENED_PATHS.lock().unwrap().push(path.to_path_buf());
-        Ok(())
-    }
-
-    OPENED_URLS.lock().unwrap().clear();
-    OPENED_PATHS.lock().unwrap().clear();
-
-    let mut app = app_with_single_results_link("  HTTPS://Example.COM/Fallout4/Guide  ");
-    app.set_url_opener(record_url);
-    app.set_folder_opener(record_folder);
+    let mut app = app_with_spied_results_link("  HTTPS://Example.COM/Fallout4/Guide  ");
 
     app.results_open_link_index(0);
 
+    let (opened_urls, opened_paths) = take_spied_link_calls();
     assert_eq!(
-        *OPENED_URLS.lock().unwrap(),
+        opened_urls,
         vec!["https://example.com/Fallout4/Guide".to_string()]
     );
-    assert!(OPENED_PATHS.lock().unwrap().is_empty());
+    assert!(opened_paths.is_empty());
     assert_eq!(
         app.scan_status,
         "Opened link: https://example.com/Fallout4/Guide"
@@ -2465,18 +2496,6 @@ fn results_open_link_index_reports_url_opener_failure() {
 /// and relative paths invoke neither opener and surface the rejection reason in `scan_status`.
 #[test]
 fn results_open_link_index_rejects_unsafe_and_malformed_links() {
-    static URL_CALLS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    static FOLDER_CALLS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-
-    fn record_url(url: &str) -> Result<(), String> {
-        URL_CALLS.lock().unwrap().push(url.to_string());
-        Ok(())
-    }
-    fn record_folder(path: &Path) -> Result<(), String> {
-        FOLDER_CALLS.lock().unwrap().push(path.to_path_buf());
-        Ok(())
-    }
-
     let cases: &[(&str, &str)] = &[
         ("http://example.com/guide", "Unsupported link scheme `http`"),
         (
@@ -2506,21 +2525,17 @@ fn results_open_link_index_rejects_unsafe_and_malformed_links() {
     ];
 
     for (raw_uri, expected_fragment) in cases {
-        URL_CALLS.lock().unwrap().clear();
-        FOLDER_CALLS.lock().unwrap().clear();
-
-        let mut app = app_with_single_results_link(raw_uri);
-        app.set_url_opener(record_url);
-        app.set_folder_opener(record_folder);
+        let mut app = app_with_spied_results_link(raw_uri);
 
         app.results_open_link_index(0);
 
+        let (url_calls, folder_calls) = take_spied_link_calls();
         assert!(
-            URL_CALLS.lock().unwrap().is_empty(),
+            url_calls.is_empty(),
             "url_opener must not be called for rejected URI `{raw_uri}`"
         );
         assert!(
-            FOLDER_CALLS.lock().unwrap().is_empty(),
+            folder_calls.is_empty(),
             "folder_opener must not be called for rejected URI `{raw_uri}`"
         );
         assert!(
@@ -2557,21 +2572,6 @@ fn path_to_file_uri(path: &Path) -> String {
 /// routed to `folder_opener` without calling `url_opener`.
 #[test]
 fn results_open_link_index_routes_existing_file_link_to_folder_opener() {
-    static URL_CALLS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    static FOLDER_CALLS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-
-    fn record_url(url: &str) -> Result<(), String> {
-        URL_CALLS.lock().unwrap().push(url.to_string());
-        Ok(())
-    }
-    fn record_folder(path: &Path) -> Result<(), String> {
-        FOLDER_CALLS.lock().unwrap().push(path.to_path_buf());
-        Ok(())
-    }
-
-    URL_CALLS.lock().unwrap().clear();
-    FOLDER_CALLS.lock().unwrap().clear();
-
     let temp = tempfile::tempdir().unwrap();
     let logs_dir = temp.path().join("Fallout 4 Logs");
     std::fs::create_dir_all(&logs_dir).unwrap();
@@ -2579,14 +2579,13 @@ fn results_open_link_index_routes_existing_file_link_to_folder_opener() {
     std::fs::write(&report_file, "# Crash Report").unwrap();
 
     let uri = path_to_file_uri(&report_file);
-    let mut app = app_with_single_results_link(&uri);
-    app.set_url_opener(record_url);
-    app.set_folder_opener(record_folder);
+    let mut app = app_with_spied_results_link(&uri);
 
     app.results_open_link_index(0);
 
-    assert!(URL_CALLS.lock().unwrap().is_empty());
-    assert_eq!(*FOLDER_CALLS.lock().unwrap(), vec![report_file.clone()]);
+    let (url_calls, folder_calls) = take_spied_link_calls();
+    assert!(url_calls.is_empty());
+    assert_eq!(folder_calls, vec![report_file.clone()]);
     assert_eq!(
         app.scan_status,
         format!("Opened file: {}", report_file.display())
@@ -2597,35 +2596,19 @@ fn results_open_link_index_routes_existing_file_link_to_folder_opener() {
 /// the parent directory via `folder_opener` and reports the fallback in `scan_status`.
 #[test]
 fn results_open_link_index_falls_back_to_existing_parent_for_missing_file_link() {
-    static URL_CALLS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    static FOLDER_CALLS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-
-    fn record_url(url: &str) -> Result<(), String> {
-        URL_CALLS.lock().unwrap().push(url.to_string());
-        Ok(())
-    }
-    fn record_folder(path: &Path) -> Result<(), String> {
-        FOLDER_CALLS.lock().unwrap().push(path.to_path_buf());
-        Ok(())
-    }
-
-    URL_CALLS.lock().unwrap().clear();
-    FOLDER_CALLS.lock().unwrap().clear();
-
     let temp = tempfile::tempdir().unwrap();
     let parent_dir = temp.path().join("Crash Logs");
     std::fs::create_dir_all(&parent_dir).unwrap();
     let missing_file = parent_dir.join("deleted-report-AUTOSCAN.md");
 
     let uri = path_to_file_uri(&missing_file);
-    let mut app = app_with_single_results_link(&uri);
-    app.set_url_opener(record_url);
-    app.set_folder_opener(record_folder);
+    let mut app = app_with_spied_results_link(&uri);
 
     app.results_open_link_index(0);
 
-    assert!(URL_CALLS.lock().unwrap().is_empty());
-    assert_eq!(*FOLDER_CALLS.lock().unwrap(), vec![parent_dir.clone()]);
+    let (url_calls, folder_calls) = take_spied_link_calls();
+    assert!(url_calls.is_empty());
+    assert_eq!(folder_calls, vec![parent_dir.clone()]);
     assert_eq!(
         app.scan_status,
         format!(
@@ -2639,21 +2622,6 @@ fn results_open_link_index_falls_back_to_existing_parent_for_missing_file_link()
 /// neither opener and reports a clear missing-path error in `scan_status`.
 #[test]
 fn results_open_link_index_reports_missing_path_when_target_and_parent_are_absent() {
-    static URL_CALLS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    static FOLDER_CALLS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-
-    fn record_url(url: &str) -> Result<(), String> {
-        URL_CALLS.lock().unwrap().push(url.to_string());
-        Ok(())
-    }
-    fn record_folder(path: &Path) -> Result<(), String> {
-        FOLDER_CALLS.lock().unwrap().push(path.to_path_buf());
-        Ok(())
-    }
-
-    URL_CALLS.lock().unwrap().clear();
-    FOLDER_CALLS.lock().unwrap().clear();
-
     let temp = tempfile::tempdir().unwrap();
     let missing_file = temp
         .path()
@@ -2661,14 +2629,13 @@ fn results_open_link_index_reports_missing_path_when_target_and_parent_are_absen
         .join("missing-report-AUTOSCAN.md");
 
     let uri = path_to_file_uri(&missing_file);
-    let mut app = app_with_single_results_link(&uri);
-    app.set_url_opener(record_url);
-    app.set_folder_opener(record_folder);
+    let mut app = app_with_spied_results_link(&uri);
 
     app.results_open_link_index(0);
 
-    assert!(URL_CALLS.lock().unwrap().is_empty());
-    assert!(FOLDER_CALLS.lock().unwrap().is_empty());
+    let (url_calls, folder_calls) = take_spied_link_calls();
+    assert!(url_calls.is_empty());
+    assert!(folder_calls.is_empty());
     assert_eq!(
         app.scan_status,
         format!("Path does not exist: `{}`", missing_file.display())

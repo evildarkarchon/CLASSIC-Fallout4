@@ -145,7 +145,7 @@ Current consumers:
 
 - `cpp-bindings/classic-cpp-bridge` (`classic::links` in `src/links.rs`) — exposes `curated_articles()` (`CuratedArticleDto { title, url, description }`) and `classify_safe_link(uri)` (`ClassifiedLinkDto { kind: SafeLinkKind, target, error }`) for `classic-gui`'s Articles tab and `MarkdownViewer` link guard
 - `ui-applications/classic-iced` — consumes `curated_articles()` (with `category`, `description`, and `host`) for the Articles workspace, `validate_https_url` for desktop URL launching, and `classify_safe_link` / `SafeLinkTarget` for Results Markdown links
-- `ui-applications/classic-tui` — consumes `CURATED_ARTICLES` for the Articles tab
+- `ui-applications/classic-tui` — consumes `CURATED_ARTICLES` for the Articles tab, `validate_https_url` for `open_url_default`, and `classify_safe_link` / `SafeLinkTarget` for **Autoscan Report** Markdown link routing (`results_open_link_index`)
 
 ---
 
