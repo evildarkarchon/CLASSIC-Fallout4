@@ -565,19 +565,16 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 name = "classic-config-core"
 version = "9.2.0"
 dependencies = [
- "anyhow",
  "classic-durable-publication",
  "classic-shared-core",
  "classic-version-registry-core",
  "classic-vocabulary",
  "indexmap",
  "log",
- "serde_json",
  "serial_test",
  "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
- "tokio",
  "yaml-rust2",
 ]
 

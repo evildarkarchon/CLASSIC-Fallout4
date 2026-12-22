@@ -684,10 +684,13 @@ Autoscan Report Contribution enum; the aggregate collector is private because
 only a complete Crash Log Scan Run needs to coordinate all six results.
 
 - `CrashgenSettingsAnalyzer` is a complete semantic focused analyzer.
-  Its fallible constructor validates typed Crashgen configuration and
-  normalizes plugin predicate matcher state once. The immutable, cloneable
-  handle accepts one borrowed `CrashgenSettingsAnalysisInput` (settings snapshot
-  and installed modules by reference) and is `Send + Sync`.
+  Its sole fallible constructor (`CrashgenSettingsAnalyzer::new`; the former
+  `from_parsed_configuration` constructor retired under
+  [ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md)) validates typed
+  Crashgen configuration and normalizes plugin predicate matcher state once.
+  The immutable, cloneable handle accepts one borrowed
+  `CrashgenSettingsAnalysisInput` (settings snapshot and installed modules by
+  reference) and is `Send + Sync`.
 - `CrashgenSettingsAnalysisResult` always represents completed analysis,
   including the explicit success case where both `expectation_outcomes` and
   `disabled_setting_notices` are empty. Outcomes preserve the YAML-authored

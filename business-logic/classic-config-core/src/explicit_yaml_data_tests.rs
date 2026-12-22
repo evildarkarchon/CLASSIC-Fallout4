@@ -1,6 +1,3 @@
-// `#[tokio::test]` expands to a runtime builder that clippy.toml's single-runtime guard cannot skip.
-#![allow(clippy::disallowed_methods)]
-
 use super::{
     ExplicitYamlDataLoadError, ExplicitYamlDataRequest, ExplicitYamlDataRole, GameDataRole,
     load_explicit_yaml_data,
@@ -46,8 +43,8 @@ fn write_explicit_files(
     (main_path, game_path, ignore_path)
 }
 
-#[tokio::test]
-async fn explicit_loader_uses_caller_selected_files_and_accepts_empty_local_ignore() {
+#[test]
+fn explicit_loader_uses_caller_selected_files_and_accepts_empty_local_ignore() {
     let temp = tempdir().expect("temporary directory should be created");
     let (main_path, game_path, ignore_path) = write_explicit_files(
         temp.path(),
@@ -63,7 +60,6 @@ async fn explicit_loader_uses_caller_selected_files_and_accepts_empty_local_igno
         game: GameId::Fallout4,
         selected_game_version: "Original".to_string(),
     })
-    .await
     .expect("strict explicit YAML Data should load");
 
     assert_eq!(snapshot.game_data_role(), GameDataRole::Fallout4);
@@ -78,8 +74,8 @@ async fn explicit_loader_uses_caller_selected_files_and_accepts_empty_local_igno
     );
 }
 
-#[tokio::test]
-async fn explicit_loader_accepts_mod_conflict_without_optional_fix() {
+#[test]
+fn explicit_loader_accepts_mod_conflict_without_optional_fix() {
     let temp = tempdir().expect("temporary directory should be created");
     let game_with_optional_fix = GAME_YAML.replace(
         "Mods_FREQ: []",
@@ -105,15 +101,14 @@ Mods_FREQ: []"#,
         game: GameId::Fallout4,
         selected_game_version: "Original".to_string(),
     })
-    .await
     .expect("a Mods_CONF entry may omit optional remediation guidance");
 
     assert_eq!(snapshot.yaml_data().game_mods_conf.len(), 1);
     assert_eq!(snapshot.yaml_data().game_mods_conf[0].fix, None);
 }
 
-#[tokio::test]
-async fn explicit_loader_preserves_present_mod_conflict_fix() {
+#[test]
+fn explicit_loader_preserves_present_mod_conflict_fix() {
     let temp = tempdir().expect("temporary directory should be created");
     let game_with_fix = GAME_YAML.replace(
         "Mods_FREQ: []",
@@ -140,7 +135,6 @@ Mods_FREQ: []"#,
         game: GameId::Fallout4,
         selected_game_version: "Original".to_string(),
     })
-    .await
     .expect("a present non-empty Mods_CONF fix should remain valid");
 
     assert_eq!(
@@ -149,8 +143,8 @@ Mods_FREQ: []"#,
     );
 }
 
-#[tokio::test]
-async fn explicit_loader_rejects_malformed_present_mod_conflict_fix() {
+#[test]
+fn explicit_loader_rejects_malformed_present_mod_conflict_fix() {
     for invalid_fix in ["fix: \"   \"", "fix: 42", "fix: null"] {
         let temp = tempdir().expect("temporary directory should be created");
         let game_with_invalid_fix = GAME_YAML.replace(
@@ -180,7 +174,6 @@ Mods_FREQ: []"#
             game: GameId::Fallout4,
             selected_game_version: "Original".to_string(),
         })
-        .await
         .expect_err("a present Mods_CONF fix must be a non-empty string");
 
         assert!(matches!(
@@ -196,8 +189,8 @@ Mods_FREQ: []"#
     }
 }
 
-#[tokio::test]
-async fn fallout4_vr_selects_the_shared_fallout4_game_data_role() {
+#[test]
+fn fallout4_vr_selects_the_shared_fallout4_game_data_role() {
     let temp = tempdir().expect("temporary directory should be created");
     let ignore = "CLASSIC_Ignore_Fallout4:\n  - shared-entry\n";
     let (main_path, game_path, ignore_path) = write_explicit_files(
@@ -214,7 +207,6 @@ async fn fallout4_vr_selects_the_shared_fallout4_game_data_role() {
         game: GameId::Fallout4VR,
         selected_game_version: "VR".to_string(),
     })
-    .await
     .expect("Fallout 4 VR should use the shared Fallout 4 role");
 
     assert_eq!(snapshot.game(), GameId::Fallout4VR);
@@ -226,8 +218,8 @@ async fn fallout4_vr_selects_the_shared_fallout4_game_data_role() {
 /// That loader reported one untyped `ConfigError::IOError` whichever file was
 /// absent; the retained explicit seam must name the exact role and path so a
 /// tooling caller can tell which of its three selections was wrong.
-#[tokio::test]
-async fn a_missing_file_is_attributed_to_its_exact_role_and_path() {
+#[test]
+fn a_missing_file_is_attributed_to_its_exact_role_and_path() {
     let temp = tempdir().expect("temporary directory should be created");
     let (main_path, game_path, ignore_path) = write_explicit_files(
         temp.path(),
@@ -269,7 +261,6 @@ async fn a_missing_file_is_attributed_to_its_exact_role_and_path() {
         }
 
         let error = load_explicit_yaml_data(request)
-            .await
             .expect_err("an absent caller-selected file must fail");
 
         match error {
@@ -291,8 +282,8 @@ async fn a_missing_file_is_attributed_to_its_exact_role_and_path() {
     }
 }
 
-#[tokio::test]
-async fn unregistered_game_returns_typed_unsupported_game_without_reading_paths() {
+#[test]
+fn unregistered_game_returns_typed_unsupported_game_without_reading_paths() {
     let missing = PathBuf::from("paths-must-not-be-read-for-an-unsupported-game");
     let error = load_explicit_yaml_data(ExplicitYamlDataRequest {
         main_path: missing.join("main.yaml"),
@@ -301,7 +292,6 @@ async fn unregistered_game_returns_typed_unsupported_game_without_reading_paths(
         game: GameId::Skyrim,
         selected_game_version: "AnniversaryEdition".to_string(),
     })
-    .await
     .expect_err("an unregistered YAML Data role must be rejected");
 
     assert!(matches!(
@@ -312,8 +302,8 @@ async fn unregistered_game_returns_typed_unsupported_game_without_reading_paths(
     ));
 }
 
-#[tokio::test]
-async fn malformed_local_ignore_is_distinct_from_a_valid_empty_sequence() {
+#[test]
+fn malformed_local_ignore_is_distinct_from_a_valid_empty_sequence() {
     let temp = tempdir().expect("temporary directory should be created");
     let malformed_ignore = "CLASSIC_Ignore_Fallout4: not-a-sequence\n";
     let (main_path, game_path, ignore_path) = write_explicit_files(
@@ -330,7 +320,6 @@ async fn malformed_local_ignore_is_distinct_from_a_valid_empty_sequence() {
         game: GameId::Fallout4,
         selected_game_version: "Original".to_string(),
     })
-    .await
     .expect_err("a scalar Local Ignore value must be rejected");
 
     assert!(matches!(
@@ -343,8 +332,8 @@ async fn malformed_local_ignore_is_distinct_from_a_valid_empty_sequence() {
     ));
 }
 
-#[tokio::test]
-async fn snapshot_data_and_identity_remain_bound_to_the_original_owned_bytes() {
+#[test]
+fn snapshot_data_and_identity_remain_bound_to_the_original_owned_bytes() {
     let temp = tempdir().expect("temporary directory should be created");
     let (main_path, game_path, ignore_path) = write_explicit_files(
         temp.path(),
@@ -360,7 +349,6 @@ async fn snapshot_data_and_identity_remain_bound_to_the_original_owned_bytes() {
         game: GameId::Fallout4,
         selected_game_version: "Original".to_string(),
     })
-    .await
     .expect("explicit snapshot should load");
     let original_identities = (
         snapshot.main_identity().clone(),
@@ -380,8 +368,8 @@ async fn snapshot_data_and_identity_remain_bound_to_the_original_owned_bytes() {
     assert_eq!(snapshot.main_identity().sha256_hex().len(), 64);
 }
 
-#[tokio::test]
-async fn explicit_loading_does_not_fallback_generate_or_self_heal() {
+#[test]
+fn explicit_loading_does_not_fallback_generate_or_self_heal() {
     let temp = tempdir().expect("temporary directory should be created");
     let explicit_root = temp.path().join("explicit");
     let installed_databases = temp.path().join("CLASSIC Data").join("databases");
@@ -408,7 +396,6 @@ async fn explicit_loading_does_not_fallback_generate_or_self_heal() {
         game: GameId::Fallout4,
         selected_game_version: "Original".to_string(),
     })
-    .await
     .expect_err("missing explicit inputs must not fall back to installed data");
 
     assert!(matches!(
@@ -437,8 +424,8 @@ async fn explicit_loading_does_not_fallback_generate_or_self_heal() {
     );
 }
 
-#[tokio::test]
-async fn local_ignore_syntax_failure_reports_the_local_ignore_role() {
+#[test]
+fn local_ignore_syntax_failure_reports_the_local_ignore_role() {
     let temp = tempdir().expect("temporary directory should be created");
     let (main_path, game_path, ignore_path) = write_explicit_files(
         temp.path(),
@@ -454,7 +441,6 @@ async fn local_ignore_syntax_failure_reports_the_local_ignore_role() {
         game: GameId::Fallout4,
         selected_game_version: "Original".to_string(),
     })
-    .await
     .expect_err("malformed Local Ignore syntax must be rejected");
 
     assert!(matches!(
@@ -467,8 +453,8 @@ async fn local_ignore_syntax_failure_reports_the_local_ignore_role() {
     ));
 }
 
-#[tokio::test]
-async fn game_file_must_semantically_match_the_selected_game_data_role() {
+#[test]
+fn game_file_must_semantically_match_the_selected_game_data_role() {
     let temp = tempdir().expect("temporary directory should be created");
     let wrong_game = GAME_YAML.replace(
         "Main_Root_Name: \"Fallout 4\"",
@@ -488,7 +474,6 @@ async fn game_file_must_semantically_match_the_selected_game_data_role() {
         game: GameId::Fallout4,
         selected_game_version: "Original".to_string(),
     })
-    .await
     .expect_err("the game document must match the registered Fallout 4 role");
 
     assert!(matches!(
@@ -501,8 +486,8 @@ async fn game_file_must_semantically_match_the_selected_game_data_role() {
     ));
 }
 
-#[tokio::test]
-async fn local_ignore_rejects_missing_null_and_non_string_entries() {
+#[test]
+fn local_ignore_rejects_missing_null_and_non_string_entries() {
     let invalid_documents = [
         "unrelated: []\n",
         "CLASSIC_Ignore_Fallout4: null\n",
@@ -524,7 +509,6 @@ async fn local_ignore_rejects_missing_null_and_non_string_entries() {
             game: GameId::Fallout4,
             selected_game_version: "Original".to_string(),
         })
-        .await
         .expect_err("malformed Local Ignore shape must be rejected");
 
         assert!(matches!(
@@ -538,8 +522,8 @@ async fn local_ignore_rejects_missing_null_and_non_string_entries() {
     }
 }
 
-#[tokio::test]
-async fn invalid_utf8_is_attributed_to_the_exact_role_and_path() {
+#[test]
+fn invalid_utf8_is_attributed_to_the_exact_role_and_path() {
     let temp = tempdir().expect("temporary directory should be created");
     let (main_path, game_path, ignore_path) = write_explicit_files(
         temp.path(),
@@ -555,7 +539,6 @@ async fn invalid_utf8_is_attributed_to_the_exact_role_and_path() {
         game: GameId::Fallout4,
         selected_game_version: "Original".to_string(),
     })
-    .await
     .expect_err("invalid UTF-8 must be rejected before YAML parsing");
 
     assert!(matches!(
@@ -568,8 +551,8 @@ async fn invalid_utf8_is_attributed_to_the_exact_role_and_path() {
     ));
 }
 
-#[tokio::test]
-async fn main_file_requires_the_schema_two_release_semver_shape() {
+#[test]
+fn main_file_requires_the_schema_two_release_semver_shape() {
     for legacy in ["CLASSIC v9.1.0", "CLASSIC 9.1.0", "CLASSIC"] {
         let temp = tempdir().expect("temporary directory should be created");
         let decorated_main =
@@ -588,7 +571,6 @@ async fn main_file_requires_the_schema_two_release_semver_shape() {
             game: GameId::Fallout4,
             selected_game_version: "Original".to_string(),
         })
-        .await
         .expect_err("decorated legacy version text must fail strict Main semantics");
 
         match error {
@@ -608,8 +590,8 @@ async fn main_file_requires_the_schema_two_release_semver_shape() {
     }
 }
 
-#[tokio::test]
-async fn main_version_rejects_prerelease_and_build_metadata_suffixes() {
+#[test]
+fn main_version_rejects_prerelease_and_build_metadata_suffixes() {
     for bad in [
         "v9.2.0-beta.1",
         "v9.2.0-beta",
@@ -634,7 +616,6 @@ async fn main_version_rejects_prerelease_and_build_metadata_suffixes() {
             game: GameId::Fallout4,
             selected_game_version: "Original".to_string(),
         })
-        .await
         .expect_err("prerelease and build metadata suffixes must fail Main validation");
 
         match error {
@@ -657,8 +638,8 @@ async fn main_version_rejects_prerelease_and_build_metadata_suffixes() {
     }
 }
 
-#[tokio::test]
-async fn main_version_rejects_leading_zeros_and_accepts_single_digit_zeros() {
+#[test]
+fn main_version_rejects_leading_zeros_and_accepts_single_digit_zeros() {
     for bad in [
         "v01.2.3", "v1.02.3", "v1.2.03", "01.2.3", "1.02.3", "1.2.03",
     ] {
@@ -678,7 +659,6 @@ async fn main_version_rejects_leading_zeros_and_accepts_single_digit_zeros() {
             game: GameId::Fallout4,
             selected_game_version: "Original".to_string(),
         })
-        .await
         .expect_err("leading-zero numeric identifiers must fail Main validation");
 
         match error {
@@ -721,14 +701,13 @@ async fn main_version_rejects_leading_zeros_and_accepts_single_digit_zeros() {
             game: GameId::Fallout4,
             selected_game_version: "Original".to_string(),
         })
-        .await
         .unwrap_or_else(|err| panic!("valid release SemVer `{good}` must load: {err:?}"));
         assert_eq!(snapshot.yaml_data().classic_version, good);
     }
 }
 
-#[tokio::test]
-async fn main_version_rejects_wrong_arity_empty_nonnumeric_and_u32_overflow() {
+#[test]
+fn main_version_rejects_wrong_arity_empty_nonnumeric_and_u32_overflow() {
     for (bad, expected_fragment) in [
         ("9.1", "three dot-separated"),
         ("v9.1", "three dot-separated"),
@@ -761,7 +740,6 @@ async fn main_version_rejects_wrong_arity_empty_nonnumeric_and_u32_overflow() {
             game: GameId::Fallout4,
             selected_game_version: "Original".to_string(),
         })
-        .await
         .expect_err("malformed or overflowing version must fail Main validation");
 
         match error {
@@ -781,8 +759,8 @@ async fn main_version_rejects_wrong_arity_empty_nonnumeric_and_u32_overflow() {
     }
 }
 
-#[tokio::test]
-async fn explicit_game_validation_rejects_lossy_structured_and_list_entries() {
+#[test]
+fn explicit_game_validation_rejects_lossy_structured_and_list_entries() {
     let malformed_sections = [
         (
             "Crashlog_Error_Check: []",
@@ -819,6 +797,20 @@ Crashgen_Registry:
     checks: [valid, 42]
 "#,
         ),
+        (
+            "Mods_SOLU: []",
+            r#"Mods_SOLU: []
+Crashgen_Registry:
+  default:
+    settings_rules:
+      preflight:
+        - id: bad_placement
+          action:
+            placement: not_valid
+            bucket: error_information
+            message: "bad placement"
+"#,
+        ),
         ("XSE_Acronym: \"F4SE\"", "XSE_Acronym: [F4SE]"),
     ];
 
@@ -839,7 +831,6 @@ Crashgen_Registry:
             game: GameId::Fallout4,
             selected_game_version: "Original".to_string(),
         })
-        .await
         .expect_err("malformed game entries must not be silently discarded");
 
         assert!(matches!(
@@ -853,8 +844,8 @@ Crashgen_Registry:
     }
 }
 
-#[tokio::test]
-async fn explicit_main_validation_rejects_lossy_consumed_fields() {
+#[test]
+fn explicit_main_validation_rejects_lossy_consumed_fields() {
     let malformed_main =
         MAIN_YAML.replace("version_date: \"2026-07-17\"", "version_date: [2026-07-17]");
     let temp = tempdir().expect("temporary directory should be created");
@@ -872,7 +863,6 @@ async fn explicit_main_validation_rejects_lossy_consumed_fields() {
         game: GameId::Fallout4,
         selected_game_version: "Original".to_string(),
     })
-    .await
     .expect_err("malformed consumed Main fields must not silently default");
 
     assert!(matches!(
@@ -915,8 +905,8 @@ const CUSTOM_VERSION_REGISTRY_SECTION: &str = r#"Version_Registry:
     log_level: warning
 "#;
 
-#[tokio::test]
-async fn explicit_loader_falls_back_to_embedded_version_registry_when_omitted() {
+#[test]
+fn explicit_loader_falls_back_to_embedded_version_registry_when_omitted() {
     let temp = tempdir().expect("temporary directory should be created");
     let (main_path, game_path, ignore_path) = write_explicit_files(
         temp.path(),
@@ -932,7 +922,6 @@ async fn explicit_loader_falls_back_to_embedded_version_registry_when_omitted() 
         game: GameId::Fallout4,
         selected_game_version: "Original".to_string(),
     })
-    .await
     .expect("minimal Main YAML omitting Version_Registry should load");
 
     assert!(std::sync::Arc::ptr_eq(
@@ -950,8 +939,8 @@ async fn explicit_loader_falls_back_to_embedded_version_registry_when_omitted() 
     );
 }
 
-#[tokio::test]
-async fn explicit_loader_owns_parsed_version_registry_and_threads_it_into_yaml_data() {
+#[test]
+fn explicit_loader_owns_parsed_version_registry_and_threads_it_into_yaml_data() {
     let temp = tempdir().expect("temporary directory should be created");
     let main_with_registry = format!("{MAIN_YAML}{CUSTOM_VERSION_REGISTRY_SECTION}");
     let minimal_game_yaml = r#"schema_version: "1.0"
@@ -976,7 +965,6 @@ Mods_SOLU: []
         game: GameId::Fallout4,
         selected_game_version: "auto".to_string(),
     })
-    .await
     .expect("Main YAML with valid custom Version_Registry should load");
 
     assert!(!std::sync::Arc::ptr_eq(
@@ -997,8 +985,8 @@ Mods_SOLU: []
     assert_eq!(snapshot.yaml_data().crashgen_latest_og, "9.9.9");
 }
 
-#[tokio::test]
-async fn explicit_loader_rejects_malformed_version_registry_as_main_invalid_role_data() {
+#[test]
+fn explicit_loader_rejects_malformed_version_registry_as_main_invalid_role_data() {
     let malformed_cases = [
         ("null Version_Registry", "Version_Registry: null\n"),
         (
@@ -1082,7 +1070,6 @@ async fn explicit_loader_rejects_malformed_version_registry_as_main_invalid_role
             game: GameId::Fallout4,
             selected_game_version: "Original".to_string(),
         })
-        .await
         .expect_err(&format!(
             "case `{label}` with malformed Version_Registry must fail"
         ));
@@ -1099,4 +1086,135 @@ async fn explicit_loader_rejects_malformed_version_registry_as_main_invalid_role
             "case `{label}` must return InvalidRoleData for Main role, got: {error:?}"
         );
     }
+}
+
+#[test]
+fn explicit_loader_rejects_empty_criteria_empty_error_patterns_and_blank_plugin_any() {
+    let cases = [
+        (
+            "empty Mods_FREQ criteria.any",
+            GAME_YAML.replace(
+                "Mods_FREQ: []",
+                r#"Mods_FREQ:
+  - id: empty-any
+    name: Empty Any
+    description: Must not silently drop
+    criteria:
+      any: []"#,
+            ),
+            "Mods_FREQ[0].criteria.any",
+        ),
+        (
+            "empty Mods_SOLU criteria.all",
+            GAME_YAML.replace(
+                "Mods_SOLU: []",
+                r#"Mods_SOLU:
+  - id: empty-all
+    name: Empty All
+    description: Must not silently drop
+    criteria:
+      all: []"#,
+            ),
+            "Mods_SOLU[0].criteria.all",
+        ),
+        (
+            "empty Crashlog_Error_Check main_error_contains_any",
+            GAME_YAML.replace(
+                "Crashlog_Error_Check: []",
+                r#"Crashlog_Error_Check:
+  - id: empty-error-rule
+    name: Empty Error Rule
+    severity: 3
+    main_error_contains_any: []"#,
+            ),
+            "Crashlog_Error_Check[0].main_error_contains_any",
+        ),
+        (
+            "whitespace-only Mods_CORE exclude_when.plugin_any",
+            GAME_YAML.replace(
+                "Mods_FREQ: []",
+                r#"Mods_CORE:
+  - detect: CoreMod.esp
+    name: Core Mod
+    description: Core description
+    exclude_when:
+      plugin_any:
+        - "   "
+Mods_FREQ: []"#,
+            ),
+            "Mods_CORE[0].exclude_when.plugin_any",
+        ),
+    ];
+
+    for (label, malformed_game, expected_fragment) in cases {
+        let temp = tempdir().expect("temporary directory should be created");
+        let (main_path, game_path, ignore_path) = write_explicit_files(
+            temp.path(),
+            MAIN_YAML.as_bytes(),
+            malformed_game.as_bytes(),
+            EMPTY_IGNORE_YAML.as_bytes(),
+        );
+
+        let error = load_explicit_yaml_data(ExplicitYamlDataRequest {
+            main_path,
+            game_path: game_path.clone(),
+            ignore_path,
+            game: GameId::Fallout4,
+            selected_game_version: "Original".to_string(),
+        })
+        .expect_err(&format!("case `{label}` must be rejected strictly"));
+
+        match error {
+            ExplicitYamlDataLoadError::InvalidRoleData {
+                role: ExplicitYamlDataRole::Game,
+                path,
+                reason,
+            } => {
+                assert_eq!(path, game_path, "case `{label}`");
+                assert!(
+                    reason.contains(expected_fragment),
+                    "case `{label}` expected `{expected_fragment}` in `{reason}`"
+                );
+            }
+            other => panic!("case `{label}` expected InvalidRoleData(Game), got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn explicit_loader_trims_mods_core_exclude_when_plugin_any() {
+    let temp = tempdir().expect("temporary directory should be created");
+    let game_with_padded_exclude = GAME_YAML.replace(
+        "Mods_FREQ: []",
+        r#"Mods_CORE:
+  - detect: CoreMod.esp
+    name: Core Mod
+    description: Core description
+    exclude_when:
+      plugin_any:
+        - "  SomeWorldspace.esm  "
+Mods_FREQ: []"#,
+    );
+    let (main_path, game_path, ignore_path) = write_explicit_files(
+        temp.path(),
+        MAIN_YAML.as_bytes(),
+        game_with_padded_exclude.as_bytes(),
+        EMPTY_IGNORE_YAML.as_bytes(),
+    );
+
+    let snapshot = load_explicit_yaml_data(ExplicitYamlDataRequest {
+        main_path,
+        game_path,
+        ignore_path,
+        game: GameId::Fallout4,
+        selected_game_version: "Original".to_string(),
+    })
+    .expect("padded non-empty exclude_when.plugin_any should load and trim");
+
+    assert_eq!(
+        snapshot.yaml_data().game_mods_core[0].exclude_when,
+        Some(crate::CoreModExclude::PluginAny(vec![
+            "SomeWorldspace.esm".to_string()
+        ]))
+    );
 }

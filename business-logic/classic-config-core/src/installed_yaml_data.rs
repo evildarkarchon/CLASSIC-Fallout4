@@ -2,14 +2,16 @@
 
 use crate::client_schemas;
 use crate::explicit_yaml_data::{
-    ExplicitYamlDataLoadError, GameDataRole, YamlDataContentIdentity, game_data_key,
-    registered_game_data_role, validate_game, validate_ignore, validate_main,
+    GameDataRole, YamlDataContentIdentity, game_data_key, registered_game_data_role,
 };
 use crate::yaml_cache::yaml_cache_dir_with_env;
-use crate::yamldata::{YamlDataCore, parse_and_merge_yaml_content};
+use crate::yaml_role_parser::{
+    ParsedGameYaml, ParsedIgnoreYaml, ParsedMainYaml, parse_and_merge_yaml_content,
+    parse_game_yaml_strict, parse_ignore_yaml_strict, parse_main_yaml_strict,
+};
+use crate::yamldata::YamlDataCore;
 use classic_durable_publication as durable_publication;
 use classic_shared_core::GameId;
-use classic_shared_core::yaml::YamlOperations;
 use classic_shared_core::yaml::{
     Compatibility, SchemaCompat, SchemaVersion, extract_schema_version, schema_compat_check,
 };
@@ -378,19 +380,18 @@ pub struct InstalledYamlDataInspection {
 }
 
 #[derive(Debug, Clone)]
-struct OwnedInstalledYamlDataFile {
+struct OwnedInstalledYamlDataFile<T> {
     bytes: Box<[u8]>,
-    yaml: Yaml,
+    parsed: T,
     inspected: InspectedYamlDataFile,
-    version_registry: Option<Arc<VersionRegistry>>,
 }
 
 #[derive(Debug, Clone)]
 struct SelectedInstalledYamlData {
     requested_game: GameId,
     game_data_role: GameDataRole,
-    main: OwnedInstalledYamlDataFile,
-    game_file: OwnedInstalledYamlDataFile,
+    main: OwnedInstalledYamlDataFile<ParsedMainYaml>,
+    game_file: OwnedInstalledYamlDataFile<ParsedGameYaml>,
     diagnostics: Vec<InstalledYamlDataDiagnostic>,
 }
 
@@ -490,8 +491,8 @@ pub struct InstalledYamlDataSnapshot {
     simplify_remove_list: Vec<String>,
     requested_game: GameId,
     game_data_role: GameDataRole,
-    main: OwnedInstalledYamlDataFile,
-    game_file: OwnedInstalledYamlDataFile,
+    main: OwnedInstalledYamlDataFile<ParsedMainYaml>,
+    game_file: OwnedInstalledYamlDataFile<ParsedGameYaml>,
     local_ignore: OwnedLocalIgnoreYamlData,
     local_ignore_state: LocalIgnoreYamlDataState,
     diagnostics: Vec<InstalledYamlDataDiagnostic>,
@@ -1476,6 +1477,9 @@ pub enum InstalledYamlDataLoadError {
         source: std::io::Error,
     },
     /// Selected documents could not be projected into parsed YAML Data.
+    ///
+    /// Retained for compatibility; under single-pass strict role parsing, final
+    /// `YamlDataCore::from_parsed` assembly is infallible once candidates are selected.
     #[error("selected Installed YAML Data is invalid: {message}")]
     InvalidSelectedData {
         /// Projection failure details.
@@ -1514,7 +1518,7 @@ fn select_installed_main_with_env<T, F, E>(
 >
 where
     F: Fn(&str) -> Option<String>,
-    E: Fn(OwnedInstalledYamlDataFile) -> Result<T, String>,
+    E: Fn(OwnedInstalledYamlDataFile<ParsedMainYaml>) -> Result<T, String>,
 {
     if installation_root.as_os_str().is_empty() {
         return Err(vec![InstalledYamlDataDiagnostic {
@@ -1532,12 +1536,15 @@ where
     let cache_dir = resolve_cache_dir_with_diagnostics(env, &mut diagnostics);
 
     let (provenance, value) = select_file_with(
-        InstalledYamlDataRole::Main,
-        "CLASSIC Main.yaml",
-        client_schemas::MAIN_YAML,
-        cache_dir.as_deref(),
-        &bundled_dir,
+        RoleSelectionSpec {
+            role: InstalledYamlDataRole::Main,
+            file_name: "CLASSIC Main.yaml",
+            accepted: client_schemas::MAIN_YAML,
+            cache_dir: cache_dir.as_deref(),
+            bundled_dir: &bundled_dir,
+        },
         &mut diagnostics,
+        parse_main_yaml_strict,
         |owned| {
             let provenance = owned.inspected.provenance();
             let value = extract(owned)?;
@@ -1563,7 +1570,7 @@ where
 {
     let (text, provenance, diagnostics) =
         select_installed_main_with_env(installation_root, env, |owned| {
-            extract_help_popup_main(&owned.yaml)
+            owned.parsed.help_popup_main
         })
         .map_err(|diagnostics| InstalledHelpPopupMainError::NoUsableSource { diagnostics })?;
 
@@ -1604,6 +1611,7 @@ where
     let (registry, provenance, diagnostics) =
         select_installed_main_with_env(installation_root, env, |owned| {
             owned
+                .parsed
                 .version_registry
                 .ok_or_else(|| "required `Version_Registry` section is missing".to_string())
         })
@@ -1836,41 +1844,42 @@ where
             );
         }
     };
-    if let Err(source) = validate_ignore(&ignore_yaml, selected.game_data_role, &ignore_path) {
-        return local_ignore_recovery_required(
-            selected,
-            local_ignore,
-            ignore_path,
-            request.selected_game_version,
-            InstalledYamlDataDiagnosticKind::InvalidRoleData,
-            format!(
-                "existing Local Ignore YAML Data is invalid: {}",
-                explicit_validation_reason(source)
-            ),
-        );
-    }
+    let parsed_ignore =
+        match parse_ignore_yaml_strict(&ignore_yaml, game_data_key(selected.game_data_role)) {
+            Ok(parsed) => parsed,
+            Err(reason) => {
+                return local_ignore_recovery_required(
+                    selected,
+                    local_ignore,
+                    ignore_path,
+                    request.selected_game_version,
+                    InstalledYamlDataDiagnosticKind::InvalidRoleData,
+                    format!("existing Local Ignore YAML Data is invalid: {reason}"),
+                );
+            }
+        };
     let snapshot = build_installed_yaml_data_snapshot(
         selected,
         local_ignore,
         local_ignore_state,
-        &ignore_yaml,
+        &parsed_ignore,
         &request.selected_game_version,
-    )?;
+    );
 
     Ok(InstalledYamlDataLoadOutcome::Ready(snapshot))
 }
 
-/// Build the immutable operation snapshot from already retained selected data.
+/// Build the immutable operation snapshot from already retained parsed role records.
 ///
-/// Callers supply the operation's Local Ignore document explicitly, which lets recovery use an
-/// in-memory empty document without reopening or changing any installation path.
+/// Callers supply the operation's parsed Local Ignore record explicitly, which lets recovery use
+/// an empty in-memory record without reopening or changing any installation path.
 fn build_installed_yaml_data_snapshot(
     selected: SelectedInstalledYamlData,
     local_ignore: OwnedLocalIgnoreYamlData,
     local_ignore_state: LocalIgnoreYamlDataState,
-    ignore_yaml: &Yaml,
+    parsed_ignore: &ParsedIgnoreYaml,
     selected_game_version: &str,
-) -> Result<InstalledYamlDataSnapshot, InstalledYamlDataLoadError> {
+) -> InstalledYamlDataSnapshot {
     // Keep the retained byte buffers tied to the public identities even after parsing.
     debug_assert_eq!(
         selected.main.bytes.len() as u64,
@@ -1884,30 +1893,23 @@ fn build_installed_yaml_data_snapshot(
         local_ignore.bytes.len() as u64,
         local_ignore.identity.byte_len()
     );
-    let mut simplify_remove_list =
-        YamlOperations::new().get_vec_value(&selected.main.yaml, "exclude_log_records");
-    // Removal tests `line.contains(entry)`. An empty entry is contained in every line and a
-    // whitespace entry in nearly every line, so one would strip the whole Crash Log when
-    // Simplify Logs is on (audit S7).
-    simplify_remove_list.retain(|entry| !entry.trim().is_empty());
+    let simplify_remove_list = selected.main.parsed.simplify_remove_list.clone();
     let version_registry = selected
         .main
+        .parsed
         .version_registry
         .clone()
         .unwrap_or_else(VersionRegistry::embedded_arc);
-    let yaml_data = YamlDataCore::build_from_yaml_documents(
-        &selected.main.yaml,
-        &selected.game_file.yaml,
-        ignore_yaml,
+    let yaml_data = YamlDataCore::from_parsed(
+        &selected.main.parsed,
+        &selected.game_file.parsed,
+        parsed_ignore,
         game_data_key(selected.game_data_role),
         selected_game_version,
         &version_registry,
-    )
-    .map_err(|source| InstalledYamlDataLoadError::InvalidSelectedData {
-        message: source.to_string(),
-    })?;
+    );
 
-    Ok(InstalledYamlDataSnapshot {
+    InstalledYamlDataSnapshot {
         yaml_data,
         version_registry,
         simplify_remove_list,
@@ -1918,7 +1920,7 @@ fn build_installed_yaml_data_snapshot(
         local_ignore,
         local_ignore_state,
         diagnostics: selected.diagnostics,
-    })
+    }
 }
 
 /// Return an immutable recovery plan without re-reading or rewriting malformed Local Ignore data.
@@ -1932,13 +1934,12 @@ fn local_ignore_recovery_required(
 ) -> Result<InstalledYamlDataLoadOutcome, InstalledYamlDataLoadError> {
     // Proceed Without Ignore never reads or publishes defaults. Preserve their validity state for
     // a later reset decision without turning this non-mutating recovery choice into a fatal load.
-    let validated_defaults =
-        validate_local_ignore_defaults(&selected, &local_ignore_path).map(|defaults| {
-            (
-                defaults.content.as_bytes().to_vec().into_boxed_slice(),
-                defaults.yaml,
-            )
-        });
+    let validated_defaults = validate_local_ignore_defaults(&selected).map(|defaults| {
+        (
+            defaults.content.as_bytes().to_vec().into_boxed_slice(),
+            defaults.parsed,
+        )
+    });
     selected.diagnostics.push(InstalledYamlDataDiagnostic {
         role: None,
         candidate: None,
@@ -1947,7 +1948,7 @@ fn local_ignore_recovery_required(
         message,
     });
     let reset = match validated_defaults {
-        Ok((bytes, yaml)) => {
+        Ok((bytes, parsed_defaults)) => {
             let local_ignore = OwnedLocalIgnoreYamlData {
                 identity: YamlDataContentIdentity::from_bytes(&bytes),
                 bytes,
@@ -1956,27 +1957,20 @@ fn local_ignore_recovery_required(
                 selected.clone(),
                 local_ignore,
                 LocalIgnoreYamlDataState::ResetToDefault,
-                &yaml,
+                &parsed_defaults,
                 &selected_game_version,
-            )?))
+            )))
         }
         Err(reason) => PreparedLocalIgnoreReset::Unavailable { reason },
     };
-    let mut empty_ignore_mapping = yaml_rust2::yaml::Hash::new();
-    empty_ignore_mapping.insert(
-        Yaml::String(format!(
-            "CLASSIC_Ignore_{}",
-            game_data_key(selected.game_data_role)
-        )),
-        Yaml::Array(Vec::new()),
-    );
+    let empty_ignore = ParsedIgnoreYaml::default();
     let proceed_without_ignore_snapshot = build_installed_yaml_data_snapshot(
         selected,
         malformed_local_ignore,
         LocalIgnoreYamlDataState::ProceedWithoutIgnore,
-        &Yaml::Hash(empty_ignore_mapping),
+        &empty_ignore,
         &selected_game_version,
-    )?;
+    );
     let backup_directory = local_ignore_path
         .ancestors()
         .nth(2)
@@ -2004,7 +1998,7 @@ fn validated_local_ignore_defaults<'a>(
     selected: &'a SelectedInstalledYamlData,
     ignore_path: &Path,
 ) -> Result<ValidatedLocalIgnoreDefaults<'a>, InstalledYamlDataLoadError> {
-    validate_local_ignore_defaults(selected, ignore_path).map_err(|reason| {
+    validate_local_ignore_defaults(selected).map_err(|reason| {
         InstalledYamlDataLoadError::LocalIgnoreDefaultInvalid {
             path: ignore_path.to_path_buf(),
             reason,
@@ -2015,33 +2009,18 @@ fn validated_local_ignore_defaults<'a>(
 /// Validate selected-Main Local Ignore defaults without deciding how a caller classifies failure.
 struct ValidatedLocalIgnoreDefaults<'a> {
     content: &'a str,
-    yaml: Yaml,
+    parsed: ParsedIgnoreYaml,
 }
 
-/// Validate selected-Main defaults and retain both their exact text and parsed document.
+/// Validate selected-Main defaults and retain both their exact text and parsed ignore record.
 fn validate_local_ignore_defaults<'a>(
     selected: &'a SelectedInstalledYamlData,
-    ignore_path: &Path,
 ) -> Result<ValidatedLocalIgnoreDefaults<'a>, String> {
     let defaults = selected
         .main
-        .yaml
-        .as_hash()
-        .and_then(|main| {
-            main.iter().find_map(|(key, value)| {
-                (key.as_str() == Some("CLASSIC_Info"))
-                    .then_some(value)
-                    .and_then(Yaml::as_hash)
-            })
-        })
-        .and_then(|info| {
-            info.iter().find_map(|(key, value)| {
-                (key.as_str() == Some("default_ignorefile"))
-                    .then_some(value)
-                    .and_then(Yaml::as_str)
-            })
-        })
-        .filter(|defaults| !defaults.trim().is_empty())
+        .parsed
+        .default_ignorefile
+        .as_deref()
         .ok_or_else(|| {
             "required `CLASSIC_Info.default_ignorefile` non-empty string is missing or malformed"
                 .to_string()
@@ -2052,11 +2031,10 @@ fn validate_local_ignore_defaults<'a>(
         defaults,
     )
     .map_err(|source| source.to_string())?;
-    validate_ignore(&yaml, selected.game_data_role, ignore_path)
-        .map_err(explicit_validation_reason)?;
+    let parsed = parse_ignore_yaml_strict(&yaml, game_data_key(selected.game_data_role))?;
     Ok(ValidatedLocalIgnoreDefaults {
         content: defaults,
-        yaml,
+        parsed,
     })
 }
 
@@ -2147,20 +2125,26 @@ where
     let cache_dir = resolve_cache_dir_with_diagnostics(env, &mut diagnostics);
 
     let main = select_file(
-        InstalledYamlDataRole::Main,
-        "CLASSIC Main.yaml",
-        client_schemas::MAIN_YAML,
-        cache_dir.as_deref(),
-        &bundled_dir,
+        RoleSelectionSpec {
+            role: InstalledYamlDataRole::Main,
+            file_name: "CLASSIC Main.yaml",
+            accepted: client_schemas::MAIN_YAML,
+            cache_dir: cache_dir.as_deref(),
+            bundled_dir: &bundled_dir,
+        },
         &mut diagnostics,
+        parse_main_yaml_strict,
     )?;
     let game_file = select_file(
-        InstalledYamlDataRole::Game,
-        game_file_name(game_data_role),
-        client_schemas::GAME_FALLOUT4_YAML,
-        cache_dir.as_deref(),
-        &bundled_dir,
+        RoleSelectionSpec {
+            role: InstalledYamlDataRole::Game,
+            file_name: game_file_name(game_data_role),
+            accepted: client_schemas::GAME_FALLOUT4_YAML,
+            cache_dir: cache_dir.as_deref(),
+            bundled_dir: &bundled_dir,
+        },
         &mut diagnostics,
+        parse_game_yaml_strict,
     )?;
 
     Ok(SelectedInstalledYamlData {
@@ -2202,65 +2186,65 @@ where
     }
 }
 
+#[derive(Clone, Copy)]
+struct RoleSelectionSpec<'a> {
+    role: InstalledYamlDataRole,
+    file_name: &'a str,
+    accepted: SchemaCompat,
+    cache_dir: Option<&'a Path>,
+    bundled_dir: &'a Path,
+}
+
 /// Select one installed role using canonical, absent-only previous, then bundled precedence.
 ///
 /// Rejected candidates are appended to `diagnostics`; the function never mutates a candidate.
-fn select_file(
-    role: InstalledYamlDataRole,
-    file_name: &str,
-    accepted: SchemaCompat,
-    cache_dir: Option<&Path>,
-    bundled_dir: &Path,
+fn select_file<P, R>(
+    spec: RoleSelectionSpec<'_>,
     diagnostics: &mut Vec<InstalledYamlDataDiagnostic>,
-) -> Result<OwnedInstalledYamlDataFile, InstalledYamlDataInspectionError> {
-    select_file_with(
-        role,
-        file_name,
-        accepted,
-        cache_dir,
-        bundled_dir,
-        diagnostics,
-        Ok,
-    )
-    .map_err(|()| InstalledYamlDataInspectionError::NoUsableSource {
-        role,
-        diagnostics: diagnostics.clone(),
+    parse_role: R,
+) -> Result<OwnedInstalledYamlDataFile<P>, InstalledYamlDataInspectionError>
+where
+    R: Fn(&Yaml) -> Result<P, String>,
+{
+    select_file_with(spec, diagnostics, parse_role, Ok).map_err(|()| {
+        InstalledYamlDataInspectionError::NoUsableSource {
+            role: spec.role,
+            diagnostics: diagnostics.clone(),
+        }
     })
 }
 
-/// Select one installed role with an optional post-validation extraction check per candidate.
+/// Select one installed role with a single-pass role parser and optional post-parse extraction.
 ///
 /// Rejected candidates are appended to `diagnostics`; the function never mutates or deletes a
 /// candidate and never promotes `.prev`.
-fn select_file_with<T, F>(
-    role: InstalledYamlDataRole,
-    file_name: &str,
-    accepted: SchemaCompat,
-    cache_dir: Option<&Path>,
-    bundled_dir: &Path,
+fn select_file_with<P, T, R, F>(
+    spec: RoleSelectionSpec<'_>,
     diagnostics: &mut Vec<InstalledYamlDataDiagnostic>,
+    parse_role: R,
     extra_validate: F,
 ) -> Result<T, ()>
 where
-    F: Fn(OwnedInstalledYamlDataFile) -> Result<T, String>,
+    R: Fn(&Yaml) -> Result<P, String>,
+    F: Fn(OwnedInstalledYamlDataFile<P>) -> Result<T, String>,
 {
-    if let Some(cache_dir) = cache_dir {
-        let canonical = cache_dir.join(file_name);
+    if let Some(cache_dir) = spec.cache_dir {
+        let canonical = cache_dir.join(spec.file_name);
         match inspect_candidate_with(
-            role,
+            spec,
             InstalledYamlDataProvenance::Updated,
             &canonical,
-            accepted,
+            &parse_role,
             &extra_validate,
         ) {
             CandidateAttempt::Selected(selected) => return Ok(selected),
             CandidateAttempt::Missing => {
                 let previous = durable_publication::rollback_generation_path(&canonical);
                 match inspect_candidate_with(
-                    role,
+                    spec,
                     InstalledYamlDataProvenance::Previous,
                     &previous,
-                    accepted,
+                    &parse_role,
                     &extra_validate,
                 ) {
                     CandidateAttempt::Selected(selected) => return Ok(selected),
@@ -2272,12 +2256,12 @@ where
         }
     }
 
-    let bundled = bundled_dir.join(file_name);
+    let bundled = spec.bundled_dir.join(spec.file_name);
     match inspect_candidate_with(
-        role,
+        spec,
         InstalledYamlDataProvenance::Bundled,
         &bundled,
-        accepted,
+        &parse_role,
         &extra_validate,
     ) {
         CandidateAttempt::Selected(selected) => Ok(selected),
@@ -2287,7 +2271,7 @@ where
         }
         CandidateAttempt::Missing => {
             diagnostics.push(candidate_diagnostic(
-                role,
+                spec.role,
                 InstalledYamlDataProvenance::Bundled,
                 &bundled,
                 InstalledYamlDataDiagnosticKind::Missing,
@@ -2304,18 +2288,22 @@ enum CandidateAttempt<T> {
     Rejected(InstalledYamlDataDiagnostic),
 }
 
-/// Read, parse, schema-gate, semantically validate, and identify one exact candidate.
+/// Read, parse, schema-gate, strictly parse role data, and identify one exact candidate.
+///
+/// The raw `yaml_rust2::Yaml` tree is consumed in one pass into `P` and dropped immediately;
+/// only the typed parsed record, raw bytes, and metadata are retained.
 ///
 /// `Missing` is reserved for `NotFound`; every other failure retains structured attribution.
-fn inspect_candidate_with<T, F>(
-    role: InstalledYamlDataRole,
+fn inspect_candidate_with<P, T, R, F>(
+    spec: RoleSelectionSpec<'_>,
     provenance: InstalledYamlDataProvenance,
     path: &Path,
-    accepted: SchemaCompat,
+    parse_role: &R,
     extra_validate: &F,
 ) -> CandidateAttempt<T>
 where
-    F: Fn(OwnedInstalledYamlDataFile) -> Result<T, String>,
+    R: Fn(&Yaml) -> Result<P, String>,
+    F: Fn(OwnedInstalledYamlDataFile<P>) -> Result<T, String>,
 {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -2324,7 +2312,7 @@ where
         }
         Err(source) => {
             return CandidateAttempt::Rejected(candidate_diagnostic(
-                role,
+                spec.role,
                 provenance,
                 path,
                 InstalledYamlDataDiagnosticKind::Read,
@@ -2336,7 +2324,7 @@ where
         Ok(content) => content,
         Err(source) => {
             return CandidateAttempt::Rejected(candidate_diagnostic(
-                role,
+                spec.role,
                 provenance,
                 path,
                 InstalledYamlDataDiagnosticKind::InvalidUtf8,
@@ -2344,7 +2332,7 @@ where
             ));
         }
     };
-    let yaml = match parse_candidate(role, provenance, path, content) {
+    let yaml = match parse_candidate(spec.role, provenance, path, content) {
         Ok(yaml) => yaml,
         Err(diagnostic) => return CandidateAttempt::Rejected(diagnostic),
     };
@@ -2352,7 +2340,7 @@ where
         Ok(version) => version,
         Err(source) => {
             return CandidateAttempt::Rejected(candidate_diagnostic(
-                role,
+                spec.role,
                 provenance,
                 path,
                 InstalledYamlDataDiagnosticKind::InvalidSchema,
@@ -2361,21 +2349,22 @@ where
         }
     };
     if let incompatible @ (Compatibility::IncompatibleMajor { .. }
-    | Compatibility::IncompatibleMinor { .. }) = schema_compat_check(&schema_version, &accepted)
+    | Compatibility::IncompatibleMinor { .. }) =
+        schema_compat_check(&schema_version, &spec.accepted)
     {
         return CandidateAttempt::Rejected(candidate_diagnostic(
-            role,
+            spec.role,
             provenance,
             path,
             InstalledYamlDataDiagnosticKind::IncompatibleSchema,
             format!("candidate schema version {schema_version} is incompatible: {incompatible:?}"),
         ));
     }
-    let version_registry = match validate_candidate_role(role, &yaml, path) {
-        Ok(registry) => registry,
+    let parsed = match parse_role(&yaml) {
+        Ok(parsed) => parsed,
         Err(source) => {
             return CandidateAttempt::Rejected(candidate_diagnostic(
-                role,
+                spec.role,
                 provenance,
                 path,
                 InstalledYamlDataDiagnosticKind::InvalidRoleData,
@@ -2383,64 +2372,28 @@ where
             ));
         }
     };
+    drop(yaml);
 
     let owned = OwnedInstalledYamlDataFile {
         inspected: InspectedYamlDataFile {
-            role,
+            role: spec.role,
             provenance,
             schema_version,
             identity: YamlDataContentIdentity::from_bytes(&bytes),
         },
         bytes: bytes.into_boxed_slice(),
-        yaml,
-        version_registry,
+        parsed,
     };
 
     match extra_validate(owned) {
         Ok(value) => CandidateAttempt::Selected(value),
         Err(reason) => CandidateAttempt::Rejected(candidate_diagnostic(
-            role,
+            spec.role,
             provenance,
             path,
             InstalledYamlDataDiagnosticKind::InvalidRoleData,
             reason,
         )),
-    }
-}
-
-/// Extract trimmed non-empty `CLASSIC_Interface.help_popup_main` prose from a validated Main YAML document.
-fn extract_help_popup_main(yaml: &Yaml) -> Result<String, String> {
-    let Some(root) = yaml.as_hash() else {
-        return Err("required `CLASSIC_Interface.help_popup_main` string is missing".to_string());
-    };
-    let Some(interface_node) = root
-        .iter()
-        .find_map(|(k, v)| (k.as_str() == Some("CLASSIC_Interface")).then_some(v))
-    else {
-        return Err("required `CLASSIC_Interface.help_popup_main` string is missing".to_string());
-    };
-    let Some(interface) = interface_node.as_hash() else {
-        return Err("`CLASSIC_Interface` must be a mapping".to_string());
-    };
-    let Some(help_node) = interface
-        .iter()
-        .find_map(|(k, v)| (k.as_str() == Some("help_popup_main")).then_some(v))
-    else {
-        return Err("required `CLASSIC_Interface.help_popup_main` string is missing".to_string());
-    };
-    match help_node {
-        Yaml::String(text) => {
-            let trimmed = text.trim();
-            if trimmed.is_empty() {
-                Err("required `CLASSIC_Interface.help_popup_main` string is blank".to_string())
-            } else {
-                Ok(trimmed.to_string())
-            }
-        }
-        Yaml::Null | Yaml::BadValue => Err(
-            "required `CLASSIC_Interface.help_popup_main` string is missing or null".to_string(),
-        ),
-        _ => Err("required `CLASSIC_Interface.help_popup_main` must be a string".to_string()),
     }
 }
 
@@ -2464,29 +2417,6 @@ fn parse_candidate(
             format!("failed to parse candidate: {source}"),
         )
     })
-}
-
-/// Apply the strict explicit-loader semantic validator for an installed role.
-fn validate_candidate_role(
-    role: InstalledYamlDataRole,
-    yaml: &Yaml,
-    path: &Path,
-) -> Result<Option<Arc<VersionRegistry>>, String> {
-    match role {
-        InstalledYamlDataRole::Main => validate_main(yaml, path)
-            .map(|registry| registry.map(Arc::new))
-            .map_err(explicit_validation_reason),
-        InstalledYamlDataRole::Game => validate_game(yaml, path)
-            .map(|()| None)
-            .map_err(explicit_validation_reason),
-    }
-}
-
-fn explicit_validation_reason(source: ExplicitYamlDataLoadError) -> String {
-    match source {
-        ExplicitYamlDataLoadError::InvalidRoleData { reason, .. } => reason,
-        other => other.to_string(),
-    }
 }
 
 /// Build one path-attributed rejection diagnostic without changing the rejected file.

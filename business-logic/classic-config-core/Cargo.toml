@@ -11,7 +11,7 @@ version = "9.2.0"
 crate-type = ["rlib"] # Pure Rust library only
 
 [dependencies]
-# CLASSIC shared utilities (provides runtime)
+# CLASSIC shared utilities (GameId, stateless YAML parsing/merging, OS cache root)
 classic-shared-core = {path = "../../foundation/classic-shared-core"}
 
 classic-version-registry-core = {path = "../classic-version-registry-core"}
@@ -30,20 +30,15 @@ classic-durable-publication = {path = "../classic-durable-publication"}
 # keeping a table.
 classic-vocabulary = {path = "../../foundation/classic-vocabulary"}
 
-# Async runtime (for JoinSet and file I/O)
-tokio = {workspace = true, features = ["full"]}
-
 # YAML parsing
 yaml-rust2 = {workspace = true}
 
 # Ordered collections (preserves YAML key order for Python parity)
 indexmap = {workspace = true}
 
-serde_json = {workspace = true}
 sha2 = {workspace = true}
 
 # Error handling
-anyhow = {workspace = true}
 thiserror = {workspace = true}
 
 # Logging

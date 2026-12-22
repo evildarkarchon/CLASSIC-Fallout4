@@ -100,7 +100,7 @@ not pause or the pending recovery was already taken.
 
 ## Explicit YAML Data load errors (`typed-mutation-free-explicit-yaml-data`)
 
-`classic_config_core::load_explicit_yaml_data` keeps unsupported games and every file role attributable without message parsing. Its stable core variants are `UnsupportedGame`, `Read`, `InvalidUtf8`, `Parse`, and `InvalidRoleData`.
+`classic_config_core::load_explicit_yaml_data` is synchronous ([ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md)) and keeps unsupported games and every file role attributable without message parsing. Its stable core variants are `UnsupportedGame`, `Read`, `InvalidUtf8`, `Parse`, and `InvalidRoleData`.
 
 | Surface | Failure shape |
 | --- | --- |
@@ -124,7 +124,7 @@ Rejected candidates are diagnostic evidence only: frontends do not promote, repa
 
 `classic_config_core::load_installed_yaml_data` returns `InstalledYamlDataLoadOutcome::Ready` for a valid installation with existing Local Ignore YAML Data or after atomic generation from strictly validated selected-Main defaults. Existing Local Ignore bytes that are invalid UTF-8, malformed YAML, or invalid for the selected role return `InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired`; this is expected result data, not an error. The retained plan's `proceed_without_ignore()` path returns an operation-scoped empty ignore list without filesystem mutation. Its consuming `reset_to_default()` path returns `LocalIgnoreResetOutcome::Reset` after verified backup and atomic replacement, or typed `Conflict` when current bytes no longer match the plan.
 
-Fatal Rust errors preserve `UnsupportedGame` and `NoUsableSource { role, diagnostics }` as direct typed variants rather than wrapping inspection errors. `LocalIgnoreRead` identifies unrecoverable filesystem access, `LocalIgnoreDefaultInvalid` fails before generation when a missing Local Ignore has unusable selected-Main defaults, `LocalIgnoreCreate` covers staging/sync/no-clobber publication, and `InvalidSelectedData` covers failure to build the final parsed view. Invalid defaults never turn an existing malformed Local Ignore into a fatal result because Proceed Without Ignore does not use them.
+Fatal Rust errors preserve `UnsupportedGame` and `NoUsableSource { role, diagnostics }` as direct typed variants rather than wrapping inspection errors. `LocalIgnoreRead` identifies unrecoverable filesystem access, `LocalIgnoreDefaultInvalid` fails before generation when a missing Local Ignore has unusable selected-Main defaults, and `LocalIgnoreCreate` covers staging/sync/no-clobber publication. `InvalidSelectedData` is retained on the enum for compatibility; under single-pass strict role parsing ([ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md)), `YamlDataCore::from_parsed` assembly is infallible once candidates and Local Ignore are parsed. Invalid defaults never turn an existing malformed Local Ignore into a fatal result because Proceed Without Ignore does not use them.
 
 | Surface | Failure shape |
 | --- | --- |

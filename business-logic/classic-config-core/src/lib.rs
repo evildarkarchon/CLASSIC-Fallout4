@@ -1,19 +1,14 @@
 //! classic-config-core: Pure Rust configuration loading business logic
 //!
-//! This crate provides high-performance YAML configuration loading with:
-//! - yaml-rust2 for parsing (pure Rust, YAML 1.2 compliant)
-//! - Parallel file I/O with Tokio
-//! - Efficient memory representation
+//! This crate provides synchronous, single-pass YAML Data loading and
+//! Crashgen Expectation evaluation with:
+//! - `yaml-rust2` for strict `&Yaml` parsing (pure Rust, YAML 1.2 compliant)
+//! - Synchronous file I/O with no async runtime dependency
 //! - Pure Rust business logic only
-//!
-//! ## ONE RUNTIME RULE
-//! This crate relies on the shared global Tokio runtime owned by `classic-shared-core`.
-//! Callers drive async operations on that shared runtime rather than constructing a second one.
 
 pub mod atomic_install;
 pub mod client_schema_ranges;
 pub mod client_schemas;
-pub mod crashgen_expectation_parser;
 pub(crate) mod crashgen_registry_yaml;
 pub mod crashgen_rules;
 pub mod explicit_yaml_data;
@@ -22,6 +17,7 @@ pub mod game_local;
 pub mod installation_root;
 pub mod installed_yaml_data;
 pub mod yaml_cache;
+pub(crate) mod yaml_role_parser;
 pub mod yamldata;
 
 // YAML Data install and one-step rollback (#248, ADR-0017). These write into
@@ -30,9 +26,6 @@ pub mod yamldata;
 // `installed_yaml_data`.
 pub use atomic_install::{
     InstallOutcome, RollbackOutcome, YamlInstallError, install_atomic, rollback,
-};
-pub use crashgen_expectation_parser::{
-    CrashgenExpectationParseDiagnostic, CrashgenExpectationParseResult, parse_crashgen_expectations,
 };
 pub use crashgen_rules::*;
 pub use explicit_yaml_data::{

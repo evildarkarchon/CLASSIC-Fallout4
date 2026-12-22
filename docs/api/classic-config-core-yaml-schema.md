@@ -53,7 +53,7 @@ items:
 
 ## Explicit YAML Data Role Contract
 
-`classic_config_core::load_explicit_yaml_data` accepts an `ExplicitYamlDataRequest` whose `main_path`, `game_path`, and `ignore_path` identify exactly one file for each role. The operation reads each path once, retains those bytes, and derives parsing, validation, the combined `YamlDataCore`, SHA-256, and byte length from the retained copies. The resulting `ExplicitYamlDataSnapshot` remains stable if the paths later change.
+`classic_config_core::load_explicit_yaml_data` accepts an `ExplicitYamlDataRequest` whose `main_path`, `game_path`, and `ignore_path` identify exactly one file for each role. The synchronous operation reads each path once via `std::fs::read`, retains those bytes, and derives single-pass strict parsing, validation, the combined `YamlDataCore`, SHA-256, and byte length from the retained copies ([ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md)). The resulting `ExplicitYamlDataSnapshot` remains stable if the paths later change.
 
 Every explicit role must be valid UTF-8 and satisfy the multi-document merge rules above. Validation then applies the following role contract:
 
@@ -168,7 +168,7 @@ Under legacy `schema_version: "1.x"` the value was decorated (`CLASSIC v9.1.0`);
 | `Game_Info.Main_Root_Name` | string | populates `game_root_name`; drives Version Registry fallback lookups |
 | `Game_Info.CRASHGEN_LogName` | string | populates `crashgen_name`; if empty, falls back to Version Registry crashgen metadata |
 | `Game_Info.CRASHGEN_LatestVer` | string | populates `crashgen_latest_og`; if empty, falls back to Version Registry crashgen metadata |
-| `Game_Info.CRASHGEN_Ignore` | sequence of strings | populates `crashgen_ignore`; fallback to `Crashgen_Registry.<selected-or-default>.ignore_keys` only happens when this path is missing, not when it exists but is null or malformed |
+| `Game_Info.CRASHGEN_Ignore` | sequence of non-empty strings | populates `crashgen_ignore`; fallback to `Crashgen_Registry.<selected-or-default>.ignore_keys` runs only when this key is absent (an explicit empty `[]` counts as configured and suppresses fallback); null, non-sequence, non-string, or blank items are rejected strictly across all entry points |
 | `Game_Info.XSE_Acronym` | string | populates `xse_acronym`; if empty, falls back to Version Registry XSE metadata |
 | `Game_Info.GameVersion` | string | populates `game_version`; if empty, falls back to Version Registry version text |
 | `Warnings_CRASHGEN.Warn_NOPlugins` | string | populates `warn_noplugins` |
@@ -185,7 +185,7 @@ Under legacy `schema_version: "1.x"` the value was decorated (`CLASSIC v9.1.0`);
 | `id` | string | yes | stable machine-readable identifier |
 | `name` | string | yes | report display name |
 | `severity` | integer or numeric string | yes | severity used for sorting and display |
-| `main_error_contains_any` | sequence of strings | yes | rule matches when any listed main-error substring is present |
+| `main_error_contains_any` | non-empty sequence of non-empty strings | yes | rule matches when any listed main-error substring is present; empty sequences or blank items are rejected strictly |
 
 `SuspectStackRule` entry shape:
 
@@ -206,21 +206,21 @@ Under legacy `schema_version: "1.x"` the value was decorated (`CLASSIC v9.1.0`);
 |---|---|---|---|
 | `substring` | string | yes | substring counted inside the stack dump |
 | `count` | positive integer or numeric string | yes | minimum number of occurrences required |
-| `Mods_CONF` | sequence of `ModConflictEntry` mappings | populates `game_mods_conf` (`Vec<ModConflictEntry>`); deduplicated at parse time by canonical pair order |
-| `Mods_CORE` | sequence of `CoreModEntry` mappings | populates `game_mods_core` (`Vec<CoreModEntry>`); entries with missing required fields are skipped |
-| `Mods_FREQ` | sequence of `ModSolutionEntry` mappings | populates `game_mods_freq` (`Vec<ModSolutionEntry>`); YAML order is preserved |
-| `Mods_SOLU` | sequence of `ModSolutionEntry` mappings | populates `game_mods_solu` (`Vec<ModSolutionEntry>`); YAML order is preserved |
-| `Crashgen_Registry` | mapping of crashgen name -> mapping | parsed into `HashMap<String, CrashgenEntryRaw>`; malformed entries are skipped rather than failing the whole file |
+| `Mods_CONF` | sequence of `ModConflictEntry` mappings | populates `game_mods_conf` (`Vec<ModConflictEntry>`); malformed entries fail strictly; duplicate canonical pairs are deduplicated with a warning log |
+| `Mods_CORE` | sequence of `CoreModEntry` mappings | populates `game_mods_core` (`Vec<CoreModEntry>`); missing required fields or malformed entries fail strictly |
+| `Mods_FREQ` | sequence of `ModSolutionEntry` mappings | populates `game_mods_freq` (`Vec<ModSolutionEntry>`); YAML order is preserved; malformed entries or empty criteria sequences fail strictly |
+| `Mods_SOLU` | sequence of `ModSolutionEntry` mappings | populates `game_mods_solu` (`Vec<ModSolutionEntry>`); YAML order is preserved; malformed entries or empty criteria sequences fail strictly |
+| `Crashgen_Registry` | mapping of crashgen name -> mapping | parsed strictly in a single pass directly from `&Yaml` into `HashMap<String, CrashgenEntryRaw>`; non-string keys and malformed entries fail with path context ([ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md)) |
 
 `Crashgen_Registry.<name>` entry shape:
 
 | Key | Type / shape | Behavior |
 |---|---|---|
-| `display_section` | string | display-only header; defaults to empty string |
-| `ignore_keys` | sequence of strings | defaults to empty list; used as `crashgen_ignore` fallback |
-| `checks` | sequence of strings | deprecated inert compatibility metadata; defaults to empty list and does not select scan-time checks |
-| `settings_rules_version` | non-negative integer or numeric string | optional |
-| `settings_rules` | mapping | optional; parsed by the Crashgen Expectation Parser into `CrashgenSettingsRules`; malformed nested rules are skipped/defaulted where possible |
+| `display_section` | string | display-only header; defaults to empty string when absent; non-string fails strictly |
+| `ignore_keys` | sequence of strings | defaults to empty list when absent; non-sequence or non-string item fails strictly |
+| `checks` | sequence of strings | deprecated inert compatibility metadata; defaults to empty list when absent and does not select scan-time checks; non-sequence or non-string item fails strictly |
+| `settings_rules_version` | non-negative integer or numeric string | optional; invalid or out-of-range values fail strictly |
+| `settings_rules` | mapping | optional; parsed strictly in a single pass directly from `&Yaml` by the internal Crashgen Expectation Parser into `CrashgenSettingsRules`; non-string mapping keys and malformed nested rules fail fast with `Crashgen_Registry.<name>.settings_rules...` path context |
 
 `settings_rules` is the behavioral source of Crashgen Expectations. Recognized nested settings-rules keys from current source include:
 
@@ -245,25 +245,29 @@ Under legacy `schema_version: "1.x"` the value was decorated (`CLASSIC v9.1.0`);
 - `settings_rules.checks[].messages.pass`
 - `settings_rules.checks[].severity`
 
-Recognized predicate keys are `plugin_any`, `config_layout_is`, `crashgen_version_lt`, `all`, `any`, and `not`; omitted or malformed predicates default to always-applicable at the rule level. Supported action kinds are `notice_and_skip_remaining`, `notice`, and `issue`. Supported severities are `info`, `warning`, and `error`. Supported target types are `bool`, `int`, and `string`.
+Recognized predicate keys are `plugin_any`, `config_layout_is`, `crashgen_version_lt`, `all`, `any`, and `not`; an omitted `when` key defaults to always-applicable, while any present malformed or unrecognized predicate fails strictly. Supported action kinds are `notice_and_skip_remaining`, `notice`, and `issue`. Supported severities are `info`, `warning`, and `error`. Supported target types are `bool`, `int`, and `string`.
 
-`settings_rules.checks[].target.type` is the canonical YAML Data key for target value type. `settings_rules.checks[].target.value_type` is accepted as a compatibility alias by the shared parser, but first-party YAML Data should prefer `type`. Current precedence is:
+`settings_rules.checks[].target.type` is the canonical YAML Data key for target value type. `settings_rules.checks[].target.value_type` is accepted as a compatibility alias by the internal `&Yaml` parser, but first-party YAML Data should prefer `type`. Strict precedence ([ADR-0003](../adr/0003-autoscan-report-placement-yaml-data.md), [ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md)) is:
 
 1. valid `type`
-2. valid `value_type`
-3. default `bool`
+2. valid `value_type` (when `type` is absent)
+3. default `bool` (when both are absent)
+
+Any present `type` or `value_type` key holding an invalid or non-string value fails fast rather than falling back silently.
 
 `settings_rules.preflight[].action.placement` is the preferred Autoscan Report Placement key. `settings_rules.preflight[].action.bucket` remains a compatibility alias for older clients during the transition. Current shipped YAML dual-writes both keys when a non-default placement is required.
 
-Placement parse precedence is:
+Strict placement parse precedence is:
 
 1. valid `placement`
-2. valid `bucket`
-3. default `settings`
+2. valid `bucket` (when `placement` is absent)
+3. default `settings` (when both are absent)
+
+Any present `placement` or `bucket` key holding an invalid or non-string value fails fast rather than falling back silently.
 
 Accepted placement values are:
 
-- `settings` - default placement when omitted or malformed
+- `settings` - default placement when both keys are omitted
 - `error_information` - promotes the rendered notice or issue into the Autoscan Report `Error Information` section for placement-aware callers
 
 `Mods_CONF[]` entry shape (`ModConflictEntry`):
@@ -307,8 +311,8 @@ Deduplication: at parse time each pair is canonicalized to `(min(mod_a, mod_b), 
 
 | Key | Type / shape | Behavior |
 |---|---|---|
-| `any` | sequence of strings | reports the entry when at least one listed substring matches an installed plugin filename |
-| `all` | sequence of strings | reports the entry only when every listed substring matches an installed plugin filename |
+| `any` | non-empty sequence of non-empty strings | reports the entry when at least one listed substring matches an installed plugin filename; empty sequences fail strictly |
+| `all` | non-empty sequence of non-empty strings | reports the entry only when every listed substring matches an installed plugin filename; empty sequences fail strictly |
 
 `Mods_SOLU[]` entry shape (`ModSolutionEntry`):
 
@@ -324,14 +328,14 @@ Deduplication: at parse time each pair is canonicalized to `(min(mod_a, mod_b), 
 
 | Key | Type / shape | Behavior |
 |---|---|---|
-| `any` | sequence of strings | reports the entry when at least one listed substring matches an installed plugin filename |
-| `all` | sequence of strings | reports the entry only when every listed substring matches an installed plugin filename |
+| `any` | non-empty sequence of non-empty strings | reports the entry when at least one listed substring matches an installed plugin filename; empty sequences fail strictly |
+| `all` | non-empty sequence of non-empty strings | reports the entry only when every listed substring matches an installed plugin filename; empty sequences fail strictly |
 
 `exclude_when` currently supports one predicate:
 
 | Key | Type / shape | Behavior |
 |---|---|---|
-| `plugin_any` | sequence of strings | exclude when any of the listed plugins are present (case-insensitive) |
+| `plugin_any` | sequence of non-empty trimmed strings | exclude when any of the listed plugins are present (case-insensitive); items are trimmed and whitespace-only entries fail strictly |
 
 ### Ignore YAML
 

@@ -1,25 +1,27 @@
 //! Pure Rust YamlData business logic
 //!
-//! This module owns the parsed shape of CLASSIC YAML Data — it does **not**
-//! decide which files to read. Selecting Installed YAML Data (installed-update
-//! vs bundled candidates, compatibility gating, Local Ignore generation and
-//! recovery) belongs to [`crate::installed_yaml_data`]; deterministic
-//! caller-selected files belong to [`crate::explicit_yaml_data`]. Both hand
-//! their already-read documents to `YamlDataCore::build_from_yaml_documents`.
+//! This module owns the parsed shape of CLASSIC YAML Data (`YamlDataCore`,
+//! `ConfigError`, and structured domain model types) — it does **not** decide
+//! which files to read. Single-pass strict `&yaml_rust2::Yaml` role parsing
+//! lives in [`crate::yaml_role_parser`]; selecting Installed YAML Data
+//! (installed-update vs bundled candidates, compatibility gating, Local Ignore
+//! generation and recovery) belongs to [`crate::installed_yaml_data`];
+//! deterministic caller-selected files belong to [`crate::explicit_yaml_data`].
+//! Both parse each YAML Data role once into typed crate-internal records and
+//! assemble [`YamlDataCore`] through `YamlDataCore::from_parsed`.
 //!
 //! Achieves 15-30x faster configuration parsing than the former Python path by:
 //! 1. Using yaml-rust2 for parsing (vs ruamel.yaml)
 //! 2. Efficient memory representation
 
 use crate::CrashgenSettingsRules;
-use crate::crashgen_registry_yaml::parse_crashgen_registry;
-use classic_shared_core::yaml::YamlOperations;
-use classic_shared_core::yaml::{SettingsError, merge_yaml_documents, parse_yaml_content};
-use classic_version_registry_core::VersionRegistry;
-use std::collections::{HashMap, HashSet};
-use yaml_rust2::Yaml;
-
 use crate::game_data::canonical_game_data_name;
+use crate::yaml_role_parser::{
+    ParsedGameYaml, ParsedIgnoreYaml, ParsedMainYaml, parse_and_merge_yaml_content,
+    parse_game_yaml_for_content, parse_ignore_yaml_for_content, parse_main_yaml_for_content,
+};
+use classic_version_registry_core::VersionRegistry;
+use std::collections::HashMap;
 
 /// A single mod-conflict pair from the `Mods_CONF` YAML section.
 ///
@@ -177,519 +179,6 @@ pub struct CrashgenEntryRaw {
     pub settings_rules: Option<CrashgenSettingsRules>,
 }
 
-/// Parse the `Mods_CONF` top-level key from a game YAML document.
-///
-/// Reads a sequence of structured conflict-pair mappings and returns
-/// deduplicated `ModConflictEntry` values. Pairs are canonicalized to
-/// `(min, max)` order (case-insensitive) so that `(A, B)` and `(B, A)`
-/// are treated as the same logical conflict; the second occurrence is
-/// skipped with a warning log.
-fn parse_mods_conf(game_data: &Yaml) -> Vec<ModConflictEntry> {
-    let Some(entries) = game_data["Mods_CONF"].as_vec() else {
-        return Vec::new();
-    };
-
-    let mut result = Vec::with_capacity(entries.len());
-    let mut seen_pairs: HashSet<(String, String)> = HashSet::new();
-
-    for (index, entry_yaml) in entries.iter().enumerate() {
-        let Some(map) = entry_yaml.as_hash() else {
-            log::debug!(
-                "Skipping Mods_CONF[{}]: expected mapping, got {:?}",
-                index,
-                entry_yaml
-            );
-            continue;
-        };
-
-        let get_str = |key: &str| -> Option<String> {
-            map.iter()
-                .find_map(|(k, v)| (k.as_str() == Some(key)).then_some(v))
-                .and_then(Yaml::as_str)
-                .map(|s| s.trim().to_string())
-        };
-
-        let (mod_a, mod_b, name_a, name_b, description) = match (
-            get_str("mod_a"),
-            get_str("mod_b"),
-            get_str("name_a"),
-            get_str("name_b"),
-            get_str("description"),
-        ) {
-            (Some(a), Some(b), Some(na), Some(nb), Some(desc)) => (a, b, na, nb, desc),
-            _ => {
-                log::debug!(
-                    "Skipping Mods_CONF[{}]: missing required field(s) (mod_a, mod_b, name_a, name_b, description)",
-                    index
-                );
-                continue;
-            }
-        };
-
-        let fix = get_str("fix").filter(|value| !value.is_empty());
-        let link = get_str("link").filter(|value| !value.is_empty());
-
-        let canonical = {
-            let a_lower = mod_a.to_lowercase();
-            let b_lower = mod_b.to_lowercase();
-            if a_lower <= b_lower {
-                (a_lower, b_lower)
-            } else {
-                (b_lower, a_lower)
-            }
-        };
-
-        if !seen_pairs.insert(canonical.clone()) {
-            log::warn!(
-                "Skipping duplicate Mods_CONF[{}]: pair ({}, {}) already defined",
-                index,
-                mod_a,
-                mod_b
-            );
-            continue;
-        }
-
-        result.push(ModConflictEntry {
-            mod_a,
-            mod_b,
-            name_a,
-            name_b,
-            description,
-            fix,
-            link,
-        });
-    }
-
-    result
-}
-
-/// Parse the `Mods_CORE` YAML section into a `Vec<CoreModEntry>`.
-///
-/// Expects a YAML sequence of mappings, each with `detect`, `name`, and
-/// `description` (required), plus optional `gpu` and `exclude_when` fields.
-/// Malformed entries are skipped with a debug log.
-fn parse_mods_core(game_data: &Yaml) -> Vec<CoreModEntry> {
-    let Some(entries) = game_data["Mods_CORE"].as_vec() else {
-        return Vec::new();
-    };
-
-    let mut result = Vec::with_capacity(entries.len());
-
-    for (index, entry_yaml) in entries.iter().enumerate() {
-        let Some(map) = entry_yaml.as_hash() else {
-            log::debug!(
-                "Skipping Mods_CORE[{}]: expected mapping, got {:?}",
-                index,
-                entry_yaml
-            );
-            continue;
-        };
-
-        let get_str = |key: &str| -> Option<String> {
-            map.iter()
-                .find_map(|(k, v)| (k.as_str() == Some(key)).then_some(v))
-                .and_then(Yaml::as_str)
-                .map(|s| s.trim().to_string())
-        };
-
-        let (detect, name, description) = match (
-            get_str("detect"),
-            get_str("name"),
-            get_str("description"),
-        ) {
-            (Some(d), Some(n), Some(desc)) => (d, n, desc),
-            _ => {
-                log::debug!(
-                    "Skipping Mods_CORE[{}]: missing required field(s) (detect, name, description)",
-                    index
-                );
-                continue;
-            }
-        };
-
-        let gpu = get_str("gpu");
-        let gpu_mismatch_warning = get_str("gpu_mismatch_warning");
-
-        let exclude_when = map
-            .iter()
-            .find_map(|(k, v)| (k.as_str() == Some("exclude_when")).then_some(v))
-            .and_then(|ew| ew.as_hash())
-            .and_then(|ew_map| {
-                ew_map
-                    .iter()
-                    .find_map(|(k, v)| (k.as_str() == Some("plugin_any")).then_some(v))
-                    .and_then(Yaml::as_vec)
-                    .map(|items| {
-                        CoreModExclude::PluginAny(
-                            items
-                                .iter()
-                                .filter_map(|item| item.as_str().map(ToString::to_string))
-                                .collect(),
-                        )
-                    })
-            });
-
-        result.push(CoreModEntry {
-            detect,
-            name,
-            description,
-            gpu,
-            gpu_mismatch_warning,
-            exclude_when,
-        });
-    }
-
-    result
-}
-
-fn parse_structured_section_entries<'a>(
-    game_data: &'a Yaml,
-    section_name: &'static str,
-) -> Result<Option<&'a [Yaml]>, ConfigError> {
-    let section = &game_data[section_name];
-    match section {
-        Yaml::BadValue | Yaml::Null => Ok(None),
-        Yaml::Array(entries) => Ok(Some(entries.as_slice())),
-        Yaml::Hash(_) => Err(ConfigError::ParseError {
-            context: "Failed to parse game YAML".to_string(),
-            message: format!(
-                "{section_name} uses retired legacy map format; expected a YAML sequence of structured entries"
-            ),
-        }),
-        other => Err(ConfigError::ParseError {
-            context: "Failed to parse game YAML".to_string(),
-            message: format!(
-                "{section_name} must be a YAML sequence of structured entries, found {}",
-                yaml_node_kind(other)
-            ),
-        }),
-    }
-}
-
-fn parse_mod_check_entries(
-    game_data: &Yaml,
-    section_name: &'static str,
-) -> Result<Vec<ModSolutionEntry>, ConfigError> {
-    let Some(entries) = parse_structured_section_entries(game_data, section_name)? else {
-        return Ok(Vec::new());
-    };
-
-    let mut result = Vec::with_capacity(entries.len());
-
-    for (index, entry_yaml) in entries.iter().enumerate() {
-        let Some(map) = entry_yaml.as_hash() else {
-            log::debug!(
-                "Skipping {}[{}]: expected mapping, got {:?}",
-                section_name,
-                index,
-                entry_yaml
-            );
-            continue;
-        };
-
-        let get_str = |key: &str| -> Option<String> {
-            map.iter()
-                .find_map(|(k, v)| (k.as_str() == Some(key)).then_some(v))
-                .and_then(Yaml::as_str)
-                .map(|s| s.trim().to_string())
-        };
-
-        let get_string_list = |yaml: &Yaml| -> Vec<String> {
-            yaml.as_vec()
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(|item| item.as_str().map(|s| s.trim().to_string()))
-                        .filter(|item| !item.is_empty())
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-
-        let (id, name, description) = match (get_str("id"), get_str("name"), get_str("description"))
-        {
-            (Some(id), Some(name), Some(description)) => (id, name, description),
-            _ => {
-                log::debug!(
-                    "Skipping {}[{}]: missing required field(s) (id, name, description)",
-                    section_name,
-                    index
-                );
-                continue;
-            }
-        };
-
-        let criteria = map
-            .iter()
-            .find_map(|(k, v)| (k.as_str() == Some("criteria")).then_some(v))
-            .and_then(Yaml::as_hash)
-            .and_then(|criteria_map| {
-                let any = criteria_map
-                    .iter()
-                    .find_map(|(k, v)| (k.as_str() == Some("any")).then_some(v))
-                    .map(get_string_list)
-                    .filter(|values| !values.is_empty());
-                let all = criteria_map
-                    .iter()
-                    .find_map(|(k, v)| (k.as_str() == Some("all")).then_some(v))
-                    .map(get_string_list)
-                    .filter(|values| !values.is_empty());
-
-                match (any, all) {
-                    (Some(values), None) => Some(ModSolutionCriteria::Any(values)),
-                    (None, Some(values)) => Some(ModSolutionCriteria::All(values)),
-                    _ => None,
-                }
-            });
-
-        let Some(criteria) = criteria else {
-            log::debug!(
-                "Skipping {}[{}]: criteria must define exactly one non-empty group (`any` or `all`)",
-                section_name,
-                index
-            );
-            continue;
-        };
-
-        let exceptions = map
-            .iter()
-            .find_map(|(k, v)| (k.as_str() == Some("exceptions")).then_some(v))
-            .map(get_string_list)
-            .unwrap_or_default();
-
-        result.push(ModSolutionEntry {
-            id,
-            criteria,
-            exceptions,
-            name,
-            description,
-        });
-    }
-
-    Ok(result)
-}
-
-/// Parse the `Mods_FREQ` YAML section into a structured `Vec<ModSolutionEntry>`.
-fn parse_mods_freq(game_data: &Yaml) -> Result<Vec<ModSolutionEntry>, ConfigError> {
-    parse_mod_check_entries(game_data, "Mods_FREQ")
-}
-
-/// Parse the `Mods_SOLU` YAML section into a `Vec<ModSolutionEntry>`.
-fn parse_mods_solu(game_data: &Yaml) -> Result<Vec<ModSolutionEntry>, ConfigError> {
-    parse_mod_check_entries(game_data, "Mods_SOLU")
-}
-
-fn yaml_map_get<'a>(map: &'a yaml_rust2::yaml::Hash, key: &str) -> Option<&'a Yaml> {
-    map.iter()
-        .find_map(|(k, v)| (k.as_str() == Some(key)).then_some(v))
-}
-
-fn yaml_map_get_trimmed_string(map: &yaml_rust2::yaml::Hash, key: &str) -> Option<String> {
-    yaml_map_get(map, key)
-        .and_then(Yaml::as_str)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
-fn yaml_map_get_i32(map: &yaml_rust2::yaml::Hash, key: &str) -> Option<i32> {
-    match yaml_map_get(map, key) {
-        Some(Yaml::Integer(value)) => i32::try_from(*value).ok(),
-        Some(Yaml::String(value)) => value.trim().parse::<i32>().ok(),
-        _ => None,
-    }
-}
-
-fn yaml_map_get_string_vec(map: &yaml_rust2::yaml::Hash, key: &str) -> Vec<String> {
-    yaml_map_get(map, key)
-        .and_then(Yaml::as_vec)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Yaml::as_str)
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn yaml_node_kind(value: &Yaml) -> &'static str {
-    match value {
-        Yaml::Real(_) => "real",
-        Yaml::Integer(_) => "integer",
-        Yaml::String(_) => "string",
-        Yaml::Boolean(_) => "boolean",
-        Yaml::Array(_) => "sequence",
-        Yaml::Hash(_) => "mapping",
-        Yaml::Alias(_) => "alias",
-        Yaml::Null => "null",
-        Yaml::BadValue => "missing",
-    }
-}
-
-fn parse_suspect_rule_entries<'a>(
-    game_data: &'a Yaml,
-    section_name: &'static str,
-) -> Result<Option<&'a [Yaml]>, ConfigError> {
-    let section = &game_data[section_name];
-    match section {
-        Yaml::BadValue | Yaml::Null => Ok(None),
-        Yaml::Array(entries) => Ok(Some(entries.as_slice())),
-        Yaml::Hash(_) => Err(ConfigError::ParseError {
-            context: "Failed to parse game YAML".to_string(),
-            message: format!(
-                "{section_name} uses retired legacy map format; expected a YAML sequence of rule objects"
-            ),
-        }),
-        other => Err(ConfigError::ParseError {
-            context: "Failed to parse game YAML".to_string(),
-            message: format!(
-                "{section_name} must be a YAML sequence of rule objects, found {}",
-                yaml_node_kind(other)
-            ),
-        }),
-    }
-}
-
-fn parse_suspect_error_rules(game_data: &Yaml) -> Result<Vec<SuspectErrorRule>, ConfigError> {
-    let Some(entries) = parse_suspect_rule_entries(game_data, "Crashlog_Error_Check")? else {
-        return Ok(Vec::new());
-    };
-
-    let mut result = Vec::with_capacity(entries.len());
-
-    for (index, entry_yaml) in entries.iter().enumerate() {
-        let Some(map) = entry_yaml.as_hash() else {
-            log::debug!(
-                "Skipping Crashlog_Error_Check[{}]: expected mapping, got {:?}",
-                index,
-                entry_yaml
-            );
-            continue;
-        };
-
-        let (id, name, severity) = match (
-            yaml_map_get_trimmed_string(map, "id"),
-            yaml_map_get_trimmed_string(map, "name"),
-            yaml_map_get_i32(map, "severity"),
-        ) {
-            (Some(id), Some(name), Some(severity)) => (id, name, severity),
-            _ => {
-                log::debug!(
-                    "Skipping Crashlog_Error_Check[{}]: missing required field(s) (id, name, severity)",
-                    index
-                );
-                continue;
-            }
-        };
-
-        let main_error_contains_any = yaml_map_get_string_vec(map, "main_error_contains_any");
-        if main_error_contains_any.is_empty() {
-            log::debug!(
-                "Skipping Crashlog_Error_Check[{}]: main_error_contains_any must contain at least one string",
-                index
-            );
-            continue;
-        }
-
-        result.push(SuspectErrorRule {
-            id,
-            name,
-            severity,
-            main_error_contains_any,
-        });
-    }
-
-    Ok(result)
-}
-
-fn parse_stack_count_rules(items: &[Yaml]) -> Vec<SuspectStackCountRule> {
-    items
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            let Some(map) = item.as_hash() else {
-                log::debug!(
-                    "Skipping stack_contains_at_least[{}]: expected mapping, got {:?}",
-                    index,
-                    item
-                );
-                return None;
-            };
-
-            let substring = yaml_map_get_trimmed_string(map, "substring")?;
-            let count = match yaml_map_get(map, "count") {
-                Some(Yaml::Integer(value)) if *value > 0 => usize::try_from(*value).ok()?,
-                Some(Yaml::String(value)) => value
-                    .trim()
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|value| *value > 0)?,
-                _ => return None,
-            };
-
-            Some(SuspectStackCountRule { substring, count })
-        })
-        .collect()
-}
-
-fn parse_suspect_stack_rules(game_data: &Yaml) -> Result<Vec<SuspectStackRule>, ConfigError> {
-    let Some(entries) = parse_suspect_rule_entries(game_data, "Crashlog_Stack_Check")? else {
-        return Ok(Vec::new());
-    };
-
-    let mut result = Vec::with_capacity(entries.len());
-
-    for (index, entry_yaml) in entries.iter().enumerate() {
-        let Some(map) = entry_yaml.as_hash() else {
-            log::debug!(
-                "Skipping Crashlog_Stack_Check[{}]: expected mapping, got {:?}",
-                index,
-                entry_yaml
-            );
-            continue;
-        };
-
-        let (id, name, severity) = match (
-            yaml_map_get_trimmed_string(map, "id"),
-            yaml_map_get_trimmed_string(map, "name"),
-            yaml_map_get_i32(map, "severity"),
-        ) {
-            (Some(id), Some(name), Some(severity)) => (id, name, severity),
-            _ => {
-                log::debug!(
-                    "Skipping Crashlog_Stack_Check[{}]: missing required field(s) (id, name, severity)",
-                    index
-                );
-                continue;
-            }
-        };
-
-        let main_error_required_any = yaml_map_get_string_vec(map, "main_error_required_any");
-        let main_error_optional_any = yaml_map_get_string_vec(map, "main_error_optional_any");
-        let stack_contains_any = yaml_map_get_string_vec(map, "stack_contains_any");
-        let exclude_if_stack_contains_any =
-            yaml_map_get_string_vec(map, "exclude_if_stack_contains_any");
-        let stack_contains_at_least = yaml_map_get(map, "stack_contains_at_least")
-            .and_then(Yaml::as_vec)
-            .map(|items| parse_stack_count_rules(items))
-            .unwrap_or_default();
-
-        result.push(SuspectStackRule {
-            id,
-            name,
-            severity,
-            main_error_required_any,
-            main_error_optional_any,
-            stack_contains_any,
-            exclude_if_stack_contains_any,
-            stack_contains_at_least,
-        });
-    }
-
-    Ok(result)
-}
-
 fn get_crashgen_registry_entry<'a>(
     crashgen_registry: &'a HashMap<String, CrashgenEntryRaw>,
     entry_name: &str,
@@ -709,55 +198,6 @@ fn resolve_crashgen_ignore_fallback(
     get_crashgen_registry_entry(crashgen_registry, selected_crashgen)
         .or_else(|| get_crashgen_registry_entry(crashgen_registry, "default"))
         .map(|entry| entry.ignore_keys.clone())
-}
-
-fn map_settings_error(
-    parse_context: &str,
-    empty_context: &str,
-    error: SettingsError,
-) -> ConfigError {
-    match error {
-        SettingsError::YamlParseError { message, .. } => ConfigError::ParseError {
-            context: parse_context.to_string(),
-            message,
-        },
-        SettingsError::InvalidYamlStructure {
-            source,
-            index,
-            found,
-        } => ConfigError::ParseError {
-            context: parse_context.to_string(),
-            message: format!(
-                "Invalid YAML structure in {}: document {} must be a mapping, found {}",
-                source, index, found
-            ),
-        },
-        SettingsError::EmptyDocument { .. } => {
-            ConfigError::EmptyDocument(empty_context.to_string())
-        }
-    }
-}
-
-pub(crate) fn parse_and_merge_yaml_content(
-    source_label: &str,
-    empty_label: &str,
-    content: &str,
-) -> Result<Yaml, ConfigError> {
-    let docs = parse_yaml_content(source_label, content).map_err(|error| {
-        map_settings_error(
-            &format!("Failed to parse {source_label}"),
-            empty_label,
-            error,
-        )
-    })?;
-
-    merge_yaml_documents(source_label, &docs).map_err(|error| {
-        map_settings_error(
-            &format!("Failed to parse {source_label}"),
-            empty_label,
-            error,
-        )
-    })
 }
 
 /// The `YamlDataCore` structure represents the core data configuration for YAML-based game settings and diagnostics.
@@ -926,91 +366,60 @@ impl YamlDataCore {
         &self.game_root_name
     }
 
-    /// Build from already-parsed documents; metadata fallbacks read the supplied
-    /// `version_registry` only when `Game_Info.Main_Root_Name` is set.
-    pub(crate) fn build_from_yaml_documents(
-        main_data: &Yaml,
-        game_data: &Yaml,
-        ignore_data: &Yaml,
-        game: &str,
+    /// Assemble [`YamlDataCore`] directly from already-parsed typed role records with zero
+    /// second walk over raw YAML nodes.
+    pub(crate) fn from_parsed(
+        main: &ParsedMainYaml,
+        game: &ParsedGameYaml,
+        ignore: &ParsedIgnoreYaml,
+        game_name: &str,
         selected_game_version: &str,
         version_registry: &VersionRegistry,
-    ) -> Result<Self, ConfigError> {
-        let yaml_ops = YamlOperations::new();
-        let data_game = canonical_game_data_name(game);
-
-        let crashgen_ignore_is_configured = yaml_ops
-            .get_setting(game_data, "Game_Info.CRASHGEN_Ignore")
-            .is_some();
+    ) -> Self {
+        let data_game = canonical_game_data_name(game_name);
 
         let mut data = Self {
             // Main YAML values
-            classic_version: yaml_ops.get_string_value(main_data, "CLASSIC_Info.version", ""),
-            classic_version_date: yaml_ops.get_string_value(
-                main_data,
-                "CLASSIC_Info.version_date",
-                "",
-            ),
-            classic_records_list: yaml_ops.get_vec_value(main_data, "catch_log_records"),
-            autoscan_text: yaml_ops.get_string_value(
-                main_data,
-                &format!("CLASSIC_Interface.autoscan_text_{data_game}"),
-                "",
-            ),
+            classic_version: main.classic_version.clone(),
+            classic_version_date: main.classic_version_date.clone(),
+            classic_records_list: main.classic_records_list.clone(),
+            autoscan_text: main
+                .autoscan_text_by_game
+                .get(data_game)
+                .cloned()
+                .unwrap_or_default(),
+            mods_plugin_limit: main.mods_plugin_limit.clone(),
 
             // Game YAML values
-            classic_game_hints: yaml_ops.get_vec_value(game_data, "Game_Hints"),
-
-            // Crashgen config (from Game_Info first; registry fallback is applied after extraction)
-            crashgen_name: yaml_ops.get_string_value(game_data, "Game_Info.CRASHGEN_LogName", ""),
-            crashgen_ignore: yaml_ops.get_vec_value(game_data, "Game_Info.CRASHGEN_Ignore"),
-            game_root_name: yaml_ops.get_string_value(game_data, "Game_Info.Main_Root_Name", ""),
-
-            crashgen_latest_og: yaml_ops.get_string_value(
-                game_data,
-                "Game_Info.CRASHGEN_LatestVer",
-                "",
-            ),
-            warn_noplugins: yaml_ops.get_string_value(
-                game_data,
-                "Warnings_CRASHGEN.Warn_NOPlugins",
-                "",
-            ),
-            warn_outdated: yaml_ops.get_string_value(
-                game_data,
-                "Warnings_CRASHGEN.Warn_Outdated",
-                "",
-            ),
-            mods_plugin_limit: yaml_ops.get_string_value(
-                main_data,
-                "Mods_Warn.Mods_Plugin_Limit",
-                "",
-            ),
-            xse_acronym: yaml_ops.get_string_value(game_data, "Game_Info.XSE_Acronym", ""),
-            game_ignore_plugins: yaml_ops.get_vec_value(game_data, "Crashlog_Plugins_Exclude"),
-            game_ignore_records: yaml_ops.get_vec_value(game_data, "Crashlog_Records_Exclude"),
-            suspect_error_rules: parse_suspect_error_rules(game_data)?,
-            suspect_stack_rules: parse_suspect_stack_rules(game_data)?,
-            game_mods_conf: parse_mods_conf(game_data),
-            game_mods_core: parse_mods_core(game_data),
-            game_mods_freq: parse_mods_freq(game_data)?,
-            game_mods_solu: parse_mods_solu(game_data)?,
-            game_version: yaml_ops.get_string_value(game_data, "Game_Info.GameVersion", ""),
+            classic_game_hints: game.classic_game_hints.clone(),
+            crashgen_name: game.crashgen_name.clone(),
+            crashgen_ignore: game.crashgen_ignore.clone(),
+            game_root_name: game.game_root_name.clone(),
+            crashgen_latest_og: game.crashgen_latest_og.clone(),
+            warn_noplugins: game.warn_noplugins.clone(),
+            warn_outdated: game.warn_outdated.clone(),
+            xse_acronym: game.xse_acronym.clone(),
+            game_ignore_plugins: game.game_ignore_plugins.clone(),
+            game_ignore_records: game.game_ignore_records.clone(),
+            suspect_error_rules: game.suspect_error_rules.clone(),
+            suspect_stack_rules: game.suspect_stack_rules.clone(),
+            game_mods_conf: game.game_mods_conf.clone(),
+            game_mods_core: game.game_mods_core.clone(),
+            game_mods_freq: game.game_mods_freq.clone(),
+            game_mods_solu: game.game_mods_solu.clone(),
+            game_version: game.game_version.clone(),
+            crashgen_registry: game.crashgen_registry.clone(),
 
             // Ignore YAML values
-            ignore_list: yaml_ops
-                .get_vec_value(ignore_data, &format!("CLASSIC_Ignore_{data_game}")),
-
-            // Per-crashgen registry (game YAML)
-            crashgen_registry: parse_crashgen_registry(game_data),
+            ignore_list: ignore.ignore_list.clone(),
         };
 
         data.apply_metadata_fallbacks(
             selected_game_version,
-            crashgen_ignore_is_configured,
+            game.crashgen_ignore_is_configured,
             version_registry,
         );
-        Ok(data)
+        data
     }
 
     fn apply_metadata_fallbacks(
@@ -1119,49 +528,37 @@ impl YamlDataCore {
         game: String,
         selected_game_version: String,
     ) -> Result<Self, ConfigError> {
-        let main_data = parse_and_merge_yaml_content("main YAML", "Main YAML", main_content)?;
-        let game_data = parse_and_merge_yaml_content("game YAML", "Game YAML", game_content)?;
-        let ignore_data =
-            parse_and_merge_yaml_content("ignore YAML", "Ignore YAML", ignore_content)?;
+        let data_game = canonical_game_data_name(&game);
 
-        let parsed_registry = VersionRegistry::from_parsed_yaml(&main_data).map_err(|source| {
-            ConfigError::ParseError {
-                context: "Failed to parse Version_Registry in main YAML".to_string(),
-                message: source.to_string(),
-            }
-        })?;
-        let version_registry = parsed_registry
-            .as_ref()
+        let main_yaml = parse_and_merge_yaml_content("main YAML", "Main YAML", main_content)?;
+        let parsed_main = parse_main_yaml_for_content(&main_yaml)?;
+
+        let game_yaml = parse_and_merge_yaml_content("game YAML", "Game YAML", game_content)?;
+        let parsed_game = parse_game_yaml_for_content(&game_yaml)?;
+
+        let ignore_yaml =
+            parse_and_merge_yaml_content("ignore YAML", "Ignore YAML", ignore_content)?;
+        let parsed_ignore = parse_ignore_yaml_for_content(&ignore_yaml, data_game)?;
+
+        let version_registry = parsed_main
+            .version_registry
+            .as_deref()
             .unwrap_or_else(|| VersionRegistry::embedded());
 
-        Self::build_from_yaml_documents(
-            &main_data,
-            &game_data,
-            &ignore_data,
+        Ok(Self::from_parsed(
+            &parsed_main,
+            &parsed_game,
+            &parsed_ignore,
             &game,
             &selected_game_version,
             version_registry,
-        )
+        ))
     }
 }
 
 /// Configuration error types
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    /// Invalid input parameters provided to configuration loading
-    #[error("Invalid input: {0}")]
-    InvalidInput(String),
-
-    /// I/O error occurred while reading configuration files
-    #[error("{context}: {source}")]
-    IOError {
-        /// Contextual information about which file operation failed
-        context: String,
-        /// The underlying I/O error
-        #[source]
-        source: std::io::Error,
-    },
-
     /// Error parsing YAML configuration content
     #[error("{context}: {message}")]
     ParseError {

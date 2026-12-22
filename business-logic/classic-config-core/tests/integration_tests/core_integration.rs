@@ -3,9 +3,6 @@
 //! These tests verify cross-component workflows involving configuration loading,
 //! YAML parsing, and the interaction between classic-yaml-core and classic-config-core.
 
-// `#[tokio::test]` expands to a runtime builder that clippy.toml's single-runtime guard cannot skip.
-#![allow(clippy::disallowed_methods)]
-
 use classic_config_core::{
     ConfigError, ExplicitYamlDataLoadError, ExplicitYamlDataRequest, ExplicitYamlDataRole,
     YamlDataCore, load_explicit_yaml_data,
@@ -410,8 +407,8 @@ mod error_handling_workflows {
     /// The positional loader this replaced reported one untyped `IOError` no
     /// matter which of the three files was absent. The retained explicit seam
     /// names the role, which is what a tooling caller needs to fix its input.
-    #[tokio::test]
-    async fn test_missing_file_error() {
+    #[test]
+    fn test_missing_file_error() {
         let temp_dir = tempdir().expect("Failed to create temp dir");
         let main_path = temp_dir.path().join("main.yaml");
         fs::write(&main_path, explicit_main_yaml()).expect("Failed to write main YAML");
@@ -425,8 +422,7 @@ mod error_handling_workflows {
             ignore_path: temp_dir.path().join("absent-ignore.yaml"),
             game: GameId::Fallout4,
             selected_game_version: "auto".to_string(),
-        })
-        .await;
+        });
 
         match result {
             Err(ExplicitYamlDataLoadError::Read { role, path, .. }) => {
@@ -513,10 +509,9 @@ mod error_handling_workflows {
 // ============================================================================
 // Explicit-File Loading Tests
 //
-// The removed positional loader read its three files with `tokio::join!`, so
-// these cases used to be framed as "parallel loading". The retained
-// deterministic seam is `load_explicit_yaml_data`; what still matters is that
-// concurrent loads stay independent and that multi-document files merge.
+// `load_explicit_yaml_data` is the synchronous deterministic seam for
+// caller-selected files; these cases verify multi-document merging and that
+// concurrent loads across threads stay independent.
 // ============================================================================
 
 mod explicit_file_loading {
@@ -524,8 +519,8 @@ mod explicit_file_loading {
 
     /// Each of the three files may carry several `---` documents, which merge
     /// within that file before the roles are assembled.
-    #[tokio::test]
-    async fn test_explicit_load_merges_multiple_documents_per_file() {
+    #[test]
+    fn test_explicit_load_merges_multiple_documents_per_file() {
         let temp_dir = tempdir().expect("Failed to create temp dir");
         let main_path = temp_dir.path().join("main.yaml");
         let game_path = temp_dir.path().join("game.yaml");
@@ -582,7 +577,6 @@ mod explicit_file_loading {
             game: GameId::Fallout4,
             selected_game_version: "auto".to_string(),
         })
-        .await
         .expect("explicit loading should merge multiple documents per file");
 
         let config = snapshot.yaml_data();
@@ -596,8 +590,8 @@ mod explicit_file_loading {
 
     /// Concurrent explicit loads of the same files each produce an independent
     /// snapshot; nothing is shared or cached across them.
-    #[tokio::test]
-    async fn test_concurrent_explicit_loading() {
+    #[test]
+    fn test_concurrent_explicit_loading() {
         let temp_dir = tempdir().expect("Failed to create temp dir");
         let main_path = temp_dir.path().join("main.yaml");
         let game_path = temp_dir.path().join("game.yaml");
@@ -617,15 +611,13 @@ mod explicit_file_loading {
                 game: GameId::Fallout4,
                 selected_game_version: "auto".to_string(),
             };
-            handles.push(tokio::spawn(async move {
-                load_explicit_yaml_data(request).await
-            }));
+            handles.push(std::thread::spawn(move || load_explicit_yaml_data(request)));
         }
 
         for handle in handles {
             let snapshot = handle
-                .await
-                .expect("Task should complete")
+                .join()
+                .expect("Thread should complete")
                 .expect("explicit load should succeed");
             assert_eq!(snapshot.yaml_data().classic_version, "9.1.0");
             assert_eq!(snapshot.yaml_data().xse_acronym, "F4SE");

@@ -332,7 +332,7 @@ Contributor rule: if you extend this crate, keep it runtime-agnostic and compati
 ## Related Crates And Integration Points
 
 - [`classic-shared-core`](classic-shared-core.md#generic-yaml-yaml) - `GameId` and `YamlOperations` used during YAML extraction
-- [`classic-config-core`](classic-config-core.md) - validates `Version_Registry` inside `validate_main`, owns `Arc<VersionRegistry>` on `InstalledYamlDataSnapshot` and `ExplicitYamlDataSnapshot`, and exposes `load_installed_version_registry*`
+- [`classic-config-core`](classic-config-core.md) - validates `Version_Registry` during single-pass strict Main YAML Data parsing, owns `Arc<VersionRegistry>` on `InstalledYamlDataSnapshot` and `ExplicitYamlDataSnapshot`, and exposes `load_installed_version_registry*`
 - [`classic-scangame-core`](classic-scangame-core.md) and [`classic-scan-launch`](classic-scan-launch.md) - load Installation Root registries via `classic-config-core` (fail-soft to `embedded()`) for Game Setup Intake, XSE Folder/log resolution, and FCX launch context
 - [`classic-scanlog-core`](classic-scanlog-core.md) - threads the snapshot-owned `VersionRegistry` through scan intake, `crash_log_document::parse`, and Crashgen floor/exception checks
 - `classic-iced` - calls `VersionRegistry::embedded().resolve_executable_name(...)` for stateless Settings view executable hints

@@ -329,23 +329,201 @@ fn test_from_yaml_content_preserves_quoted_hex_markers_in_stack_rules() {
 }
 
 #[test]
-fn test_from_yaml_content_skips_zero_string_stack_count_rules() {
+fn test_from_yaml_content_rejects_zero_string_stack_count_rules() {
     let game_yaml = minimal_game_yaml().replacen("count: 2", "count: \"0\"", 1);
 
-    let config = YamlDataCore::from_yaml_content(
+    let err = YamlDataCore::from_yaml_content(
         minimal_main_yaml(),
         &game_yaml,
         minimal_ignore_yaml(),
         "Fallout4".to_string(),
         "auto".to_string(),
     )
-    .unwrap();
+    .expect_err("zero string stack count must be rejected strictly");
 
-    assert!(
-        config.suspect_stack_rules[0]
-            .stack_contains_at_least
-            .is_empty()
+    match err {
+        ConfigError::ParseError { context, message } => {
+            assert_eq!(context, "Failed to parse game YAML");
+            assert!(
+                message.contains("Crashlog_Stack_Check[0].stack_contains_at_least[0].count"),
+                "unexpected error message: {message}"
+            );
+        }
+        other => panic!("expected ConfigError::ParseError, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_from_yaml_content_rejects_empty_mod_solution_criteria_sequences() {
+    let empty_freq_any =
+        minimal_game_yaml().replacen("      any:\n        - FreqMod", "      any: []", 1);
+    let err = YamlDataCore::from_yaml_content(
+        minimal_main_yaml(),
+        &empty_freq_any,
+        minimal_ignore_yaml(),
+        "Fallout4".to_string(),
+        "auto".to_string(),
+    )
+    .expect_err("empty Mods_FREQ criteria.any must be rejected");
+    assert!(matches!(
+        err,
+        ConfigError::ParseError { ref message, .. } if message.contains("Mods_FREQ[0].criteria.any")
+    ));
+
+    let empty_solu_all =
+        minimal_game_yaml().replacen("      any:\n        - SoluMod", "      all: []", 1);
+    let err = YamlDataCore::from_yaml_content(
+        minimal_main_yaml(),
+        &empty_solu_all,
+        minimal_ignore_yaml(),
+        "Fallout4".to_string(),
+        "auto".to_string(),
+    )
+    .expect_err("empty Mods_SOLU criteria.all must be rejected");
+    assert!(matches!(
+        err,
+        ConfigError::ParseError { ref message, .. } if message.contains("Mods_SOLU[0].criteria.all")
+    ));
+}
+
+#[test]
+fn test_from_yaml_content_rejects_empty_error_check_main_error_contains_any() {
+    let empty_error_criteria = minimal_game_yaml().replacen(
+        "    main_error_contains_any:\n      - \"Error description 1\"",
+        "    main_error_contains_any: []",
+        1,
     );
+
+    let err = YamlDataCore::from_yaml_content(
+        minimal_main_yaml(),
+        &empty_error_criteria,
+        minimal_ignore_yaml(),
+        "Fallout4".to_string(),
+        "auto".to_string(),
+    )
+    .expect_err("empty Crashlog_Error_Check.main_error_contains_any must be rejected");
+    assert!(matches!(
+        err,
+        ConfigError::ParseError { ref message, .. }
+            if message.contains("Crashlog_Error_Check[0].main_error_contains_any")
+    ));
+}
+
+#[test]
+fn test_from_yaml_content_trims_and_validates_mods_core_exclude_when_plugin_any() {
+    let padded_game_yaml = minimal_game_yaml().replacen(
+        "plugin_any: [SomeWorldspace.esm]",
+        "plugin_any: [\"  SomeWorldspace.esm  \"]",
+        1,
+    );
+    let config = YamlDataCore::from_yaml_content(
+        minimal_main_yaml(),
+        &padded_game_yaml,
+        minimal_ignore_yaml(),
+        "Fallout4".to_string(),
+        "auto".to_string(),
+    )
+    .expect("padded non-empty exclude_when.plugin_any entries should be trimmed");
+    assert_eq!(
+        config.game_mods_core[2].exclude_when,
+        Some(CoreModExclude::PluginAny(vec![
+            "SomeWorldspace.esm".to_string()
+        ]))
+    );
+
+    let blank_game_yaml = minimal_game_yaml().replacen(
+        "plugin_any: [SomeWorldspace.esm]",
+        "plugin_any: [\"   \"]",
+        1,
+    );
+    let err = YamlDataCore::from_yaml_content(
+        minimal_main_yaml(),
+        &blank_game_yaml,
+        minimal_ignore_yaml(),
+        "Fallout4".to_string(),
+        "auto".to_string(),
+    )
+    .expect_err("whitespace-only exclude_when.plugin_any entries must be rejected");
+    assert!(matches!(
+        err,
+        ConfigError::ParseError { ref message, .. }
+            if message.contains("Mods_CORE[2].exclude_when.plugin_any")
+    ));
+}
+
+#[test]
+fn test_from_yaml_content_deduplicates_mods_conf_pairs_case_insensitively() {
+    let duplicate_conf_game = minimal_game_yaml().replacen(
+        "    fix: \"Remove one.\"",
+        concat!(
+            "    fix: \"Remove one.\"\n",
+            "  - mod_a: MODB\n",
+            "    mod_b: moda\n",
+            "    name_a: Mod B\n",
+            "    name_b: Mod A\n",
+            "    description: \"Duplicate reversed pair\"",
+        ),
+        1,
+    );
+
+    let config = YamlDataCore::from_yaml_content(
+        minimal_main_yaml(),
+        &duplicate_conf_game,
+        minimal_ignore_yaml(),
+        "Fallout4".to_string(),
+        "auto".to_string(),
+    )
+    .expect("duplicate Mods_CONF pairs must remain non-fatal");
+    assert_eq!(config.game_mods_conf.len(), 1);
+    assert_eq!(config.game_mods_conf[0].mod_a, "modA");
+    assert_eq!(config.game_mods_conf[0].mod_b, "modB");
+}
+
+#[test]
+fn test_from_yaml_content_strictly_rejects_malformed_structured_entries() {
+    let cases = [
+        (
+            "Mods_CONF malformed fix",
+            minimal_game_yaml().replacen("fix: \"Remove one.\"", "fix: \"   \"", 1),
+            "Mods_CONF[0].fix",
+        ),
+        (
+            "Mods_CORE missing description",
+            minimal_game_yaml().replacen("    description: \"Core mod B\"\n", "", 1),
+            "Mods_CORE[0].description",
+        ),
+        (
+            "Mods_FREQ non-string criteria item",
+            minimal_game_yaml().replacen("- FreqMod", "- 42", 1),
+            "Mods_FREQ[0].criteria.any",
+        ),
+        (
+            "Crashlog_Error_Check invalid severity",
+            minimal_game_yaml().replacen("severity: 4", "severity: high", 1),
+            "Crashlog_Error_Check[0].severity",
+        ),
+    ];
+
+    for (label, game_yaml, expected_fragment) in cases {
+        let err = YamlDataCore::from_yaml_content(
+            minimal_main_yaml(),
+            &game_yaml,
+            minimal_ignore_yaml(),
+            "Fallout4".to_string(),
+            "auto".to_string(),
+        )
+        .expect_err(&format!("case `{label}` must not succeed"));
+        match err {
+            ConfigError::ParseError { context, message } => {
+                assert_eq!(context, "Failed to parse game YAML", "case `{label}`");
+                assert!(
+                    message.contains(expected_fragment),
+                    "case `{label}` expected `{expected_fragment}` in `{message}`"
+                );
+            }
+            other => panic!("case `{label}` expected ParseError, got {other:?}"),
+        }
+    }
 }
 
 #[test]
@@ -1125,14 +1303,6 @@ fn test_yamldata_debug_format() {
 // ============================================================
 
 #[test]
-fn test_config_error_invalid_input_display() {
-    let err = ConfigError::InvalidInput("test message".to_string());
-    let display = format!("{}", err);
-    assert!(display.contains("Invalid input"));
-    assert!(display.contains("test message"));
-}
-
-#[test]
 fn test_config_error_empty_document_display() {
     let err = ConfigError::EmptyDocument("Main YAML".to_string());
     let display = format!("{}", err);
@@ -1149,17 +1319,6 @@ fn test_config_error_parse_error_display() {
     let display = format!("{}", err);
     assert!(display.contains("Failed to parse game YAML"));
     assert!(display.contains("document 1 must be a mapping"));
-}
-
-#[test]
-fn test_config_error_io_error_display() {
-    let io_err = std::io::Error::new(std::io::ErrorKind::NotFound, "file not found");
-    let err = ConfigError::IOError {
-        context: "Failed to read config".to_string(),
-        source: io_err,
-    };
-    let display = format!("{}", err);
-    assert!(display.contains("Failed to read config"));
 }
 
 #[test]
@@ -1205,4 +1364,43 @@ Game_Info:
     assert_eq!(config.xse_acronym, "CF4SE");
     assert_eq!(config.crashgen_name, "CustomCrashgen");
     assert_eq!(config.crashgen_latest_og, "9.8.7");
+}
+
+#[test]
+fn test_from_yaml_content_rejects_invalid_crashgen_registry_settings_rules_with_parse_error() {
+    let invalid_game = r#"
+Game_Info:
+  Main_Root_Name: "Fallout 4"
+Crashgen_Registry:
+  "Buffout 4":
+    settings_rules:
+      preflight:
+        - id: bad_placement
+          action:
+            placement: not_a_valid_placement
+            bucket: error_information
+            message: "invalid placement"
+"#;
+
+    let error = YamlDataCore::from_yaml_content(
+        minimal_main_yaml(),
+        invalid_game,
+        minimal_ignore_yaml(),
+        "Fallout4".to_string(),
+        "auto".to_string(),
+    )
+    .expect_err("invalid Crashgen_Registry.settings_rules must fail with ConfigError::ParseError");
+
+    match error {
+        ConfigError::ParseError { context, message } => {
+            assert_eq!(context, "Failed to parse game YAML");
+            assert!(
+                message.contains(
+                    "Crashgen_Registry.Buffout 4.settings_rules.preflight[0].action.placement"
+                ),
+                "unexpected error message: {message}"
+            );
+        }
+        other => panic!("expected ConfigError::ParseError, got {other:?}"),
+    }
 }
