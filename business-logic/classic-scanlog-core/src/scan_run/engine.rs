@@ -1,24 +1,24 @@
 //! Private execution engine for Crash Log Scan Runs.
 //!
-//! Depends strictly one-way on `types`, `intake`, and `executor` (plus `test_support`
-//! under `#[cfg(test)]`), operating directly on `types::Request`, `types::Event`,
-//! `types::LogResult`, `types::SettledRunResult`, `types::InfrastructureError`,
-//! and `types::Cancellation` without shadow structs or translation glue.
+//! Depends strictly one-way on `types`, `intake`, `discovery`, and `executor` (plus
+//! `test_support` under `#[cfg(test)]`), operating directly on `types::Request`,
+//! `types::Event`, `types::LogResult`, `types::SettledRunResult`,
+//! `types::InfrastructureError`, and `types::Cancellation` without shadow structs or
+//! translation glue.
 
+use super::discovery::{discover_scan_source, discovery_relevant_path};
 use super::executor::ScanRunExecutor;
-use super::intake::{CrashLogScanIntake, CrashLogScanOptions, ScanReadyAnalysis};
+use super::intake::{CrashLogScanOptions, ScanIntakeReadiness, ScanReadyAnalysis};
 use super::types::{
-    Cancellation, Configuration, CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource,
-    CrashLogScanRejectedInput, CrashLogScanSetupCheck, CrashLogScanSetupContext,
-    CrashLogScanSetupPathUpdate, CrashLogScanSetupResult, Event, InfrastructureError,
-    InfrastructureErrorStage, InstalledYamlDataRunData, LocalIgnoreRecoveryDecision,
-    LogDisposition, LogEvent, LogResult, Observer, ObserverDeliveryFailure, ObserverFailurePolicy,
-    Request, ResumeError, RunStatus, SettledRunResult, StandardUnsolvedLogsIntent,
-    project_local_ignore_reset_conflict, project_local_ignore_reset_error,
+    Cancellation, Configuration, CrashLogScanDiscoveryResult, CrashLogScanSetupContext,
+    CrashLogScanSetupResult, Event, InfrastructureError, InfrastructureErrorStage,
+    InstalledYamlDataRunData, LocalIgnoreRecoveryDecision, LogDisposition, LogEvent, LogResult,
+    Observer, ObserverDeliveryFailure, ObserverFailurePolicy, Request, ResumeError, RunStatus,
+    SettledRunResult, StandardUnsolvedLogsIntent, project_local_ignore_reset_conflict,
+    project_local_ignore_reset_error,
 };
 use crate::error::{Result, ScanLogError};
-use crate::log_collection::{LogCollector, resolve_targeted_inputs_excluding_simplified_logs};
-use crate::simplified_logs::{is_inside_simplified_logs, simplified_logs_directory};
+use crate::simplified_logs::simplified_logs_directory;
 use crate::{ConfigIssue, ScanProgressPhase};
 #[cfg(test)]
 use classic_config_core::{
@@ -30,7 +30,6 @@ use classic_config_core::{
     LocalIgnoreResetOutcome, load_installed_version_registry_or_embedded, load_installed_yaml_data,
 };
 use classic_database_core::FormIdValueLookup;
-use classic_scangame_core::resolve_xse_folder_for_scan_with_registry;
 use classic_scangame_core::{
     GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult, check_fcx_config_issues,
 };
@@ -95,22 +94,28 @@ impl<'observer, 'control> ObserverDispatch<'observer, 'control> {
     }
 }
 
-/// Prepared execution state shared by initial Ready runs and recovery continuations.
-pub(super) struct PreparedRun {
-    ready: ScanReadyAnalysis,
+/// Run-scoped context shared between a prepared Ready run and a paused recovery continuation.
+struct PreparedRunContext {
     discovery: CrashLogScanDiscoveryResult,
     setup: Option<Arc<CrashLogScanSetupResult>>,
-    installed_yaml_data: InstalledYamlDataRunData,
     unsolved_logs: Option<StandardUnsolvedLogsIntent>,
     max_concurrent: Option<usize>,
     #[cfg(test)]
     test_hooks: ScanRunTestHooks,
 }
 
+/// Prepared execution state shared by initial Ready runs and recovery continuations.
+pub(super) struct PreparedRun {
+    ready: ScanReadyAnalysis,
+    installed_yaml_data: InstalledYamlDataRunData,
+    context: PreparedRunContext,
+}
+
 /// Private state retained behind one opaque, process-local continuation.
 pub(super) struct PreparedContinuation {
     recovery_plan: LocalIgnoreRecoveryPlan,
-    prepared: PreparedRun,
+    readiness: ScanIntakeReadiness,
+    context: PreparedRunContext,
 }
 
 /// Opaque, process-local, non-cloneable continuation for one paused scan run.
@@ -179,12 +184,13 @@ impl CrashLogScanRunContinuation {
             .ok_or(ResumeError::ContinuationConsumed)?;
 
         if cancellation.is_cancelled() {
-            return Ok(cancelled_after_discovery(state.prepared.discovery, None));
+            return Ok(cancelled_after_discovery(state.context.discovery, None));
         }
 
         let PreparedContinuation {
             recovery_plan,
-            mut prepared,
+            readiness,
+            context,
         } = state;
         let (snapshot, installed_yaml_data, reset_completed) = match decision {
             LocalIgnoreRecoveryDecision::ProceedWithoutIgnore => {
@@ -194,7 +200,7 @@ impl CrashLogScanRunContinuation {
             }
             LocalIgnoreRecoveryDecision::ResetToDefault => {
                 #[cfg(test)]
-                prepared
+                context
                     .test_hooks
                     .enter_local_ignore_reset_critical_section();
                 match recovery_plan.reset_to_default() {
@@ -221,16 +227,17 @@ impl CrashLogScanRunContinuation {
             // Carry the reset receipt into the cancelled result so frontends can still tell the
             // user what changed and where the backup went.
             return Ok(cancelled_after_discovery(
-                prepared.discovery,
+                context.discovery,
                 Some(installed_yaml_data),
             ));
         }
 
-        let snapshot = Arc::new(snapshot);
-        prepared
-            .ready
-            .apply_recovered_installed_yaml_data_snapshot(snapshot);
-        prepared.installed_yaml_data = installed_yaml_data;
+        let ready = readiness.into_scan_ready(Arc::new(snapshot));
+        let prepared = PreparedRun {
+            ready,
+            installed_yaml_data,
+            context,
+        };
 
         let mut dispatch = ObserverDispatch::new(observer, observer_failure_policy, cancellation);
         let run_outcome = execute_prepared_scan_run(prepared, cancellation, &mut dispatch).await;
@@ -442,74 +449,55 @@ async fn execute_validated(
         )
     })?;
 
+    let readiness = ScanIntakeReadiness::prepare(
+        &configuration.installation_root,
+        configuration.game.as_str(),
+        &configuration.game_version,
+        options,
+        &scan_facts,
+    )
+    .map_err(|error| {
+        InfrastructureError::new(
+            InfrastructureErrorStage::Intake,
+            intake_path,
+            error.to_string(),
+        )
+    })?;
+
+    let context = PreparedRunContext {
+        discovery,
+        setup: setup.map(Arc::new),
+        unsolved_logs,
+        max_concurrent: configuration.max_concurrent,
+        #[cfg(test)]
+        test_hooks,
+    };
+
     match installed_outcome {
         InstalledYamlDataLoadOutcome::Ready(snapshot) => {
             let snapshot = Arc::new(snapshot);
             let installed_yaml_data = InstalledYamlDataRunData::from_snapshot(&snapshot);
-            let ready = CrashLogScanIntake::from_installed_yaml_data(
-                snapshot,
-                configuration.installation_root,
-                configuration.game_version,
-                options,
-            )
-            .with_scan_facts(scan_facts)
-            .prepare()
-            .map_err(|error| {
-                InfrastructureError::new(
-                    InfrastructureErrorStage::Intake,
-                    intake_path,
-                    error.to_string(),
-                )
-            })?;
+            let ready = readiness.into_scan_ready(snapshot);
             let prepared = PreparedRun {
                 ready,
-                discovery,
-                setup: setup.map(Arc::new),
                 installed_yaml_data,
-                unsolved_logs,
-                max_concurrent: configuration.max_concurrent,
-                #[cfg(test)]
-                test_hooks,
+                context,
             };
             let result = execute_prepared_scan_run(prepared, cancellation, dispatch).await?;
             Ok((result, None))
         }
         InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(recovery_plan) => {
             let installed_yaml_data = InstalledYamlDataRunData::from_recovery_plan(&recovery_plan);
-            let ready = CrashLogScanIntake::from_recovery_snapshot(
-                recovery_plan.snapshot_for_scan_preparation(),
-                configuration.installation_root,
-                configuration.game_version,
-                options,
-            )
-            .with_scan_facts(scan_facts)
-            .prepare()
-            .map_err(|error| {
-                InfrastructureError::new(
-                    InfrastructureErrorStage::Intake,
-                    intake_path,
-                    error.to_string(),
-                )
-            })?;
-            let prepared = PreparedRun {
-                ready,
-                discovery,
-                setup: setup.map(Arc::new),
-                installed_yaml_data,
-                unsolved_logs,
-                max_concurrent: configuration.max_concurrent,
-                #[cfg(test)]
-                test_hooks,
-            };
             let paused = local_ignore_recovery_required_result(
-                prepared.discovery.clone(),
-                prepared.setup.as_deref().cloned(),
-                prepared.installed_yaml_data.clone(),
+                context.discovery.clone(),
+                context.setup.as_deref().cloned(),
+                installed_yaml_data,
             );
             let continuation = CrashLogScanRunContinuation::new(
                 PreparedContinuation {
                     recovery_plan,
-                    prepared,
+                    readiness,
+                    context,
                 },
                 cancellation.clone(),
             );
@@ -548,13 +536,16 @@ async fn execute_prepared_scan_run(
 ) -> std::result::Result<SettledRunResult, InfrastructureError> {
     let PreparedRun {
         ready,
-        discovery,
-        setup,
         installed_yaml_data,
-        unsolved_logs,
-        max_concurrent,
-        #[cfg(test)]
-        test_hooks,
+        context:
+            PreparedRunContext {
+                discovery,
+                setup,
+                unsolved_logs,
+                max_concurrent,
+                #[cfg(test)]
+                test_hooks,
+            },
     } = prepared;
     let database_path = ready.formid_readiness().database_paths().first().cloned();
     #[cfg(test)]
@@ -578,7 +569,7 @@ async fn execute_prepared_scan_run(
     });
 
     let logs = run_scheduled(
-        &ready,
+        ready,
         setup.clone(),
         discovery.accepted_logs.clone(),
         unsolved_logs.as_ref(),
@@ -634,14 +625,6 @@ fn load_installed_yaml_data_for_run(
     load_installed_yaml_data_with_env(request, yaml_cache_env(cache_root))
 }
 
-/// Returns the most useful path for a failure while discovering the requested source.
-fn discovery_relevant_path(request: &Request) -> Option<PathBuf> {
-    match request {
-        Request::Standard(standard) => Some(standard.source.base_directory.clone()),
-        Request::Targeted(targeted) => targeted.source.inputs.first().cloned(),
-    }
-}
-
 /// Classifies failures after intake at the exact execution boundary that produced them.
 fn execution_error(error: ScanLogError, database_path: Option<PathBuf>) -> InfrastructureError {
     let (stage, path) = match &error {
@@ -655,7 +638,6 @@ fn execution_error(error: ScanLogError, database_path: Option<PathBuf>) -> Infra
         ScanLogError::Internal(_) => (InfrastructureErrorStage::InternalInvariant, None),
         ScanLogError::IoError(_)
         | ScanLogError::FileIOError(_)
-        | ScanLogError::LogCollectionError(_)
         | ScanLogError::ConfigError(_)
         | ScanLogError::AnalysisError(_)
         | ScanLogError::ReportError(_) => (InfrastructureErrorStage::Initialization, None),
@@ -674,7 +656,7 @@ struct ScheduledLogPhase {
 /// results in mandatory discovery order.
 #[allow(clippy::too_many_arguments)]
 async fn run_scheduled(
-    ready: &ScanReadyAnalysis,
+    ready: ScanReadyAnalysis,
     setup: Option<Arc<CrashLogScanSetupResult>>,
     logs: Vec<PathBuf>,
     unsolved_logs: Option<&StandardUnsolvedLogsIntent>,
@@ -683,7 +665,7 @@ async fn run_scheduled(
     dispatch: &mut ObserverDispatch<'_, '_>,
     #[cfg(test)] test_hooks: &ScanRunTestHooks,
 ) -> Result<Vec<LogResult>> {
-    if ready.analysis_config().fcx_mode && setup.is_none() {
+    if ready.metadata().options.fcx_mode && setup.is_none() {
         return Err(ScanLogError::ValidationError(
             "FCX-enabled Crash Log Scan Runs require run-scoped setup facts; use the final scan_run contract"
                 .to_string(),
@@ -694,16 +676,17 @@ async fn run_scheduled(
         return Ok(Vec::new());
     }
 
-    let unsolved_logs_destination = resolve_unsolved_logs_destination(ready, unsolved_logs);
+    let unsolved_logs_destination = resolve_unsolved_logs_destination(&ready, unsolved_logs);
     let simplified_logs_directory = ready
-        .analysis_config()
+        .metadata()
+        .options
         .simplify_logs
         .then(|| simplified_logs_directory(&ready.paths().yaml_dir_root));
 
     let formid_lookup = if ready.should_initialize_formid_database() {
         FormIdValueLookup::sqlite_databases(
             ready.formid_readiness().database_paths.clone(),
-            ready.analysis_config().game.clone(),
+            ready.metadata().game.clone(),
         )
         .await
         .map_err(|error| ScanLogError::DatabaseError(error.to_string()))?
@@ -713,8 +696,10 @@ async fn run_scheduled(
     #[cfg(test)]
     test_hooks.record_formid_lookup(formid_lookup.clone());
 
+    let (snapshot, metadata) = ready.into_execution_parts();
     let executor = match ScanRunExecutor::new(
-        ready.analysis_config().clone(),
+        snapshot,
+        metadata,
         setup,
         formid_lookup.clone(),
         unsolved_logs_destination,
@@ -1094,98 +1079,6 @@ fn resolve_batch_concurrency(total_logs: usize, max_concurrent: Option<usize>) -
     }
 }
 
-/// Discovers the complete accepted Crash Log set, returning `None` when
-/// cancellation wins before the discovery result is committed.
-async fn discover_scan_source(
-    request: &Request,
-    version_registry: &VersionRegistry,
-    cancellation: &Cancellation,
-) -> Result<Option<CrashLogScanDiscoveryResult>> {
-    match request {
-        Request::Standard(standard) => {
-            let configuration = &standard.configuration;
-            let source = &standard.source;
-            let xse_folder = resolve_xse_folder_for_scan_with_registry(
-                &configuration.installation_root,
-                configuration.game.as_str(),
-                &configuration.game_version,
-                source.configured_documents_root.as_deref(),
-                version_registry,
-            );
-            // Simplified Logs holds `-simple` copies whose names still match `crash-*.log`.
-            // Scanning that folder would analyze each copy as a new Crash Log and
-            // simplify it again, so a Custom Scan Folder there is skipped (audit S7).
-            let custom_scan_directory = source.custom_scan_directory.clone().filter(|directory| {
-                let inside = is_inside_simplified_logs(&configuration.installation_root, directory);
-                if inside {
-                    tracing::warn!(
-                        "Skipping Custom Scan Folder {}: it is inside Simplified Logs",
-                        directory.display()
-                    );
-                }
-                !inside
-            });
-            let collector = LogCollector::new(
-                source.base_directory.clone(),
-                xse_folder,
-                custom_scan_directory.clone(),
-            );
-            let Some(logs) = collector
-                .collect_all_with_cancellation(Some(cancellation.flag()))
-                .await?
-            else {
-                return Ok(None);
-            };
-            if cancellation.is_cancelled() {
-                return Ok(None);
-            }
-
-            let mut searched_locations = vec![
-                source.base_directory.clone(),
-                source.base_directory.join("Crash Logs"),
-            ];
-            if let Some(custom) = custom_scan_directory {
-                searched_locations.push(custom);
-            }
-            if let Some(docs) = &source.configured_documents_root {
-                searched_locations.push(docs.clone());
-            }
-
-            Ok(Some(CrashLogScanDiscoveryResult {
-                source: CrashLogScanDiscoverySource::Standard,
-                accepted_logs: logs,
-                rejected_inputs: Vec::new(),
-                searched_locations,
-            }))
-        }
-        Request::Targeted(targeted) => {
-            let Some(resolution) = resolve_targeted_inputs_excluding_simplified_logs(
-                targeted.source.inputs.clone(),
-                &targeted.configuration.installation_root,
-                Some(cancellation.flag()),
-            )
-            .await
-            else {
-                return Ok(None);
-            };
-            if cancellation.is_cancelled() {
-                return Ok(None);
-            }
-
-            Ok(Some(CrashLogScanDiscoveryResult {
-                source: CrashLogScanDiscoverySource::Targeted,
-                accepted_logs: resolution.logs,
-                rejected_inputs: resolution
-                    .rejected
-                    .into_iter()
-                    .map(CrashLogScanRejectedInput::from)
-                    .collect(),
-                searched_locations: targeted.source.inputs.clone(),
-            }))
-        }
-    }
-}
-
 fn evaluate_setup_for_scan(
     configuration: &Configuration,
     setup_context: Option<&CrashLogScanSetupContext>,
@@ -1271,24 +1164,8 @@ fn setup_from_game_setup(
 
     CrashLogScanSetupResult {
         status: value.status,
-        checks: value
-            .checks
-            .into_iter()
-            .map(|check| CrashLogScanSetupCheck {
-                kind: check.kind,
-                state: check.state,
-                message: check.message,
-                details: check.details,
-            })
-            .collect(),
-        path_updates: value
-            .path_updates
-            .into_iter()
-            .map(|update| CrashLogScanSetupPathUpdate {
-                kind: update.kind,
-                path: update.path,
-            })
-            .collect(),
+        checks: value.checks,
+        path_updates: value.path_updates,
         configuration_issues,
         actions: value.actions,
         fatal_errors: value.fatal_errors,

@@ -53,7 +53,7 @@ For old-to-new workspace translations, see the [Workspace Migration Matrix](work
 - [`docs/api/classic-gui-scan-progress-consumer.md`](api/classic-gui-scan-progress-consumer.md) — how the active Qt frontend consumes batch scan progress into visible progress and status state
 - [`docs/api/classic-gui-scan-result-ordering.md`](api/classic-gui-scan-result-ordering.md) — how the active Qt frontend correlates completion-order batch results back to original rows with `input_index`
 - [`docs/api/cxx-bridge-policy.md`](api/cxx-bridge-policy.md) — consumer-driven CXX bridge policy, gate rules, and Rust-crate to bridge module map
-- [`docs/api/classic-scanlog-core.md`](api/classic-scanlog-core.md) — crash-log parsing, orchestration, and report generation
+- [`docs/api/classic-scanlog-core.md`](api/classic-scanlog-core.md) — snapshot-backed Crash Log Scan Runs, private discovery/Simplified Logs/single-buffer report assembly, Focused Semantic Analyzers, Autoscan Report Catalog, custom-scan policy, and Papyrus Monitor ([ADR-0031](adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md))
 
 ---
 

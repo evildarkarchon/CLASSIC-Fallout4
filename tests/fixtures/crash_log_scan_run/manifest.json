@@ -376,7 +376,18 @@
           "pub async fn abandon",
           "pub continuation:",
           "pub const fn continuation",
-          "pub fn continuation"
+          "pub fn continuation",
+          "RejectedInput",
+          "CrashLogScanSetupCheck",
+          "CrashLogScanSetupPathUpdate"
+        ]
+      },
+      {
+        "path": "business-logic/classic-scanlog-core/src/scan_run.rs",
+        "symbols": [
+          "CrashLogScanOptions",
+          "CrashLogScanSetupCheck",
+          "CrashLogScanSetupPathUpdate"
         ]
       },
       {
@@ -426,7 +437,23 @@
           "discover_reports",
           "is_restricted_path",
           "validate_custom_scan_path",
-          "validate_settings_paths"
+          "validate_settings_paths",
+          "log_collection",
+          "LogCollector",
+          "LogCollectionError",
+          "CRASH_LOG_PATTERN",
+          "CRASH_AUTOSCAN_PATTERN",
+          "resolve_targeted_inputs",
+          "TargetedResolution",
+          "RejectedInput",
+          "pub mod simplified_logs",
+          "simplified_logs_directory",
+          "is_inside_simplified_logs",
+          "crashgen_registry",
+          "CrashgenRegistry",
+          "CrashLogScanOptions",
+          "CrashLogScanSetupCheck",
+          "CrashLogScanSetupPathUpdate"
         ]
       },
       {
@@ -528,8 +555,41 @@
         "path": "business-logic/classic-scanlog-core/src/scan_run/intake.rs",
         "symbols": [
           "from_yaml_paths",
-          "PathBacked"
+          "PathBacked",
+          "AnalysisConfig",
+          "build_analysis_config_from_yaml",
+          "build_crashgen_registry",
+          "pub struct CrashLogScanOptions"
         ]
+      },
+      {
+        "path": "business-logic/classic-scanlog-core/src/simplified_logs.rs",
+        "symbols": [
+          "pub fn simplified_logs_directory",
+          "pub fn is_inside_simplified_logs"
+        ]
+      },
+      {
+        "path": "business-logic/classic-scanlog-core/src/error.rs",
+        "symbols": [
+          "LogCollectionError"
+        ]
+      },
+      {
+        "path": "business-logic/classic-scanlog-core/src/report.rs",
+        "symbols": [
+          "ReportFragment",
+          "ReportComposer",
+          "ReportGenerator"
+        ]
+      },
+      {
+        "path": "business-logic/classic-scanlog-core/src/crashgen_registry.rs",
+        "symbols": [
+          "CrashgenRegistry",
+          "CrashgenEntry"
+        ],
+        "optional": true
       },
       {
         "path": "business-logic/classic-update-core/src/lib.rs",
@@ -779,8 +839,16 @@
       {
         "path": "business-logic/classic-scanlog-core/src/log_collection.rs",
         "symbols": [
-          "new_for_scan"
-        ]
+          "new_for_scan",
+          "LogCollector",
+          "LogCollectionError",
+          "CRASH_LOG_PATTERN",
+          "CRASH_AUTOSCAN_PATTERN",
+          "resolve_targeted_inputs",
+          "TargetedResolution",
+          "RejectedInput"
+        ],
+        "optional": true
       },
       {
         "path": "business-logic/classic-file-io-core/src/lib.rs",

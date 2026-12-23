@@ -17,10 +17,6 @@ pub enum ScanLogError {
     #[error("File I/O error: {0}")]
     FileIOError(#[from] classic_file_io_core::error::FileIOError),
 
-    /// Crash Log collection error
-    #[error("File I/O error: {0}")]
-    LogCollectionError(#[from] crate::log_collection::LogCollectionError),
-
     /// Configuration parameter is invalid or missing
     #[error("Configuration error: {0}")]
     ConfigError(String),

@@ -544,7 +544,7 @@ Malformed structured sections (including `Mods_CONF`, `Mods_CORE`, `Mods_FREQ`, 
 - [`classic-vocabulary`](classic-vocabulary.md) - the Vocabulary Token contract this crate implements for its Installed YAML Data and Local Ignore enums
 - [`classic-version-registry-core`](../../business-logic/classic-version-registry-core) - version metadata and fallback resolution
 - [`classic-update-core`](classic-update-core.md) - YAML Data Update Channel; drives `install_atomic` and `rollback` against the YAML cache location owned here
-- [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - converts `YamlDataCore` and `CrashgenEntryRaw` into analysis configuration, and evaluates the crashgen rule model through `CrashgenSettingsAnalyzer`
+- [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - consumes `InstalledYamlDataSnapshot` (`YamlDataCore` and `CrashgenEntryRaw`) directly during Crash Log Scan Run execution, and evaluates the crashgen rule model through `CrashgenSettingsAnalyzer` ([ADR-0031](../adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md))
 - [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - bridges `locate_installation_root` (`classic::config::locate_installation_root`) and `load_installed_help_popup_main` (`classic::config::load_help_popup_main`) synchronously to C++ frontends (`save_local_yaml_paths` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md))
 
 In practice, `classic-config-core` is the data-loading layer between raw YAML files and higher-level analysis, frontend, and CXX bridge code.

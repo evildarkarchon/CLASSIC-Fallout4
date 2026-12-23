@@ -1,45 +1,42 @@
-//! Snapshot-only Crash Log Scan Intake preparation.
+//! Crash Log Scan Intake readiness and snapshot-backed execution metadata.
 //!
-//! This private leaf module owns the pre-analysis readiness decisions that
-//! combine an already-selected [`InstalledYamlDataSnapshot`], scan options,
-//! typed scan facts, FormID database path resolution, and Unsolved Logs
-//! Destination validation into a [`ScanReadyAnalysis`] payload for
-//! [`super::executor::ScanRunExecutor`].
+//! This private leaf module separates two distinct pre-execution responsibilities:
+//! 1. [`ScanIntakeReadiness`]: non-YAML scan readiness (installation path roots, FormID database
+//!    path resolution, and eager Unsolved Logs Destination validation) evaluated before any
+//!    `LocalIgnoreRecoveryRequired` pause so invalid scan facts fail immediately at
+//!    `InfrastructureErrorStage::Intake`.
+//! 2. [`ScanReadyAnalysis`] + [`RunMetadata`]: concrete snapshot-backed execution state paired
+//!    with the compact Version Registry–resolved scalars and scan flags read by
+//!    [`super::executor::ScanRunExecutor`], constructed once a Ready run or settled recovery
+//!    decision provides an owned `Arc<InstalledYamlDataSnapshot>`.
 //!
 //! Selection of Installed YAML Data is owned exclusively by
 //! `classic_config_core::load_installed_yaml_data`; intake never opens or
 //! parses YAML files itself.
 
 use super::types::CrashLogScanFacts;
-use crate::crashgen_registry::{CrashgenEntry, CrashgenRegistry};
 use crate::error::{Result, ScanLogError};
-use classic_config_core::{
-    CoreModEntry, CrashgenEntryRaw, InstalledYamlDataSnapshot, ModConflictEntry, ModSolutionEntry,
-    SuspectErrorRule, SuspectStackRule, YamlDataCore,
-};
-use classic_version_registry_core::{VersionInfo, VersionRegistry};
-use std::collections::{HashMap, HashSet};
+use classic_config_core::{InstalledYamlDataSnapshot, YamlDataCore};
+use classic_version_registry_core::VersionRegistry;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// User-selected scan options that affect analysis readiness.
+/// User-selected scan options that affect analysis readiness and execution.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct CrashLogScanOptions {
+pub(crate) struct CrashLogScanOptions {
     /// Whether FormID values should be looked up through the optional database pool.
-    pub show_formid_values: bool,
+    pub(crate) show_formid_values: bool,
     /// Whether FCX mode should include extra settings diagnostics.
-    pub fcx_mode: bool,
+    pub(crate) fcx_mode: bool,
     /// Whether simplify-log removal should be enabled during line preprocessing.
-    pub simplify_logs: bool,
+    pub(crate) simplify_logs: bool,
 }
 
 impl CrashLogScanOptions {
     /// Creates scan options from caller-facing flags.
-    ///
-    /// These flags map directly onto `AnalysisConfig` booleans; intake only adds
-    /// the readiness data those flags imply.
     #[must_use]
-    pub const fn new(show_formid_values: bool, fcx_mode: bool, simplify_logs: bool) -> Self {
+    pub(crate) const fn new(show_formid_values: bool, fcx_mode: bool, simplify_logs: bool) -> Self {
         Self {
             show_formid_values,
             fcx_mode,
@@ -100,197 +97,182 @@ impl FormIdReadiness {
     }
 }
 
-/// Prepared per-run analysis configuration derived from Installed YAML Data and Version Registry.
-#[derive(Clone)]
-pub(super) struct AnalysisConfig {
-    /// Game name (e.g., "Fallout4")
-    pub(super) game: String,
-
-    /// Registry-backed selected version metadata, if available.
-    pub(super) selected_version: Option<VersionInfo>,
-
-    /// Immutable Version Registry snapshot owned by the enclosing scan's Installed YAML Data.
-    pub(super) version_registry: Arc<VersionRegistry>,
-
-    /// Crashgen name (e.g., "Buffout 4")
-    pub(super) crashgen_name: String,
-
-    /// Latest crashgen version (OG/non-VR)
-    pub(super) crashgen_latest: String,
-
-    /// Game version
-    pub(super) game_version: String,
-
-    /// Game version for VR variant (if applicable)
-    pub(super) game_version_vr: String,
-
-    /// Bare SemVer string sourced from `CLASSIC_Info.version` in `CLASSIC Main.yaml`
-    /// (e.g., "v8.0.0"). Display-decorated forms like "CLASSIC v8.0.0" are constructed
-    /// by private Autoscan Report Assembly at format time.
-    pub(super) classic_version: String,
-
-    /// Ignore lists (plugins, records, general)
-    pub(super) ignore_plugins: Vec<String>,
-    /// Records to ignore during analysis (e.g., FormIDs, record types)
-    pub(super) ignore_records: Vec<String>,
-    /// User-configured Local Ignore YAML Data entries (`CLASSIC Ignore.yaml`) applied
-    /// to Plugin Evidence and Mod Guidance analysis (blank entries are dropped).
-    pub(super) ignore_list: Vec<String>,
-
-    /// Whether to show FormID values in reports (requires FormID lookup)
-    pub(super) show_formid_values: bool,
-
-    /// Whether FCX mode is enabled
-    pub(super) fcx_mode: bool,
-
-    /// Whether to simplify logs by removing specified strings
-    pub(super) simplify_logs: bool,
-
-    /// List of strings to remove from crash logs when simplify_logs is enabled
-    pub(super) remove_list: Vec<String>,
-
-    /// Authored notice rendered when a Crash Log's plugin list shows the `[FF]`
-    /// plugin-limit index for a game version where that index means the limit was hit.
-    /// Empty disables the notice.
-    pub(super) plugin_limit_notice: String,
-
-    /// Structured main-error suspect rules.
-    pub(super) suspect_error_rules: Vec<SuspectErrorRule>,
-    /// Structured stack suspect rules.
-    pub(super) suspect_stack_rules: Vec<SuspectStackRule>,
-
-    /// Structured core / important mod entries for recommended-mod checks
-    pub(super) mods_core: Vec<CoreModEntry>,
-    /// Structured frequently problematic mods database for crash analysis.
-    pub(super) mods_freq: Vec<ModSolutionEntry>,
-    /// Mod conflict entries for compatibility analysis
-    pub(super) mods_conf: Vec<ModConflictEntry>,
-    /// Structured mod solution entries for fixes and workarounds.
-    pub(super) mods_solu: Vec<ModSolutionEntry>,
-    /// Named records list for NamedRecordFindingAnalyzer
-    pub(super) classic_records_list: Vec<String>,
-
-    /// Per-crashgen settings registry loaded from YAML.
-    ///
-    /// Used by `ScanRunExecutor` to construct immutable `CrashgenSettingsAnalyzer` handles.
-    pub(super) crashgen_registry: CrashgenRegistry,
-}
-
-/// Build an `AnalysisConfig` from a [`YamlDataCore`] instance, snapshot-scoped
-/// [`VersionRegistry`], and runtime settings.
+/// Compact per-run Version Registry–resolved scalars and scan flags read by `ScanRunExecutor`.
 ///
 /// Static metadata is sourced from the snapshot's Version Registry (single source of truth),
 /// with YAML used only as a compatibility fallback when registry data is absent.
-pub(super) fn build_analysis_config_from_yaml(
-    yaml: &YamlDataCore,
-    version_registry: Arc<VersionRegistry>,
-    game: &str,
-    selected_game_version: &str,
-    options: &CrashLogScanOptions,
-    remove_list: Vec<String>,
-) -> AnalysisConfig {
-    let registry_game_id = match yaml.get_game_root_name().trim() {
-        "" => game,
-        root_name => root_name,
-    };
-    let selected_version = version_registry
-        .resolve_version_info(registry_game_id, selected_game_version)
-        .cloned();
-    let game_version_vr = version_registry
-        .resolve_version_info(registry_game_id, "VR")
-        .map(|info| info.version.to_compact_string())
-        .unwrap_or_default();
-    let registry_crashgen = selected_version
-        .as_ref()
-        .and_then(|info| info.crashgen_versions.first());
-
-    let crashgen_name = registry_crashgen
-        .map(|c| c.name.as_str())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| yaml.get_crashgen_name())
-        .to_string();
-    let crashgen_latest = registry_crashgen
-        .map(|c| c.version.as_str())
-        .filter(|version| !version.is_empty())
-        .unwrap_or(yaml.crashgen_latest_og.as_str())
-        .to_string();
-    let game_version = selected_version
-        .as_ref()
-        .map(|info| info.version.to_compact_string())
-        .unwrap_or_else(|| yaml.game_version.clone());
-
-    AnalysisConfig {
-        game: game.to_string(),
-        selected_version,
-        version_registry,
-        crashgen_name,
-        crashgen_latest,
-        game_version,
-        game_version_vr,
-        classic_version: yaml.classic_version.clone(),
-        ignore_plugins: yaml.game_ignore_plugins.clone(),
-        ignore_records: yaml.game_ignore_records.clone(),
-        ignore_list: yaml.ignore_list.clone(),
-        show_formid_values: options.show_formid_values,
-        fcx_mode: options.fcx_mode,
-        simplify_logs: options.simplify_logs,
-        remove_list,
-        plugin_limit_notice: yaml.mods_plugin_limit.clone(),
-        suspect_error_rules: yaml.suspect_error_rules.clone(),
-        suspect_stack_rules: yaml.suspect_stack_rules.clone(),
-        mods_core: yaml.game_mods_core.clone(),
-        mods_freq: yaml.game_mods_freq.clone(),
-        mods_conf: yaml.game_mods_conf.clone(),
-        mods_solu: yaml.game_mods_solu.clone(),
-        classic_records_list: yaml.classic_records_list.clone(),
-        crashgen_registry: build_crashgen_registry(&yaml.crashgen_registry),
-    }
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct RunMetadata {
+    /// Game name (e.g., "Fallout4").
+    pub(super) game: String,
+    /// Whether the selected Version Registry entry is a VR variant.
+    pub(super) selected_version_is_vr: bool,
+    /// Crashgen name (e.g., "Buffout 4").
+    pub(super) crashgen_name: String,
+    /// Latest crashgen version (OG/non-VR fallback).
+    pub(super) crashgen_latest: String,
+    /// Resolved game version fallback.
+    pub(super) game_version: String,
+    /// Resolved game version fallback for VR variant (if applicable).
+    pub(super) game_version_vr: String,
+    /// User-selected scan options.
+    pub(super) options: CrashLogScanOptions,
 }
 
-/// Build a `CrashgenRegistry` from raw `CrashgenEntryRaw` data loaded from YAML.
-pub(super) fn build_crashgen_registry(raw: &HashMap<String, CrashgenEntryRaw>) -> CrashgenRegistry {
-    let mut entries: HashMap<String, CrashgenEntry> = HashMap::new();
-    let mut default_entry = CrashgenEntry::default_entry();
+impl RunMetadata {
+    /// Resolves compact per-run metadata from an owned [`InstalledYamlDataSnapshot`].
+    #[must_use]
+    pub(super) fn from_snapshot(
+        snapshot: &InstalledYamlDataSnapshot,
+        selected_game_version: &str,
+        options: CrashLogScanOptions,
+    ) -> Self {
+        Self::resolve(
+            snapshot.yaml_data(),
+            snapshot.version_registry(),
+            snapshot.game().as_str(),
+            selected_game_version,
+            options,
+        )
+    }
 
-    for (name, raw_entry) in raw {
-        let ignore_keys: HashSet<String> = raw_entry.ignore_keys.iter().cloned().collect();
-
-        let entry = CrashgenEntry {
-            display_section: raw_entry.display_section.clone(),
-            ignore_keys,
-            settings_rules: raw_entry.settings_rules.clone(),
+    /// Resolves compact per-run metadata from a [`YamlDataCore`] and snapshot-scoped
+    /// [`VersionRegistry`].
+    #[must_use]
+    pub(super) fn resolve(
+        yaml: &YamlDataCore,
+        version_registry: &VersionRegistry,
+        game: &str,
+        selected_game_version: &str,
+        options: CrashLogScanOptions,
+    ) -> Self {
+        let registry_game_id = match yaml.get_game_root_name().trim() {
+            "" => game,
+            root_name => root_name,
         };
+        let selected_version =
+            version_registry.resolve_version_info(registry_game_id, selected_game_version);
+        let game_version_vr = version_registry
+            .resolve_version_info(registry_game_id, "VR")
+            .map(|info| info.version.to_compact_string())
+            .unwrap_or_default();
+        let registry_crashgen = selected_version.and_then(|info| info.crashgen_versions.first());
 
-        if name == "default" {
-            default_entry = entry;
-        } else {
-            entries.insert(name.clone(), entry);
+        let crashgen_name = registry_crashgen
+            .map(|c| c.name.as_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| yaml.get_crashgen_name())
+            .to_string();
+        let crashgen_latest = registry_crashgen
+            .map(|c| c.version.as_str())
+            .filter(|version| !version.is_empty())
+            .unwrap_or(yaml.crashgen_latest_og.as_str())
+            .to_string();
+        let game_version = selected_version
+            .map(|info| info.version.to_compact_string())
+            .unwrap_or_else(|| yaml.game_version.clone());
+
+        Self {
+            game: game.to_string(),
+            selected_version_is_vr: selected_version.is_some_and(|info| info.is_vr),
+            crashgen_name,
+            crashgen_latest,
+            game_version,
+            game_version_vr,
+            options,
         }
     }
-
-    CrashgenRegistry::new(entries, default_entry)
 }
 
-/// Result of preparing a Crash Log scan for analysis.
+/// Non-YAML intake readiness validated eagerly before execution or Local Ignore recovery.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ScanIntakeReadiness {
+    selected_game_version: String,
+    options: CrashLogScanOptions,
+    formid_readiness: FormIdReadiness,
+    paths: CrashLogScanIntakePaths,
+    unsolved_logs_destination: Option<PathBuf>,
+}
+
+impl ScanIntakeReadiness {
+    /// Validates non-YAML scan facts and resolves sidecar FormID database paths.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ScanLogError::InvalidInput`] when the typed Unsolved Logs
+    /// Destination is relative.
+    pub(super) fn prepare(
+        installation_root: impl Into<PathBuf>,
+        game: &str,
+        selected_game_version: impl Into<String>,
+        options: CrashLogScanOptions,
+        scan_facts: &CrashLogScanFacts,
+    ) -> Result<Self> {
+        let installation_root = installation_root.into();
+        let paths = CrashLogScanIntakePaths::new(
+            installation_root.clone(),
+            installation_root.join("CLASSIC Data"),
+        );
+        let unsolved_logs_destination =
+            validate_unsolved_logs_destination(scan_facts.unsolved_logs_destination.clone())?;
+        let formid_database_paths = resolve_formid_database_paths(
+            &paths.yaml_dir_data,
+            game,
+            &scan_facts.formid_database_paths,
+        );
+
+        Ok(Self {
+            selected_game_version: selected_game_version.into(),
+            options,
+            formid_readiness: FormIdReadiness {
+                enabled: options.show_formid_values,
+                database_paths: formid_database_paths,
+            },
+            paths,
+            unsolved_logs_destination,
+        })
+    }
+
+    /// Attaches a concrete owned [`InstalledYamlDataSnapshot`] and resolves compact
+    /// [`RunMetadata`] for execution.
+    #[must_use]
+    pub(super) fn into_scan_ready(
+        self,
+        snapshot: Arc<InstalledYamlDataSnapshot>,
+    ) -> ScanReadyAnalysis {
+        let metadata =
+            RunMetadata::from_snapshot(&snapshot, &self.selected_game_version, self.options);
+        ScanReadyAnalysis {
+            snapshot,
+            metadata,
+            formid_readiness: self.formid_readiness,
+            paths: self.paths,
+            unsolved_logs_destination: self.unsolved_logs_destination,
+        }
+    }
+}
+
+/// Result of pairing validated non-YAML intake readiness with a concrete Installed YAML Data
+/// Snapshot for execution.
 #[derive(Clone)]
 pub(super) struct ScanReadyAnalysis {
-    /// Fully populated analysis payload for `ScanRunExecutor`.
-    analysis_config: AnalysisConfig,
+    /// Concrete Installed YAML Data Snapshot backing execution and analyzer construction.
+    snapshot: Arc<InstalledYamlDataSnapshot>,
+    /// Compact Version Registry–resolved scalars and scan flags read per log.
+    metadata: RunMetadata,
     /// FormID database readiness selected for this scan.
     formid_readiness: FormIdReadiness,
     /// Path roots derived from the installation root.
     paths: CrashLogScanIntakePaths,
     /// Persistent Unsolved Logs Destination, when configured.
     unsolved_logs_destination: Option<PathBuf>,
-    /// Retained installed bytes whose parsed data backs this run's analysis configuration.
-    _installed_yaml_data_snapshot: Option<Arc<InstalledYamlDataSnapshot>>,
 }
 
 impl ScanReadyAnalysis {
-    /// Returns the prepared analysis configuration.
+    /// Returns the compact resolved run metadata.
     #[must_use]
-    pub(super) fn analysis_config(&self) -> &AnalysisConfig {
-        &self.analysis_config
+    pub(super) fn metadata(&self) -> &RunMetadata {
+        &self.metadata
     }
 
     /// Returns FormID database readiness selected during intake.
@@ -317,148 +299,11 @@ impl ScanReadyAnalysis {
         self.formid_readiness.is_enabled() && !self.formid_readiness.database_paths().is_empty()
     }
 
-    /// Applies and retains the owned Installed YAML Data snapshot selected by recovery.
-    ///
-    /// Recovery preparation uses the plan's operation-scoped empty Ignore snapshot. Reset To
-    /// Default changes only that retained Ignore payload, so refresh the already prepared
-    /// analysis configuration from the accepted snapshot without reopening any selected path.
-    pub(super) fn apply_recovered_installed_yaml_data_snapshot(
-        &mut self,
-        snapshot: Arc<InstalledYamlDataSnapshot>,
-    ) {
-        self.analysis_config.version_registry = Arc::clone(snapshot.version_registry());
-        self.analysis_config.ignore_list = snapshot.yaml_data().ignore_list.clone();
-        self._installed_yaml_data_snapshot = Some(snapshot);
-    }
-}
-
-/// Snapshot source accepted by Crash Log Scan Intake.
-enum SnapshotSource<'a> {
-    Owned(Arc<InstalledYamlDataSnapshot>),
-    Borrowed(&'a InstalledYamlDataSnapshot),
-}
-
-impl SnapshotSource<'_> {
-    fn snapshot(&self) -> &InstalledYamlDataSnapshot {
-        match self {
-            Self::Owned(snapshot) => snapshot.as_ref(),
-            Self::Borrowed(snapshot) => snapshot,
-        }
-    }
-}
-
-/// Prepares an existing Crash Log scan for analysis from an Installed YAML Data Snapshot.
-pub(super) struct CrashLogScanIntake<'a> {
-    game: String,
-    selected_game_version: String,
-    options: CrashLogScanOptions,
-    paths: CrashLogScanIntakePaths,
-    scan_facts: CrashLogScanFacts,
-    source: SnapshotSource<'a>,
-}
-
-impl<'a> CrashLogScanIntake<'a> {
-    /// Creates intake from one owned Installed YAML Data Snapshot.
-    ///
-    /// The snapshot remains owned by the prepared run so selected bytes cannot be replaced by
-    /// concurrent installation changes. Only non-YAML sidecar paths are derived from the one
-    /// installation root.
+    /// Consumes this ready payload into the concrete snapshot and metadata owned by
+    /// `ScanRunExecutor`.
     #[must_use]
-    pub(super) fn from_installed_yaml_data(
-        snapshot: Arc<InstalledYamlDataSnapshot>,
-        installation_root: impl Into<PathBuf>,
-        selected_game_version: impl Into<String>,
-        options: CrashLogScanOptions,
-    ) -> Self {
-        let installation_root = installation_root.into();
-        let game = snapshot.game().as_str().to_string();
-        Self {
-            game,
-            selected_game_version: selected_game_version.into(),
-            options,
-            paths: CrashLogScanIntakePaths::new(
-                installation_root.clone(),
-                installation_root.join("CLASSIC Data"),
-            ),
-            scan_facts: CrashLogScanFacts::default(),
-            source: SnapshotSource::Owned(snapshot),
-        }
-    }
-
-    /// Creates intake by borrowing a recovery plan's retained snapshot.
-    ///
-    /// The prepared result does not outlive the borrow through parsed references. The scan-run
-    /// continuation attaches the owned snapshot after its one-shot recovery decision is consumed.
-    #[must_use]
-    pub(super) fn from_recovery_snapshot(
-        snapshot: &'a InstalledYamlDataSnapshot,
-        installation_root: impl Into<PathBuf>,
-        selected_game_version: impl Into<String>,
-        options: CrashLogScanOptions,
-    ) -> Self {
-        let installation_root = installation_root.into();
-        let game = snapshot.game().as_str().to_string();
-        Self {
-            game,
-            selected_game_version: selected_game_version.into(),
-            options,
-            paths: CrashLogScanIntakePaths::new(
-                installation_root.clone(),
-                installation_root.join("CLASSIC Data"),
-            ),
-            scan_facts: CrashLogScanFacts::default(),
-            source: SnapshotSource::Borrowed(snapshot),
-        }
-    }
-
-    /// Supplies typed scan facts already projected by the caller's User Settings adapter.
-    ///
-    /// These values replace all scan-intake interpretation of User Settings files.
-    #[must_use]
-    pub(super) fn with_scan_facts(mut self, scan_facts: CrashLogScanFacts) -> Self {
-        self.scan_facts = scan_facts;
-        self
-    }
-
-    /// Builds a scan-ready payload without starting analysis.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ScanLogError::InvalidInput`] when the typed Unsolved Logs
-    /// Destination is relative.
-    pub(super) fn prepare(&self) -> Result<ScanReadyAnalysis> {
-        let snapshot = self.source.snapshot();
-        let unsolved_logs_destination =
-            validate_unsolved_logs_destination(self.scan_facts.unsolved_logs_destination.clone())?;
-        let formid_database_paths = resolve_formid_database_paths(
-            &self.paths.yaml_dir_data,
-            &self.game,
-            &self.scan_facts.formid_database_paths,
-        );
-
-        let analysis_config = build_analysis_config_from_yaml(
-            snapshot.yaml_data(),
-            Arc::clone(snapshot.version_registry()),
-            &self.game,
-            &self.selected_game_version,
-            &self.options,
-            snapshot.simplify_remove_list().to_vec(),
-        );
-        let show_formid_values = analysis_config.show_formid_values;
-
-        Ok(ScanReadyAnalysis {
-            analysis_config,
-            formid_readiness: FormIdReadiness {
-                enabled: show_formid_values,
-                database_paths: formid_database_paths,
-            },
-            paths: self.paths.clone(),
-            unsolved_logs_destination,
-            _installed_yaml_data_snapshot: match &self.source {
-                SnapshotSource::Owned(snapshot) => Some(Arc::clone(snapshot)),
-                SnapshotSource::Borrowed(_) => None,
-            },
-        })
+    pub(super) fn into_execution_parts(self) -> (Arc<InstalledYamlDataSnapshot>, RunMetadata) {
+        (self.snapshot, self.metadata)
     }
 }
 

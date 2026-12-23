@@ -3471,6 +3471,74 @@ fn targeted_inputs_inside_simplified_logs_are_rejected() {
     );
 }
 
+/// Verifies a Targeted directory scan containing Simplified Logs skips `-simple` copies
+/// while still accepting genuine Crash Logs.
+#[test]
+fn targeted_directory_scan_skips_simplified_logs_copies() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+    let real_log = write_fixture_log_at(&root.join("Crash Logs"), "crash-real.log");
+    write_fixture_log_at(&root.join("Simplified Logs"), "crash-real-simple.log");
+    let mut configuration = final_run_configuration();
+    configuration.installation_root = root.to_path_buf();
+    let request = contract::Request::targeted(
+        configuration,
+        TargetedCrashLogScanSource {
+            inputs: vec![root.to_path_buf()],
+        },
+    );
+
+    let result = run_to_completion(request);
+
+    let discovery = result
+        .discovery
+        .as_ref()
+        .expect("completed discovery must be retained");
+    assert_eq!(discovery.accepted_logs, vec![real_log]);
+    assert!(discovery.rejected_inputs.is_empty());
+    assert_eq!(result.total, 1);
+}
+
+/// Verifies a real filesystem failure during Standard discovery reports
+/// `InfrastructureErrorStage::Discovery` with the pinned `"File I/O error: "` prefix.
+#[test]
+fn standard_discovery_filesystem_failure_preserves_file_io_error_prefix() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+    let blocking_file = root.join("base-is-a-file");
+    std::fs::write(&blocking_file, "blocking").expect("blocking fixture file should be written");
+    let mut configuration = final_run_configuration();
+    configuration.installation_root = root.to_path_buf();
+    let request = contract::Request::standard(
+        configuration,
+        StandardCrashLogScanSource {
+            base_directory: blocking_file.clone(),
+            custom_scan_directory: None,
+            configured_documents_root: Some(root.join("DocsRoot")),
+        },
+        StandardUnsolvedLogsIntent::LeaveInPlace,
+    );
+
+    let error = get_runtime()
+        .block_on(contract::execute(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect_err("file base directory must fail at discovery stage");
+
+    assert_eq!(error.stage, contract::InfrastructureErrorStage::Discovery);
+    assert_eq!(error.path, Some(blocking_file));
+    assert!(
+        error.message.starts_with("File I/O error: "),
+        "discovery error must preserve the 'File I/O error: ' prefix, got: {}",
+        error.message
+    );
+}
+
 /// Verifies overlapping Standard runs atomically claim distinct collision destinations.
 #[test]
 fn overlapping_standard_runs_never_clobber_same_name_unsolved_logs() {
@@ -4354,6 +4422,58 @@ fn relative_unsolved_logs_destination_is_rejected_at_the_scan_run_interface() {
             .contains("Unsolved Logs Destination must be an absolute path"),
         "unexpected error message: {}",
         custom_error.message
+    );
+}
+
+#[test]
+fn relative_unsolved_logs_destination_fails_intake_before_local_ignore_recovery() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    write_minimal_yaml_tree(root, &data);
+    std::fs::write(data.join("CLASSIC Ignore.yaml"), ":\n  - [unterminated\n")
+        .expect("malformed Local Ignore should be written");
+
+    let base_dir = root.join("standard-malformed-ignore");
+    write_fixture_log_at(&base_dir, "crash-relative-before-recovery.log");
+    let request = contract::Request::standard(
+        contract::Configuration {
+            installation_root: root.to_path_buf(),
+            game: GameId::Fallout4,
+            game_version: "auto".to_string(),
+            options: contract::Options::default(),
+            scan_facts: CrashLogScanFacts {
+                formid_database_paths: Vec::new(),
+                unsolved_logs_destination: Some(PathBuf::from("relative/unsolved")),
+            },
+            max_concurrent: Some(1),
+        },
+        StandardCrashLogScanSource {
+            base_directory: base_dir,
+            custom_scan_directory: None,
+            configured_documents_root: None,
+        },
+        StandardUnsolvedLogsIntent::MoveToConfiguredOrDefault,
+    );
+
+    let error = get_runtime()
+        .block_on(contract::execute_with_test_hooks(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            ScanRunTestHooks::default().with_yaml_cache_root(root.join("cache-recovery-intake")),
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect_err(
+            "relative destination must fail intake before pausing for Local Ignore recovery",
+        );
+    assert_eq!(error.stage, contract::InfrastructureErrorStage::Intake);
+    assert!(
+        error
+            .message
+            .contains("Unsolved Logs Destination must be an absolute path"),
+        "unexpected error message: {}",
+        error.message
     );
 }
 

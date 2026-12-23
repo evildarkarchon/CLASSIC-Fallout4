@@ -252,7 +252,7 @@ In-repo examples:
 
 - `path_core::PathError` and `path_core::CacheRootUnavailable` for minimal path and OS cache-root primitives
 - `yaml::SettingsError`, `yaml::YamlError`, `yaml::SchemaParseError`, and `yaml::YamlSchemaError` for in-memory YAML parsing, serialization, dot-path access, and schema compatibility
-- Higher-level crates define their own domain errors (`ConfigError` / `YamlInstallError`, `FileIOError`, `BackupError`, `FormIdValueLookupError`, `UpdateError`, `AnalyzerError`, `LogCollectionError`, etc.)
+- Higher-level crates define their own domain errors (`ConfigError` / `YamlInstallError`, `FileIOError`, `BackupError`, `FormIdValueLookupError`, `UpdateError`, `AnalyzerError`, etc.)
 
 ---
 

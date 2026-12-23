@@ -877,13 +877,13 @@ fn execute_covers_standard_no_logs_and_cancellation_before_discovery() {
 fn setup_display_lines_project_render_setup_result_and_stay_empty_without_setup() {
     let setup = CrashLogScanSetupResult {
         status: classic_scanlog_core::GameSetupIntakeStatus::ActionRequired,
-        checks: vec![classic_scanlog_core::CrashLogScanSetupCheck {
+        checks: vec![classic_scanlog_core::GameSetupCheck {
             kind: classic_scanlog_core::GameSetupCheckKind::ExecutableVersion,
             state: classic_scanlog_core::GameSetupCheckState::Failed,
             message: "Executable mismatch".to_string(),
             details: vec!["detail".to_string()],
         }],
-        path_updates: vec![classic_scanlog_core::CrashLogScanSetupPathUpdate {
+        path_updates: vec![classic_scanlog_core::GameSetupPathUpdate {
             kind: classic_scanlog_core::GameSetupPathUpdateKind::GameRoot,
             path: PathBuf::from("detected-game"),
         }],
