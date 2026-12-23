@@ -1,4 +1,6 @@
+#include "app/mainwindow.h"
 #include "app/pathdialog.h"
+#include "controllers/backupcontroller.h"
 #include "core/guiusersettings.h"
 #include "core/rust_qt_bridge.h"
 
@@ -126,6 +128,8 @@ private slots:
     /// Unified Qt intake dialog renders human labels, Detected badges, live XSE status, both-valid Save gating,
     /// non-destructive Skip, and normalizes commits against saved existing_game_executable.
     void unified_game_setup_intake_dialog_validates_live_and_commits_with_saved_exe();
+    /// MainWindow startup seeds BackupController with saved gameRoot even when first-run intake does not prompt.
+    void mainwindow_startup_seeds_backup_controller_game_root_without_intake_prompt();
 };
 
 void GuiUserSettingsTests::open_returns_every_gui_group_from_one_revision()
@@ -986,6 +990,58 @@ void GuiUserSettingsTests::unified_game_setup_intake_dialog_validates_live_and_c
     // After committing valid folders, re-running the planner returns should_prompt == false.
     const auto afterPlan = classic::scangame::plan_first_run_game_setup_intake(classic::toRustString(root.path()));
     QVERIFY(!afterPlan.should_prompt);
+}
+
+void GuiUserSettingsTests::mainwindow_startup_seeds_backup_controller_game_root_without_intake_prompt()
+{
+    const QString base = makeNonRestrictedTempBase();
+    QTemporaryDir root(base + QStringLiteral("/mw-backup-XXXXXX"));
+    QVERIFY(root.isValid());
+
+    const QString gameDir = root.filePath(QStringLiteral("Starfield"));
+    const QString docsDir = root.filePath(QStringLiteral("StarfieldDocs"));
+    const QString exePath = gameDir + QStringLiteral("/Starfield.exe");
+    QVERIFY(QDir().mkpath(root.filePath(QStringLiteral("CLASSIC Data"))));
+    QVERIFY(QDir().mkpath(gameDir));
+    QVERIFY(QDir().mkpath(docsDir));
+    {
+        QFile exe(exePath);
+        QVERIFY(exe.open(QIODevice::WriteOnly));
+        exe.write("stub");
+    }
+
+    const QByteArray yaml =
+        QStringLiteral("schema_version: \"1.0\"\n"
+                       "CLASSIC_Settings:\n"
+                       "  Update Check: false\n"
+                       "  Managed Game: Starfield\n"
+                       "  Game Version: Original\n"
+                       "  Game Folder Path: '%1'\n"
+                       "  Game EXE Path: '%2'\n"
+                       "  Documents Folder Path: '%3'\n")
+            .arg(gameDir, exePath, docsDir)
+            .toUtf8();
+    writeSettings(root.path(), yaml);
+
+    // Confirm first-run intake does not prompt for this fixture.
+    const auto plan = classic::scangame::plan_first_run_game_setup_intake(classic::toRustString(root.path()));
+    QVERIFY(!plan.should_prompt);
+
+    // Full startup (`runStartup = true`): BackupController must still receive saved gameRoot.
+    {
+        MainWindow window(nullptr, root.path(), /*runStartup=*/true);
+        auto* backupController = window.findChild<BackupController*>();
+        QVERIFY(backupController);
+        QCOMPARE(QDir::cleanPath(backupController->gameRoot()), QDir::cleanPath(gameDir));
+    }
+
+    // Without running checkFirstRunPaths (same post-init state as Skip/Cancel): BackupController is already seeded.
+    {
+        MainWindow window(nullptr, root.path(), /*runStartup=*/false);
+        auto* backupController = window.findChild<BackupController*>();
+        QVERIFY(backupController);
+        QCOMPARE(QDir::cleanPath(backupController->gameRoot()), QDir::cleanPath(gameDir));
+    }
 }
 
 #include "test_suite_registry.h"

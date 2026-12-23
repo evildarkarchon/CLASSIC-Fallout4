@@ -254,6 +254,11 @@ void MainWindowGeometryTests::first_run_bootstraps_and_updates_local_yaml()
              "A successful startup-path commit should refresh the same-session GUI snapshot");
     QVERIFY2(!firstRunBody.contains(QStringLiteral("CLASSIC_Settings.")),
              "First-run setup should not interpret raw User Settings keys");
+
+    const QString initControllersBody = extractFunctionBody(QStringLiteral("initializeControllers()"));
+    QVERIFY2(!initControllersBody.isEmpty(), "Could not locate MainWindow::initializeControllers()");
+    QVERIFY2(initControllersBody.contains(QStringLiteral("m_guiSettings.gameSetup.gameRoot")),
+             "initializeControllers should seed BackupController with saved gameRoot from startup settings");
 }
 
 void MainWindowGeometryTests::manual_path_dialog_validates_before_accepting()
