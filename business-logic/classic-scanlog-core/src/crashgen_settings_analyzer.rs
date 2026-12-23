@@ -10,7 +10,33 @@ use classic_config_core::{
 };
 
 use crate::analyzer::{AnalyzerError, AnalyzerErrorCode, AnalyzerKind, AnalyzerResult};
-use crate::crashgen_registry::CrashgenEntry;
+
+/// Per-crashgen settings configuration entry.
+///
+/// Holds the display section header name, the list of settings keys to skip
+/// during disabled-settings checks, and the YAML-backed Crashgen Expectations.
+#[derive(Debug, Clone)]
+pub struct CrashgenEntry {
+    /// Bracket header used by this crashgen (e.g., `"[Compatibility]"`), for display only.
+    pub display_section: String,
+    /// Settings keys excluded from Disabled Setting Notice analysis.
+    pub ignore_keys: HashSet<String>,
+    /// Optional YAML-backed Crashgen Expectations.
+    pub settings_rules: Option<CrashgenSettingsRules>,
+}
+
+impl CrashgenEntry {
+    /// Creates a default entry with an empty ignore list and no Crashgen Expectations.
+    ///
+    /// Used as the fallback for unregistered crashgens.
+    pub fn default_entry() -> Self {
+        Self {
+            display_section: String::new(),
+            ignore_keys: HashSet::new(),
+            settings_rules: None,
+        }
+    }
+}
 
 /// Borrowed facts read by one Crashgen Settings Analysis call.
 #[derive(Clone, Copy, Debug)]

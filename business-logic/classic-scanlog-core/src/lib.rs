@@ -26,7 +26,6 @@ pub mod analyzer;
 pub(crate) mod autoscan_report_contribution_collector;
 pub(crate) mod crash_log_document;
 pub mod crash_suspect_analyzer;
-pub mod crashgen_registry;
 pub mod crashgen_settings_analyzer;
 pub mod custom_scan;
 pub(crate) mod error;
@@ -48,10 +47,9 @@ pub use crash_suspect_analyzer::{
     CrashSuspectAnalysisInput, CrashSuspectAnalysisResult, CrashSuspectAnalyzer,
     CrashSuspectFinding, CrashSuspectFindingKind,
 };
-pub use crashgen_registry::{CrashgenEntry, CrashgenRegistry};
 pub use crashgen_settings_analyzer::{
-    CrashgenExpectationOutcome, CrashgenSettingsAnalysisInput, CrashgenSettingsAnalysisResult,
-    CrashgenSettingsAnalyzer, DisabledSettingNotice,
+    CrashgenEntry, CrashgenExpectationOutcome, CrashgenSettingsAnalysisInput,
+    CrashgenSettingsAnalysisResult, CrashgenSettingsAnalyzer, DisabledSettingNotice,
 };
 // Custom-scan folder policy (shared across GUI, Iced, and TUI).
 pub use custom_scan::{CustomScanFolderError, validate_custom_scan_folder};
@@ -81,9 +79,9 @@ pub use report_discovery::{
 };
 pub use scan_run::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanFacts,
-    CrashLogScanOptions, CrashLogScanRejectedInput, CrashLogScanRunStatus,
-    CrashLogScanSetupContext, CrashLogScanSetupResult, GameSetupCheck, GameSetupCheckKind,
-    GameSetupCheckState, GameSetupIntakeStatus, GameSetupPathUpdate, GameSetupPathUpdateKind,
-    GameSetupRequiredAction, ScanProgressPhase, StandardCrashLogScanSource,
-    StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
+    CrashLogScanRejectedInput, CrashLogScanRunStatus, CrashLogScanSetupContext,
+    CrashLogScanSetupResult, GameSetupCheck, GameSetupCheckKind, GameSetupCheckState,
+    GameSetupIntakeStatus, GameSetupPathUpdate, GameSetupPathUpdateKind, GameSetupRequiredAction,
+    ScanProgressPhase, StandardCrashLogScanSource, StandardUnsolvedLogsIntent,
+    TargetedCrashLogScanSource,
 };

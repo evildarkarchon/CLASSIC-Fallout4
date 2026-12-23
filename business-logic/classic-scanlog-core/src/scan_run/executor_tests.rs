@@ -1,44 +1,108 @@
 use super::*;
-use crate::crashgen_registry::CrashgenRegistry;
-use crate::scan_run::intake::build_crashgen_registry;
-use std::collections::HashMap;
+use crate::scan_run::intake::CrashLogScanOptions;
+use classic_config_core::{
+    InstalledYamlDataLoadOutcome, InstalledYamlDataLoadRequest, load_installed_yaml_data_with_env,
+};
+use classic_shared_core::GameId;
+use tempfile::tempdir;
 
-fn test_analysis_config(game: &str, selected_game_version: &str) -> AnalysisConfig {
-    let version_registry = classic_version_registry_core::VersionRegistry::embedded_arc();
-    let selected_version = version_registry
-        .resolve_version_info(game, selected_game_version)
-        .cloned();
-    AnalysisConfig {
-        game: game.to_string(),
-        selected_version,
-        version_registry,
-        crashgen_name: String::new(),
-        crashgen_latest: String::new(),
-        game_version: String::new(),
-        game_version_vr: String::new(),
-        classic_version: String::new(),
-        ignore_plugins: Vec::new(),
-        ignore_records: Vec::new(),
-        ignore_list: Vec::new(),
-        show_formid_values: false,
-        fcx_mode: false,
-        simplify_logs: false,
-        remove_list: Vec::new(),
-        plugin_limit_notice: String::new(),
-        suspect_error_rules: Vec::new(),
-        suspect_stack_rules: Vec::new(),
-        mods_core: Vec::new(),
-        mods_freq: Vec::new(),
-        mods_conf: Vec::new(),
-        mods_solu: Vec::new(),
-        classic_records_list: Vec::new(),
-        crashgen_registry: CrashgenRegistry::default(),
+const MINIMAL_MAIN_YAML: &str = concat!(
+    "schema_version: \"2.0\"\n",
+    "CLASSIC_Info:\n",
+    "  version: \"v9.1.0\"\n",
+    "  version_date: \"2026-06-30\"\n",
+    "CLASSIC_Interface:\n",
+    "  autoscan_text_Fallout4: \"Autoscan Fallout 4\"\n",
+);
+
+const MINIMAL_GAME_YAML: &str = concat!(
+    "schema_version: \"1.0\"\n",
+    "Game_Info:\n",
+    "  XSE_Acronym: \"F4SE\"\n",
+    "  GameVersion: \"1.10.163\"\n",
+    "  CRASHGEN_LatestVer: \"1.28.6\"\n",
+    "  CRASHGEN_LogName: \"Buffout 4\"\n",
+    "  Main_Root_Name: \"Fallout4\"\n",
+    "Crashlog_Plugins_Exclude: []\n",
+    "Crashlog_Records_Exclude: []\n",
+    "Crashlog_Error_Check: []\n",
+    "Crashlog_Stack_Check: []\n",
+    "Mods_CONF: []\n",
+    "Mods_CORE: []\n",
+    "Mods_FREQ: []\n",
+    "Mods_SOLU: []\n",
+    "Crashgen_Registry:\n",
+    "  default:\n",
+    "    display_section: \"\"\n",
+    "    ignore_keys: []\n",
+    "    checks: []\n",
+);
+
+const MINIMAL_IGNORE_YAML: &str = "CLASSIC_Ignore_Fallout4: []\n";
+
+fn isolated_cache_env(cache_root: &Path) -> impl Fn(&str) -> Option<String> + use<> {
+    let cache_root = cache_root.to_string_lossy().into_owned();
+    move |name| match name {
+        #[cfg(target_os = "windows")]
+        "LOCALAPPDATA" => Some(cache_root.clone()),
+        #[cfg(not(target_os = "windows"))]
+        "XDG_CACHE_HOME" => Some(cache_root.clone()),
+        _ => None,
     }
 }
 
-fn test_executor(config: AnalysisConfig) -> ScanRunExecutor {
+fn build_test_snapshot(
+    game: GameId,
+    selected_game_version: &str,
+    main_yaml: &str,
+    game_yaml: &str,
+    ignore_yaml: &str,
+) -> Arc<InstalledYamlDataSnapshot> {
+    let temp = tempdir().expect("tempdir should be created");
+    let root = temp.path();
+    let data = root.join("CLASSIC Data");
+    std::fs::create_dir_all(data.join("databases")).expect("database dir should be created");
+    std::fs::write(data.join("databases").join("CLASSIC Main.yaml"), main_yaml)
+        .expect("main YAML should be written");
+    std::fs::write(
+        data.join("databases").join("CLASSIC Fallout4.yaml"),
+        game_yaml,
+    )
+    .expect("game YAML should be written");
+    std::fs::write(data.join("CLASSIC Ignore.yaml"), ignore_yaml)
+        .expect("ignore YAML should be written");
+
+    let cache_root = root.join("isolated-yaml-cache");
+    let outcome = load_installed_yaml_data_with_env(
+        InstalledYamlDataLoadRequest {
+            installation_root: root.to_path_buf(),
+            game,
+            selected_game_version: selected_game_version.to_string(),
+        },
+        isolated_cache_env(&cache_root),
+    )
+    .expect("fixture installation should select cleanly");
+
+    match outcome {
+        InstalledYamlDataLoadOutcome::Ready(snapshot) => Arc::new(snapshot),
+        InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(_) => {
+            panic!("fixture Local Ignore must not require recovery")
+        }
+    }
+}
+
+fn test_executor_for_snapshot(
+    snapshot: Arc<InstalledYamlDataSnapshot>,
+    selected_game_version: &str,
+) -> ScanRunExecutor {
+    let metadata = RunMetadata::from_snapshot(
+        &snapshot,
+        selected_game_version,
+        CrashLogScanOptions::default(),
+    );
     ScanRunExecutor::new(
-        config,
+        snapshot,
+        metadata,
         None,
         FormIdValueLookup::disabled(),
         None,
@@ -48,9 +112,20 @@ fn test_executor(config: AnalysisConfig) -> ScanRunExecutor {
     .expect("test ScanRunExecutor should build")
 }
 
+fn minimal_executor(game: GameId, selected_game_version: &str) -> ScanRunExecutor {
+    let snapshot = build_test_snapshot(
+        game,
+        selected_game_version,
+        MINIMAL_MAIN_YAML,
+        MINIMAL_GAME_YAML,
+        MINIMAL_IGNORE_YAML,
+    );
+    test_executor_for_snapshot(snapshot, selected_game_version)
+}
+
 #[test]
 fn check_crashgen_version_for_detected_game_rejects_addictol_below_ae_floor() {
-    let executor = test_executor(test_analysis_config("Fallout4", "auto"));
+    let executor = minimal_executor(GameId::Fallout4, "auto");
 
     let (_parsed, status) = executor.check_crashgen_version_for_detected_game_with_name(
         "Addictol v1.0.0 Feb 16 2026 08:02:06",
@@ -63,7 +138,7 @@ fn check_crashgen_version_for_detected_game_rejects_addictol_below_ae_floor() {
 
 #[test]
 fn check_crashgen_version_for_detected_game_rejects_buffout_below_og_floor() {
-    let executor = test_executor(test_analysis_config("Fallout4", "auto"));
+    let executor = minimal_executor(GameId::Fallout4, "auto");
 
     let (_parsed, status) = executor.check_crashgen_version_for_detected_game_with_name(
         "Buffout 4 v1.3.1",
@@ -79,7 +154,7 @@ fn check_crashgen_version_normalizes_fallout4vr_to_fo4_vr_registry_entry() {
     // Under Fallout4VR + "auto", selected_version is None or non-VR if resolved
     // without VR override; normalizing "Fallout4VR" -> ("Fallout4", is_vr=true)
     // must match FO4_VR (Buffout floor 1.38.1, no 1.28.6 OG exception).
-    let executor = test_executor(test_analysis_config("Fallout4VR", "auto"));
+    let executor = minimal_executor(GameId::Fallout4VR, "auto");
     let vr_version = Some(RegistryGameVersion::new(1, 2, 72, 0));
 
     let (_parsed, valid_status) = executor.check_crashgen_version_for_detected_game_with_name(
@@ -99,9 +174,7 @@ fn check_crashgen_version_normalizes_fallout4vr_to_fo4_vr_registry_entry() {
 
 #[test]
 fn resolve_effective_crashgen_name_prefers_addictol_header() {
-    let mut config = test_analysis_config("Fallout4", "auto");
-    config.crashgen_name = "Buffout 4".to_string();
-    let executor = test_executor(config);
+    let executor = minimal_executor(GameId::Fallout4, "auto");
 
     let xse_modules = HashSet::new();
     let resolved = executor
@@ -112,9 +185,7 @@ fn resolve_effective_crashgen_name_prefers_addictol_header() {
 
 #[test]
 fn resolve_effective_crashgen_name_uses_module_fallback_when_header_missing() {
-    let mut config = test_analysis_config("Fallout4", "auto");
-    config.crashgen_name = "Buffout 4".to_string();
-    let executor = test_executor(config);
+    let executor = minimal_executor(GameId::Fallout4, "auto");
 
     let mut xse_modules = HashSet::new();
     xse_modules.insert("addictol.dll".to_string());
@@ -125,9 +196,7 @@ fn resolve_effective_crashgen_name_uses_module_fallback_when_header_missing() {
 
 #[test]
 fn resolve_effective_crashgen_name_falls_back_for_ambiguous_modules() {
-    let mut config = test_analysis_config("Fallout4", "auto");
-    config.crashgen_name = "Buffout 4".to_string();
-    let executor = test_executor(config);
+    let executor = minimal_executor(GameId::Fallout4, "auto");
 
     let mut xse_modules = HashSet::new();
     xse_modules.insert("addictol.dll".to_string());
@@ -139,61 +208,55 @@ fn resolve_effective_crashgen_name_falls_back_for_ambiguous_modules() {
 
 #[test]
 fn semantic_settings_analyzer_routes_to_addictol_rules_and_avoids_scaffold() {
-    use classic_config_core::{
-        AutoscanReportPlacement, CrashgenSettingsRules, Predicate, PreflightAction,
-        PreflightActionKind, PreflightRule, RuleSeverity,
-    };
-
-    let mut raw_registry: HashMap<String, classic_config_core::CrashgenEntryRaw> = HashMap::new();
-    raw_registry.insert(
-        "Buffout 4".to_string(),
-        classic_config_core::CrashgenEntryRaw {
-            display_section: "[Compatibility]".to_string(),
-            ignore_keys: vec![],
-            checks: vec![],
-            settings_rules_version: None,
-            settings_rules: None,
-        },
-    );
-    raw_registry.insert(
-        "Addictol".to_string(),
-        classic_config_core::CrashgenEntryRaw {
-            display_section: "[Patches]".to_string(),
-            ignore_keys: vec![],
-            checks: vec![],
-            settings_rules_version: Some(1),
-            settings_rules: Some(CrashgenSettingsRules {
-                version: 1,
-                preflight: vec![PreflightRule {
-                    id: "addictol_active".to_string(),
-                    when: Predicate::Always,
-                    action: PreflightAction {
-                        kind: PreflightActionKind::Notice,
-                        bucket: AutoscanReportPlacement::Settings,
-                        severity: RuleSeverity::Info,
-                        message: "Addictol rules active".to_string(),
-                        fix: None,
-                    },
-                }],
-                checks: vec![],
-            }),
-        },
-    );
-    raw_registry.insert(
-        "default".to_string(),
-        classic_config_core::CrashgenEntryRaw {
-            display_section: String::new(),
-            ignore_keys: vec![],
-            checks: vec![],
-            settings_rules_version: None,
-            settings_rules: None,
-        },
+    let game_yaml = concat!(
+        "schema_version: \"1.0\"\n",
+        "Game_Info:\n",
+        "  XSE_Acronym: \"F4SE\"\n",
+        "  GameVersion: \"1.10.163\"\n",
+        "  CRASHGEN_LatestVer: \"1.28.6\"\n",
+        "  CRASHGEN_LogName: \"Buffout 4\"\n",
+        "  Main_Root_Name: \"Fallout4\"\n",
+        "Crashlog_Plugins_Exclude: []\n",
+        "Crashlog_Records_Exclude: []\n",
+        "Crashlog_Error_Check: []\n",
+        "Crashlog_Stack_Check: []\n",
+        "Mods_CONF: []\n",
+        "Mods_CORE: []\n",
+        "Mods_FREQ: []\n",
+        "Mods_SOLU: []\n",
+        "Crashgen_Registry:\n",
+        "  Buffout 4:\n",
+        "    display_section: \"[Compatibility]\"\n",
+        "    ignore_keys: []\n",
+        "    checks: []\n",
+        "  Addictol:\n",
+        "    display_section: \"[Patches]\"\n",
+        "    ignore_keys: []\n",
+        "    checks: []\n",
+        "    settings_rules_version: 1\n",
+        "    settings_rules:\n",
+        "      preflight:\n",
+        "        - id: addictol_active\n",
+        "          action:\n",
+        "            kind: notice\n",
+        "            placement: settings\n",
+        "            severity: info\n",
+        "            message: \"Addictol rules active\"\n",
+        "      checks: []\n",
+        "  default:\n",
+        "    display_section: \"\"\n",
+        "    ignore_keys: []\n",
+        "    checks: []\n",
     );
 
-    let mut config = test_analysis_config("Fallout4", "auto");
-    config.crashgen_name = "Buffout 4".to_string();
-    config.crashgen_registry = build_crashgen_registry(&raw_registry);
-    let executor = test_executor(config);
+    let snapshot = build_test_snapshot(
+        GameId::Fallout4,
+        "auto",
+        MINIMAL_MAIN_YAML,
+        game_yaml,
+        MINIMAL_IGNORE_YAML,
+    );
+    let executor = test_executor_for_snapshot(snapshot, "auto");
 
     let mut xse_modules = HashSet::new();
     xse_modules.insert("addictol.dll".to_string());
@@ -227,45 +290,60 @@ fn semantic_settings_analyzer_routes_to_addictol_rules_and_avoids_scaffold() {
 
 #[test]
 fn executor_drops_blank_local_ignore_entries_and_wires_active_ignores() {
-    use classic_config_core::{
-        CoreModEntry, ModConflictEntry, ModSolutionCriteria, ModSolutionEntry,
-    };
     use indexmap::IndexMap;
 
-    let mut config = test_analysis_config("Fallout4", "auto");
-    config.ignore_plugins = vec!["Fallout4.esm".to_string()];
-    config.ignore_list = vec![
-        String::new(),
-        "   ".to_string(),
-        "  IgnoredPlugin.esp  ".to_string(),
-        "IgnoredCore.dll".to_string(),
-    ];
-    config.mods_conf = vec![ModConflictEntry {
-        mod_a: "IgnoredPlugin".to_string(),
-        mod_b: "KeptPlugin".to_string(),
-        name_a: "Ignored Plugin".to_string(),
-        name_b: "Kept Plugin".to_string(),
-        description: "Conflict suppressed by Local Ignore".to_string(),
-        fix: None,
-        link: None,
-    }];
-    config.mods_solu = vec![ModSolutionEntry {
-        id: "kept-solution".to_string(),
-        criteria: ModSolutionCriteria::Any(vec!["KeptPlugin.esp".to_string()]),
-        exceptions: Vec::new(),
-        name: "Kept Solution".to_string(),
-        description: "Remains active when not ignored".to_string(),
-    }];
-    config.mods_core = vec![CoreModEntry {
-        detect: "IgnoredCore.dll".to_string(),
-        name: "Ignored Core".to_string(),
-        description: "Suppressed by Local Ignore".to_string(),
-        gpu: None,
-        gpu_mismatch_warning: None,
-        exclude_when: None,
-    }];
+    let game_yaml = concat!(
+        "schema_version: \"1.0\"\n",
+        "Game_Info:\n",
+        "  XSE_Acronym: \"F4SE\"\n",
+        "  GameVersion: \"1.10.163\"\n",
+        "  CRASHGEN_LatestVer: \"1.28.6\"\n",
+        "  CRASHGEN_LogName: \"Buffout 4\"\n",
+        "  Main_Root_Name: \"Fallout4\"\n",
+        "Crashlog_Plugins_Exclude:\n",
+        "  - Fallout4.esm\n",
+        "Crashlog_Records_Exclude: []\n",
+        "Crashlog_Error_Check: []\n",
+        "Crashlog_Stack_Check: []\n",
+        "Mods_CONF:\n",
+        "  - mod_a: IgnoredPlugin\n",
+        "    mod_b: KeptPlugin\n",
+        "    name_a: Ignored Plugin\n",
+        "    name_b: Kept Plugin\n",
+        "    description: \"Conflict suppressed by Local Ignore\"\n",
+        "Mods_CORE:\n",
+        "  - detect: IgnoredCore.dll\n",
+        "    name: Ignored Core\n",
+        "    description: \"Suppressed by Local Ignore\"\n",
+        "Mods_FREQ: []\n",
+        "Mods_SOLU:\n",
+        "  - id: kept-solution\n",
+        "    criteria:\n",
+        "      any: [KeptPlugin.esp]\n",
+        "    name: Kept Solution\n",
+        "    description: \"Remains active when not ignored\"\n",
+        "Crashgen_Registry:\n",
+        "  default:\n",
+        "    display_section: \"\"\n",
+        "    ignore_keys: []\n",
+        "    checks: []\n",
+    );
+    let ignore_yaml = concat!(
+        "CLASSIC_Ignore_Fallout4:\n",
+        "  - \"\"\n",
+        "  - \"   \"\n",
+        "  - \"  IgnoredPlugin.esp  \"\n",
+        "  - \"IgnoredCore.dll\"\n",
+    );
 
-    let executor = test_executor(config);
+    let snapshot = build_test_snapshot(
+        GameId::Fallout4,
+        "auto",
+        MINIMAL_MAIN_YAML,
+        game_yaml,
+        ignore_yaml,
+    );
+    let executor = test_executor_for_snapshot(snapshot, "auto");
 
     let call_stack = vec![
         "[0] Fallout4.esm".to_string(),
@@ -308,8 +386,14 @@ fn executor_drops_blank_local_ignore_entries_and_wires_active_ignores() {
 }
 
 #[test]
-fn check_crashgen_version_delegates_to_config_snapshot_version_registry() {
-    let custom_yaml = concat!(
+fn check_crashgen_version_delegates_to_snapshot_version_registry() {
+    let custom_main_yaml = concat!(
+        "schema_version: \"2.0\"\n",
+        "CLASSIC_Info:\n",
+        "  version: \"v9.1.0\"\n",
+        "  version_date: \"2026-06-30\"\n",
+        "CLASSIC_Interface:\n",
+        "  autoscan_text_Fallout4: \"Autoscan Fallout 4\"\n",
         "Version_Registry:\n",
         "  schema_version: \"1.0\"\n",
         "  versions:\n",
@@ -334,18 +418,15 @@ fn check_crashgen_version_delegates_to_config_snapshot_version_registry() {
         "          name: \"Addictol\"\n",
         "          acronym: \"Addictol\"\n",
     );
-    let parsed_yaml = classic_shared_core::yaml::YamlOperations::new()
-        .parse_yaml(custom_yaml)
-        .expect("custom YAML should parse");
-    let custom_registry = Arc::new(
-        classic_version_registry_core::VersionRegistry::from_parsed_yaml(&parsed_yaml)
-            .expect("custom Version_Registry should validate")
-            .expect("custom Version_Registry should be present"),
-    );
 
-    let mut config = test_analysis_config("Fallout4", "OG");
-    config.version_registry = custom_registry;
-    let executor = test_executor(config);
+    let snapshot = build_test_snapshot(
+        GameId::Fallout4,
+        "OG",
+        custom_main_yaml,
+        MINIMAL_GAME_YAML,
+        MINIMAL_IGNORE_YAML,
+    );
+    let executor = test_executor_for_snapshot(snapshot, "OG");
     let og_version = Some(RegistryGameVersion::new(1, 10, 163, 0));
 
     // Raised Buffout 4 floor (1.45.0) rejects 1.38.1 (which embedded defaults accept)
@@ -386,4 +467,77 @@ fn check_crashgen_version_delegates_to_config_snapshot_version_registry() {
         None,
     );
     assert_eq!(valid_addictol, CrashgenVersionStatus::Valid);
+}
+
+fn raw_crashgen_entry(
+    display_section: &str,
+    ignore_keys: &[&str],
+) -> classic_config_core::CrashgenEntryRaw {
+    classic_config_core::CrashgenEntryRaw {
+        display_section: display_section.to_string(),
+        ignore_keys: ignore_keys.iter().map(|key| (*key).to_string()).collect(),
+        checks: Vec::new(),
+        settings_rules_version: None,
+        settings_rules: None,
+    }
+}
+
+fn sample_raw_crashgen_registry() -> HashMap<String, classic_config_core::CrashgenEntryRaw> {
+    HashMap::from([
+        (
+            "Buffout 4".to_string(),
+            raw_crashgen_entry(
+                "[Compatibility]",
+                &["F4EE", "WaitForDebugger", "Achievements"],
+            ),
+        ),
+        ("Addictol".to_string(), raw_crashgen_entry("[Patches]", &[])),
+        (
+            "default".to_string(),
+            raw_crashgen_entry("[Fallback]", &["DefaultIgnoredKey"]),
+        ),
+    ])
+}
+
+#[test]
+fn lookup_crashgen_entry_matches_known_case_insensitive_and_whitespace_normalized_names() {
+    let raw = sample_raw_crashgen_registry();
+
+    for query in [
+        "Buffout 4",
+        "buffout 4",
+        "BUFFOUT 4",
+        "buffout4",
+        " Buffout  4 ",
+        "BUFFOUT\t4",
+    ] {
+        let entry = lookup_crashgen_entry(&raw, query);
+        assert_eq!(entry.display_section, "[Compatibility]", "query={query:?}");
+        assert!(entry.ignore_keys.contains("F4EE"), "query={query:?}");
+        assert!(entry.settings_rules.is_none(), "query={query:?}");
+    }
+
+    let addictol = lookup_crashgen_entry(&raw, "Addictol");
+    assert_eq!(addictol.display_section, "[Patches]");
+    assert!(addictol.ignore_keys.is_empty());
+}
+
+#[test]
+fn lookup_crashgen_entry_falls_back_to_default_entry_or_empty_default() {
+    let raw_with_default = sample_raw_crashgen_registry();
+    for query in ["SomethingUnknown", "", "   "] {
+        let entry = lookup_crashgen_entry(&raw_with_default, query);
+        assert_eq!(entry.display_section, "[Fallback]", "query={query:?}");
+        assert!(
+            entry.ignore_keys.contains("DefaultIgnoredKey"),
+            "query={query:?}"
+        );
+    }
+
+    let mut raw_without_default = sample_raw_crashgen_registry();
+    raw_without_default.remove("default");
+    let empty_default = lookup_crashgen_entry(&raw_without_default, "SomethingUnknown");
+    assert!(empty_default.display_section.is_empty());
+    assert!(empty_default.ignore_keys.is_empty());
+    assert!(empty_default.settings_rules.is_none());
 }
