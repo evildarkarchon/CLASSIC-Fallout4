@@ -310,3 +310,28 @@ fn non_ascii_tokens_are_rejected_rather_than_splitting_a_character() {
     assert_eq!(token.len() - "sha256:".len(), 64);
     assert_eq!(Revision::from_token(&token), None);
 }
+
+// ── Diagnostic ──────────────────────────────────────────────────────
+
+#[test]
+fn diagnostic_new_round_trips_code_and_message_through_accessors() {
+    let from_str = Diagnostic::new(
+        "malformed_document",
+        "CLASSIC Settings.yaml could not be parsed as YAML",
+    );
+    assert_eq!(from_str.code(), "malformed_document");
+    assert_eq!(
+        from_str.message(),
+        "CLASSIC Settings.yaml could not be parsed as YAML"
+    );
+
+    let from_string = Diagnostic::new(
+        "future_schema_version",
+        String::from("CLASSIC Settings.yaml uses an unsupported future schema version"),
+    );
+    assert_eq!(from_string.code(), "future_schema_version");
+    assert_eq!(
+        from_string.message(),
+        "CLASSIC Settings.yaml uses an unsupported future schema version"
+    );
+}
