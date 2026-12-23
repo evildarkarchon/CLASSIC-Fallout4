@@ -235,16 +235,17 @@ void ScanSettingsWiringTests::mainwindow_defers_setup_commit_until_manual_comple
     QVERIFY2(start >= 0 && end > start, "checkFirstRunPaths should be readable as one function body");
     const QString body = source.mid(start, end - start);
 
-    QCOMPARE(body.count(QStringLiteral("commitChanges(changes)")), 1);
-    const qsizetype manualDialog = body.indexOf(QStringLiteral("ManualPathDialog dialog"));
-    const qsizetype finalCommit = body.indexOf(QStringLiteral("commitChanges(changes)"));
-    QVERIFY2(manualDialog >= 0 && finalCommit > manualDialog,
-             "Accepted detected paths must wait for manual completion before the single commit");
-    QVERIFY2(body.contains(QStringLiteral("GuiUserSettings::commit(m_dataRoot, snapshot.revision, changes)")) &&
+    QCOMPARE(body.count(QStringLiteral("GuiUserSettings::commit(")), 1);
+    const qsizetype planCall = body.indexOf(QStringLiteral("plan_first_run_game_setup_intake("));
+    const qsizetype intakeDialog = body.indexOf(QStringLiteral("GameSetupIntakeDialog dialog"));
+    const qsizetype finalCommit = body.indexOf(QStringLiteral("GuiUserSettings::commit("));
+    QVERIFY2(planCall >= 0 && intakeDialog > planCall && finalCommit > intakeDialog,
+             "First-run intake must plan in a single pass and wait for unified dialog acceptance before committing");
+    QVERIFY2(body.contains(QStringLiteral("GuiUserSettings::commit(m_dataRoot, classic::toQString(plan.base_revision), changes)")) &&
                  !body.contains(QStringLiteral("classification == QStringLiteral(\"missing\")")) &&
                  !body.contains(QStringLiteral("bootstrapWithSelectedPaths")) &&
                  !body.contains(QStringLiteral("commitSelectedPaths")),
-             "Missing and existing documents should route through one unified GuiUserSettings::commit");
+             "Missing and existing documents should route through one revision-checked GuiUserSettings::commit");
 }
 
 void ScanSettingsWiringTests::mainwindow_preserves_legacy_settings_on_failed_migration()

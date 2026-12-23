@@ -11,7 +11,8 @@
 //!   (normalizing `game_executable` and syncing `ini_folder` with `documents_root`)
 
 use crate::game_setup_intake::{
-    GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult,
+    GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupIntake,
+    GameSetupIntakeResult, GameSetupPathUpdateKind, GameSetupRequiredAction,
 };
 use crate::game_setup_report::{
     GameSetupReportError, WrittenGameSetupReport, write_game_setup_report_sync,
@@ -23,7 +24,9 @@ use crate::xse_folder::resolve_xse_log_for_scan_with_registry;
 use classic_config_core::load_installed_version_registry_or_embedded;
 use classic_shared_core::GameId;
 use classic_shared_core::path_core::is_restricted_system_path;
-use classic_user_settings_core::{GameSetupSettings, UserSettings, UserSettingsUpdate};
+use classic_user_settings_core::{
+    CommitEligibility, GameSetupSettings, Revision, UserSettings, UserSettingsUpdate,
+};
 use classic_version_registry_core::VersionRegistry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -194,6 +197,200 @@ pub fn run_game_setup_intake_from_settings(
         result.rendered_report = result.render_report();
     }
     result
+}
+
+/// Core-planned initial state for the unified first-run **Game Setup Intake** prompt.
+///
+/// Produced only when **User Settings** are [`CommitEligibility::Eligible`] and
+/// at least one detected path proposal, path-selection action, or missing/invalid
+/// saved folder requires user review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameSetupIntakePromptPlan {
+    /// Managed game identifier.
+    pub game_id: GameId,
+    /// Human-facing display name for `game_id` (for example `"Fallout 4"`).
+    pub game_display_name: &'static str,
+    /// Canonical XSE acronym for `game_id` (for example `"F4SE"`).
+    pub expected_xse_name: &'static str,
+    /// Canonical XSE loader executable name for `game_id` (for example `"f4se_loader.exe"`).
+    pub expected_xse_loader: &'static str,
+    /// Pre-filled game installation folder (`proposed -> resolved -> saved`).
+    pub game_root_input: String,
+    /// Whether `game_root_input` came from a detected `GameRoot` path update proposal.
+    pub game_root_proposed: bool,
+    /// Pre-filled Documents / INI folder (`proposed -> resolved -> saved`).
+    pub docs_root_input: String,
+    /// Whether `docs_root_input` came from a detected `DocsRoot` path update proposal.
+    pub docs_root_proposed: bool,
+    /// Saved `Game EXE Path` override from **User Settings**, used when normalizing accepted paths.
+    pub existing_game_executable: Option<String>,
+    /// Initial [`validate_game_setup_paths`] result for the pre-filled inputs
+    /// (including `xse_loader_found`, `game_root_error`, and `docs_root_error`).
+    pub initial_validation: GameSetupPathsValidation,
+}
+
+/// Plans the unified first-run **Game Setup Intake** prompt from a completed
+/// [`GameSetupIntakeResult`] and its corresponding opened [`UserSettings`].
+///
+/// Returns `None` whenever `settings.commit_eligibility() != CommitEligibility::Eligible`
+/// (covering both `BlockedUntrusted` and unmigrated `RequiresMigration`), or when both
+/// saved folders are existing directories and intake produced neither path updates nor
+/// path-selection actions (`ChooseGamePath` / `ChooseDocumentsPath`).
+///
+/// Pre-fills both folder inputs in `proposed -> resolved -> saved` priority, records
+/// `game_root_proposed` / `docs_root_proposed`, runs initial [`validate_game_setup_paths`],
+/// and carries saved `settings.game_setup_settings().game_executable()` for normalization.
+/// Never mutates **User Settings** or disk.
+#[must_use]
+pub fn plan_first_run_game_setup_intake(
+    result: &GameSetupIntakeResult,
+    settings: &UserSettings,
+) -> Option<GameSetupIntakePromptPlan> {
+    if settings.commit_eligibility() != CommitEligibility::Eligible {
+        return None;
+    }
+
+    let setup = settings.game_setup_settings();
+    let saved_game_root = setup.game_root().unwrap_or_default().trim();
+    let saved_docs_root = setup.documents_root().unwrap_or_default().trim();
+
+    let proposed_game = result
+        .path_updates
+        .iter()
+        .find(|u| u.kind == GameSetupPathUpdateKind::GameRoot)
+        .and_then(|u| trim_non_empty_path(&u.path))
+        .map(|p| p.to_string_lossy().into_owned());
+    let proposed_docs = result
+        .path_updates
+        .iter()
+        .find(|u| u.kind == GameSetupPathUpdateKind::DocsRoot)
+        .and_then(|u| trim_non_empty_path(&u.path))
+        .map(|p| p.to_string_lossy().into_owned());
+
+    let saved_game_missing_or_invalid =
+        saved_game_root.is_empty() || !Path::new(saved_game_root).is_dir();
+    let saved_docs_missing_or_invalid =
+        saved_docs_root.is_empty() || !Path::new(saved_docs_root).is_dir();
+
+    let needs_game_action = result
+        .actions
+        .contains(&GameSetupRequiredAction::ChooseGamePath);
+    let needs_docs_action = result
+        .actions
+        .contains(&GameSetupRequiredAction::ChooseDocumentsPath);
+
+    let should_open = !result.path_updates.is_empty()
+        || needs_game_action
+        || needs_docs_action
+        || saved_game_missing_or_invalid
+        || saved_docs_missing_or_invalid;
+
+    if !should_open {
+        return None;
+    }
+
+    let game_root_proposed = proposed_game.is_some();
+    let game_root_input = proposed_game
+        .or_else(|| {
+            result
+                .paths
+                .game_root
+                .as_deref()
+                .and_then(trim_non_empty_path)
+                .map(|p| p.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| saved_game_root.to_string());
+
+    let docs_root_proposed = proposed_docs.is_some();
+    let docs_root_input = proposed_docs
+        .or_else(|| {
+            result
+                .paths
+                .docs_root
+                .as_deref()
+                .and_then(trim_non_empty_path)
+                .map(|p| p.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| saved_docs_root.to_string());
+
+    let initial_validation = validate_game_setup_paths(
+        result.game_id,
+        Some(&game_root_input),
+        Some(&docs_root_input),
+    );
+    let existing_game_executable = setup
+        .game_executable()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+
+    Some(GameSetupIntakePromptPlan {
+        game_id: result.game_id,
+        game_display_name: result.game_id.display_name(),
+        expected_xse_name: game_setup_xse_name(result.game_id),
+        expected_xse_loader: initial_validation.xse_loader_name,
+        game_root_input,
+        game_root_proposed,
+        docs_root_input,
+        docs_root_proposed,
+        existing_game_executable,
+        initial_validation,
+    })
+}
+
+/// Single-pass first-run **Game Setup Intake** prompt plan bound to the
+/// **User Settings** revision opened once for the installation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedFirstRunGameSetupIntake {
+    /// Optimistic-concurrency revision token from the opened **User Settings** view.
+    pub base_revision: Revision,
+    /// Canonical selected game version token from **User Settings** (for example `"auto"` or `"Original"`).
+    pub selected_game_version: String,
+    /// Core-planned prompt state for the unified first-run intake dialog.
+    pub plan: GameSetupIntakePromptPlan,
+}
+
+/// Opens **User Settings** read-only once at `installation_root`, returns `None`
+/// immediately without running intake probing whenever
+/// `settings.commit_eligibility() != CommitEligibility::Eligible` (covering both
+/// `BlockedUntrusted` and unmigrated `RequiresMigration`), and otherwise runs
+/// [`run_game_setup_intake_from_settings`] and plans the unified first-run prompt
+/// via [`plan_first_run_game_setup_intake`].
+///
+/// Strictly read-only: never mutates **User Settings** or writes any files.
+#[must_use]
+pub fn plan_first_run_game_setup_intake_for_installation(
+    installation_root: &Path,
+) -> Option<PlannedFirstRunGameSetupIntake> {
+    let settings = UserSettings::open(installation_root);
+    plan_first_run_game_setup_intake_with(
+        installation_root,
+        &settings,
+        run_game_setup_intake_from_settings,
+    )
+}
+
+fn plan_first_run_game_setup_intake_with<F>(
+    installation_root: &Path,
+    settings: &UserSettings,
+    run_intake: F,
+) -> Option<PlannedFirstRunGameSetupIntake>
+where
+    F: FnOnce(&Path, &GameSetupSettings) -> GameSetupIntakeResult,
+{
+    if settings.commit_eligibility() != CommitEligibility::Eligible {
+        return None;
+    }
+
+    let setup = settings.game_setup_settings();
+    let result = run_intake(installation_root, setup);
+    let plan = plan_first_run_game_setup_intake(&result, settings)?;
+
+    Some(PlannedFirstRunGameSetupIntake {
+        base_revision: settings.revision().clone(),
+        selected_game_version: setup.game_version_selection().as_str().to_string(),
+        plan,
+    })
 }
 
 /// Opens **User Settings** read-only at `installation_root` and runs
