@@ -35,14 +35,9 @@ fn test_user_settings_migrate_if_required_bridge_applies_flat_migration_with_bac
     let settings_path = root.path().join("CLASSIC Settings.yaml");
     let original = std::fs::read(&settings_path).unwrap();
 
-    let ffi::UserSettingsAutomaticMigrationDto {
-        status,
-        diagnostics,
-        log_entries,
-    } = user_settings_migrate_if_required(&root.path().display().to_string());
+    let ffi::UserSettingsAutomaticMigrationDto { log_entries } =
+        user_settings_migrate_if_required(&root.path().display().to_string());
 
-    assert_eq!(status, "applied");
-    assert!(diagnostics.is_empty());
     assert_eq!(log_entries.len(), 1);
     assert_eq!(log_entries[0].level, "info");
     assert_eq!(
@@ -64,14 +59,9 @@ fn test_user_settings_migrate_if_required_bridge_leaves_current_document_untouch
     let settings_path = root.path().join("CLASSIC Settings.yaml");
     let original = std::fs::read(&settings_path).unwrap();
 
-    let ffi::UserSettingsAutomaticMigrationDto {
-        status,
-        diagnostics,
-        log_entries,
-    } = user_settings_migrate_if_required(&root.path().display().to_string());
+    let ffi::UserSettingsAutomaticMigrationDto { log_entries } =
+        user_settings_migrate_if_required(&root.path().display().to_string());
 
-    assert_eq!(status, "not_required");
-    assert!(diagnostics.is_empty());
     assert!(log_entries.is_empty());
     assert!(!root.path().join("CLASSIC Backup").exists());
     assert_eq!(std::fs::read(&settings_path).unwrap(), original);
@@ -83,7 +73,6 @@ fn test_user_settings_migrate_if_required_bridge_does_not_create_missing_documen
 
     let outcome = user_settings_migrate_if_required(&root.path().display().to_string());
 
-    assert_eq!(outcome.status, "not_required");
     assert!(outcome.log_entries.is_empty());
     assert!(!root.path().join("CLASSIC Settings.yaml").exists());
 }
@@ -100,7 +89,6 @@ fn test_user_settings_migrate_if_required_bridge_projects_warning_log_entries_on
     std::fs::write(root.path().join("CLASSIC Backup"), b"blocking file").unwrap();
 
     let failed = user_settings_migrate_if_required(&root.path().display().to_string());
-    assert_eq!(failed.status, "failed");
     assert_eq!(failed.log_entries.len(), 1);
     assert_eq!(failed.log_entries[0].level, "warning");
     assert!(
@@ -115,7 +103,6 @@ fn test_user_settings_migrate_if_required_bridge_projects_warning_log_entries_on
         expected_revision: Revision::Missing,
         actual_revision: Revision::Unavailable,
     });
-    assert_eq!(conflict.status, "conflict");
     assert_eq!(conflict.log_entries.len(), 1);
     assert_eq!(conflict.log_entries[0].level, "warning");
     assert_eq!(
@@ -124,7 +111,6 @@ fn test_user_settings_migrate_if_required_bridge_projects_warning_log_entries_on
     );
 
     let empty_unavailable = automatic_migration_dto(AutomaticMigrationOutcome::Unavailable(vec![]));
-    assert_eq!(empty_unavailable.status, "unavailable");
     assert_eq!(empty_unavailable.log_entries.len(), 1);
     assert_eq!(empty_unavailable.log_entries[0].level, "warning");
     assert_eq!(
@@ -1270,18 +1256,10 @@ fn test_user_settings_prepare_interactive_startup_bootstraps_fresh_root_once() {
     let settings_path = root.path().join("CLASSIC Settings.yaml");
 
     let ffi::InteractiveStartupSettingsDto {
-        migration_status,
-        migration_diagnostics,
-        bootstrap_status,
-        bootstrap_diagnostics,
         log_entries,
         snapshot: first_snapshot,
     } = user_settings_prepare_interactive_startup(&root_string);
 
-    assert_eq!(migration_status, "not_required");
-    assert!(migration_diagnostics.is_empty());
-    assert_eq!(bootstrap_status, "bootstrapped");
-    assert!(bootstrap_diagnostics.is_empty());
     assert_eq!(log_entries.len(), 1);
     assert_eq!(log_entries[0].level, "info");
     assert_eq!(
@@ -1296,9 +1274,6 @@ fn test_user_settings_prepare_interactive_startup_bootstraps_fresh_root_once() {
     assert!(first_snapshot.diagnostics.is_empty());
 
     let second = user_settings_prepare_interactive_startup(&root_string);
-    assert_eq!(second.migration_status, "not_required");
-    assert_eq!(second.bootstrap_status, "not_required");
-    assert!(second.bootstrap_diagnostics.is_empty());
     assert!(second.log_entries.is_empty());
     assert_eq!(second.snapshot.revision, first_snapshot.revision);
 }
@@ -1320,8 +1295,6 @@ fn test_user_settings_prepare_interactive_startup_migrates_legacy_before_bootstr
 
         let outcome = user_settings_prepare_interactive_startup(&root.path().display().to_string());
 
-        assert_eq!(outcome.migration_status, "applied", "{fixture}");
-        assert!(outcome.migration_diagnostics.is_empty(), "{fixture}");
         assert_eq!(outcome.log_entries.len(), 1, "{fixture}");
         assert_eq!(outcome.log_entries[0].level, "info", "{fixture}");
         assert_eq!(
@@ -1332,8 +1305,6 @@ fn test_user_settings_prepare_interactive_startup_migrates_legacy_before_bootstr
         let backups = migration_backup_files(root.path());
         assert_eq!(backups.len(), 1, "{fixture}");
         assert_eq!(std::fs::read(&backups[0]).unwrap(), original, "{fixture}");
-        assert_eq!(outcome.bootstrap_status, "not_required", "{fixture}");
-        assert!(outcome.bootstrap_diagnostics.is_empty(), "{fixture}");
         assert!(
             root.path().join("CLASSIC Settings.yaml").exists(),
             "{fixture}"
@@ -1360,10 +1331,6 @@ fn test_user_settings_prepare_interactive_startup_leaves_degraded_documents_unto
 
         let outcome = user_settings_prepare_interactive_startup(&root.path().display().to_string());
 
-        assert_eq!(outcome.migration_status, "not_required", "{fixture}");
-        assert!(outcome.migration_diagnostics.is_empty(), "{fixture}");
-        assert_eq!(outcome.bootstrap_status, "not_required", "{fixture}");
-        assert!(outcome.bootstrap_diagnostics.is_empty(), "{fixture}");
         assert!(outcome.log_entries.is_empty(), "{fixture}");
         assert_eq!(
             outcome.snapshot.classification, expected_classification,
@@ -1389,12 +1356,6 @@ fn test_user_settings_prepare_interactive_startup_reports_failed_bootstrap_with_
 
     let outcome = user_settings_prepare_interactive_startup(&nonexistent.display().to_string());
 
-    assert_eq!(outcome.migration_status, "not_required");
-    assert!(outcome.migration_diagnostics.is_empty());
-    assert_eq!(outcome.bootstrap_status, "failed");
-    assert_eq!(outcome.bootstrap_diagnostics.len(), 1);
-    assert!(!outcome.bootstrap_diagnostics[0].code.is_empty());
-    assert!(!outcome.bootstrap_diagnostics[0].message.is_empty());
     assert_eq!(outcome.log_entries.len(), 1);
     assert_eq!(outcome.log_entries[0].level, "warning");
     assert!(
@@ -1431,9 +1392,6 @@ fn test_user_settings_prepare_interactive_startup_failed_migration_skips_bootstr
 
     let outcome = user_settings_prepare_interactive_startup(&root.path().display().to_string());
 
-    assert_eq!(outcome.migration_status, "failed");
-    assert_eq!(outcome.migration_diagnostics.len(), 1);
-    assert!(!outcome.migration_diagnostics[0].code.is_empty());
     assert_eq!(outcome.log_entries.len(), 1);
     assert_eq!(outcome.log_entries[0].level, "warning");
     assert!(
@@ -1443,8 +1401,6 @@ fn test_user_settings_prepare_interactive_startup_failed_migration_skips_bootstr
         "unexpected failed migration log message: {}",
         outcome.log_entries[0].message
     );
-    assert_eq!(outcome.bootstrap_status, "not_required");
-    assert!(outcome.bootstrap_diagnostics.is_empty());
     assert!(!root.path().join("CLASSIC Settings.yaml").exists());
     assert_eq!(std::fs::read(&legacy_path).unwrap(), original);
     assert_eq!(outcome.snapshot.commit_eligibility, "requires_migration");

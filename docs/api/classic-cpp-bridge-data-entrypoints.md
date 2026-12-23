@@ -60,10 +60,9 @@ Rust-owned snapshots and commit outcomes into DTOs. The important workflows are:
   - `frontend_state`: `FrontendStateDto` (`auto_switch_after_scan`,
     `window_geometry` of `WindowGeometryDto { tab, maximized, width, height }`)
 - run single-pass interactive User Settings startup (`user_settings_prepare_interactive_startup`,
-  returning `InteractiveStartupSettingsDto { migration_status, migration_diagnostics,
-  bootstrap_status, bootstrap_diagnostics, log_entries, snapshot }`) for `classic-gui`, or silent
+  returning `InteractiveStartupSettingsDto { log_entries, snapshot }`) for `classic-gui`, or silent
   startup migration alone (`user_settings_migrate_if_required`, returning
-  `UserSettingsAutomaticMigrationDto { status, diagnostics, log_entries }`) for non-interactive
+  `UserSettingsAutomaticMigrationDto { log_entries }`) for non-interactive
   `classic-cli`, where `log_entries` is a `Vec<UserSettingsStartupLogEntryDto>` (`{ level, message }`
   with frozen `StartupLogLevel` tokens `"info"` / `"warning"`; [ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md))
 - query core-owned validation limits, ordered `Vocabulary` option lists, and cross-platform
@@ -100,7 +99,10 @@ All 13 retired conformance-era fields across `UpdatePreferencesDto`, `FrontendSt
 `has_formid_databases`, `has_managed_game`) were retired from `classic::settings` under
 ADR-0013 and are locked out in `tests/fixtures/crash_log_scan_run/manifest.json`
 (`forbiddenExports`). Additional unread startup, commit, and diagnostic fields
-(`backup_path`, `migration_backup_path`, `bootstrap_revision`, `has_papyrus_log_path`,
+(`backup_path`, `migration_backup_path`, `bootstrap_revision`, `status` and
+`diagnostics` on `UserSettingsAutomaticMigrationDto`, `migration_status`,
+`migration_diagnostics`, `bootstrap_status`, and `bootstrap_diagnostics` on
+`InteractiveStartupSettingsDto`, `has_papyrus_log_path`,
 `has_field_path`, and `UserSettingsCommitResultDto::revision`) were also retired from the
 DTOs under ADR-0013 without `forbiddenExports` entries.
 

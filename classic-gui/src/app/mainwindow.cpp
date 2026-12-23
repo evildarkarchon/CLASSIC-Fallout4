@@ -64,8 +64,8 @@
 #include <QElapsedTimer>
 #include <QGroupBox>
 #include <QPlainTextEdit>
+#include <QStyle>
 #include <QTabBar>
-#include <QUrl>
 #include <QUrl>
 
 namespace {
@@ -141,6 +141,36 @@ void presentDegradedUserSettings(QWidget* parent, const classic::gui::GuiUserSet
                          QStringLiteral("The %1 User Settings document could not be trusted. "
                                         "CLASSIC will use safety-adjusted values and will not write to it.%2")
                              .arg(snapshot.classification, detail));
+}
+
+/// Maps `GameSetupScanDisplayResult::severity` onto the GUI's dark-theme severity palette.
+QString gameSetupSeverityColor(const QString& severity)
+{
+    if (severity == QStringLiteral("notice")) {
+        return classic::gui::scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity::Notice);
+    }
+    if (severity == QStringLiteral("warning")) {
+        return classic::gui::scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity::Warning);
+    }
+    if (severity == QStringLiteral("failure")) {
+        return classic::gui::scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity::Failure);
+    }
+    if (severity == QStringLiteral("success")) {
+        return classic::gui::scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity::Success);
+    }
+    return classic::gui::scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity::Info);
+}
+
+/// Maps `GameSetupScanDisplayResult::severity` onto a standard Qt dialog icon.
+QStyle::StandardPixmap gameSetupSeverityIcon(const QString& severity)
+{
+    if (severity == QStringLiteral("failure")) {
+        return QStyle::SP_MessageBoxCritical;
+    }
+    if (severity == QStringLiteral("warning")) {
+        return QStyle::SP_MessageBoxWarning;
+    }
+    return QStyle::SP_MessageBoxInformation;
 }
 
 /// Logs warning entries from single-pass interactive User Settings startup (ADR-0016).
@@ -1345,15 +1375,23 @@ std::unique_ptr<QDialog> MainWindow::createGameSetupReportDialog(const GameSetup
     dialog->setWindowTitle(QStringLiteral("Game Setup Report"));
     dialog->resize(760, 560);
 
+    if (auto* style = dialog->style()) {
+        dialog->setWindowIcon(style->standardIcon(gameSetupSeverityIcon(result.severity), nullptr, dialog.get()));
+    }
+
     auto* layout = new QVBoxLayout(dialog.get());
 
     QStringList headerLines;
     if (!result.headline.isEmpty()) {
-        headerLines.push_back(result.headline);
+        headerLines.push_back(QStringLiteral(R"(<span style="color:%1; font-weight:bold;">%2</span>)")
+                                  .arg(gameSetupSeverityColor(result.severity), result.headline.toHtmlEscaped()));
     }
-    headerLines.append(result.detailLines);
-    auto* headerLabel = new QLabel(headerLines.join(QLatin1Char('\n')), dialog.get());
+    for (const QString& detail : result.detailLines) {
+        headerLines.push_back(detail.toHtmlEscaped());
+    }
+    auto* headerLabel = new QLabel(headerLines.join(QStringLiteral("<br>")), dialog.get());
     headerLabel->setObjectName(QStringLiteral("gameSetupHeaderLabel"));
+    headerLabel->setTextFormat(Qt::RichText);
     headerLabel->setWordWrap(true);
     headerLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(headerLabel);

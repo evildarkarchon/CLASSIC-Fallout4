@@ -264,6 +264,9 @@ QString renderScanRunDisplayLineAsRichText(const ScanRunDisplayLinePresentation&
 /// Joins every line's rich text with `<br>`, preserving Rust's line order.
 QString renderScanRunDisplayLinesAsRichText(const QVector<ScanRunDisplayLinePresentation>& lines);
 
+/// Joins Rust's pre-projected per-line `plainText` fields with newlines, preserving line order.
+QString joinDisplayLinePlainText(const QVector<ScanRunDisplayLinePresentation>& lines);
+
 /// Renders Rust's pre-selected actionable Installed YAML Data warning lines under the GUI's bold
 /// warning header, or returns an empty string when `warningDisplayLines` is empty.
 ///

@@ -156,12 +156,8 @@ struct GuiUserSettingsStartupLogEntry {
     QString message;
 };
 
-/// Result of single-pass interactive User Settings startup (ADR-0016).
+/// Result of single-pass interactive User Settings startup (ADR-0016, ADR-0035).
 struct GuiUserSettingsInteractiveStartupResult {
-    QString migrationStatus;
-    std::vector<GuiUserSettingsDiagnostic> migrationDiagnostics;
-    QString bootstrapStatus;
-    std::vector<GuiUserSettingsDiagnostic> bootstrapDiagnostics;
     std::vector<GuiUserSettingsStartupLogEntry> logEntries;
     GuiUserSettingsSnapshot snapshot;
 };

@@ -53,8 +53,6 @@ private:
     QString m_managedGame;
     QString m_xseName;
     QString m_xseLoaderName;
-    bool m_gameRootProposed = false;
-    bool m_docsRootProposed = false;
     bool m_canSave = false;
 
     QLabel* m_lblGameDetectedBadge = nullptr;

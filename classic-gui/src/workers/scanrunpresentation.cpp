@@ -172,7 +172,8 @@ QVector<ScanRunDisplaySegmentPresentation> presentScanRunDisplaySegments(
     return presented;
 }
 
-/// Joins Rust's pre-projected per-line `plainText` fields with newlines, preserving line order.
+} // namespace
+
 QString joinDisplayLinePlainText(const QVector<ScanRunDisplayLinePresentation>& lines)
 {
     QStringList joined;
@@ -182,8 +183,6 @@ QString joinDisplayLinePlainText(const QVector<ScanRunDisplayLinePresentation>& 
     }
     return joined.join(QLatin1Char('\n'));
 }
-
-} // namespace
 
 QVector<ScanRunDisplayLinePresentation> presentScanRunDisplayLines(
     const rust::Vec<classic::scanner::ScanRunDisplayLine>& lines)

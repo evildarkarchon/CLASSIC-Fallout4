@@ -653,10 +653,6 @@ void GuiUserSettingsTests::prepare_interactive_startup_silently_bootstraps_fresh
 
     const auto first = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
 
-    QCOMPARE(first.migrationStatus, QStringLiteral("not_required"));
-    QVERIFY(first.migrationDiagnostics.empty());
-    QCOMPARE(first.bootstrapStatus, QStringLiteral("bootstrapped"));
-    QVERIFY(first.bootstrapDiagnostics.empty());
     QCOMPARE(first.logEntries.size(), std::size_t{1});
     QCOMPARE(first.logEntries.front().level, QStringLiteral("info"));
     QCOMPARE(first.logEntries.front().message,
@@ -669,9 +665,6 @@ void GuiUserSettingsTests::prepare_interactive_startup_silently_bootstraps_fresh
     QVERIFY(first.snapshot.diagnostics.empty());
 
     const auto second = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
-    QCOMPARE(second.migrationStatus, QStringLiteral("not_required"));
-    QCOMPARE(second.bootstrapStatus, QStringLiteral("not_required"));
-    QVERIFY(second.bootstrapDiagnostics.empty());
     QVERIFY(second.logEntries.empty());
     QCOMPARE(second.snapshot.revision, first.snapshot.revision);
 }
@@ -693,10 +686,6 @@ void GuiUserSettingsTests::prepare_interactive_startup_migrates_legacy_before_bo
 
         const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
 
-        QCOMPARE(outcome.migrationStatus, QStringLiteral("applied"));
-        QVERIFY(outcome.migrationDiagnostics.empty());
-        QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
-        QVERIFY(outcome.bootstrapDiagnostics.empty());
         QCOMPARE(outcome.logEntries.size(), std::size_t{1});
         QCOMPARE(outcome.logEntries.front().level, QStringLiteral("info"));
         QCOMPARE(outcome.logEntries.front().message,
@@ -722,10 +711,6 @@ void GuiUserSettingsTests::prepare_interactive_startup_migrates_legacy_before_bo
 
         const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
 
-        QCOMPARE(outcome.migrationStatus, QStringLiteral("applied"));
-        QVERIFY(outcome.migrationDiagnostics.empty());
-        QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
-        QVERIFY(outcome.bootstrapDiagnostics.empty());
         QCOMPARE(outcome.logEntries.size(), std::size_t{1});
         QCOMPARE(outcome.logEntries.front().level, QStringLiteral("info"));
         QCOMPARE(outcome.logEntries.front().message,
@@ -763,10 +748,6 @@ void GuiUserSettingsTests::prepare_interactive_startup_leaves_degraded_documents
 
         const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
 
-        QCOMPARE(outcome.migrationStatus, QStringLiteral("not_required"));
-        QVERIFY(outcome.migrationDiagnostics.empty());
-        QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
-        QVERIFY(outcome.bootstrapDiagnostics.empty());
         QVERIFY(outcome.logEntries.empty());
         QCOMPARE(outcome.snapshot.classification, testCase.expectedClassification);
         QCOMPARE(outcome.snapshot.commitEligibility, QStringLiteral("blocked_untrusted"));
@@ -787,12 +768,6 @@ void GuiUserSettingsTests::
 
     const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(nonexistent);
 
-    QCOMPARE(outcome.migrationStatus, QStringLiteral("not_required"));
-    QVERIFY(outcome.migrationDiagnostics.empty());
-    QCOMPARE(outcome.bootstrapStatus, QStringLiteral("failed"));
-    QCOMPARE(outcome.bootstrapDiagnostics.size(), std::size_t{1});
-    QVERIFY(!outcome.bootstrapDiagnostics.front().code.isEmpty());
-    QVERIFY(!outcome.bootstrapDiagnostics.front().message.isEmpty());
     QCOMPARE(outcome.logEntries.size(), std::size_t{1});
     QCOMPARE(outcome.logEntries.front().level, QStringLiteral("warning"));
     QVERIFY(outcome.logEntries.front().message.startsWith(QStringLiteral("User Settings bootstrap failed [")));

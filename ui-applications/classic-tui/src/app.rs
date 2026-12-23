@@ -23,7 +23,7 @@ use classic_shared_core::get_runtime;
 use classic_update_core::{AppNotificationDisplayContent, AppUpdateCheck};
 use classic_user_settings_core::{
     CommitEligibility, FrontendStateTransition, LegacyTuiStateImportOutcome, StartupLogEntry,
-    StartupLogLevel, TuiRememberedStateTransition, UserSettings,
+    StartupLogLevel, TUI_ACTIVE_TAB_MAX, TuiRememberedStateTransition, UserSettings,
     UserSettingsFrontendTransitionOutcome, UserSettingsUpdate, UserSettingsUpdateCommitOutcome,
     import_legacy_tui_state, prepare_interactive_startup,
 };
@@ -139,17 +139,21 @@ pub enum TabIndex {
 }
 
 impl TabIndex {
-    pub const NAMES: [&'static str; 4] = ["Main Options", "File Backup", "Articles", "Results"];
+    pub const NAMES: [&'static str; (TUI_ACTIVE_TAB_MAX as usize) + 1] =
+        ["Main Options", "File Backup", "Articles", "Results"];
 
     pub fn from_index(index: usize) -> Self {
+        const MAX_INDEX: usize = TUI_ACTIVE_TAB_MAX as usize;
         match index {
             1 => Self::FileBackup,
             2 => Self::Articles,
-            3 => Self::Results,
+            MAX_INDEX => Self::Results,
             _ => Self::MainOptions,
         }
     }
 }
+
+const _: () = assert!(TabIndex::Results as u8 == TUI_ACTIVE_TAB_MAX);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Overlay {
@@ -698,7 +702,7 @@ impl App {
                 self.reset_scan_progress(progress);
                 self.set_scan_status(
                     display.headline.clone(),
-                    game_setup_to_display_severity(display.severity),
+                    crate::theme::game_setup_to_display_severity(display.severity),
                 );
                 self.status_clear_at =
                     Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
@@ -1493,18 +1497,6 @@ fn format_update_diagnostics(
         || "User Settings update was rejected".to_string(),
         |diagnostic| format!("User Settings update rejected: {}", diagnostic.message()),
     )
-}
-
-/// Maps `classic-scangame-core`'s [`GameSetupDisplaySeverity`] onto `DisplaySeverity`
-/// so the shared status row highlights Game Setup completion outcomes consistently.
-const fn game_setup_to_display_severity(severity: GameSetupDisplaySeverity) -> DisplaySeverity {
-    match severity {
-        GameSetupDisplaySeverity::Info => DisplaySeverity::Info,
-        GameSetupDisplaySeverity::Notice => DisplaySeverity::Notice,
-        GameSetupDisplaySeverity::Warning => DisplaySeverity::Warning,
-        GameSetupDisplaySeverity::Failure => DisplaySeverity::Failure,
-        GameSetupDisplaySeverity::Success => DisplaySeverity::Success,
-    }
 }
 
 #[cfg(test)]

@@ -44,13 +44,19 @@ pub const fn severity_color(severity: DisplaySeverity) -> Color {
     }
 }
 
+/// Maps `classic-scangame-core`'s [`GameSetupDisplaySeverity`] onto [`DisplaySeverity`]
+/// so the shared status row and Game Setup overlay resolve colors through one mapping.
+pub const fn game_setup_to_display_severity(severity: GameSetupDisplaySeverity) -> DisplaySeverity {
+    match severity {
+        GameSetupDisplaySeverity::Info => DisplaySeverity::Info,
+        GameSetupDisplaySeverity::Notice => DisplaySeverity::Notice,
+        GameSetupDisplaySeverity::Warning => DisplaySeverity::Warning,
+        GameSetupDisplaySeverity::Failure => DisplaySeverity::Failure,
+        GameSetupDisplaySeverity::Success => DisplaySeverity::Success,
+    }
+}
+
 /// Maps `classic-scangame-core`'s [`GameSetupDisplaySeverity`] onto this frontend's palette.
 pub const fn game_setup_severity_color(severity: GameSetupDisplaySeverity) -> Color {
-    match severity {
-        GameSetupDisplaySeverity::Info => TEXT_PRIMARY,
-        GameSetupDisplaySeverity::Notice => NOTICE,
-        GameSetupDisplaySeverity::Warning => WARNING,
-        GameSetupDisplaySeverity::Failure => ERROR,
-        GameSetupDisplaySeverity::Success => SUCCESS_TEXT,
-    }
+    severity_color(game_setup_to_display_severity(severity))
 }

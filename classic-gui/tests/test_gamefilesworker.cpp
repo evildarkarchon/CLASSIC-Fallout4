@@ -1,5 +1,6 @@
 #include "app/mainwindow.h"
 #include "workers/gamefilesworker.h"
+#include "workers/scanrunpresentation.h"
 
 #include <QDialog>
 #include <QDir>
@@ -223,9 +224,12 @@ void GameFilesWorkerTests::completion_dialog_renders_core_display_content_and_to
     auto* savedBody = savedDialog->findChild<QPlainTextEdit*>(QStringLiteral("gameSetupReportView"));
     QVERIFY(savedHeader != nullptr);
     QVERIFY(savedBody != nullptr);
+    QCOMPARE(savedHeader->textFormat(), Qt::RichText);
+    QVERIFY(savedHeader->text().contains(classic::gui::scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity::Success)));
     QVERIFY(savedHeader->text().contains(saved.headline));
     QVERIFY(savedHeader->text().contains(QStringLiteral("Checks: 1 total (1 passed, 0 warnings, 0 failed)")));
     QVERIFY(savedHeader->text().contains(QStringLiteral("Saved to: ")));
+    QVERIFY(!savedDialog->windowIcon().isNull());
     QCOMPARE(savedBody->toPlainText(), saved.reportBody);
     QVERIFY(savedDialog->findChild<QPushButton*>(QStringLiteral("btnGameSetupOpenFolder")) != nullptr);
     QVERIFY(savedDialog->findChild<QPushButton*>(QStringLiteral("btnGameSetupOpenReport")) != nullptr);
@@ -249,12 +253,31 @@ void GameFilesWorkerTests::completion_dialog_renders_core_display_content_and_to
     auto* failedBody = failedDialog->findChild<QPlainTextEdit*>(QStringLiteral("gameSetupReportView"));
     QVERIFY(failedHeader != nullptr);
     QVERIFY(failedBody != nullptr);
+    QVERIFY(failedHeader->text().contains(classic::gui::scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity::Warning)));
     QVERIFY(failedHeader->text().contains(writeFailed.headline));
     QVERIFY(failedHeader->text().contains(QStringLiteral("Could not save report: disk is read-only")));
+    QVERIFY(!failedDialog->windowIcon().isNull());
     QCOMPARE(failedBody->toPlainText(), writeFailed.reportBody);
     QVERIFY(failedDialog->findChild<QPushButton*>(QStringLiteral("btnGameSetupOpenFolder")) == nullptr);
     QVERIFY(failedDialog->findChild<QPushButton*>(QStringLiteral("btnGameSetupOpenReport")) == nullptr);
     QVERIFY(failedDialog->findChild<QPushButton*>(QStringLiteral("btnGameSetupClose")) != nullptr);
+
+    GameSetupScanDisplayResult fatalFailure;
+    fatalFailure.severity = QStringLiteral("failure");
+    fatalFailure.statusLabel = QStringLiteral("fatal error");
+    fatalFailure.headline = QStringLiteral("Game Setup scan failed: background task panicked");
+    fatalFailure.detailLines = {QStringLiteral("Status: fatal error")};
+    fatalFailure.reportWritten = false;
+
+    auto fatalDialog = MainWindow::createGameSetupReportDialog(fatalFailure);
+    auto* fatalHeader = fatalDialog->findChild<QLabel*>(QStringLiteral("gameSetupHeaderLabel"));
+    auto* fatalBody = fatalDialog->findChild<QPlainTextEdit*>(QStringLiteral("gameSetupReportView"));
+    QVERIFY(fatalHeader != nullptr);
+    QVERIFY(fatalBody != nullptr);
+    QVERIFY(fatalHeader->text().contains(classic::gui::scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity::Failure)));
+    QVERIFY(fatalHeader->text().contains(fatalFailure.headline));
+    QVERIFY(!fatalDialog->windowIcon().isNull());
+    QCOMPARE(fatalBody->toPlainText(), QStringLiteral("No report content available."));
 }
 
 #include "test_suite_registry.h"

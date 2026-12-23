@@ -45,8 +45,6 @@ GameSetupIntakeDialog::GameSetupIntakeDialog(const classic::scangame::FirstRunGa
                                                                     : classic::toQString(plan.managed_game))
     , m_xseName(classic::toQString(plan.xse_name))
     , m_xseLoaderName(classic::toQString(plan.xse_loader_name))
-    , m_gameRootProposed(plan.game_root_proposed)
-    , m_docsRootProposed(plan.docs_root_proposed)
 {
     setWindowTitle(QStringLiteral("CLASSIC - Game Setup Intake"));
     setModal(true);
@@ -72,7 +70,7 @@ GameSetupIntakeDialog::GameSetupIntakeDialog(const classic::scangame::FirstRunGa
     auto* gameLabel = new QLabel(QStringLiteral("Game Folder"));
     gameLabel->setProperty("class", QStringLiteral("fieldLabel"));
     gameLabelRow->addWidget(gameLabel);
-    m_lblGameDetectedBadge = createDetectedBadge(QStringLiteral("gameDetectedBadge"), m_gameRootProposed);
+    m_lblGameDetectedBadge = createDetectedBadge(QStringLiteral("gameDetectedBadge"), plan.game_root_proposed);
     gameLabelRow->addWidget(m_lblGameDetectedBadge);
     gameLabelRow->addStretch();
     mainLayout->addLayout(gameLabelRow);
@@ -106,7 +104,7 @@ GameSetupIntakeDialog::GameSetupIntakeDialog(const classic::scangame::FirstRunGa
     auto* docsLabel = new QLabel(QStringLiteral("Documents Folder"));
     docsLabel->setProperty("class", QStringLiteral("fieldLabel"));
     docsLabelRow->addWidget(docsLabel);
-    m_lblDocsDetectedBadge = createDetectedBadge(QStringLiteral("docsDetectedBadge"), m_docsRootProposed);
+    m_lblDocsDetectedBadge = createDetectedBadge(QStringLiteral("docsDetectedBadge"), plan.docs_root_proposed);
     docsLabelRow->addWidget(m_lblDocsDetectedBadge);
     docsLabelRow->addStretch();
     mainLayout->addLayout(docsLabelRow);
@@ -195,7 +193,6 @@ void GameSetupIntakeDialog::onBrowseDocsPath()
 
 void GameSetupIntakeDialog::onGamePathEdited()
 {
-    m_gameRootProposed = false;
     if (m_lblGameDetectedBadge) {
         m_lblGameDetectedBadge->setVisible(false);
     }
@@ -204,7 +201,6 @@ void GameSetupIntakeDialog::onGamePathEdited()
 
 void GameSetupIntakeDialog::onDocsPathEdited()
 {
-    m_docsRootProposed = false;
     if (m_lblDocsDetectedBadge) {
         m_lblDocsDetectedBadge->setVisible(false);
     }

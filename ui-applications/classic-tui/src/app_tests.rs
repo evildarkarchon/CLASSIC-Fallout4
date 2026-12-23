@@ -2905,3 +2905,35 @@ fn startup_log_entries_emit_info_and_warning_via_tracing() {
         "expected empty Unavailable fallback at WARN: {captured}"
     );
 }
+
+#[test]
+fn tab_index_bounds_and_game_setup_severity_mapping_stay_single_sourced() {
+    assert_eq!(
+        TabIndex::NAMES.len(),
+        usize::from(classic_user_settings_core::TUI_ACTIVE_TAB_MAX) + 1
+    );
+    assert_eq!(TabIndex::from_index(0), TabIndex::MainOptions);
+    assert_eq!(TabIndex::from_index(1), TabIndex::FileBackup);
+    assert_eq!(TabIndex::from_index(2), TabIndex::Articles);
+    assert_eq!(
+        TabIndex::from_index(usize::from(classic_user_settings_core::TUI_ACTIVE_TAB_MAX)),
+        TabIndex::Results
+    );
+    assert_eq!(
+        TabIndex::from_index(usize::from(classic_user_settings_core::TUI_ACTIVE_TAB_MAX) + 1),
+        TabIndex::MainOptions
+    );
+
+    for severity in [
+        GameSetupDisplaySeverity::Info,
+        GameSetupDisplaySeverity::Notice,
+        GameSetupDisplaySeverity::Warning,
+        GameSetupDisplaySeverity::Failure,
+        GameSetupDisplaySeverity::Success,
+    ] {
+        assert_eq!(
+            crate::theme::game_setup_severity_color(severity),
+            crate::theme::severity_color(crate::theme::game_setup_to_display_severity(severity))
+        );
+    }
+}

@@ -245,10 +245,6 @@ GuiUserSettingsInteractiveStartupResult GuiUserSettings::prepareInteractiveStart
 {
     const auto outcome = classic::settings::user_settings_prepare_interactive_startup(toStdString(classicRoot));
     return {
-        classic::toQString(outcome.migration_status),
-        diagnosticsFrom(outcome.migration_diagnostics),
-        classic::toQString(outcome.bootstrap_status),
-        diagnosticsFrom(outcome.bootstrap_diagnostics),
         startupLogEntriesFrom(outcome.log_entries),
         snapshotFrom(outcome.snapshot),
     };

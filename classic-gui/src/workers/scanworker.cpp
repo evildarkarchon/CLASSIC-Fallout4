@@ -139,12 +139,8 @@ void ScanWorker::doScan(const QString& installationRoot, const QStringList& targ
         const auto launchView = scanner::scan_run_launch_view(*launch);
         const QString launchWarningText = classic::gui::formatScanRunLaunchWarning(launchView);
         if (!launchWarningText.isEmpty()) {
-            QStringList plainLines;
-            plainLines.reserve(static_cast<qsizetype>(launchView.display_lines.size()));
-            for (const auto& line : launchView.display_lines) {
-                plainLines.append(classic::toQString(line.plain_text));
-            }
-            qWarning().noquote() << plainLines.join(QLatin1Char('\n'));
+            qWarning().noquote() << classic::gui::joinDisplayLinePlainText(
+                classic::gui::presentScanRunDisplayLines(launchView.display_lines));
             emit launchWarning(launchWarningText);
         }
         auto request = scanner::scan_run_launch_request(*launch);
