@@ -3,12 +3,13 @@
 //! `Game Setup Intake`, `Dirty Settings Guard`, and `Decision` confirmation modals).
 
 use classic_scan_presentation::{format_lines_plain, format_segments_plain};
+use classic_scangame_core::{GameSetupDisplaySeverity, GameSetupScanDisplayContent};
 use classic_user_settings_core::UserSettings;
 use classic_vocabulary::Vocabulary;
 use iced::widget::{
     Column, Space, button, column, container, image, row, rule, scrollable, text, text_input,
 };
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Color, Element, Length};
 
 use crate::message::Message;
 use crate::shell::modals::{
@@ -38,6 +39,7 @@ pub fn view_modal<'a>(
         ActiveModal::DegradedSettingsDiagnostics => view_degraded_settings_modal(settings),
         ActiveModal::BackupsFolderUnavailable => view_backups_folder_unavailable_modal(),
         ActiveModal::ScanSummary(summary) => view_scan_summary_modal(summary),
+        ActiveModal::GameSetupSummary(display) => view_game_setup_summary_modal(display),
         ActiveModal::LocalIgnoreRecovery(data) => view_local_ignore_recovery_modal(data),
         ActiveModal::GameSetupIntake(state) => view_game_setup_intake_modal(state),
         ActiveModal::DirtySettingsGuard { target } => view_dirty_settings_guard_modal(*target),
@@ -465,7 +467,165 @@ fn view_scan_summary_modal(summary: &ScanSummaryData) -> Element<'_, Message> {
                 .style(theme::primary_button)
                 .on_press(Message::Scan(ScanMessage::OpenResultsFromSummary)),
         );
-    } else if let Some(path) = &summary.open_file_path {
+    }
+
+    footer = footer.push(
+        button(text("Close").font(theme::INTER_BOLD).size(13))
+            .padding([7, 16])
+            .style(theme::secondary_button)
+            .on_press(Message::DismissModal),
+    );
+
+    modal_frame(
+        &summary.title,
+        Some(&summary.headline),
+        lines_panel.into(),
+        footer.into(),
+        680.0,
+    )
+}
+
+/// Maps `classic-scangame-core`'s [`GameSetupDisplaySeverity`] to Command Workbench palette color.
+const fn game_setup_severity_color(severity: GameSetupDisplaySeverity) -> Color {
+    match severity {
+        GameSetupDisplaySeverity::Info => palette::TEXT_SECONDARY,
+        GameSetupDisplaySeverity::Notice => palette::ACCENT_LINK,
+        GameSetupDisplaySeverity::Warning => palette::SEVERITY_WARN,
+        GameSetupDisplaySeverity::Failure => palette::SEVERITY_DANGER,
+        GameSetupDisplaySeverity::Success => palette::ACCENT_PRIMARY,
+    }
+}
+
+/// Formats complete plain-text summary for clipboard copy from the `Game Setup Report` modal.
+#[must_use]
+pub fn format_game_setup_summary_text(display: &GameSetupScanDisplayContent) -> String {
+    let mut sections = Vec::new();
+    if !display.headline.is_empty() {
+        sections.push(display.headline.clone());
+    }
+    if !display.detail_lines.is_empty() {
+        sections.push(display.detail_lines.join("\n"));
+    }
+    let body = display.report_body.trim_end();
+    if !body.is_empty() {
+        sections.push(body.to_string());
+    }
+    sections.join("\n\n")
+}
+
+/// Renders the dedicated Informational `Game Setup Report` completion modal directly from
+/// `classic-scangame-core`'s [`GameSetupScanDisplayContent`] (ADR-0035).
+fn view_game_setup_summary_modal(display: &GameSetupScanDisplayContent) -> Element<'_, Message> {
+    let mut body = Column::new().spacing(10).width(Length::Fill);
+
+    body = body.push(
+        text(&display.headline)
+            .font(theme::INTER_BOLD)
+            .size(13)
+            .color(game_setup_severity_color(display.severity)),
+    );
+
+    if !display.detail_lines.is_empty() {
+        let mut details = Column::new().spacing(4).width(Length::Fill);
+        for line in &display.detail_lines {
+            details = details.push(
+                text(line)
+                    .font(theme::INTER)
+                    .size(12)
+                    .color(palette::TEXT_SECONDARY),
+            );
+        }
+        body = body.push(details);
+    }
+
+    if display.report_written
+        && let Some(path) = &display.report_path
+    {
+        let path_str = path.display().to_string();
+        body = body.push(
+            row![
+                button(text(path_str.clone()).font(theme::MONOSPACE).size(11))
+                    .padding([1, 2])
+                    .style(theme::link_button)
+                    .on_press(Message::OpenPath(path.clone())),
+                button(text("Copy Path").font(theme::INTER).size(10))
+                    .padding([2, 6])
+                    .style(theme::secondary_button)
+                    .on_press(Message::CopyToClipboard {
+                        label: "Path".to_string(),
+                        text: path_str,
+                    }),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .wrap(),
+        );
+    } else if let Some(write_error) = &display.write_error {
+        let (notice_color, notice_style): (Color, fn(&iced::Theme) -> container::Style) =
+            if display.severity == GameSetupDisplaySeverity::Failure {
+                (palette::SEVERITY_DANGER, theme::danger_notice_container)
+            } else {
+                (palette::SEVERITY_WARN, theme::warn_badge_container)
+            };
+        body = body.push(
+            container(
+                text(write_error)
+                    .font(theme::INTER)
+                    .size(12)
+                    .color(notice_color),
+            )
+            .width(Length::Fill)
+            .padding([8, 10])
+            .style(notice_style),
+        );
+    }
+
+    let mut report_lines = Column::new().spacing(2).width(Length::Fill);
+    let trimmed_body = display.report_body.trim_end();
+    if trimmed_body.is_empty() {
+        report_lines = report_lines.push(
+            text("No report content available.")
+                .font(theme::MONOSPACE)
+                .size(11)
+                .color(palette::TEXT_MUTED),
+        );
+    } else {
+        for line in trimmed_body.lines() {
+            report_lines = report_lines.push(
+                text(line)
+                    .font(theme::MONOSPACE)
+                    .size(11)
+                    .color(palette::TEXT_PRIMARY),
+            );
+        }
+    }
+    body = body.push(
+        container(
+            scrollable(container(report_lines).width(Length::Fill).padding([4, 6]))
+                .height(Length::Fixed(260.0)),
+        )
+        .width(Length::Fill)
+        .padding(10)
+        .style(theme::inset_code_container),
+    );
+
+    let plain_summary = format_game_setup_summary_text(display);
+    let mut footer = row![
+        button(text("Copy Summary").font(theme::INTER).size(12))
+            .padding([7, 14])
+            .style(theme::secondary_button)
+            .on_press(Message::CopyToClipboard {
+                label: "Summary".to_string(),
+                text: plain_summary,
+            }),
+        Space::new().width(Length::Fill),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    if display.report_written
+        && let Some(path) = &display.report_path
+    {
         footer = footer
             .push(
                 button(text("Open Folder").font(theme::INTER).size(12))
@@ -488,13 +648,7 @@ fn view_scan_summary_modal(summary: &ScanSummaryData) -> Element<'_, Message> {
             .on_press(Message::DismissModal),
     );
 
-    modal_frame(
-        &summary.title,
-        Some(&summary.headline),
-        lines_panel.into(),
-        footer.into(),
-        680.0,
-    )
+    modal_frame("Game Setup Report", None, body.into(), footer.into(), 680.0)
 }
 
 /// Formats complete plain-text details for clipboard copy from the `Local Ignore Recovery

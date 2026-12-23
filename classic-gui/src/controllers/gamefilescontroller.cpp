@@ -1,7 +1,6 @@
 #include "gamefilescontroller.h"
 #include "core/signalhub.h"
 #include "core/threadmanager.h"
-#include "workers/gamefilesworker.h"
 
 #include <QThread>
 
@@ -10,6 +9,7 @@ GameFilesController::GameFilesController(SignalHub* signalHub, ThreadManager* th
     , m_signalHub(signalHub)
     , m_threadManager(threadManager)
 {
+    qRegisterMetaType<GameSetupScanDisplayResult>("GameSetupScanDisplayResult");
 }
 
 void GameFilesController::startScan(const QString& classicRoot)
@@ -46,13 +46,11 @@ bool GameFilesController::isScanning() const
     return m_scanning;
 }
 
-void GameFilesController::onWorkerFinished(const QString& output, bool requiresAttention, uint32_t totalChecks,
-                                           bool reportWritten, const QString& reportPath,
-                                           const QString& reportFilename, const QString& writeError)
+void GameFilesController::onWorkerFinished(const GameSetupScanDisplayResult& result)
 {
     m_scanning = false;
     // Game Setup Reports are displayed in their own dialog rather than routed into Results (ADR-0025).
-    emit scanFinished(output, requiresAttention, totalChecks, reportWritten, reportPath, reportFilename, writeError);
+    emit scanFinished(result);
 }
 
 void GameFilesController::onWorkerError(const QString& message)

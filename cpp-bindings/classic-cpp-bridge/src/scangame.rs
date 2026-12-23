@@ -12,12 +12,14 @@
 //!   sync) prior to an explicit caller-consented **User Settings Update** commit
 
 use classic_scangame_core::{
+    GameSetupScanOutcome,
     normalize_accepted_game_setup_paths as core_normalize_accepted_game_setup_paths,
     plan_first_run_game_setup_intake_for_installation,
     run_game_setup_scan_and_write_report_for_installation_sync,
     validate_game_setup_paths as core_validate_game_setup_paths,
 };
 use classic_shared_core::GameId;
+use classic_vocabulary::Vocabulary;
 use std::path::Path;
 
 fn parse_game_id_or_default(game_id: &str) -> GameId {
@@ -92,29 +94,35 @@ fn empty_first_run_plan_dto() -> ffi::FirstRunGameSetupIntakePlanDto {
 fn run_game_setup_scan_and_write_report(installation_root: &str) -> ffi::GameSetupScanReportDto {
     let outcome =
         run_game_setup_scan_and_write_report_for_installation_sync(Path::new(installation_root));
-    let attention = outcome.intake.requires_attention();
-    let total_checks = outcome.intake.total_checks() as u32;
-    let rendered_report = outcome.intake.rendered_report;
+    game_setup_scan_outcome_to_dto(outcome)
+}
 
-    match outcome.report {
-        Ok(written) => ffi::GameSetupScanReportDto {
-            rendered_report,
-            requires_attention: attention,
-            total_checks,
-            report_written: true,
-            report_path: written.path.to_string_lossy().into_owned(),
-            report_filename: written.filename,
-            write_error: String::new(),
-        },
-        Err(error) => ffi::GameSetupScanReportDto {
-            rendered_report,
-            requires_attention: attention,
-            total_checks,
-            report_written: false,
-            report_path: String::new(),
-            report_filename: String::new(),
-            write_error: error.to_string(),
-        },
+/// Projects a core [`GameSetupScanOutcome`] into the CXX completion DTO using
+/// `classic-scangame-core`'s structured Display Content, preserving intake
+/// diagnostics when report persistence fails.
+fn game_setup_scan_outcome_to_dto(outcome: GameSetupScanOutcome) -> ffi::GameSetupScanReportDto {
+    let display = outcome.display_content();
+    ffi::GameSetupScanReportDto {
+        severity: display.severity.as_str().to_string(),
+        status_label: display.status_label.to_string(),
+        requires_attention: display.requires_attention,
+        headline: display.headline,
+        detail_lines: display.detail_lines,
+        total_checks: display.total_checks as u32,
+        passed_checks: display.passed_checks as u32,
+        warning_checks: display.warning_checks as u32,
+        failed_checks: display.failed_checks as u32,
+        action_required_checks: display.action_required_checks as u32,
+        skipped_checks: display.skipped_checks as u32,
+        unsupported_checks: display.unsupported_checks as u32,
+        report_written: display.report_written,
+        report_path: display
+            .report_path
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        report_filename: display.report_filename.unwrap_or_default(),
+        write_error: display.write_error.unwrap_or_default(),
+        report_body: display.report_body,
     }
 }
 
@@ -210,15 +218,26 @@ mod ffi {
     }
 
     /// Result of running Game Setup Intake and publishing the canonical
-    /// Game Setup Report via Durable Publication.
+    /// Game Setup Report via Durable Publication, carrying core-owned
+    /// completion Display Content (`GameSetupScanDisplayContent`).
     struct GameSetupScanReportDto {
-        rendered_report: String,
+        severity: String,
+        status_label: String,
         requires_attention: bool,
+        headline: String,
+        detail_lines: Vec<String>,
         total_checks: u32,
+        passed_checks: u32,
+        warning_checks: u32,
+        failed_checks: u32,
+        action_required_checks: u32,
+        skipped_checks: u32,
+        unsupported_checks: u32,
         report_written: bool,
         report_path: String,
         report_filename: String,
         write_error: String,
+        report_body: String,
     }
 
     /// Structured validation outcome for manually selected Game Setup paths.

@@ -6,6 +6,7 @@
 
 pub(crate) mod config_cache;
 pub(crate) mod documents_check;
+pub(crate) mod game_setup_display;
 pub(crate) mod game_setup_intake;
 pub(crate) mod game_setup_report;
 pub(crate) mod game_setup_workflow;
@@ -24,6 +25,7 @@ pub(crate) mod version_parse;
 pub(crate) mod xse;
 pub(crate) mod xse_folder;
 
+pub use game_setup_display::{GameSetupDisplaySeverity, GameSetupScanDisplayContent};
 pub use game_setup_intake::{
     GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupIntake,
     GameSetupIntakeResult, GameSetupIntakeStatus, GameSetupPathUpdate, GameSetupPathUpdateKind,

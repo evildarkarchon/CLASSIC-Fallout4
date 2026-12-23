@@ -1,4 +1,6 @@
-use classic_scangame_core::WrittenGameSetupReport;
+use classic_scangame_core::{
+    GameSetupDisplaySeverity, GameSetupIntakeStatus, GameSetupScanDisplayContent,
+};
 use classic_scanlog_core::scan_run::contract::CrashLogScanRunStatus;
 use classic_user_settings_core::{UserSettings, UserSettingsUpdate, prepare_interactive_startup};
 use tempfile::TempDir;
@@ -321,8 +323,8 @@ fn completed_scan_and_game_files_scan_respect_auto_switch_and_emit_signals() {
             .any(|s| matches!(s, ShellSignal::OpenModal(ActiveModal::ScanSummary(_))))
     );
 
-    // Game Files scan always opens ScanSummary modal with direct report path and never routes
-    // Game Setup Reports into Results (ADR-0025).
+    // Game Files scan always opens dedicated GameSetupSummary modal and never routes Game Setup
+    // Reports into Results (ADR-0025) or overwrites Crash Log ScanSummaryData.
     let _ = ws.reduce(Message::StartGameFilesScan, idle);
     assert!(ws.is_game_files_scan_active());
 
@@ -330,29 +332,57 @@ fn completed_scan_and_game_files_scan_respect_auto_switch_and_emit_signals() {
         .path()
         .join("Game Setup Reports")
         .join("GameFiles-2026-04-15-09-30-45.md");
-    let gf_out = ws.reduce(
-        Message::GameFilesScanFinished(Ok(GameFilesScanOutcome {
-            report: WrittenGameSetupReport {
-                path: gf_report.clone(),
-                filename: "GameFiles-2026-04-15-09-30-45.md".to_string(),
-                content: "# Game Files Report".to_string(),
-                total_checks: 4,
-                requires_attention: false,
-            },
-            status_label: "Ready",
-            passed_checks: 4,
-            warning_checks: 0,
-            failed_checks: 0,
-            path_updates_count: 0,
-        })),
-        idle,
-    );
+    let gf_display = GameSetupScanDisplayContent {
+        severity: GameSetupDisplaySeverity::Success,
+        status: GameSetupIntakeStatus::Ready,
+        status_label: "ready",
+        requires_attention: false,
+        total_checks: 4,
+        passed_checks: 4,
+        warning_checks: 0,
+        failed_checks: 0,
+        action_required_checks: 0,
+        skipped_checks: 0,
+        unsupported_checks: 0,
+        headline: "Game Setup scan completed: 4 checks — GameFiles-2026-04-15-09-30-45.md"
+            .to_string(),
+        detail_lines: vec![
+            "Status: ready".to_string(),
+            "Checks: 4 total (4 passed, 0 warnings, 0 failed)".to_string(),
+            format!("Saved to: {}", gf_report.display()),
+        ],
+        report_written: true,
+        report_path: Some(gf_report.clone()),
+        report_filename: Some("GameFiles-2026-04-15-09-30-45.md".to_string()),
+        write_error: None,
+        report_body: "Game Setup Intake: Fallout4 (ready)\n".to_string(),
+    };
+    let gf_out = ws.reduce(Message::GameFilesScanFinished(gf_display.clone()), idle);
     assert!(!ws.is_game_files_scan_active());
+    assert!(
+        gf_out
+            .signals
+            .contains(&ShellSignal::SetBottomStatus(gf_display.headline.clone()))
+    );
     assert!(gf_out.signals.iter().any(|s| matches!(
         s,
-        ShellSignal::OpenModal(ActiveModal::ScanSummary(summary))
-            if !summary.has_reports && summary.open_file_path.as_ref() == Some(&gf_report)
+        ShellSignal::OpenModal(ActiveModal::GameSetupSummary(display))
+            if display.report_path.as_ref() == Some(&gf_report)
     )));
+    assert_eq!(ws.latest_game_setup_summary(), Some(&gf_display));
+    // Crash Log latest_scan_summary must stay untouched by Game Files scans.
+    assert!(
+        ws.latest_scan_summary()
+            .is_some_and(|summary| summary.has_reports && summary.report_paths == vec![report_path])
+    );
+    // OpenLatestGameSetupSummary reopens the dedicated GameSetupSummary modal.
+    let reopen = ws.reduce(Message::OpenLatestGameSetupSummary, idle);
+    assert_eq!(
+        reopen,
+        Outcome::signal(ShellSignal::OpenModal(ActiveModal::GameSetupSummary(
+            gf_display
+        )))
+    );
     assert!(
         !gf_out
             .signals
@@ -408,7 +438,26 @@ fn shutdown_drain_cancels_crash_log_scan_and_waits_for_game_files_scan() {
     assert!(gf_drain.effects.is_empty());
     assert!(!gf_drain.signals.contains(&ShellSignal::ActiveWorkDrained));
     let gf_done = ws.reduce(
-        Message::GameFilesScanFinished(Err("simulated finish".to_string())),
+        Message::GameFilesScanFinished(GameSetupScanDisplayContent {
+            severity: GameSetupDisplaySeverity::Failure,
+            status: GameSetupIntakeStatus::FatalError,
+            status_label: "fatal error",
+            requires_attention: true,
+            total_checks: 0,
+            passed_checks: 0,
+            warning_checks: 0,
+            failed_checks: 0,
+            action_required_checks: 0,
+            skipped_checks: 0,
+            unsupported_checks: 0,
+            headline: "Game Setup scan failed: simulated finish".to_string(),
+            detail_lines: vec!["Status: fatal error".to_string()],
+            report_written: false,
+            report_path: None,
+            report_filename: None,
+            write_error: Some("simulated finish".to_string()),
+            report_body: "Game Setup Intake: Fallout4 (fatal_error)\n".to_string(),
+        }),
         draining,
     );
     assert_eq!(gf_done, Outcome::signal(ShellSignal::ActiveWorkDrained));

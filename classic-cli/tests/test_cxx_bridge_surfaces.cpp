@@ -208,6 +208,7 @@ TEST_CASE("CXX plan_first_run_game_setup_intake enforces eligibility, proposals,
 
         const auto result = classic::scangame::run_game_setup_scan_and_write_report(temp.path().string());
         const std::string filename(result.report_filename);
+        const std::string headline(result.headline);
 
         REQUIRE(result.report_written);
         REQUIRE(std::string(result.write_error).empty());
@@ -219,7 +220,14 @@ TEST_CASE("CXX plan_first_run_game_setup_intake enforces eligibility, proposals,
         REQUIRE(report_path.parent_path() == temp.path() / "Game Setup Reports");
         REQUIRE(fs::is_regular_file(report_path));
         REQUIRE(result.total_checks == 13u);
+        REQUIRE(result.passed_checks + result.warning_checks + result.failed_checks +
+                    result.action_required_checks + result.skipped_checks + result.unsupported_checks ==
+                result.total_checks);
         REQUIRE(result.requires_attention);
+        REQUIRE(std::string(result.severity) == "warning");
+        REQUIRE(headline.rfind("Game Setup scan completed: 13 checks (issues found)", 0) == 0);
+        REQUIRE(result.detail_lines.size() == 3u);
+        REQUIRE_FALSE(std::string(result.report_body).empty());
     }
 
     SECTION("scan-and-write reports non-compliant unpacked DDS and BA2 DX10 texture dimensions") {
@@ -303,7 +311,7 @@ TEST_CASE("CXX plan_first_run_game_setup_intake enforces eligibility, proposals,
         write_bytes(temp.path() / "Game" / "Data" / "Mod - Textures.ba2", ba2);
 
         const auto result = classic::scangame::run_game_setup_scan_and_write_report(temp.path().string());
-        const std::string rendered(result.rendered_report);
+        const std::string rendered(result.report_body);
         const std::string on_disk = read_bytes(fs::path(std::string(result.report_path)));
 
         REQUIRE(result.report_written);

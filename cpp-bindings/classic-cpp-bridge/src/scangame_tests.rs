@@ -1,6 +1,6 @@
 use super::*;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 fn write_valid_fallout4_docs_inis(docs_root: &Path) {
@@ -202,6 +202,29 @@ fn test_run_game_setup_scan_and_write_report_writes_canonical_hyphenated_report(
         Some(root.path().join("Game Setup Reports").as_path())
     );
     assert!(report_path.is_file());
+    assert!(result.headline.starts_with("Game Setup scan completed: "));
+    assert!(result.headline.ends_with(&result.report_filename));
+    assert_eq!(
+        result.passed_checks
+            + result.warning_checks
+            + result.failed_checks
+            + result.action_required_checks
+            + result.skipped_checks
+            + result.unsupported_checks,
+        result.total_checks
+    );
+    assert_eq!(result.detail_lines.len(), 3);
+    assert_eq!(
+        result.detail_lines[0],
+        format!("Status: {}", result.status_label)
+    );
+    assert!(
+        result.detail_lines[2].starts_with("Saved to: "),
+        "unexpected save line: {:?}",
+        result.detail_lines
+    );
+    assert!(result.report_body.contains("Game Setup Intake:"));
+    assert!(!result.report_body.starts_with("# Game Files Scan Report"));
 }
 
 #[test]
@@ -277,35 +300,176 @@ fn test_run_game_setup_scan_and_write_report_reports_non_compliant_dds_and_ba2_t
 
     assert!(result.report_written, "error: {}", result.write_error);
     assert!(result.requires_attention);
+    assert_eq!(result.severity, "warning");
     assert_eq!(result.total_checks, 13);
-    assert!(
-        result
-            .rendered_report
-            .contains("[failed] texture_dimensions:")
+    assert_eq!(
+        result.passed_checks
+            + result.warning_checks
+            + result.failed_checks
+            + result.action_required_checks
+            + result.skipped_checks
+            + result.unsupported_checks,
+        result.total_checks
     );
+    assert!(result.failed_checks >= 1);
+    assert!(result.headline.contains("13 checks (issues found)"));
+    assert!(result.report_body.contains("[failed] texture_dimensions:"));
     assert!(
         result
-            .rendered_report
+            .report_body
             .contains("Data/Textures/armor/invalid_odd.dds (1023x511")
     );
     assert!(
         result
-            .rendered_report
+            .report_body
             .contains("Data/Textures/armor/invalid_mod2.dds (1022x512")
     );
     assert!(
         result
-            .rendered_report
+            .report_body
             .contains("Data/Mod - Textures.ba2 :: textures/mod/invalid_width.dds (1023x512")
     );
-    assert!(!result.rendered_report.contains("valid_rect.dds"));
-    assert!(!result.rendered_report.contains("valid_square.dds"));
+    assert!(!result.report_body.contains("valid_rect.dds"));
+    assert!(!result.report_body.contains("valid_square.dds"));
 
     let written = fs::read_to_string(&result.report_path).expect("read report");
+    assert!(written.starts_with("# Game Files Scan Report\n\n"));
     assert!(written.contains("Data/Textures/armor/invalid_odd.dds (1023x511"));
     assert!(
         written.contains("Data/Mod - Textures.ba2 :: textures/mod/invalid_width.dds (1023x512")
     );
+}
+
+#[test]
+fn test_run_game_setup_scan_and_write_report_preserves_intake_diagnostics_on_write_failure() {
+    let root = TempDir::new().expect("temp dir");
+    fs::write(root.path().join("Game Setup Reports"), b"file blocks dir").expect("blocker");
+
+    let result = run_game_setup_scan_and_write_report(&root.path().display().to_string());
+
+    assert!(!result.report_written);
+    assert_eq!(result.severity, "warning");
+    assert!(result.report_path.is_empty());
+    assert!(result.report_filename.is_empty());
+    assert!(!result.write_error.is_empty());
+    assert!(result.headline.ends_with(" — report not saved"));
+    assert!(result.total_checks > 0);
+    assert_eq!(
+        result.passed_checks
+            + result.warning_checks
+            + result.failed_checks
+            + result.action_required_checks
+            + result.skipped_checks
+            + result.unsupported_checks,
+        result.total_checks
+    );
+    assert!(
+        result
+            .detail_lines
+            .last()
+            .is_some_and(|line| line.starts_with("Could not save report: "))
+    );
+    assert!(result.report_body.contains("Game Setup Intake:"));
+}
+
+#[test]
+fn test_game_setup_scan_outcome_to_dto_projects_six_states_and_fatal_error() {
+    use classic_scangame_core::{
+        GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeResult,
+        GameSetupIntakeStatus, GameSetupReportError, GameSetupResolvedPaths, GameSetupScanOutcome,
+        GameSetupVersionFacts, WrittenGameSetupReport,
+    };
+
+    let mut intake = GameSetupIntakeResult {
+        status: GameSetupIntakeStatus::ActionRequired,
+        game_id: GameId::Fallout4,
+        paths: GameSetupResolvedPaths::default(),
+        path_updates: Vec::new(),
+        version: GameSetupVersionFacts::default(),
+        checks: vec![
+            GameSetupCheck::new(
+                GameSetupCheckKind::GamePath,
+                GameSetupCheckState::Passed,
+                "p",
+            ),
+            GameSetupCheck::new(
+                GameSetupCheckKind::DocumentsPath,
+                GameSetupCheckState::Warning,
+                "w",
+            ),
+            GameSetupCheck::new(
+                GameSetupCheckKind::ExecutableHash,
+                GameSetupCheckState::Failed,
+                "f",
+            ),
+            GameSetupCheck::new(
+                GameSetupCheckKind::RegistryMetadata,
+                GameSetupCheckState::ActionRequired,
+                "a",
+            ),
+            GameSetupCheck::new(
+                GameSetupCheckKind::AddressLibrary,
+                GameSetupCheckState::Skipped,
+                "s",
+            ),
+            GameSetupCheck::new(
+                GameSetupCheckKind::XseVersion,
+                GameSetupCheckState::Unsupported,
+                "u",
+            ),
+        ],
+        actions: Vec::new(),
+        fatal_errors: Vec::new(),
+        rendered_report: String::new(),
+    };
+    intake.rendered_report = intake.render_report();
+    let expected_body = intake.rendered_report.clone();
+
+    let dto = game_setup_scan_outcome_to_dto(GameSetupScanOutcome {
+        report: Ok(WrittenGameSetupReport {
+            path: PathBuf::from(r"C:\CLASSIC\Game Setup Reports\GameFiles-2026-04-15-09-30-45.md"),
+            filename: "GameFiles-2026-04-15-09-30-45.md".to_string(),
+            content: "# Game Files Scan Report\n".to_string(),
+            requires_attention: intake.requires_attention(),
+            total_checks: intake.total_checks(),
+        }),
+        intake,
+    });
+    assert_eq!(dto.severity, "warning");
+    assert_eq!(dto.status_label, "action required");
+    assert_eq!(dto.total_checks, 6);
+    assert_eq!(dto.passed_checks, 1);
+    assert_eq!(dto.warning_checks, 1);
+    assert_eq!(dto.failed_checks, 1);
+    assert_eq!(dto.action_required_checks, 1);
+    assert_eq!(dto.skipped_checks, 1);
+    assert_eq!(dto.unsupported_checks, 1);
+    assert_eq!(dto.report_body, expected_body);
+
+    let mut fatal = GameSetupIntakeResult {
+        status: GameSetupIntakeStatus::FatalError,
+        game_id: GameId::Fallout4VR,
+        paths: GameSetupResolvedPaths::default(),
+        path_updates: Vec::new(),
+        version: GameSetupVersionFacts::default(),
+        checks: Vec::new(),
+        actions: Vec::new(),
+        fatal_errors: vec!["worker panicked".to_string()],
+        rendered_report: String::new(),
+    };
+    fatal.rendered_report = fatal.render_report();
+    let fatal_dto = game_setup_scan_outcome_to_dto(GameSetupScanOutcome {
+        intake: fatal,
+        report: Err(GameSetupReportError::TaskPanicked("boom".to_string())),
+    });
+    assert_eq!(fatal_dto.severity, "failure");
+    assert_eq!(fatal_dto.status_label, "fatal error");
+    assert_eq!(
+        fatal_dto.headline,
+        "Game Setup scan failed: worker panicked"
+    );
+    assert!(!fatal_dto.report_written);
+    assert!(fatal_dto.write_error.contains("boom"));
 }
 
 #[test]
