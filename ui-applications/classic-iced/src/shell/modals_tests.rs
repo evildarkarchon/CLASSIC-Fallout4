@@ -124,3 +124,136 @@ fn game_setup_intake_modal_prefills_proposals_validates_restricted_paths_and_det
         ModalTier::Decision
     );
 }
+
+#[test]
+fn game_setup_intake_modal_returns_none_when_settings_are_not_commit_eligible() {
+    use classic_user_settings_core::{CommitEligibility, UserSettings};
+
+    let safe_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+    std::fs::create_dir_all(&safe_root).expect("target/tmp dir");
+    let safe_temp = TempDir::new_in(&safe_root).expect("safe temp dir");
+    let game_dir = safe_temp.path().join("Fallout4");
+    let docs_dir = safe_temp.path().join("Documents_FO4");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    std::fs::create_dir_all(&docs_dir).unwrap();
+
+    let intake_result = GameSetupIntakeResult {
+        status: GameSetupIntakeStatus::Ready,
+        game_id: GameId::Fallout4,
+        paths: GameSetupResolvedPaths {
+            game_root: Some(game_dir.clone()),
+            docs_root: Some(docs_dir.clone()),
+            game_exe_path: None,
+            plugins_path: None,
+        },
+        path_updates: vec![GameSetupPathUpdate::new(
+            GameSetupPathUpdateKind::GameRoot,
+            game_dir,
+        )],
+        version: GameSetupVersionFacts::default(),
+        checks: Vec::new(),
+        actions: Vec::new(),
+        fatal_errors: Vec::new(),
+        rendered_report: String::new(),
+    };
+
+    // BlockedUntrusted (malformed YAML) -> None
+    let blocked_root = TempDir::new_in(&safe_root).expect("blocked temp dir");
+    std::fs::write(
+        blocked_root.path().join("CLASSIC Settings.yaml"),
+        "CLASSIC_Settings: [\n",
+    )
+    .unwrap();
+    let blocked = UserSettings::open(blocked_root.path());
+    assert_eq!(
+        blocked.commit_eligibility(),
+        CommitEligibility::BlockedUntrusted
+    );
+    assert_eq!(
+        GameSetupIntakeModalState::from_intake_result(&intake_result, &blocked),
+        None
+    );
+
+    // RequiresMigration (unversioned legacy YAML) -> None
+    let legacy_root = TempDir::new_in(&safe_root).expect("legacy temp dir");
+    std::fs::write(
+        legacy_root.path().join("CLASSIC Settings.yaml"),
+        "CLASSIC_Settings:\n  Managed Game: Fallout4\n",
+    )
+    .unwrap();
+    let legacy = UserSettings::open(legacy_root.path());
+    assert_eq!(
+        legacy.commit_eligibility(),
+        CommitEligibility::RequiresMigration
+    );
+    assert_eq!(
+        GameSetupIntakeModalState::from_intake_result(&intake_result, &legacy),
+        None
+    );
+}
+
+#[test]
+fn game_setup_intake_modal_gates_save_until_both_folders_pass_live_validation() {
+    use classic_scangame_core::GameSetupRequiredAction;
+    use classic_user_settings_core::UserSettings;
+
+    let safe_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+    std::fs::create_dir_all(&safe_root).expect("target/tmp dir");
+    let safe_temp = TempDir::new_in(&safe_root).expect("safe temp dir");
+    let game_dir = safe_temp.path().join("Fallout4");
+    let docs_dir = safe_temp.path().join("Docs");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    std::fs::create_dir_all(&docs_dir).unwrap();
+
+    // Saved settings with valid game folder and missing documents folder.
+    let settings_root = TempDir::new_in(&safe_root).expect("settings temp dir");
+    std::fs::write(
+        settings_root.path().join("CLASSIC Settings.yaml"),
+        format!(
+            concat!(
+                "schema_version: \"1.0\"\n",
+                "CLASSIC_Settings:\n",
+                "  Managed Game: Fallout4\n",
+                "  Game Folder Path: '{}'\n",
+            ),
+            game_dir.display(),
+        ),
+    )
+    .unwrap();
+    let settings = UserSettings::open(settings_root.path());
+
+    let intake_result = GameSetupIntakeResult {
+        status: GameSetupIntakeStatus::ActionRequired,
+        game_id: GameId::Fallout4,
+        paths: GameSetupResolvedPaths {
+            game_root: Some(game_dir.clone()),
+            docs_root: None,
+            game_exe_path: None,
+            plugins_path: None,
+        },
+        path_updates: Vec::new(),
+        version: GameSetupVersionFacts::default(),
+        checks: Vec::new(),
+        actions: vec![GameSetupRequiredAction::ChooseDocumentsPath],
+        fatal_errors: Vec::new(),
+        rendered_report: String::new(),
+    };
+
+    let mut modal = GameSetupIntakeModalState::from_intake_result(&intake_result, &settings)
+        .expect("missing documents folder should open intake modal");
+    assert_eq!(modal.game_root_input, game_dir.to_string_lossy());
+    assert!(!modal.game_root_proposed);
+    assert!(modal.game_root_error.is_none());
+    assert!(modal.docs_root_input.is_empty());
+    assert!(modal.docs_root_error.is_some());
+    assert!(
+        !modal.can_save(),
+        "Save must remain disabled while Documents folder is invalid"
+    );
+
+    // Providing a valid Documents folder enables Save.
+    modal.docs_root_input = docs_dir.to_string_lossy().into_owned();
+    modal.revalidate();
+    assert!(modal.docs_root_error.is_none());
+    assert!(modal.can_save());
+}

@@ -141,7 +141,7 @@ pub struct App {
 
 impl App {
     /// Builds the initial `App` state and returns the startup task batch (main window open,
-    /// non-blocking `Game Setup Intake` check when settings are not `BlockedUntrusted`, optional
+    /// non-blocking `Game Setup Intake` check when settings are `CommitEligibility::Eligible`, optional
     /// startup App Update Notification check, and initial Autoscan Report discovery).
     pub fn boot(
         classic_root: PathBuf,
@@ -160,16 +160,15 @@ impl App {
         let (main_id, open_task) = window::open(initial_window_settings);
         shell_state.main_window_id = Some(main_id);
 
-        let startup_intake_task =
-            if settings.commit_eligibility() != CommitEligibility::BlockedUntrusted {
-                scan::game_files::startup_game_setup_intake_task(
-                    classic_root.clone(),
-                    settings.game_setup_settings().clone(),
-                    Message::StartupGameSetupIntakeFinished,
-                )
-            } else {
-                Task::none()
-            };
+        let startup_intake_task = if settings.commit_eligibility() == CommitEligibility::Eligible {
+            scan::game_files::startup_game_setup_intake_task(
+                classic_root.clone(),
+                settings.game_setup_settings().clone(),
+                Message::StartupGameSetupIntakeFinished,
+            )
+        } else {
+            Task::none()
+        };
 
         let startup_update_task = updates_ws
             .boot_app_update_task(&settings)
@@ -1560,7 +1559,7 @@ impl App {
         result: Result<classic_scangame_core::GameSetupIntakeResult, String>,
     ) -> Vec<Effect> {
         if self.shell.shutting_down
-            || self.settings.commit_eligibility() == CommitEligibility::BlockedUntrusted
+            || self.settings.commit_eligibility() != CommitEligibility::Eligible
             || self.active_modal.is_some()
         {
             return Vec::new();

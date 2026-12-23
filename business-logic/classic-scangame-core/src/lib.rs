@@ -31,11 +31,12 @@ pub use game_setup_intake::{
 };
 pub use game_setup_report::{GameSetupReportError, WrittenGameSetupReport};
 pub use game_setup_workflow::{
-    AcceptedGameSetupPaths, GameSetupPathFieldError, GameSetupPathsValidation,
-    GameSetupScanOutcome, build_accepted_game_setup_paths_update, game_setup_xse_loader_name,
-    game_setup_xse_name, normalize_accepted_game_setup_paths,
-    run_game_setup_intake_for_installation, run_game_setup_intake_from_settings,
-    run_game_setup_scan_and_write_report,
+    AcceptedGameSetupPaths, GameSetupIntakePromptPlan, GameSetupPathFieldError,
+    GameSetupPathsValidation, GameSetupScanOutcome, PlannedFirstRunGameSetupIntake,
+    build_accepted_game_setup_paths_update, game_setup_xse_loader_name, game_setup_xse_name,
+    normalize_accepted_game_setup_paths, plan_first_run_game_setup_intake,
+    plan_first_run_game_setup_intake_for_installation, run_game_setup_intake_for_installation,
+    run_game_setup_intake_from_settings, run_game_setup_scan_and_write_report,
     run_game_setup_scan_and_write_report_for_installation_sync, validate_game_setup_paths,
 };
 pub use ini::{ConfigIssue, IssueSeverity};

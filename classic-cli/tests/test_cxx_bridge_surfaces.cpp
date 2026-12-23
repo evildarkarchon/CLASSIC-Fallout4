@@ -7,7 +7,7 @@
 //                   `classic::files::remove_game_backup`,
 //                   `classic::files::prepare_open_backups_dir`)
 //   - game-identity (`classic::shared::game_id_as_str`)
-//   - game-setup (`classic::scangame::run_game_setup_intake`,
+//   - game-setup (`classic::scangame::plan_first_run_game_setup_intake`,
 //                 `classic::scangame::run_game_setup_scan_and_write_report`,
 //                 `classic::scangame::validate_game_setup_paths`,
 //                 `classic::scangame::normalize_accepted_game_setup_paths`)
@@ -123,7 +123,7 @@ TEST_CASE("CXX game_id_as_str returns stable tokens for every GameId variant", "
 
 // ── game-setup ──────────────────────────────────────────────────────────────
 
-TEST_CASE("CXX run_game_setup_intake reports checks, XSE loader name, and read-only path proposals",
+TEST_CASE("CXX plan_first_run_game_setup_intake enforces eligibility, proposals, validation, and read-only guard",
           "[bridge][game-setup-intake]") {
     auto seed_starfield_tree = [](const fs::path& root, bool include_game_root) {
         const std::string root_str = root.generic_string();
@@ -146,52 +146,60 @@ TEST_CASE("CXX run_game_setup_intake reports checks, XSE loader name, and read-o
                     "[Archive]\nbInvalidateOlderFiles=1\nsResourceDataDirsFinal=\n");
     };
 
-    SECTION("explicit saved setup paths emit zero path proposals and leave files unchanged") {
+    SECTION("explicit saved setup paths do not prompt and leave files unchanged") {
         TemporaryDirectory temp("classic-bridge-intake-explicit");
         seed_starfield_tree(temp.path(), true);
         const auto before = snapshot_files(temp.path());
 
-        const auto result = classic::scangame::run_game_setup_intake(temp.path().string());
-        const std::string report(result.rendered_report);
+        const auto plan = classic::scangame::plan_first_run_game_setup_intake(temp.path().string());
 
-        REQUIRE(std::string(result.status) == "ready");
-        REQUIRE(result.has_errors);
-        REQUIRE(result.requires_attention);
-        REQUIRE(std::string(result.xse_loader_name) == "sfse_loader.exe");
-        REQUIRE(result.total_checks == 12u);
-        REQUIRE(result.failed_checks == 1u);
-        REQUIRE(result.action_count == 0u);
-        REQUIRE(result.path_update_count == 0u);
-        REQUIRE(result.path_updates.empty());
-        REQUIRE(fs::path(std::string(result.game_root)) == temp.path() / "Game");
-        REQUIRE(fs::path(std::string(result.docs_root)) == temp.path() / "Docs");
-        REQUIRE(fs::path(std::string(result.game_executable)) == temp.path() / "Game" / "Starfield.exe");
-        REQUIRE(report.find("Game Setup Intake: Starfield") != std::string::npos);
-        REQUIRE(report.find("[unsupported] registry_metadata:") != std::string::npos);
-        REQUIRE(report.find("[warning] executable_version:") != std::string::npos);
-        REQUIRE(report.find("[passed] documents_folder:") != std::string::npos);
-        REQUIRE(report.find("[failed] xse_loader:") != std::string::npos);
+        REQUIRE_FALSE(plan.should_prompt);
+        REQUIRE(std::string(plan.base_revision).empty());
         REQUIRE(snapshot_files(temp.path()) == before);
     }
 
-    SECTION("omitted game root produces a game_root path proposal without writing to disk") {
+    SECTION("omitted game root plans a game_root proposal with XSE metadata and saved exe without writing") {
         TemporaryDirectory temp("classic-bridge-intake-proposal");
         seed_starfield_tree(temp.path(), false);
+        write_bytes(temp.path() / "Game" / "sfse_loader.exe", "stub\n");
         const auto before = snapshot_files(temp.path());
 
-        const auto result = classic::scangame::run_game_setup_intake(temp.path().string());
+        const auto plan = classic::scangame::plan_first_run_game_setup_intake(temp.path().string());
 
-        REQUIRE(std::string(result.status) == "ready");
-        REQUIRE(result.has_errors);
-        REQUIRE(result.total_checks == 12u);
-        REQUIRE(result.failed_checks == 1u);
-        REQUIRE(result.action_count == 0u);
-        REQUIRE(result.path_update_count == 1u);
-        REQUIRE(result.path_updates.size() == 1u);
-        REQUIRE(std::string(result.path_updates[0].kind) == "game_root");
-        REQUIRE(fs::path(std::string(result.path_updates[0].path)) == temp.path() / "Game");
-        REQUIRE(fs::path(std::string(result.game_root)) == temp.path() / "Game");
+        REQUIRE(plan.should_prompt);
+        REQUIRE_FALSE(std::string(plan.base_revision).empty());
+        REQUIRE(std::string(plan.managed_game) == "Starfield");
+        REQUIRE(std::string(plan.game_display_name) == "Starfield");
+        REQUIRE(std::string(plan.selected_game_version) == "Original");
+        REQUIRE(fs::path(std::string(plan.existing_game_executable)) == temp.path() / "Game" / "Starfield.exe");
+        REQUIRE(std::string(plan.xse_name) == "SFSE");
+        REQUIRE(std::string(plan.xse_loader_name) == "sfse_loader.exe");
+        REQUIRE(plan.xse_loader_found);
+        REQUIRE(plan.game_root_proposed);
+        REQUIRE_FALSE(plan.docs_root_proposed);
+        REQUIRE(fs::path(std::string(plan.game_root_input)) == temp.path() / "Game");
+        REQUIRE(fs::path(std::string(plan.docs_root_input)) == temp.path() / "Docs");
         REQUIRE(snapshot_files(temp.path()) == before);
+    }
+
+    SECTION("non-eligible BlockedUntrusted and RequiresMigration settings short-circuit without prompting or writing") {
+        TemporaryDirectory malformed("classic-bridge-intake-malformed");
+        write_bytes(malformed.path() / "CLASSIC Settings.yaml", "CLASSIC_Settings: [\n");
+        const auto before_malformed = snapshot_files(malformed.path());
+
+        const auto malformed_plan = classic::scangame::plan_first_run_game_setup_intake(malformed.path().string());
+        REQUIRE_FALSE(malformed_plan.should_prompt);
+        REQUIRE(std::string(malformed_plan.base_revision).empty());
+        REQUIRE(snapshot_files(malformed.path()) == before_malformed);
+
+        TemporaryDirectory legacy("classic-bridge-intake-legacy");
+        write_bytes(legacy.path() / "CLASSIC Settings.yaml", "CLASSIC_Settings:\n  Managed Game: Starfield\n");
+        const auto before_legacy = snapshot_files(legacy.path());
+
+        const auto legacy_plan = classic::scangame::plan_first_run_game_setup_intake(legacy.path().string());
+        REQUIRE_FALSE(legacy_plan.should_prompt);
+        REQUIRE(std::string(legacy_plan.base_revision).empty());
+        REQUIRE(snapshot_files(legacy.path()) == before_legacy);
     }
 
     SECTION("scan-and-write publishes canonical hyphenated Game Setup Report") {

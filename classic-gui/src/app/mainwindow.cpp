@@ -196,7 +196,8 @@ void MainWindow::initializeControllers()
             return classic::gui::promptLocalIgnoreRecoveryChoice(this, recovery);
         });
     m_gameFilesController = new GameFilesController(m_signalHub, m_threadManager, this);
-    m_backupController = new BackupController(QString(), m_signalHub, this);
+    m_backupController =
+        new BackupController(m_guiSettings.gameSetup.gameRoot.value_or(QString()), m_signalHub, this);
     m_resultsController =
         new ResultsController(m_signalHub, m_tabWidget, m_reportList, m_markdownViewer, m_reportMetadata, this);
     m_resultsController->setAutoSwitchToResults(m_autoSwitchToResultsAfterScan);
@@ -838,107 +839,64 @@ void MainWindow::checkFirstRunPaths()
     }
 
     try {
-        auto snapshot = classic::gui::GuiUserSettings::open(m_dataRoot);
-        const auto intake = classic::scangame::run_game_setup_intake(classic::toRustString(m_dataRoot));
-
-        const auto commitChanges = [this, &snapshot](const classic::gui::GuiUserSettingsChanges& changes) {
-            const auto outcome = classic::gui::GuiUserSettings::commit(m_dataRoot, snapshot.revision, changes);
-            if (outcome.status == QStringLiteral("committed")) {
-                return true;
-            }
-            if (outcome.status == QStringLiteral("conflict")) {
-                QMessageBox::warning(this, QStringLiteral("User Settings Changed"),
-                                     QStringLiteral("User Settings changed while the accepted setup paths were being "
-                                                    "committed. No paths were written.\n\nExpected: %1\nFound: %2")
-                                         .arg(outcome.expectedRevision, outcome.actualRevision));
-            } else {
-                QStringList diagnostics;
-                for (const auto& diagnostic : outcome.diagnostics) {
-                    diagnostics.append(QStringLiteral("[%1] %2").arg(diagnostic.code, diagnostic.message));
-                }
-                QMessageBox::warning(this, QStringLiteral("Setup Paths Not Saved"),
-                                     diagnostics.join(QLatin1Char('\n')));
-            }
-            return false;
-        };
-
-        QString acceptedGameRoot;
-        QString acceptedDocsRoot;
-        const QString intakeGameExecutable = classic::toQString(intake.game_executable);
-        if (!intake.path_updates.empty()) {
-            QStringList proposals;
-            for (const auto& proposal : intake.path_updates) {
-                const QString kind = classic::toQString(proposal.kind);
-                const QString path = classic::toQString(proposal.path);
-                proposals.append(QStringLiteral("%1: %2").arg(kind, path));
-                if (kind == QStringLiteral("game_root")) {
-                    acceptedGameRoot = path;
-                } else if (kind == QStringLiteral("docs_root")) {
-                    acceptedDocsRoot = path;
-                }
-            }
-
-            const auto choice = QMessageBox::question(
-                this, QStringLiteral("Game Setup Paths Detected"),
-                QStringLiteral("Game Setup Intake found these path updates. Save all accepted paths as one User "
-                               "Settings update?\n\n%1")
-                    .arg(proposals.join(QLatin1Char('\n'))),
-                QMessageBox::Yes, QMessageBox::No);
-            if (choice != QMessageBox::Yes) {
-                return;
-            }
+        const auto plan = classic::scangame::plan_first_run_game_setup_intake(classic::toRustString(m_dataRoot));
+        if (!plan.should_prompt) {
+            return;
         }
 
-        QString gamePath = classic::toQString(intake.game_root);
-        QString docsPath = classic::toQString(intake.docs_root);
-        const bool needsGame = gamePath.isEmpty() || !QDir(gamePath).exists();
-        const bool needsDocs = docsPath.isEmpty() || !QDir(docsPath).exists();
-        if (needsGame || needsDocs) {
-            ManualPathDialog dialog(needsGame, needsDocs, snapshot.gameSetup.managedGame,
-                                    classic::toQString(intake.xse_loader_name), this);
-            if (dialog.exec() != QDialog::Accepted) {
-                return;
-            }
-
-            if (needsGame) {
-                gamePath = dialog.gamePath();
-                acceptedGameRoot = gamePath;
-            }
-            if (needsDocs) {
-                docsPath = dialog.docsPath();
-                acceptedDocsRoot = docsPath;
-            }
+        GameSetupIntakeDialog dialog(plan, this);
+        if (dialog.exec() != QDialog::Accepted) {
+            return;
         }
 
-        if (!acceptedGameRoot.isEmpty() || !acceptedDocsRoot.isEmpty()) {
-            const auto normalized = classic::scangame::normalize_accepted_game_setup_paths(
-                classic::toRustString(snapshot.gameSetup.managedGame),
-                classic::toRustString(snapshot.scan.gameVersion), classic::toRustString(acceptedGameRoot),
-                classic::toRustString(acceptedDocsRoot), classic::toRustString(intakeGameExecutable));
-            classic::gui::GuiUserSettingsChanges changes;
-            if (!normalized.game_root.empty()) {
-                changes.gameRoot = {true, classic::toQString(normalized.game_root)};
-            }
-            if (!normalized.game_executable.empty()) {
-                changes.gameExecutable = {true, classic::toQString(normalized.game_executable)};
-            }
-            if (!normalized.documents_root.empty()) {
-                changes.documentsRoot = {true, classic::toQString(normalized.documents_root)};
-            }
-            if (!normalized.ini_folder.empty()) {
-                changes.iniFolder = {true, classic::toQString(normalized.ini_folder)};
-            }
+        const QString acceptedGameRoot = dialog.gamePath();
+        const QString acceptedDocsRoot = dialog.docsPath();
+        const auto normalized = classic::scangame::normalize_accepted_game_setup_paths(
+            plan.managed_game, plan.selected_game_version, classic::toRustString(acceptedGameRoot),
+            classic::toRustString(acceptedDocsRoot), plan.existing_game_executable);
 
-            if (!commitChanges(changes)) {
-                return;
-            }
+        classic::gui::GuiUserSettingsChanges changes;
+        if (!normalized.game_root.empty()) {
+            changes.gameRoot = {true, classic::toQString(normalized.game_root)};
+        }
+        if (!normalized.game_executable.empty()) {
+            changes.gameExecutable = {true, classic::toQString(normalized.game_executable)};
+        }
+        if (!normalized.documents_root.empty()) {
+            changes.documentsRoot = {true, classic::toQString(normalized.documents_root)};
+        }
+        if (!normalized.ini_folder.empty()) {
+            changes.iniFolder = {true, classic::toQString(normalized.ini_folder)};
+        }
+
+        const auto outcome =
+            classic::gui::GuiUserSettings::commit(m_dataRoot, classic::toQString(plan.base_revision), changes);
+        if (outcome.status == QStringLiteral("committed")) {
             // Accepted startup paths must immediately feed later scan launches and remembered-path
             // actions from the exact revision Rust published, not the pre-intake startup snapshot.
             m_guiSettings = classic::gui::GuiUserSettings::open(m_dataRoot);
+            if (m_backupController) {
+                const QString committedGameRoot =
+                    m_guiSettings.gameSetup.gameRoot.value_or(classic::toQString(normalized.game_root));
+                if (!committedGameRoot.isEmpty()) {
+                    m_backupController->setGameRoot(committedGameRoot);
+                }
+            }
+            return;
         }
 
-        if (m_backupController && !gamePath.isEmpty()) {
-            m_backupController->setGameRoot(gamePath);
+        if (outcome.status == QStringLiteral("conflict")) {
+            QMessageBox::warning(this, QStringLiteral("User Settings Changed"),
+                                 QStringLiteral("User Settings changed while the accepted setup paths were being "
+                                                "committed. No paths were written.\n\nExpected: %1\nFound: %2")
+                                     .arg(outcome.expectedRevision, outcome.actualRevision));
+        } else {
+            QStringList diagnostics;
+            for (const auto& diagnostic : outcome.diagnostics) {
+                diagnostics.append(QStringLiteral("[%1] %2").arg(diagnostic.code, diagnostic.message));
+            }
+            QMessageBox::warning(this, QStringLiteral("Setup Paths Not Saved"),
+                                 diagnostics.join(QLatin1Char('\n')));
         }
     } catch (const std::exception& e) {
         setStatusMessage(QStringLiteral("Path detection failed: ") + QString::fromUtf8(e.what()));
