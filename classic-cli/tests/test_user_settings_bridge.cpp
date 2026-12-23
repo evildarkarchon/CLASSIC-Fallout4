@@ -913,6 +913,10 @@ TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before b
         REQUIRE(first.migration_diagnostics.empty());
         REQUIRE(std::string(first.bootstrap_status) == "bootstrapped");
         REQUIRE(first.bootstrap_diagnostics.empty());
+        REQUIRE(first.log_entries.size() == 1u);
+        REQUIRE(std::string(first.log_entries[0].level) == "info");
+        REQUIRE(std::string(first.log_entries[0].message) ==
+                "Silent Startup Bootstrap created canonical CLASSIC Settings.yaml");
         REQUIRE(fs::exists(settings_path));
         REQUIRE_FALSE(fs::exists(temp.path() / "CLASSIC Backup"));
         REQUIRE(std::string(first.snapshot.classification) == "current");
@@ -924,6 +928,7 @@ TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before b
         REQUIRE(std::string(second.migration_status) == "not_required");
         REQUIRE(std::string(second.bootstrap_status) == "not_required");
         REQUIRE(second.bootstrap_diagnostics.empty());
+        REQUIRE(second.log_entries.empty());
         REQUIRE(std::string(second.snapshot.revision) == std::string(first.snapshot.revision));
     }
 
@@ -938,6 +943,10 @@ TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before b
 
         REQUIRE(std::string(outcome.migration_status) == "applied");
         REQUIRE(outcome.migration_diagnostics.empty());
+        REQUIRE(outcome.log_entries.size() == 1u);
+        REQUIRE(std::string(outcome.log_entries[0].level) == "info");
+        REQUIRE(std::string(outcome.log_entries[0].message) ==
+                "Silent Startup Migration migrated User Settings to canonical layout");
         const auto backups = migration_backup_files(temp.path());
         REQUIRE(backups.size() == 1u);
         REQUIRE(read_bytes(backups[0]) == CANONICAL_CURRENT_NESTED);
@@ -958,6 +967,7 @@ TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before b
 
         REQUIRE(std::string(outcome.migration_status) == "not_required");
         REQUIRE(std::string(outcome.bootstrap_status) == "not_required");
+        REQUIRE(outcome.log_entries.empty());
         REQUIRE(std::string(outcome.snapshot.classification) == "malformed");
         REQUIRE(std::string(outcome.snapshot.commit_eligibility) == "blocked_untrusted");
         REQUIRE_FALSE(outcome.snapshot.diagnostics.empty());
@@ -975,6 +985,9 @@ TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before b
         REQUIRE(outcome.bootstrap_diagnostics.size() == 1u);
         REQUIRE_FALSE(std::string(outcome.bootstrap_diagnostics[0].code).empty());
         REQUIRE_FALSE(std::string(outcome.bootstrap_diagnostics[0].message).empty());
+        REQUIRE(outcome.log_entries.size() == 1u);
+        REQUIRE(std::string(outcome.log_entries[0].level) == "warning");
+        REQUIRE(std::string(outcome.log_entries[0].message).rfind("User Settings bootstrap failed [", 0) == 0);
         REQUIRE_FALSE(fs::exists(nonexistent));
         REQUIRE(std::string(outcome.snapshot.classification) == "missing");
         REQUIRE(std::string(outcome.snapshot.revision) == "missing");

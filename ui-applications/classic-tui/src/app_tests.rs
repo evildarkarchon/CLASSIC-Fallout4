@@ -2718,3 +2718,90 @@ fn open_url_default_rejects_non_https_and_malformed_inputs_before_open() {
         );
     }
 }
+
+#[test]
+fn startup_log_entries_emit_info_and_warning_via_tracing() {
+    use classic_user_settings_core::{
+        AutomaticBootstrapOutcome, AutomaticMigrationOutcome, MigrationPlanningOutcome, Revision,
+        UserSettings,
+    };
+    use std::io;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+
+    struct GuardWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for GuardWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuf {
+        type Writer = GuardWriter;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            GuardWriter(Arc::clone(&self.0))
+        }
+    }
+
+    let older_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        older_root.path().join("CLASSIC Settings.yaml"),
+        "schema_version: \"0.5\"\nCLASSIC_Settings:\n  FCX Mode: true\n",
+    )
+    .unwrap();
+    let MigrationPlanningOutcome::Unsupported(diagnostics) =
+        UserSettings::open(older_root.path()).plan_migration()
+    else {
+        panic!("older schema must produce Unsupported diagnostics");
+    };
+
+    let buffer = SharedBuf::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(buffer.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
+        .finish();
+
+    tracing::subscriber::with_default(subscriber, || {
+        super::log_startup_entries(
+            &AutomaticBootstrapOutcome::Bootstrapped {
+                revision: Revision::Missing,
+            }
+            .startup_log_entries(),
+        );
+        super::log_startup_entries(
+            &AutomaticMigrationOutcome::Unavailable(diagnostics).startup_log_entries(),
+        );
+        super::log_startup_entries(
+            &AutomaticMigrationOutcome::Unavailable(Vec::new()).startup_log_entries(),
+        );
+    });
+
+    let captured = String::from_utf8(buffer.0.lock().unwrap().clone()).expect("utf8 logs");
+    assert!(
+        captured.contains("INFO")
+            && captured
+                .contains("Silent Startup Bootstrap created canonical CLASSIC Settings.yaml"),
+        "expected Bootstrapped to log at INFO: {captured}"
+    );
+    assert!(
+        captured.contains("WARN")
+            && captured
+                .contains("User Settings migration unavailable [unsupported_schema_version_gap]:"),
+        "expected Unavailable [code]: message diagnostic at WARN: {captured}"
+    );
+    assert!(
+        captured.contains("WARN")
+            && captured.contains("User Settings migration unavailable; continuing read-only"),
+        "expected empty Unavailable fallback at WARN: {captured}"
+    );
+}

@@ -104,7 +104,7 @@ impl UserSettingsCommitError {
     }
 
     /// Builds one failure while retaining the stage-specific stable code.
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),

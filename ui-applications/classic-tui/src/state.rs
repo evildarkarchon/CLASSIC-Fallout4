@@ -1,9 +1,14 @@
 //! TUI adapter paths for the shared canonical User Settings store.
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub use classic_config_core::InstallationRootNotFound;
 use directories::ProjectDirs;
+
+/// Formats the canonical "CLASSIC Data not found" message for `classic-tui`.
+pub fn format_installation_root_not_found(not_found: &InstallationRootNotFound) -> String {
+    not_found.format_for_app("classic-tui")
+}
 
 /// Locates the Installation Root used by every canonical User Settings operation.
 ///
@@ -29,38 +34,6 @@ pub fn locate_installation_root() -> Result<PathBuf, InstallationRootNotFound> {
             working_dir,
         })
 }
-
-/// No Installation Root was found from this process's executable folder or working directory.
-///
-/// Its `Display` text is the user-facing "CLASSIC Data not found" message the TUI prints before
-/// it would otherwise take over the terminal.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstallationRootNotFound {
-    /// Folder holding the running executable, when the platform reported one.
-    pub executable_dir: Option<PathBuf>,
-    /// Process working directory, when it could be read.
-    pub working_dir: Option<PathBuf>,
-}
-
-impl fmt::Display for InstallationRootNotFound {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let describe = |path: &Option<PathBuf>| {
-            path.as_deref().map_or_else(
-                || "(unavailable)".to_owned(),
-                |path| path.display().to_string(),
-            )
-        };
-        write!(
-            f,
-            "CLASSIC Data not found. Run classic-tui from the CLASSIC installation folder, or place \
-             it next to the CLASSIC Data folder.\n  Executable folder: {}\n  Working directory: {}",
-            describe(&self.executable_dir),
-            describe(&self.working_dir)
-        )
-    }
-}
-
-impl std::error::Error for InstallationRootNotFound {}
 
 /// Returns the former TUI-only remembered-state path, when the platform exposes one.
 ///

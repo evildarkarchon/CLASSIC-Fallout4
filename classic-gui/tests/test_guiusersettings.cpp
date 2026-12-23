@@ -16,6 +16,32 @@
 
 namespace {
 
+/// Captures `qWarning` messages during a test scope and restores the prior handler on exit.
+struct ScopedQtWarningCapture {
+    inline static QStringList* activeWarnings = nullptr;
+    QtMessageHandler previous = nullptr;
+    QStringList warnings;
+
+    ScopedQtWarningCapture()
+    {
+        activeWarnings = &warnings;
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext&, const QString& msg) {
+            if (type == QtWarningMsg && activeWarnings != nullptr) {
+                activeWarnings->append(msg);
+            }
+        });
+    }
+
+    ~ScopedQtWarningCapture()
+    {
+        qInstallMessageHandler(previous);
+        activeWarnings = nullptr;
+    }
+
+    ScopedQtWarningCapture(const ScopedQtWarningCapture&) = delete;
+    ScopedQtWarningCapture& operator=(const ScopedQtWarningCapture&) = delete;
+};
+
 /// Writes one current-schema User Settings fixture into a temporary CLASSIC root.
 void writeSettings(const QString& root, const QByteArray& content)
 {
@@ -130,6 +156,8 @@ private slots:
     void unified_game_setup_intake_dialog_validates_live_and_commits_with_saved_exe();
     /// MainWindow startup seeds BackupController with saved gameRoot even when first-run intake does not prompt.
     void mainwindow_startup_seeds_backup_controller_game_root_without_intake_prompt();
+    /// MainWindow startup emits qWarning only for Warning logEntries and stays silent on Info entries.
+    void mainwindow_startup_logs_only_warning_startup_entries_via_qwarning();
 };
 
 void GuiUserSettingsTests::open_returns_every_gui_group_from_one_revision()
@@ -627,6 +655,10 @@ void GuiUserSettingsTests::prepare_interactive_startup_silently_bootstraps_fresh
     QVERIFY(first.migrationDiagnostics.empty());
     QCOMPARE(first.bootstrapStatus, QStringLiteral("bootstrapped"));
     QVERIFY(first.bootstrapDiagnostics.empty());
+    QCOMPARE(first.logEntries.size(), std::size_t{1});
+    QCOMPARE(first.logEntries.front().level, QStringLiteral("info"));
+    QCOMPARE(first.logEntries.front().message,
+             QStringLiteral("Silent Startup Bootstrap created canonical CLASSIC Settings.yaml"));
     QVERIFY(QFile::exists(settingsPath));
     QVERIFY(!QDir(root.filePath(QStringLiteral("CLASSIC Backup"))).exists());
     QCOMPARE(first.snapshot.classification, QStringLiteral("current"));
@@ -638,6 +670,7 @@ void GuiUserSettingsTests::prepare_interactive_startup_silently_bootstraps_fresh
     QCOMPARE(second.migrationStatus, QStringLiteral("not_required"));
     QCOMPARE(second.bootstrapStatus, QStringLiteral("not_required"));
     QVERIFY(second.bootstrapDiagnostics.empty());
+    QVERIFY(second.logEntries.empty());
     QCOMPARE(second.snapshot.revision, first.snapshot.revision);
 }
 
@@ -662,6 +695,10 @@ void GuiUserSettingsTests::prepare_interactive_startup_migrates_legacy_before_bo
         QVERIFY(outcome.migrationDiagnostics.empty());
         QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
         QVERIFY(outcome.bootstrapDiagnostics.empty());
+        QCOMPARE(outcome.logEntries.size(), std::size_t{1});
+        QCOMPARE(outcome.logEntries.front().level, QStringLiteral("info"));
+        QCOMPARE(outcome.logEntries.front().message,
+                 QStringLiteral("Silent Startup Migration migrated User Settings to canonical layout"));
         QCOMPARE(outcome.snapshot.classification, QStringLiteral("current"));
         QCOMPARE(outcome.snapshot.commitEligibility, QStringLiteral("eligible"));
         QVERIFY(outcome.snapshot.revision.startsWith(QStringLiteral("sha256:")));
@@ -687,6 +724,10 @@ void GuiUserSettingsTests::prepare_interactive_startup_migrates_legacy_before_bo
         QVERIFY(outcome.migrationDiagnostics.empty());
         QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
         QVERIFY(outcome.bootstrapDiagnostics.empty());
+        QCOMPARE(outcome.logEntries.size(), std::size_t{1});
+        QCOMPARE(outcome.logEntries.front().level, QStringLiteral("info"));
+        QCOMPARE(outcome.logEntries.front().message,
+                 QStringLiteral("Silent Startup Migration migrated User Settings to canonical layout"));
         QCOMPARE(outcome.snapshot.classification, QStringLiteral("current"));
         QCOMPARE(outcome.snapshot.commitEligibility, QStringLiteral("eligible"));
         QVERIFY(!outcome.snapshot.update.updateCheck);
@@ -724,6 +765,7 @@ void GuiUserSettingsTests::prepare_interactive_startup_leaves_degraded_documents
         QVERIFY(outcome.migrationDiagnostics.empty());
         QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
         QVERIFY(outcome.bootstrapDiagnostics.empty());
+        QVERIFY(outcome.logEntries.empty());
         QCOMPARE(outcome.snapshot.classification, testCase.expectedClassification);
         QCOMPARE(outcome.snapshot.commitEligibility, QStringLiteral("blocked_untrusted"));
         QVERIFY(!outcome.snapshot.diagnostics.empty());
@@ -749,6 +791,9 @@ void GuiUserSettingsTests::
     QCOMPARE(outcome.bootstrapDiagnostics.size(), std::size_t{1});
     QVERIFY(!outcome.bootstrapDiagnostics.front().code.isEmpty());
     QVERIFY(!outcome.bootstrapDiagnostics.front().message.isEmpty());
+    QCOMPARE(outcome.logEntries.size(), std::size_t{1});
+    QCOMPARE(outcome.logEntries.front().level, QStringLiteral("warning"));
+    QVERIFY(outcome.logEntries.front().message.startsWith(QStringLiteral("User Settings bootstrap failed [")));
     QVERIFY(!QDir(nonexistent).exists());
 
     const auto defaults = classic::gui::GuiUserSettings::publishedDefaults();
@@ -1041,6 +1086,73 @@ void GuiUserSettingsTests::mainwindow_startup_seeds_backup_controller_game_root_
         auto* backupController = window.findChild<BackupController*>();
         QVERIFY(backupController);
         QCOMPARE(QDir::cleanPath(backupController->gameRoot()), QDir::cleanPath(gameDir));
+    }
+}
+
+void GuiUserSettingsTests::mainwindow_startup_logs_only_warning_startup_entries_via_qwarning()
+{
+    auto hasStartupWarning = [](const QStringList& warnings, const QString& prefix) {
+        for (const QString& line : warnings) {
+            if (line.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // Info-only bootstrap and clean migration stay silent on qWarning.
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        ScopedQtWarningCapture capture;
+        MainWindow window(nullptr, root.path(), false);
+        QVERIFY(!hasStartupWarning(capture.warnings, QStringLiteral("Silent Startup")));
+        QVERIFY(!hasStartupWarning(capture.warnings, QStringLiteral("User Settings bootstrap")));
+        QVERIFY(!hasStartupWarning(capture.warnings, QStringLiteral("User Settings migration")));
+    }
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        writeSettings(root.path(), QByteArrayLiteral("fcx_mode: true\nupdate_check: false\n"));
+        ScopedQtWarningCapture capture;
+        MainWindow window(nullptr, root.path(), false);
+        QVERIFY(!hasStartupWarning(capture.warnings, QStringLiteral("Silent Startup")));
+        QVERIFY(!hasStartupWarning(capture.warnings, QStringLiteral("User Settings migration")));
+    }
+
+    // Failed bootstrap emits the core Warning log entry via qWarning.
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString nonexistent = root.filePath(QStringLiteral("missing-startup-root"));
+        ScopedQtWarningCapture capture;
+        MainWindow window(nullptr, nonexistent, false);
+        QVERIFY2(hasStartupWarning(capture.warnings, QStringLiteral("User Settings bootstrap failed [")),
+                 qPrintable(QStringLiteral("Expected bootstrap failure qWarning, got: ") +
+                            capture.warnings.join(QStringLiteral(" | "))));
+    }
+
+    // Failed migration emits the core Warning log entry via qWarning.
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QVERIFY(QDir(root.path()).mkpath(QStringLiteral("CLASSIC Data")));
+        {
+            QFile legacy(root.filePath(QStringLiteral("CLASSIC Data/CLASSIC Settings.yaml")));
+            QVERIFY(legacy.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            const QByteArray content = completeSettings();
+            QCOMPARE(legacy.write(content), content.size());
+        }
+        {
+            QFile blocker(root.filePath(QStringLiteral("CLASSIC Backup")));
+            QVERIFY(blocker.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QVERIFY(blocker.write("blocking file") > 0);
+        }
+        ScopedQtWarningCapture capture;
+        MainWindow window(nullptr, root.path(), false);
+        QVERIFY2(hasStartupWarning(capture.warnings, QStringLiteral("User Settings migration failed [")),
+                 qPrintable(QStringLiteral("Expected migration failure qWarning, got: ") +
+                            capture.warnings.join(QStringLiteral(" | "))));
     }
 }
 

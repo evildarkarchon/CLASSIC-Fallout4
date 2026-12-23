@@ -282,6 +282,10 @@ void ScanSettingsWiringTests::mainwindow_preserves_legacy_settings_on_failed_mig
              "The silent migration should present no migration dialogs");
     QVERIFY2(!sourceText.contains(QStringLiteral("QFile::rename")) && !sourceText.contains(QStringLiteral("QSaveFile")),
              "MainWindow should not implement migration publication itself");
+    QVERIFY2(sourceText.contains(QStringLiteral("startup.logEntries")) &&
+                 !sourceText.contains(QStringLiteral("User Settings migration %1")) &&
+                 !sourceText.contains(QStringLiteral("User Settings bootstrap %1")),
+             "MainWindow::logInteractiveStartupOutcomes should consume core-owned startup.logEntries");
 }
 
 void ScanSettingsWiringTests::mainwindow_locates_installation_root_through_config()
