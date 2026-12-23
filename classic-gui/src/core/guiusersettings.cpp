@@ -52,6 +52,18 @@ std::vector<GuiUserSettingsOption> optionsFrom(const rust::Vec<classic::settings
     return result;
 }
 
+/// Copies core-owned Silent Startup Migration / Bootstrap log entries verbatim.
+std::vector<GuiUserSettingsStartupLogEntry> startupLogEntriesFrom(
+    const rust::Vec<classic::settings::UserSettingsStartupLogEntryDto>& entries)
+{
+    std::vector<GuiUserSettingsStartupLogEntry> result;
+    result.reserve(entries.size());
+    for (const auto& entry : entries) {
+        result.push_back({classic::toQString(entry.level), classic::toQString(entry.message)});
+    }
+    return result;
+}
+
 /// Applies one selected optional string to CXX's explicit omitted/null/value representation.
 void applySelection(const SelectedGuiOptionalString& selection, bool& hasField, bool& hasValue, rust::String& value)
 {
@@ -237,6 +249,7 @@ GuiUserSettingsInteractiveStartupResult GuiUserSettings::prepareInteractiveStart
         diagnosticsFrom(outcome.migration_diagnostics),
         classic::toQString(outcome.bootstrap_status),
         diagnosticsFrom(outcome.bootstrap_diagnostics),
+        startupLogEntriesFrom(outcome.log_entries),
         snapshotFrom(outcome.snapshot),
     };
 }

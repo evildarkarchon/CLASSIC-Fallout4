@@ -150,12 +150,19 @@ struct GuiUserSettingsCommitResult {
     std::vector<GuiUserSettingsDiagnostic> diagnostics;
 };
 
+/// One core-formatted Silent Startup Migration or Bootstrap log entry.
+struct GuiUserSettingsStartupLogEntry {
+    QString level;
+    QString message;
+};
+
 /// Result of single-pass interactive User Settings startup (ADR-0016).
 struct GuiUserSettingsInteractiveStartupResult {
     QString migrationStatus;
     std::vector<GuiUserSettingsDiagnostic> migrationDiagnostics;
     QString bootstrapStatus;
     std::vector<GuiUserSettingsDiagnostic> bootstrapDiagnostics;
+    std::vector<GuiUserSettingsStartupLogEntry> logEntries;
     GuiUserSettingsSnapshot snapshot;
 };
 

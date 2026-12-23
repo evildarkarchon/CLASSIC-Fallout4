@@ -16,6 +16,7 @@ mod migration;
 mod migration_persistence;
 mod preference;
 mod scan_settings;
+mod startup_log;
 mod update;
 
 pub use automatic_bootstrap::AutomaticBootstrapOutcome;
@@ -51,6 +52,7 @@ pub use migration_persistence::{
 };
 pub use preference::is_absolute_user_path;
 pub use scan_settings::{CrashLogScanSettings, GameVersionSelection, MAX_CONCURRENT_SCANS_MAX};
+pub use startup_log::{StartupLogEntry, StartupLogLevel};
 pub use update::{
     AcceptedUserSettingsUpdate, FrontendStateTransition, GuiWindow, IcedMainWindowTransition,
     IcedStateTransition, TuiRememberedStateTransition, UpdateDiagnostic, UserSettingsUpdate,

@@ -78,12 +78,13 @@ fn main() -> ExitCode {
     let classic_root = match startup::locate_installation_root() {
         Ok(root) => root,
         Err(not_found) => {
-            tracing::error!("{not_found}");
+            let message = startup::format_installation_root_not_found(&not_found);
+            tracing::error!("{message}");
             drop(log_guard);
             drop(instance_guard);
             rfd::MessageDialog::new()
                 .set_title("CLASSIC — Installation Root Not Found")
-                .set_description(not_found.to_string())
+                .set_description(message)
                 .set_level(rfd::MessageLevel::Error)
                 .set_buttons(rfd::MessageButtons::Ok)
                 .show();

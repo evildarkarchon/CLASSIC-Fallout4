@@ -12,8 +12,8 @@
 
 use classic_user_settings_core::{
     AutomaticBootstrapOutcome, AutomaticMigrationOutcome, FrontendStateTransition,
-    GameVersionSelection, GuiWindow, MAX_CONCURRENT_SCANS_MAX, Revision, UpdateSource,
-    UserSettings,
+    GameVersionSelection, GuiWindow, MAX_CONCURRENT_SCANS_MAX, Revision, StartupLogEntry,
+    UpdateSource, UserSettings,
     UserSettingsFrontendTransitionOutcome as CoreUserSettingsFrontendTransitionOutcome,
     UserSettingsUpdate as CoreUserSettingsUpdate,
     UserSettingsUpdateCommitOutcome as CoreUserSettingsUpdateCommitOutcome, WindowGeometry,
@@ -65,10 +65,22 @@ fn user_settings_gui_update_preferences_dto(
     }
 }
 
+/// Projects core-owned Silent Startup Migration / Bootstrap log entries into CXX DTOs.
+fn startup_log_entry_dtos(entries: &[StartupLogEntry]) -> Vec<ffi::UserSettingsStartupLogEntryDto> {
+    entries
+        .iter()
+        .map(|entry| ffi::UserSettingsStartupLogEntryDto {
+            level: entry.level.as_str().to_string(),
+            message: entry.message.clone(),
+        })
+        .collect()
+}
+
 /// Flattens one core Silent Startup Migration outcome into the CXX diagnostic DTO.
 fn automatic_migration_dto(
     outcome: AutomaticMigrationOutcome,
 ) -> ffi::UserSettingsAutomaticMigrationDto {
+    let log_entries = startup_log_entry_dtos(&outcome.startup_log_entries());
     let diagnostic = |code: &str, message: String| ffi::UserSettingsDiagnosticDto {
         code: code.to_string(),
         message,
@@ -106,6 +118,7 @@ fn automatic_migration_dto(
     ffi::UserSettingsAutomaticMigrationDto {
         status: status.to_string(),
         diagnostics,
+        log_entries,
     }
 }
 
@@ -114,8 +127,8 @@ fn automatic_migration_dto(
 /// The Rust core decides whether a migration is required and owns backup, publication, and
 /// rollback; this adapter only flattens the outcome. `status` is `not_required`, `applied`,
 /// `unavailable`, `conflict`, or `failed`. Only `applied` changes the filesystem, so callers
-/// continue with an ordinary open whatever the status, and may surface `diagnostics` without
-/// interrupting the user.
+/// continue with an ordinary open whatever the status, and may surface `diagnostics` or
+/// `log_entries` without interrupting the user.
 fn user_settings_migrate_if_required(classic_root: &str) -> ffi::UserSettingsAutomaticMigrationDto {
     automatic_migration_dto(migrate_if_required(Path::new(classic_root)))
 }
@@ -124,11 +137,12 @@ fn user_settings_migrate_if_required(classic_root: &str) -> ffi::UserSettingsAut
 ///
 /// Delegates to `classic_user_settings_core::prepare_interactive_startup` so Silent Startup
 /// Migration always runs before Silent Startup Bootstrap, and returns both flattened outcomes
-/// together with the final cohesive GUI snapshot.
+/// together with core-owned `log_entries` and the final cohesive GUI snapshot.
 fn user_settings_prepare_interactive_startup(
     classic_root: &str,
 ) -> ffi::InteractiveStartupSettingsDto {
     let outcome = prepare_interactive_startup(Path::new(classic_root));
+    let log_entries = startup_log_entry_dtos(&outcome.startup_log_entries());
     let migration = automatic_migration_dto(outcome.migration);
     let (bootstrap_status, bootstrap_diagnostics) = match outcome.bootstrap {
         AutomaticBootstrapOutcome::NotRequired => ("not_required", Vec::new()),
@@ -161,6 +175,7 @@ fn user_settings_prepare_interactive_startup(
         migration_diagnostics: migration.diagnostics,
         bootstrap_status: bootstrap_status.to_string(),
         bootstrap_diagnostics,
+        log_entries,
         snapshot: user_settings_gui_snapshot_dto(&outcome.settings),
     }
 }
@@ -606,13 +621,23 @@ mod ffi {
         message: String,
     }
 
+    /// One core-formatted Silent Startup Migration or Bootstrap log entry.
+    ///
+    /// `level` is a frozen `StartupLogLevel` Vocabulary Token (`"info"` or `"warning"`).
+    struct UserSettingsStartupLogEntryDto {
+        level: String,
+        message: String,
+    }
+
     /// Result of silently applying a required User Settings migration at startup.
     ///
     /// `status` is `not_required`, `applied`, `unavailable`, `conflict`, or `failed`.
     /// `diagnostics` explains non-applied failure statuses and is empty otherwise.
+    /// `log_entries` carries core-owned startup log lines and severity tokens.
     struct UserSettingsAutomaticMigrationDto {
         status: String,
         diagnostics: Vec<UserSettingsDiagnosticDto>,
+        log_entries: Vec<UserSettingsStartupLogEntryDto>,
     }
 
     /// Typed CLI Update Preferences plus User Settings source and diagnostic metadata.
@@ -730,11 +755,13 @@ mod ffi {
     ///
     /// `migration_status` is `not_required`, `applied`, `unavailable`, `conflict`, or `failed`.
     /// `bootstrap_status` is `not_required`, `bootstrapped`, `conflict`, or `failed`.
+    /// `log_entries` carries core-owned startup log lines and severity tokens in startup order.
     struct InteractiveStartupSettingsDto {
         migration_status: String,
         migration_diagnostics: Vec<UserSettingsDiagnosticDto>,
         bootstrap_status: String,
         bootstrap_diagnostics: Vec<UserSettingsDiagnosticDto>,
+        log_entries: Vec<UserSettingsStartupLogEntryDto>,
         snapshot: GuiSettingsSnapshotDto,
     }
 
