@@ -657,6 +657,29 @@ pub struct GameSetupIntakeResult {
 }
 
 impl GameSetupIntakeResult {
+    /// Construct a fatal-error intake result with a pre-rendered report.
+    #[must_use]
+    pub(crate) fn fatal_error(game_id: GameId, requested_version: &str, message: String) -> Self {
+        let selected = normalize_game_setup_version_selection(requested_version);
+        let mut result = Self {
+            status: GameSetupIntakeStatus::FatalError,
+            game_id,
+            paths: GameSetupResolvedPaths::default(),
+            path_updates: Vec::new(),
+            version: GameSetupVersionFacts {
+                requested: requested_version.to_string(),
+                selected,
+                ..GameSetupVersionFacts::default()
+            },
+            checks: Vec::new(),
+            actions: Vec::new(),
+            fatal_errors: vec![message],
+            rendered_report: String::new(),
+        };
+        result.rendered_report = result.render_report();
+        result
+    }
+
     /// Return `true` when at least one check failed or a fatal error occurred.
     #[must_use]
     pub fn has_errors(&self) -> bool {
@@ -826,31 +849,37 @@ fn resolve_version_context_with_registry(
     }
 }
 
-fn detect_registry_info_from_exe(
-    exe_path: &Path,
-    game_id: GameId,
-    registry: &VersionRegistry,
-    facts: &mut GameSetupVersionFacts,
-) -> (Option<VersionInfo>, ProbedExecutable) {
-    let pe_version = extract_pe_version(exe_path).map(|(major, minor, patch, build)| {
+fn extract_registry_pe_version(exe_path: &Path) -> Result<RegistryGameVersion, PeVersionError> {
+    extract_pe_version(exe_path).map(|(major, minor, patch, build)| {
         RegistryGameVersion::new(
             u32::from(major),
             u32::from(minor),
             u32::from(patch),
             u32::from(build),
         )
-    });
+    })
+}
+
+const fn executable_match_confidence_label(confidence: ExecutableMatchConfidence) -> &'static str {
+    match confidence {
+        ExecutableMatchConfidence::Exact => "exact",
+        ExecutableMatchConfidence::Range => "range",
+    }
+}
+
+fn detect_registry_info_from_exe(
+    exe_path: &Path,
+    game_id: GameId,
+    registry: &VersionRegistry,
+    facts: &mut GameSetupVersionFacts,
+) -> (Option<VersionInfo>, ProbedExecutable) {
+    let pe_version = extract_registry_pe_version(exe_path);
 
     if let Ok(detected) = &pe_version {
         facts.detected_exe_version = Some(detected.to_string());
         if let Some(matched) = registry.match_executable(game_id, Some(detected), None) {
-            facts.match_confidence = Some(
-                match matched.confidence {
-                    ExecutableMatchConfidence::Exact => "exact",
-                    ExecutableMatchConfidence::Range => "range",
-                }
-                .to_string(),
-            );
+            facts.match_confidence =
+                Some(executable_match_confidence_label(matched.confidence).to_string());
             return (
                 Some(matched.version_info.clone()),
                 ProbedExecutable {
@@ -868,7 +897,8 @@ fn detect_registry_info_from_exe(
         registry
             .match_executable(game_id, None, Some(hash))
             .map(|matched| {
-                facts.match_confidence = Some("exact".to_string());
+                facts.match_confidence =
+                    Some(executable_match_confidence_label(matched.confidence).to_string());
                 matched.version_info.clone()
             })
     });
@@ -1089,17 +1119,7 @@ fn run_executable_checks(
     let cached = probed_exe.filter(|probed| probed.path == *exe_path);
     let (detected_runtime, cached_hash) = match cached {
         Some(probed) => (probed.pe_version, probed.exe_hash),
-        None => (
-            extract_pe_version(exe_path).map(|(major, minor, patch, build)| {
-                RegistryGameVersion::new(
-                    u32::from(major),
-                    u32::from(minor),
-                    u32::from(patch),
-                    u32::from(build),
-                )
-            }),
-            None,
-        ),
+        None => (extract_registry_pe_version(exe_path), None),
     };
     match (&detected_runtime, info) {
         (Ok(detected), Some(info)) => {
@@ -1646,7 +1666,7 @@ fn run_xse_script_hash_checks(
 
 /// Normalize a raw game-version setup selection.
 #[must_use]
-pub(crate) fn normalize_game_setup_version_selection(value: &str) -> String {
+fn normalize_game_setup_version_selection(value: &str) -> String {
     let normalized: String = value
         .chars()
         .filter(|ch| ch.is_ascii_alphanumeric())

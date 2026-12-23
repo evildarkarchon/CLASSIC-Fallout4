@@ -11,9 +11,7 @@
 //!   (normalizing `game_executable` and syncing `ini_folder` with `documents_root`)
 
 use crate::game_setup_intake::{
-    GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupIntake,
-    GameSetupIntakeResult, GameSetupIntakeStatus, GameSetupResolvedPaths, GameSetupVersionFacts,
-    normalize_game_setup_version_selection,
+    GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult,
 };
 use crate::game_setup_report::{
     GameSetupReportError, WrittenGameSetupReport, write_game_setup_report_sync,
@@ -214,7 +212,7 @@ pub fn run_game_setup_intake_for_installation(installation_root: &Path) -> GameS
 /// inside a single blocking worker task.
 ///
 /// If the blocking worker task panics, returns a pure in-memory
-/// [`GameSetupIntakeStatus::FatalError`] outcome for `settings.managed_game()`
+/// [`crate::GameSetupIntakeStatus::FatalError`] outcome for `settings.managed_game()`
 /// with zero async-thread disk I/O and [`GameSetupReportError::TaskPanicked`].
 pub async fn run_game_setup_scan_and_write_report(
     installation_root: &Path,
@@ -241,31 +239,19 @@ where
 {
     tokio::task::spawn_blocking(work)
         .await
-        .unwrap_or_else(|err| build_panicked_scan_outcome(managed_game, requested_version, &err))
+        .unwrap_or_else(|err| build_panicked_scan_outcome(managed_game, &requested_version, &err))
 }
 
 fn build_panicked_scan_outcome(
     managed_game: GameId,
-    requested_version: String,
+    requested_version: &str,
     err: &tokio::task::JoinError,
 ) -> GameSetupScanOutcome {
-    let selected = normalize_game_setup_version_selection(&requested_version);
-    let mut intake = GameSetupIntakeResult {
-        status: GameSetupIntakeStatus::FatalError,
-        game_id: managed_game,
-        paths: GameSetupResolvedPaths::default(),
-        path_updates: Vec::new(),
-        version: GameSetupVersionFacts {
-            requested: requested_version,
-            selected,
-            ..GameSetupVersionFacts::default()
-        },
-        checks: Vec::new(),
-        actions: Vec::new(),
-        fatal_errors: vec![format!("Game Setup scan task panicked: {err}")],
-        rendered_report: String::new(),
-    };
-    intake.rendered_report = intake.render_report();
+    let intake = GameSetupIntakeResult::fatal_error(
+        managed_game,
+        requested_version,
+        format!("Game Setup scan task panicked: {err}"),
+    );
     GameSetupScanOutcome {
         intake,
         report: Err(GameSetupReportError::TaskPanicked(err.to_string())),

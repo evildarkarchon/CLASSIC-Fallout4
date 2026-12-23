@@ -536,7 +536,7 @@ impl VersionRegistry {
             .values()
             .filter(|info| self.info_matches_game_id(info, game_id))
             .collect();
-        candidates.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.id.cmp(&b.id)));
+        sort_versions_by_priority(&mut candidates);
         candidates
     }
 
@@ -562,19 +562,14 @@ impl VersionRegistry {
         }
 
         if let Some(detected) = detected_version {
-            if let Some(version_info) = candidates.iter().copied().find(|v| &v.version == detected)
-            {
+            if let Some(version_info) = find_exact_version_match(&candidates, detected) {
                 return Some(ExecutableMatch {
                     version_info,
                     confidence: ExecutableMatchConfidence::Exact,
                 });
             }
 
-            if let Some(version_info) = candidates.iter().copied().find(|v| {
-                v.compatible_range
-                    .as_ref()
-                    .is_some_and(|range| range.contains(detected))
-            }) {
+            if let Some(version_info) = find_compatible_range_match(&candidates, detected) {
                 return Some(ExecutableMatch {
                     version_info,
                     confidence: ExecutableMatchConfidence::Range,
@@ -636,7 +631,7 @@ impl VersionRegistry {
     /// Get all registered versions sorted by priority (descending), breaking ties by ID.
     fn get_all(&self) -> Vec<&VersionInfo> {
         let mut versions: Vec<_> = self.versions.values().collect();
-        versions.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.id.cmp(&b.id)));
+        sort_versions_by_priority(&mut versions);
         versions
     }
 
@@ -647,7 +642,7 @@ impl VersionRegistry {
             .values()
             .filter(|v| v.game == game && is_vr.is_none_or(|vr| v.is_vr == vr))
             .collect();
-        versions.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.id.cmp(&b.id)));
+        sort_versions_by_priority(&mut versions);
         versions
     }
 
@@ -667,16 +662,12 @@ impl VersionRegistry {
         }
 
         // Tier 1: Exact version match
-        if let Some(exact) = candidates.iter().copied().find(|v| &v.version == detected) {
+        if let Some(exact) = find_exact_version_match(&candidates, detected) {
             return Some(exact);
         }
 
         // Tier 2: Compatible range match
-        if let Some(in_range) = candidates.iter().copied().find(|v| {
-            v.compatible_range
-                .as_ref()
-                .is_some_and(|range| range.contains(detected))
-        }) {
+        if let Some(in_range) = find_compatible_range_match(&candidates, detected) {
             return Some(in_range);
         }
 
@@ -899,6 +890,28 @@ impl VersionRegistry {
             None => (current, CrashgenVersionStatus::NoSupportedVersion),
         }
     }
+}
+
+fn sort_versions_by_priority(versions: &mut [&VersionInfo]) {
+    versions.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.id.cmp(&b.id)));
+}
+
+fn find_exact_version_match<'a>(
+    candidates: &[&'a VersionInfo],
+    detected: &GameVersion,
+) -> Option<&'a VersionInfo> {
+    candidates.iter().copied().find(|v| &v.version == detected)
+}
+
+fn find_compatible_range_match<'a>(
+    candidates: &[&'a VersionInfo],
+    detected: &GameVersion,
+) -> Option<&'a VersionInfo> {
+    candidates.iter().copied().find(|v| {
+        v.compatible_range
+            .as_ref()
+            .is_some_and(|range| range.contains(detected))
+    })
 }
 
 fn family_game_ids(game_id: GameId) -> &'static [GameId] {

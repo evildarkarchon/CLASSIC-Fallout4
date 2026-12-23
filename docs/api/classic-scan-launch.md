@@ -133,7 +133,7 @@ CXX bridge projection, which keeps the bridge in lockstep with the Rust contract
   carries its Crash Log Scan Setup Context for a Standard and a Targeted intent alike:
   - the saved game folder and documents folder, trimmed; blank means none. These are the values
     left after the game-differs rule, so a non-managed game has none;
-  - the game executable, via `classic_scangame_core::normalize_game_executable_path` and
+  - the game executable, via `classic_path_core::normalize_game_executable_path` and
     `VersionRegistry::resolve_executable_name` on the installation's loaded **Version Registry**
     (falling back fail-soft to `VersionRegistry::embedded()` when no usable Main YAML Data exists
     on disk): a saved executable is kept only when it

@@ -1543,3 +1543,36 @@ fn with_version_registry_auto_fallback_exe_path_matches_custom_default_when_vers
         .expect("executable version check");
     assert_eq!(unreadable_exe_check.state, GameSetupCheckState::Warning);
 }
+
+#[test]
+fn fatal_error_constructor_normalizes_version_and_prerenders_report() {
+    let result = GameSetupIntakeResult::fatal_error(
+        GameId::Fallout4VR,
+        "ng",
+        "unexpected worker failure".to_string(),
+    );
+
+    assert_eq!(result.status, GameSetupIntakeStatus::FatalError);
+    assert_eq!(result.game_id, GameId::Fallout4VR);
+    assert_eq!(result.paths, GameSetupResolvedPaths::default());
+    assert!(result.path_updates.is_empty());
+    assert_eq!(
+        result.version,
+        GameSetupVersionFacts {
+            requested: "ng".to_string(),
+            selected: "NextGen".to_string(),
+            ..GameSetupVersionFacts::default()
+        }
+    );
+    assert!(result.checks.is_empty());
+    assert!(result.actions.is_empty());
+    assert_eq!(result.fatal_errors, vec!["unexpected worker failure"]);
+    assert!(result.has_errors());
+    assert!(result.requires_attention());
+    assert_eq!(result.rendered_report, result.render_report());
+    assert!(
+        result
+            .rendered_report
+            .contains("Game Setup Intake: Fallout4VR (fatal_error)")
+    );
+}

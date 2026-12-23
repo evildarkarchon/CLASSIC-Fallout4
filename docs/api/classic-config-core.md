@@ -60,11 +60,12 @@ YAML Data install and one-step rollback over a `<target>.prev` rollback generati
 
 ### `game_local`
 
-Read-only **Game Local Facts** for optional per-installation path overrides in a Game Local YAML document (`persist_game_local_paths` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md)).
+Game Local facts and independent persistence for runtime-discovered paths in a Game Local YAML document.
 
 - `GameLocalFacts` - the recorded `Game_Info` folders (`root_folder_game`, `root_folder_docs`, `docs_folder_xse`) as plain trimmed `Option<PathBuf>` values
 - `read_game_local_facts(yaml_dir_data, game)` - fail-soft reader for `<yaml_dir_data>/CLASSIC {game} Local.yaml`
 - `game_local_yaml_path(yaml_dir_data, game)` - the Game Local document path
+- `persist_game_local_paths(path, game_root, docs_root)` - root-reexported writer that updates supplied Game Local path keys without opening User Settings
 
 ### `installation_root`
 
