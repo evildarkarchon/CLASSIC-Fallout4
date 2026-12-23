@@ -15,7 +15,7 @@
 //! Each admitted log resolves directly to its terminal [`LogResult`] without
 //! intermediate copy structs or mutable lifecycle hooks.
 
-use super::intake::AnalysisConfig;
+use super::intake::RunMetadata;
 use super::types::{
     CrashLogScanSetupResult, LogDisposition, LogFailure, LogFailureStage, LogResult,
     ScanProgressPhase,
@@ -26,7 +26,7 @@ use crate::crash_log_document::{
     self, ParseOptions, ParsedCrashLog, PluginLimitStatus, has_real_buffout_module,
 };
 use crate::crash_suspect_analyzer::CrashSuspectAnalyzer;
-use crate::crashgen_settings_analyzer::CrashgenSettingsAnalyzer;
+use crate::crashgen_settings_analyzer::{CrashgenEntry, CrashgenSettingsAnalyzer};
 use crate::error::{Result, ScanLogError};
 use crate::formid_finding_analyzer::FormIDFindingAnalyzer;
 use crate::mod_guidance_analyzer::ModGuidanceAnalyzer;
@@ -35,13 +35,14 @@ use crate::plugin_evidence_analyzer::PluginEvidenceAnalyzer;
 use crate::report::{
     AutoscanReportAssembler, AutoscanReportFacts, autoscan_report_path, write_autoscan_report,
 };
+use classic_config_core::{CrashgenEntryRaw, InstalledYamlDataSnapshot};
 use classic_database_core::FormIdValueLookup;
 use classic_file_io_core::read_text_file;
 use classic_version_registry_core::{
     CrashgenVersion, CrashgenVersionQuery, CrashgenVersionStatus,
     GameVersion as RegistryGameVersion,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -91,12 +92,62 @@ pub(super) fn collect_log_failures(
     .collect()
 }
 
+/// Normalizes a crashgen name for comparison by stripping all whitespace and lowercasing.
+fn normalize_crashgen_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_lowercase()
+}
+
+fn crashgen_entry_from_raw(raw_entry: &CrashgenEntryRaw) -> CrashgenEntry {
+    CrashgenEntry {
+        display_section: raw_entry.display_section.clone(),
+        ignore_keys: raw_entry.ignore_keys.iter().cloned().collect(),
+        settings_rules: raw_entry.settings_rules.clone(),
+    }
+}
+
+/// Resolves one crashgen entry directly from raw YAML `Crashgen_Registry` data.
+///
+/// Matches by whitespace-stripped, case-insensitive name, falling back to `"default"`
+/// when present and [`CrashgenEntry::default_entry()`] otherwise.
+pub(super) fn lookup_crashgen_entry(
+    raw_registry: &HashMap<String, CrashgenEntryRaw>,
+    crashgen_name: &str,
+) -> CrashgenEntry {
+    let normalized_query = normalize_crashgen_name(crashgen_name);
+    let matched = if normalized_query.is_empty() {
+        None
+    } else {
+        raw_registry.get(crashgen_name).or_else(|| {
+            raw_registry
+                .iter()
+                .find(|(key, _)| normalize_crashgen_name(key) == normalized_query)
+                .map(|(_, entry)| entry)
+        })
+    };
+
+    matched
+        .or_else(|| {
+            raw_registry.get("default").or_else(|| {
+                raw_registry
+                    .iter()
+                    .find(|(key, _)| normalize_crashgen_name(key) == "default")
+                    .map(|(_, entry)| entry)
+            })
+        })
+        .map(crashgen_entry_from_raw)
+        .unwrap_or_else(CrashgenEntry::default_entry)
+}
+
 /// Immutable per-run executor for Crash Log analysis and durable finalization.
 ///
 /// Constructed once per Crash Log Scan Run (after intake and any Local Ignore
 /// recovery settlement) and shared across per-log blocking tasks via `Arc`.
 pub(super) struct ScanRunExecutor {
-    config: AnalysisConfig,
+    snapshot: Arc<InstalledYamlDataSnapshot>,
+    metadata: RunMetadata,
     /// Immutable setup snapshot owned by the enclosing Crash Log Scan Run.
     scan_run_setup: Option<Arc<CrashLogScanSetupResult>>,
     plugin_evidence_analyzer: PluginEvidenceAnalyzer,
@@ -121,20 +172,24 @@ impl ScanRunExecutor {
     /// Builds one immutable executor for a prepared Crash Log Scan Run.
     ///
     /// All reusable Focused Semantic Analyzers and parsers are constructed and
-    /// validated upfront so invalid configuration fails the run once at
+    /// validated upfront directly from the concrete `InstalledYamlDataSnapshot`
+    /// so invalid configuration fails the run once at
     /// `InfrastructureErrorStage::Initialization` rather than per log.
     pub(super) fn new(
-        config: AnalysisConfig,
+        snapshot: Arc<InstalledYamlDataSnapshot>,
+        metadata: RunMetadata,
         scan_run_setup: Option<Arc<CrashLogScanSetupResult>>,
         formid_lookup: FormIdValueLookup,
         unsolved_logs_destination: Option<PathBuf>,
         simplified_logs_directory: Option<PathBuf>,
         #[cfg(test)] test_hooks: ScanRunTestHooks,
     ) -> Result<Self> {
+        let yaml = snapshot.yaml_data();
+
         // User-edited Local Ignore YAML Data may contain blank strings (accepted by YAML
         // schema validation). Drop blank entries here so user formatting never fails scan
         // initialization, while preserving strict validation on game YAML `ignore_plugins`.
-        let local_ignores: Vec<String> = config
+        let local_ignores: Vec<String> = yaml
             .ignore_list
             .iter()
             .map(|entry| entry.trim())
@@ -142,32 +197,34 @@ impl ScanRunExecutor {
             .map(str::to_string)
             .collect();
 
-        let mut plugin_evidence_ignores = config.ignore_plugins.clone();
+        let mut plugin_evidence_ignores =
+            Vec::with_capacity(yaml.game_ignore_plugins.len() + local_ignores.len());
+        plugin_evidence_ignores.extend(yaml.game_ignore_plugins.iter().cloned());
         plugin_evidence_ignores.extend(local_ignores.iter().cloned());
         let plugin_evidence_analyzer =
             PluginEvidenceAnalyzer::new(plugin_evidence_ignores).map_err(analyzer_config_error)?;
 
         let suspect_analyzer = CrashSuspectAnalyzer::new(
-            config.suspect_error_rules.clone(),
-            config.suspect_stack_rules.clone(),
+            yaml.suspect_error_rules.clone(),
+            yaml.suspect_stack_rules.clone(),
         )
         .map_err(analyzer_config_error)?;
 
         let mod_guidance_analyzer = ModGuidanceAnalyzer::with_ignored_entries(
-            config.mods_conf.clone(),
-            config.mods_freq.clone(),
-            config.mods_solu.clone(),
-            config.mods_core.clone(),
+            yaml.game_mods_conf.clone(),
+            yaml.game_mods_freq.clone(),
+            yaml.game_mods_solu.clone(),
+            yaml.game_mods_core.clone(),
             local_ignores,
         )
         .map_err(analyzer_config_error)?;
 
         // An absent handle means Named Record Finding analysis is not configured.
-        let named_record_finding_analyzer = if !config.classic_records_list.is_empty() {
+        let named_record_finding_analyzer = if !yaml.classic_records_list.is_empty() {
             Some(
                 NamedRecordFindingAnalyzer::new(
-                    config.classic_records_list.clone(),
-                    config.ignore_records.clone(),
+                    yaml.classic_records_list.clone(),
+                    yaml.game_ignore_records.clone(),
                 )
                 .map_err(analyzer_config_error)?,
             )
@@ -178,24 +235,29 @@ impl ScanRunExecutor {
         // Validate and compile every settings analyzer that can be selected by prepared evidence.
         // This keeps invalid configuration out of per-log work and lets concurrent logs safely
         // reuse immutable matcher state.
-        let crashgen_settings_analyzer =
-            Self::crashgen_settings_analyzer_for_name(&config, &config.crashgen_name)?;
-        let addictol_settings_analyzer = if config.crashgen_name.eq_ignore_ascii_case("Addictol") {
+        let crashgen_settings_analyzer = Self::crashgen_settings_analyzer_for_name(
+            &yaml.crashgen_registry,
+            &metadata.crashgen_name,
+        )?;
+        let addictol_settings_analyzer = if metadata.crashgen_name.eq_ignore_ascii_case("Addictol")
+        {
             None
         } else {
             Some(Self::crashgen_settings_analyzer_for_name(
-                &config, "Addictol",
+                &yaml.crashgen_registry,
+                "Addictol",
             )?)
         };
 
-        let effective_lookup = if config.show_formid_values {
+        let effective_lookup = if metadata.options.show_formid_values {
             formid_lookup
         } else {
             FormIdValueLookup::disabled()
         };
 
         Ok(Self {
-            config,
+            snapshot,
+            metadata,
             scan_run_setup,
             plugin_evidence_analyzer,
             formid_finding_analyzer: FormIDFindingAnalyzer::new(effective_lookup),
@@ -343,7 +405,7 @@ impl ScanRunExecutor {
 
         let report_lines = AutoscanReportAssembler::new().assemble(
             &AutoscanReportFacts {
-                classic_version: self.config.classic_version.clone(),
+                classic_version: self.snapshot.yaml_data().classic_version.clone(),
                 crashlog_filename: crashgen.crashlog_filename.clone(),
                 main_error: doc.header.main_error.clone(),
                 crashgen_name: crashgen.effective_crashgen_name.clone(),
@@ -407,7 +469,7 @@ impl ScanRunExecutor {
         // would send a Crash Log that scanned fine to Unsolved Logs, so a failed copy is
         // only logged.
         if disposition == LogDisposition::Succeeded
-            && self.config.simplify_logs
+            && self.metadata.options.simplify_logs
             && let Some(directory) = self.simplified_logs_directory.as_deref()
             && let Err(copy_error) = crate::simplified_logs::write_simplified_log(
                 directory,
@@ -514,7 +576,7 @@ impl ScanRunExecutor {
 
     /// Builds and validates one immutable Crashgen Settings analyzer before log work begins.
     fn crashgen_settings_analyzer_for_name(
-        config: &AnalysisConfig,
+        raw_registry: &HashMap<String, CrashgenEntryRaw>,
         crashgen_name: &str,
     ) -> Result<CrashgenSettingsAnalyzer> {
         let analyzer_name = if crashgen_name.trim().is_empty() {
@@ -524,7 +586,7 @@ impl ScanRunExecutor {
         };
         CrashgenSettingsAnalyzer::new(
             analyzer_name.to_string(),
-            config.crashgen_registry.lookup(crashgen_name).clone(),
+            lookup_crashgen_entry(raw_registry, crashgen_name),
         )
         .map_err(analyzer_config_error)
     }
@@ -562,7 +624,7 @@ impl ScanRunExecutor {
             return "Addictol".to_string();
         }
 
-        self.config.crashgen_name.clone()
+        self.metadata.crashgen_name.clone()
     }
 
     async fn prepare_parsed_document(&self, log_path: &Path) -> Result<ParsedCrashLog> {
@@ -570,13 +632,13 @@ impl ScanRunExecutor {
         Ok(crash_log_document::parse(
             &log_content,
             ParseOptions {
-                simplify_logs: self.config.simplify_logs,
-                remove_list: &self.config.remove_list,
-                registry_game_id: &self.config.game,
-                version_registry: &self.config.version_registry,
-                fallback_game_version: &self.config.game_version,
-                fallback_game_version_vr: &self.config.game_version_vr,
-                fallback_crashgen_version: &self.config.crashgen_latest,
+                simplify_logs: self.metadata.options.simplify_logs,
+                remove_list: self.snapshot.simplify_remove_list(),
+                registry_game_id: &self.metadata.game,
+                version_registry: self.snapshot.version_registry(),
+                fallback_game_version: &self.metadata.game_version,
+                fallback_game_version_vr: &self.metadata.game_version_vr,
+                fallback_crashgen_version: &self.metadata.crashgen_latest,
             },
         ))
     }
@@ -592,7 +654,7 @@ impl ScanRunExecutor {
             .unwrap_or_else(|| log_path.to_string_lossy().into_owned());
 
         let effective_crashgen_name = if doc.fake_bot_compatible_mode {
-            self.config.crashgen_name.clone()
+            self.metadata.crashgen_name.clone()
         } else {
             self.resolve_effective_crashgen_name(&doc.header.crashgen_version, &doc.loaded_modules)
         };
@@ -618,7 +680,7 @@ impl ScanRunExecutor {
     /// Returns the authored plugin-limit notice when this log hit the limit and the
     /// installed YAML Data supplies notice text.
     fn plugin_limit_notice(&self, plugin_limit: PluginLimitStatus) -> Option<String> {
-        let notice = &self.config.plugin_limit_notice;
+        let notice = &self.snapshot.yaml_data().mods_plugin_limit;
         (plugin_limit == PluginLimitStatus::Triggered && !notice.trim().is_empty())
             .then(|| notice.clone())
     }
@@ -629,20 +691,15 @@ impl ScanRunExecutor {
         detected_game_version: Option<RegistryGameVersion>,
         crashgen_name: Option<&str>,
     ) -> (CrashgenVersion, CrashgenVersionStatus) {
-        let is_vr = self
-            .config
-            .selected_version
-            .as_ref()
-            .is_some_and(|info| info.is_vr);
-        self.config
-            .version_registry
+        self.snapshot
+            .version_registry()
             .check_crashgen_version(&CrashgenVersionQuery {
-                game: &self.config.game,
-                is_vr,
+                game: &self.metadata.game,
+                is_vr: self.metadata.selected_version_is_vr,
                 detected_game_version: detected_game_version.as_ref(),
                 crashgen_version: crashgen_version_str,
                 crashgen_name,
-                fallback_crashgen_name: Some(&self.config.crashgen_name),
+                fallback_crashgen_name: Some(&self.metadata.crashgen_name),
             })
     }
 }
