@@ -3,7 +3,7 @@
 //! This module owns the parsed shape of CLASSIC YAML Data (`YamlDataCore`,
 //! `ConfigError`, and structured domain model types) — it does **not** decide
 //! which files to read. Single-pass strict `&yaml_rust2::Yaml` role parsing
-//! lives in [`crate::yaml_role_parser`]; selecting Installed YAML Data
+//! lives in `crate::yaml_role_parser`; selecting Installed YAML Data
 //! (installed-update vs bundled candidates, compatibility gating, Local Ignore
 //! generation and recovery) belongs to [`crate::installed_yaml_data`];
 //! deterministic caller-selected files belong to [`crate::explicit_yaml_data`].
@@ -77,7 +77,7 @@ pub struct CoreModEntry {
     /// text-matching inside the description.
     pub gpu: Option<String>,
     /// Warning text shown when this mod is installed but the user does NOT
-    /// have the GPU specified by [`gpu`]. Falls back to a generic message
+    /// have the GPU specified by [`Self::gpu`]. Falls back to a generic message
     /// when absent.
     pub gpu_mismatch_warning: Option<String>,
     /// Optional condition that causes this entry to be skipped entirely.

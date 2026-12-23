@@ -100,8 +100,8 @@ Typed, mutation-free loading for caller-selected Main, game, and Local Ignore YA
 Config-owned selection and immutable loading of Installed YAML Data.
 
 - `InstalledYamlDataInspectionRequest` - one installation root plus typed game identity
-- `InstalledYamlDataInspection` / `InspectedYamlDataFile` - independently selected Main/game provenance, schema, and exact-byte identity
-- `InstalledYamlDataDiagnostic` / `InstalledYamlDataDiagnosticKind` - structured cache, rejected-candidate, and Local Ignore generation/recovery attribution
+- `InstalledYamlDataInspection` / `InspectedYamlDataFile` - independently selected Main/game provenance, schema, and exact-byte identity (`InspectedYamlDataFile::new` is a `pub const fn` value-record constructor under [ADR-0033](../adr/0033-constructable-scan-presentation-metadata-records.md); `InstalledYamlDataInspection` remains opaque)
+- `InstalledYamlDataDiagnostic` / `InstalledYamlDataDiagnosticKind` - structured cache, rejected-candidate, and Local Ignore generation/recovery attribution (`InstalledYamlDataDiagnostic::new` is a `pub fn` value-record constructor under [ADR-0033](../adr/0033-constructable-scan-presentation-metadata-records.md))
 - `InstalledYamlDataInspectionError` - typed unsupported-game or no-usable-source terminal failure
 - `inspect_installed_yaml_data()` - production inspection entry point used by first-party update freshness
 - `inspect_installed_yaml_data_with_env()` - deterministic Rust tooling seam for cache-environment injection
@@ -333,6 +333,8 @@ A missing or rejected explicit file is returned as a typed failure for that exac
 Main and game select independently. For each role, config core tries the canonical per-user updated candidate first. A `.prev` sibling participates only when the canonical path is absent, and inspection reads it without promotion. A present canonical candidate that fails UTF-8, parsing, config-owned schema compatibility, or strict role validation is preserved, reported as a structured diagnostic, and followed by bundled fallback; it never causes `.prev` selection. If no usable candidate remains, `InstalledYamlDataInspectionError::NoUsableSource` identifies the failed role and retains the diagnostics. `UnsupportedGame` is returned before path or cache resolution; Fallout 4 VR maps to the shared Fallout 4 role.
 
 Each `InspectedYamlDataFile` exposes its `InstalledYamlDataRole`, `InstalledYamlDataProvenance::{Updated, Previous, Bundled}`, compatible `SchemaVersion`, and `YamlDataContentIdentity`. Candidate bytes are read once, then UTF-8 decoding, YAML parsing, semantic validation, schema extraction, SHA-256, and byte length all use that same owned buffer. `InstalledYamlDataDiagnostic` supplies optional role/candidate/path attribution, a typed `InstalledYamlDataDiagnosticKind`, and an actionable message. Cache-root resolution failure is a structured `CacheUnavailable` diagnostic and leaves bundled data eligible.
+
+Both metadata value records are publicly constructable in memory via `InspectedYamlDataFile::new(role, provenance, schema_version, identity)` (`#[must_use] pub const fn`) and `InstalledYamlDataDiagnostic::new(role, candidate, path, kind, message)` (`#[must_use] pub fn`), preserving private fields and all existing getters ([ADR-0033](../adr/0033-constructable-scan-presentation-metadata-records.md)). In contrast, `InstalledYamlDataInspection`, `InstalledYamlDataSnapshot`, `LocalIgnoreRecoveryPlan`, and `LocalIgnoreResetResult` remain strictly opaque and unforgeable ([ADR-0006](../adr/0006-rust-owns-installed-yaml-data.md)).
 
 `inspect_installed_yaml_data_with_env` is the deterministic Rust test/tooling form. Its environment callback controls cache-root resolution without process-environment mutation; bundled paths still derive only from the explicit installation root.
 
@@ -996,3 +998,7 @@ Under [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md),
 ### Single-pass strict parsing and retired exports (ADR-0030)
 
 Under [ADR-0030](../adr/0030-single-pass-yaml-data-parsing.md), YAML Data validation, parsing, and Crashgen Expectation interpretation were unified into a single strict `&yaml_rust2::Yaml` pass, `load_explicit_yaml_data` became synchronous (`std::fs::read`), and `classic-config-core` dropped `serde_json`, `tokio`, and `anyhow`. The deleted `crashgen_expectation_parser` module (`parse_crashgen_expectations`, `CrashgenExpectationParseResult`, `CrashgenExpectationParseDiagnostic`), `yaml_to_json`, deprecated `RuleReportBucket`, and unreachable `ConfigError::{InvalidInput, IOError}` variants are locked out in `tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`).
+
+### Constructable metadata value records (ADR-0033)
+
+Under [ADR-0033](../adr/0033-constructable-scan-presentation-metadata-records.md), `InspectedYamlDataFile::new` (`pub const fn`) and `InstalledYamlDataDiagnostic::new` (`pub fn`) allow downstream consumers and presentation tests (reached through `classic-scanlog-core::scan_run::contract` re-exports) to assemble plain cloned Installed YAML Data metadata values purely in memory without touching disk or Durable Publication. Private fields and existing getters are unchanged, and capability-bearing types (`InstalledYamlDataInspection`, `InstalledYamlDataSnapshot`, `LocalIgnoreRecoveryPlan`, `LocalIgnoreResetResult`) remain strictly opaque and unforgeable.

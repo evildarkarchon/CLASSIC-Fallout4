@@ -70,11 +70,12 @@ FCX Mode is on ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml
 | `CrashLogScanLaunchOverrides` | Optional per-run values, built with `with_*` methods so later overrides do not break callers |
 | `MaxConcurrency` | `Adaptive` or `Limit(NonZeroUsize)`; `from_count(0)` is `Adaptive` |
 | `CrashLogScanLaunchRequest` | `request()`, `setup_context()`, `diagnostics()`, `into_request()`, `into_parts()` |
-| `CrashLogScanLaunchDiagnostic` | Non-fatal launch fact: `UserSettings(Diagnostic)`, or `SavedValueNotApplied { value, managed_game, target_game }` from the game-differs rule |
+| `CrashLogScanLaunchDiagnostic` | Non-fatal launch fact: `UserSettings(UserSettingsDiagnostic)`, or `SavedValueNotApplied { value, managed_game, target_game }` from the game-differs rule |
 | `CrashLogScanLaunchDiagnosticKind` | Vocabulary enum; tokens `user_settings`, `game_version_not_applied`, `fcx_mode_not_applied`, `custom_scan_folder_not_applied`, `setup_folders_not_applied` |
 | `SavedGameSpecificValue` | Which saved value the game-differs rule withheld: `GameVersion`, `FcxMode`, `CustomScanFolder`, `SetupFolders`; `not_applied_kind()` names its diagnostic kind |
 | `CrashLogScanLaunchError` / `…ErrorKind` | Typed refusal: `TargetedWithoutInputs` (token `targeted_without_inputs`) and `XseLogInspect { path, message }` (token `xse_log_inspect`) |
 | `GameVersionSelection` | Re-exported from User Settings for the game-version override |
+| `UserSettingsDiagnostic` | Re-exported `classic_user_settings_core::Diagnostic` (preserving `TypeId` identity) so downstream callers and presentation tests can construct `CrashLogScanLaunchDiagnostic::UserSettings` in memory without depending on `classic-user-settings-core` ([ADR-0033](../adr/0033-constructable-scan-presentation-metadata-records.md)) |
 
 The diagnostic and error enums are deliberately **exhaustive**: a new kind fails to compile in the
 CXX bridge projection, which keeps the bridge in lockstep with the Rust contract.
@@ -185,5 +186,5 @@ suites. The former Node and Python demo CLIs retired ([ADR-0013](../adr/0013-con
 - `tests/game_differs.rs` — the game-differs rule: each withheld saved value and its diagnostic, nothing reported for the managed game, overrides still winning, and Targeted intents.
 - `tests/fcx_setup_context.rs` — the FCX setup context, the game executable rule, the XSE log and its typed `XseLogInspect` error, missing folders still launching, and the FCX override for a non-managed game (no saved folders).
 - `tests/dependency_boundary.rs` — the manifest boundary above.
-- `src/lib_tests.rs` — `MaxConcurrency::from_count` and Vocabulary contract assertions.
+- `src/lib_tests.rs` — `MaxConcurrency::from_count`, Vocabulary contract assertions, and `TypeId` identity for `UserSettingsDiagnostic`.
 - `cpp-bindings/classic-cpp-bridge/src/scanner/launch_tests.rs` — CXX bridge launch projection and DTO tests.
