@@ -10,7 +10,9 @@ use classic_scan_launch::{
 use classic_scan_presentation::{
     DisplaySeverity, PendingRecoveryWithPrompt, ScanProgressTracker, take_pending_recovery,
 };
-use classic_scangame_core::{WrittenGameSetupReport, run_game_setup_scan_and_write_report};
+use classic_scangame_core::{
+    GameSetupDisplaySeverity, GameSetupScanDisplayContent, run_game_setup_scan_and_write_report,
+};
 use classic_scanlog_core::scan_run::contract::{
     self as scan_run_contract, Cancellation, Event as ScanRunEvent, InfrastructureError,
     LocalIgnoreRecoveryDecision, ObserverDeliveryFailure, ObserverFailurePolicy, ResumeError,
@@ -20,10 +22,10 @@ use classic_scanlog_core::{AutoscanReportCatalog, PapyrusPollEvent, validate_cus
 use classic_shared_core::get_runtime;
 use classic_update_core::{AppNotificationDisplayContent, AppUpdateCheck};
 use classic_user_settings_core::{
-    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, CommitEligibility,
-    FrontendStateTransition, LegacyTuiStateImportOutcome, TuiRememberedStateTransition,
-    UserSettings, UserSettingsFrontendTransitionOutcome, UserSettingsUpdate,
-    UserSettingsUpdateCommitOutcome, import_legacy_tui_state, prepare_interactive_startup,
+    CommitEligibility, FrontendStateTransition, LegacyTuiStateImportOutcome, StartupLogEntry,
+    StartupLogLevel, TUI_ACTIVE_TAB_MAX, TuiRememberedStateTransition, UserSettings,
+    UserSettingsFrontendTransitionOutcome, UserSettingsUpdate, UserSettingsUpdateCommitOutcome,
+    import_legacy_tui_state, prepare_interactive_startup,
 };
 use classic_web_core::{CURATED_ARTICLES, validate_https_url};
 use ratatui::Terminal;
@@ -137,17 +139,21 @@ pub enum TabIndex {
 }
 
 impl TabIndex {
-    pub const NAMES: [&'static str; 4] = ["Main Options", "File Backup", "Articles", "Results"];
+    pub const NAMES: [&'static str; (TUI_ACTIVE_TAB_MAX as usize) + 1] =
+        ["Main Options", "File Backup", "Articles", "Results"];
 
     pub fn from_index(index: usize) -> Self {
+        const MAX_INDEX: usize = TUI_ACTIVE_TAB_MAX as usize;
         match index {
             1 => Self::FileBackup,
             2 => Self::Articles,
-            3 => Self::Results,
+            MAX_INDEX => Self::Results,
             _ => Self::MainOptions,
         }
     }
 }
+
+const _: () = assert!(TabIndex::Results as u8 == TUI_ACTIVE_TAB_MAX);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Overlay {
@@ -332,7 +338,7 @@ pub enum AsyncMessage {
     BackupComplete(String),
     BackupError(String),
     HelpPopupLoaded(Option<String>),
-    GameFilesScanFinished(Result<WrittenGameSetupReport, String>),
+    GameFilesScanFinished(Box<GameSetupScanDisplayContent>),
     /// Live lifecycle/telemetry event emitted by the active Papyrus Monitor polling task.
     ///
     /// Tagged with `session_id` so stale events queued from a just-closed session are ignored.
@@ -382,8 +388,9 @@ pub struct App {
     pub help_scroll: u16,
     /// Cached `CLASSIC_Interface.help_popup_main` text loaded from Installed YAML Data.
     pub help_popup_main: Option<String>,
-    /// Most recent written **Game Setup Report** displayed in `Overlay::GameSetupReport`.
-    pub game_setup_report_overlay: Option<WrittenGameSetupReport>,
+    /// Most recent **Game Setup Report** completion Display Content displayed in
+    /// `Overlay::GameSetupReport` (preserved even when report persistence fails).
+    pub game_setup_report_overlay: Option<GameSetupScanDisplayContent>,
     /// Scroll offset for `Overlay::GameSetupReport`.
     pub game_setup_report_scroll: u16,
     /// Scroll offset for the recovery overlay, so long diagnostics stay reachable on any terminal.
@@ -456,8 +463,7 @@ impl App {
     ) -> Self {
         let classic_root = classic_root.into();
         let startup = prepare_interactive_startup(&classic_root);
-        log_automatic_migration(&startup.migration);
-        log_automatic_bootstrap(&startup.bootstrap);
+        log_startup_entries(&startup.startup_log_entries());
         Self::from_settings(
             classic_root,
             legacy_tui_state_path,
@@ -686,37 +692,25 @@ impl App {
                     self.help_popup_main = text;
                 }
             }
-            AsyncMessage::GameFilesScanFinished(outcome) => {
+            AsyncMessage::GameFilesScanFinished(display) => {
                 self.scan_in_progress = false;
-                match outcome {
-                    Ok(written) => {
-                        self.reset_scan_progress(100.0);
-                        self.scan_status = if written.requires_attention {
-                            format!(
-                                "Game files scan completed: {} checks (issues found) — {}",
-                                written.total_checks, written.filename
-                            )
-                        } else {
-                            format!(
-                                "Game files scan completed: {} checks — {}",
-                                written.total_checks, written.filename
-                            )
-                        };
-                        self.status_clear_at =
-                            Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
-                        // Game Setup Reports are displayed in their dedicated overlay rather than
-                        // routed into the Autoscan Report Catalog / Results tab (ADR-0025).
-                        self.game_setup_report_overlay = Some(written);
-                        self.game_setup_report_scroll = 0;
-                        self.active_overlay = Some(Overlay::GameSetupReport);
-                    }
-                    Err(error) => {
-                        self.reset_scan_progress(0.0);
-                        self.scan_status = format!("Game files scan failed: {error}");
-                        self.status_clear_at =
-                            Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
-                    }
-                }
+                let progress = if display.severity == GameSetupDisplaySeverity::Failure {
+                    0.0
+                } else {
+                    100.0
+                };
+                self.reset_scan_progress(progress);
+                self.set_scan_status(
+                    display.headline.clone(),
+                    crate::theme::game_setup_to_display_severity(display.severity),
+                );
+                self.status_clear_at =
+                    Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
+                // Game Setup Reports are displayed in their dedicated overlay rather than
+                // routed into the Autoscan Report Catalog / Results tab (ADR-0025).
+                self.game_setup_report_overlay = Some(*display);
+                self.game_setup_report_scroll = 0;
+                self.active_overlay = Some(Overlay::GameSetupReport);
             }
             AsyncMessage::PapyrusPollEvent { session_id, event } => {
                 self.apply_papyrus_poll_event(session_id, event);
@@ -1174,8 +1168,9 @@ impl App {
         });
     }
 
-    /// Runs Game Setup Intake and writes its canonical `GameFiles-*-AUTOSCAN.md` report into
-    /// `<Installation Root>/Crash Logs` on the shared Rust runtime.
+    /// Runs Game Setup Intake, texture compliance scanning, and writes the canonical
+    /// `GameFiles-YYYY-MM-DD-HH-MM-SS.md` report into `<Installation Root>/Game Setup Reports`
+    /// on the shared Rust runtime.
     pub fn start_game_files_scan(&mut self) {
         if self.scan_in_progress {
             self.scan_status = "A scan is already in progress".to_string();
@@ -1198,12 +1193,11 @@ impl App {
 
         let tx = self.async_tx.clone();
         get_runtime().spawn(async move {
-            let outcome = run_game_setup_scan_and_write_report(&classic_root, game_setup)
+            let display = run_game_setup_scan_and_write_report(&classic_root, game_setup)
                 .await
-                .report
-                .map_err(|error| error.to_string());
+                .display_content();
 
-            let _ = tx.send(AsyncMessage::GameFilesScanFinished(outcome));
+            let _ = tx.send(AsyncMessage::GameFilesScanFinished(Box::new(display)));
         });
     }
 
@@ -1407,7 +1401,7 @@ impl App {
         self.scan_status = status;
     }
 
-    /// Returns the severity core gave the status row, if a Crash Log Scan Run is what wrote it.
+    /// Returns the severity core gave the status row, if a scan outcome is what wrote it.
     ///
     /// `None` once anything else has written `scan_status`, which is the whole point of storing the
     /// text alongside: an unrelated message inherits no colour from the run before it.
@@ -1467,49 +1461,16 @@ impl App {
     }
 }
 
-/// Logs non-`NotRequired` Silent Startup Migration outcomes via `tracing`.
+/// Logs core-projected Silent Startup Migration and Bootstrap entries via `tracing`.
 ///
-/// Migration outcomes never reach the status line: it is reserved for scan progress, and a
-/// document left unmigrated is explained in the Settings overlay instead.
-fn log_automatic_migration(outcome: &AutomaticMigrationOutcome) {
-    match outcome {
-        AutomaticMigrationOutcome::NotRequired => {}
-        AutomaticMigrationOutcome::Applied(_) => {
-            tracing::info!("Silent Startup Migration migrated User Settings to canonical layout");
-        }
-        AutomaticMigrationOutcome::Unavailable(diagnostics) => {
-            for diagnostic in diagnostics {
-                tracing::warn!(
-                    "User Settings could not be migrated [{}]: {}",
-                    diagnostic.code(),
-                    diagnostic.message()
-                );
-            }
-        }
-        AutomaticMigrationOutcome::Conflict { .. } => tracing::warn!(
-            "User Settings changed in another process during migration; it will be retried on the next start"
-        ),
-        AutomaticMigrationOutcome::Failed(error) => {
-            tracing::warn!("User Settings migration failed: {error}");
-        }
-    }
-}
-
-/// Logs non-`NotRequired` Silent Startup Bootstrap outcomes via `tracing`.
-///
-/// Bootstrap outcomes never reach the status line: it is reserved for scan progress, and on an
-/// unwritable Installation Root the TUI continues with in-memory published defaults (ADR-0016).
-fn log_automatic_bootstrap(outcome: &AutomaticBootstrapOutcome) {
-    match outcome {
-        AutomaticBootstrapOutcome::NotRequired => {}
-        AutomaticBootstrapOutcome::Bootstrapped { .. } => {
-            tracing::info!("Silent Startup Bootstrap created canonical CLASSIC Settings.yaml");
-        }
-        AutomaticBootstrapOutcome::Conflict { .. } => tracing::warn!(
-            "User Settings was created in another process during startup bootstrap; opening the latest document"
-        ),
-        AutomaticBootstrapOutcome::Failed(error) => {
-            tracing::warn!("User Settings startup bootstrap failed: {error}");
+/// Startup outcomes never reach the status line: it is reserved for scan progress, and a
+/// document left unmigrated is explained in the Settings overlay instead. On an unwritable
+/// Installation Root the TUI continues with in-memory published defaults (ADR-0016).
+fn log_startup_entries(entries: &[StartupLogEntry]) {
+    for entry in entries {
+        match entry.level {
+            StartupLogLevel::Info => tracing::info!("{}", entry.message),
+            StartupLogLevel::Warning => tracing::warn!("{}", entry.message),
         }
     }
 }

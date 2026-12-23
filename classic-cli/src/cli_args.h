@@ -34,6 +34,19 @@ struct CliArgs {
     bool check_app_update = false;
 };
 
+/// Result of one in-process CLI parse attempt; allows tests to check help output
+/// and validation rejections without terminating the process.
+struct CliParseResult {
+    bool ok = false;
+    int exit_code = 0;
+    CliArgs args;
+    std::string stdout_text;
+    std::string stderr_text;
+};
+
+/// Parse command-line arguments using CLI11 without calling `std::exit`.
+CliParseResult try_parse_args(int argc, char* argv[]);
+
 /// Parse command-line arguments using CLI11.
 /// Exits the process on --help or parse error.
 CliArgs parse_args(int argc, char* argv[]);

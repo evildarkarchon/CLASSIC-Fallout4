@@ -853,6 +853,9 @@ void DisplayLabelAuditTests::the_shared_deny_list_is_readable_and_not_empty()
     QVERIFY(phrases.size() >= 10);
     QVERIFY(std::find(phrases.begin(), phrases.end(), "Crash Log Scan Run failed during") != phrases.end());
     QVERIFY(std::find(phrases.begin(), phrases.end(), "FCX setup:") != phrases.end());
+    QVERIFY(std::find(phrases.begin(), phrases.end(), "Game files scan completed:") != phrases.end());
+    QVERIFY(std::find(phrases.begin(), phrases.end(), "Game Files scan finished (") != phrases.end());
+    QVERIFY(std::find(phrases.begin(), phrases.end(), "Game Files scan complete (") != phrases.end());
 
     // No constraint on an entry's shape is asserted any more, and that is
     // deliberate. An earlier version required each entry to contain a space,
@@ -881,6 +884,14 @@ void DisplayLabelAuditTests::the_phrase_detector_catches_the_drift_it_exists_for
     QVERIFY(setupDrift.find("FCX setup:") != std::string::npos);
     QVERIFY(setupDrift.find("Proposed %1 path:") != std::string::npos);
     QVERIFY(setupDrift.find("Required action:") != std::string::npos);
+
+    const std::string gameSetupDrift = stringLiterals(
+        "const QString a = QStringLiteral(\"Game files scan completed: %1\").arg(count);\n"
+        "const QString b = QStringLiteral(\"Game Files scan finished (%1)\").arg(count);\n"
+        "const QString c = QStringLiteral(\"Game Files scan complete (%1)\").arg(count);\n");
+    QVERIFY(gameSetupDrift.find("Game files scan completed:") != std::string::npos);
+    QVERIFY(gameSetupDrift.find("Game Files scan finished (") != std::string::npos);
+    QVERIFY(gameSetupDrift.find("Game Files scan complete (") != std::string::npos);
 
     // A comment describing the drift is documentation, not the drift.
     const std::string commented = stringLiterals(

@@ -36,13 +36,13 @@ pub struct Args {
     /// Release tag, e.g. yaml-data-v2026.04.17.
     #[arg(long)]
     pub tag: String,
-    /// "<owner>/<repo>" (github.repository).
+    /// `<owner>/<repo>` (github.repository).
     #[arg(long)]
     pub repo: String,
     /// Path to `CLASSIC Data/databases/`.
     #[arg(long, value_name = "DIR")]
     pub databases_dir: PathBuf,
-    /// Defaults to <databases-dir>/client-schema-ranges.yaml.
+    /// Defaults to `<databases-dir>/client-schema-ranges.yaml`.
     #[arg(long, value_name = "FILE")]
     pub schema_ranges: Option<PathBuf>,
     /// Output directory to populate with release assets.

@@ -17,18 +17,6 @@ struct CliScanRunMessage {
     std::string text;
 };
 
-/// Flattens one Rust-rendered display line into plain CLI text.
-///
-/// Segments are concatenated in the order Rust put them in, separated by single spaces, with no
-/// styling of any kind: a `Path` prints whole, a `Count` prints its value followed by the noun Rust
-/// already agreed with that value, and a `Label` prints as handed over. Shared wording must not push
-/// terminal styling into a user's logs, so this frontend's per-segment "styling" is the empty
-/// choice.
-///
-/// Exposed for the renderer-conformance test, which asserts ordering and the count's noun without
-/// re-pinning wording that `classic-scan-presentation` already pins once.
-std::string render_cli_display_line(const classic::scanner::ScanRunDisplayLine& line);
-
 /// Terminal native CLI presentation for one Crash Log Scan Run execution envelope.
 struct CliScanRunPresentation {
     int exit_code = 0;

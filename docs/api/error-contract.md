@@ -164,7 +164,7 @@ Stale apply and restore revisions are normal conflict outcomes, not operational 
 
 | Surface | Expected outcome and operational error shape |
 | --- | --- |
-| C++ (CXX) | `user_settings_migrate_if_required(...)` and `user_settings_prepare_interactive_startup(...)` never throw: they report `not_required`, `applied`, `unavailable`, `conflict`, or `failed` for migration (and `not_required`, `bootstrapped`, `conflict`, or `failed` for startup bootstrap), carrying the stable core error `code()` as the diagnostic code on `failed`. Restore has no CXX entry point. |
+| C++ (CXX) | `user_settings_migrate_if_required(...)` and `user_settings_prepare_interactive_startup(...)` never throw: they return core-owned `log_entries` (`UserSettingsStartupLogEntryDto { level, message }` with frozen `"info"` / `"warning"` tokens carrying `[code]: message` on `unavailable` and `failed` outcomes, and expected/actual revisions on `conflict`), alongside the cohesive `snapshot` on interactive startup. Restore has no CXX entry point. |
 
 The CXX bridge plans and applies entirely inside Rust, so no caller-owned DTO bytes are ever published. A reversed in-memory plan is review data and cannot substitute for the verified receipt required by restore.
 

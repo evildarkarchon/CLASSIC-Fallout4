@@ -144,8 +144,12 @@ void ScanWorkerLaunchTests::fcx_scan_with_missing_setup_folders_runs_and_reports
     QCOMPARE(discoverySpy.count(), 1);
     QCOMPARE(finishedSpy.count() + errorSpy.count(), 1);
     if (errorSpy.count() == 1) {
-        QVERIFY2(errorSpy.at(0).at(0).toString().contains(QStringLiteral("FCX setup:")),
-                 qPrintable(errorSpy.at(0).at(0).toString()));
+        const QString headline = errorSpy.at(0).at(0).toString();
+        const QString richText = errorSpy.at(0).at(1).toString();
+        QVERIFY2(!headline.isEmpty(), "SetupFailed error headline must not be empty");
+        QVERIFY2(!headline.contains(QStringLiteral("<span")), qPrintable(headline));
+        QVERIFY2(richText.contains(QStringLiteral("FCX setup:")), qPrintable(richText));
+        QVERIFY2(richText.contains(QStringLiteral("<span style=\"color:")), qPrintable(richText));
     }
 }
 
@@ -205,6 +209,11 @@ void ScanWorkerLaunchTests::targeted_rejections_emit_rich_text_links_while_progr
     QVERIFY2(!discoveryStatus.contains(QStringLiteral("missing-crash-log.log")), qPrintable(discoveryStatus));
     QVERIFY2(!discoveryStatus.contains(QStringLiteral("<a href=")), qPrintable(discoveryStatus));
     QCOMPARE(finishedSpy.count(), 1);
+    const QString finishedHeadline = finishedSpy.at(0).at(3).toString();
+    QVERIFY2(!finishedHeadline.isEmpty(), "Completed headline must not be empty");
+    QVERIFY2(!finishedHeadline.contains(QStringLiteral("<span")), qPrintable(finishedHeadline));
+    QVERIFY2(!finishedHeadline.contains(QLatin1Char('\n')), qPrintable(finishedHeadline));
+    QVERIFY2(finishedHeadline.at(0).isUpper(), qPrintable(finishedHeadline));
 }
 
 void ScanWorkerLaunchTests::live_scan_streams_bridge_computed_monotonic_progress()
@@ -239,8 +248,12 @@ void ScanWorkerLaunchTests::live_scan_streams_bridge_computed_monotonic_progress
     bool sawIntermediate = false;
     for (int i = 0; i < progressSpy.count(); ++i) {
         const float percent = progressSpy.at(i).at(0).toFloat();
+        const QString status = progressSpy.at(i).at(1).toString();
         const float detailedPercent = detailedSpy.at(i).at(0).toFloat();
         QCOMPARE(detailedPercent, percent);
+        QVERIFY2(!status.isEmpty(), "Bridge-computed progress status should not be empty");
+        QVERIFY2(!status.contains(QStringLiteral("<span")), qPrintable(status));
+        QVERIFY2(!status.contains(root.path(), Qt::CaseInsensitive), qPrintable(status));
         QVERIFY2(percent >= previous && percent >= 0.0F && percent <= 100.0F,
                  qPrintable(QStringLiteral("Non-monotonic bridge progress: %1 after %2").arg(percent).arg(previous)));
         if (percent > 0.0F && percent < 100.0F) {
@@ -266,6 +279,8 @@ void ScanWorkerLaunchTests::observer_passes_through_bridge_progress_totals_and_c
     int effectiveConcurrency = 0;
     std::optional<float> lastProgressPercent;
     std::optional<float> lastDetailedPercent;
+    QString lastProgressStatus;
+    QString lastDetailedStatus;
     int lastDetailedCompleted = -1;
     int lastDetailedTotal = -1;
 
@@ -274,11 +289,15 @@ void ScanWorkerLaunchTests::observer_passes_through_bridge_progress_totals_and_c
     connect(&worker, &ScanWorker::effectiveConcurrencySelected, this,
             [&effectiveConcurrency](int concurrency) { effectiveConcurrency = concurrency; });
     connect(&worker, &ScanWorker::progress, this,
-            [&lastProgressPercent](float percent, const QString&) { lastProgressPercent = percent; });
+            [&lastProgressPercent, &lastProgressStatus](float percent, const QString& status) {
+                lastProgressPercent = percent;
+                lastProgressStatus = status;
+            });
     connect(&worker, &ScanWorker::progressDetailed, this,
-            [&lastDetailedPercent, &lastDetailedCompleted, &lastDetailedTotal](float percent, const QString&,
-                                                                               int completed, int total) {
+            [&lastDetailedPercent, &lastDetailedStatus, &lastDetailedCompleted, &lastDetailedTotal](
+                float percent, const QString& status, int completed, int total) {
                 lastDetailedPercent = percent;
+                lastDetailedStatus = status;
                 lastDetailedCompleted = completed;
                 lastDetailedTotal = total;
             });
@@ -287,6 +306,8 @@ void ScanWorkerLaunchTests::observer_passes_through_bridge_progress_totals_and_c
                                 int expectedCompleted, int expectedTotal) {
         lastProgressPercent.reset();
         lastDetailedPercent.reset();
+        lastProgressStatus.clear();
+        lastDetailedStatus.clear();
         lastDetailedCompleted = -1;
         lastDetailedTotal = -1;
 
@@ -296,12 +317,15 @@ void ScanWorkerLaunchTests::observer_passes_through_bridge_progress_totals_and_c
         QVERIFY(lastDetailedPercent.has_value());
         QCOMPARE(*lastProgressPercent, expectedPercent);
         QCOMPARE(*lastDetailedPercent, expectedPercent);
+        QCOMPARE(lastProgressStatus, classic::toQString(event.status_line));
+        QCOMPARE(lastDetailedStatus, classic::toQString(event.status_line));
         QCOMPARE(lastDetailedCompleted, expectedCompleted);
         QCOMPARE(lastDetailedTotal, expectedTotal);
     };
 
     auto logEvent = [](scanner::ScanRunContractEventKind kind, scanner::ScanRunContractProgressPhase phase,
-                       std::size_t discoveryIndex, std::size_t completed, std::size_t total, double progressPercent) {
+                       std::size_t discoveryIndex, std::size_t completed, std::size_t total, double progressPercent,
+                       const char* statusLine) {
         scanner::ScanRunContractEvent event{};
         event.kind = kind;
         event.phase = phase;
@@ -310,6 +334,7 @@ void ScanWorkerLaunchTests::observer_passes_through_bridge_progress_totals_and_c
         event.total = total;
         event.progress_percent = progressPercent;
         event.crash_log = "C:/CLASSIC/Crash Logs/crash.log";
+        event.status_line = statusLine;
         return event;
     };
 
@@ -318,27 +343,33 @@ void ScanWorkerLaunchTests::observer_passes_through_bridge_progress_totals_and_c
     discovery.discovery.accepted_logs.push_back("C:/CLASSIC/Crash Logs/one.log");
     discovery.discovery.accepted_logs.push_back("C:/CLASSIC/Crash Logs/two.log");
     discovery.progress_percent = 0.0;
+    discovery.status_line = "Discovered 2 crash logs";
 
     scanner::ScanRunContractEvent concurrency{};
     concurrency.kind = scanner::ScanRunContractEventKind::EffectiveConcurrencySelected;
     concurrency.effective_concurrency = 1;
     concurrency.progress_percent = 0.0;
+    concurrency.status_line = "Selected 1 concurrent scan";
 
     deliverAndVerify(discovery, 0.0F, 0, 2);
     QCOMPARE(totalLogs, 2);
     deliverAndVerify(concurrency, 0.0F, 0, 0);
     QCOMPARE(effectiveConcurrency, 1);
     deliverAndVerify(logEvent(scanner::ScanRunContractEventKind::LogStarted,
-                              scanner::ScanRunContractProgressPhase::Setup, 0, 0, 2, 4.0),
+                              scanner::ScanRunContractProgressPhase::Setup, 0, 0, 2, 4.0,
+                              "Scanning crash.log - 1 of 2 logs"),
                      4.0F, 0, 2);
     deliverAndVerify(logEvent(scanner::ScanRunContractEventKind::LogPhase,
-                              scanner::ScanRunContractProgressPhase::Analyze, 0, 0, 2, 41.0),
+                              scanner::ScanRunContractProgressPhase::Analyze, 0, 0, 2, 41.0,
+                              "Analyzing crash.log - 1 of 2 logs"),
                      41.0F, 0, 2);
     deliverAndVerify(logEvent(scanner::ScanRunContractEventKind::LogFinished,
-                              scanner::ScanRunContractProgressPhase::Finalize, 0, 1, 2, 50.0),
+                              scanner::ScanRunContractProgressPhase::Finalize, 0, 1, 2, 50.0,
+                              "Succeeded crash.log - 1 of 2 logs"),
                      50.0F, 1, 2);
     deliverAndVerify(logEvent(scanner::ScanRunContractEventKind::LogFinished,
-                              scanner::ScanRunContractProgressPhase::Finalize, 1, 2, 2, 100.0),
+                              scanner::ScanRunContractProgressPhase::Finalize, 1, 2, 2, 100.0,
+                              "Succeeded crash.log - 2 of 2 logs"),
                      100.0F, 2, 2);
 }
 

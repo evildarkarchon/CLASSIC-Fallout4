@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use classic_shared_core::GameId;
 use classic_user_settings_core::{
     FrontendStateTransition, GameVersionSelection, IcedMainWindowTransition, IcedStateTransition,
-    UpdateSource, UserSettings, UserSettingsFrontendTransitionOutcome, UserSettingsUpdate,
-    UserSettingsUpdateCommitOutcome, prepare_interactive_startup,
+    MAX_CONCURRENT_SCANS_MAX, UpdateSource, UserSettings, UserSettingsFrontendTransitionOutcome,
+    UserSettingsUpdate, UserSettingsUpdateCommitOutcome, prepare_interactive_startup,
 };
+use classic_vocabulary::Vocabulary;
 use tempfile::TempDir;
 
 use super::*;
@@ -162,11 +163,24 @@ fn picker_targets_resolve_initial_dirs_and_map_into_field_edits() {
 }
 
 #[test]
-fn update_source_and_game_version_options_preserve_known_values() {
+fn update_source_and_game_version_options_come_from_core_vocabulary() {
     assert_eq!(
-        UPDATE_SOURCE_OPTIONS,
-        [UpdateSource::GitHub, UpdateSource::Both]
+        UpdateSource::VARIANTS,
+        &[UpdateSource::GitHub, UpdateSource::Both]
     );
-    assert_eq!(game_version_label(GameVersionSelection::Auto), "Auto");
-    assert_eq!(game_version_label(GameVersionSelection::Vr), "VR");
+    assert_eq!(
+        GameVersionSelection::VARIANTS,
+        &[
+            GameVersionSelection::Auto,
+            GameVersionSelection::Original,
+            GameVersionSelection::NextGen,
+            GameVersionSelection::AnniversaryEdition,
+            GameVersionSelection::Vr,
+        ]
+    );
+    assert_eq!(GameVersionSelection::Auto.label(), "Auto");
+    assert_eq!(GameVersionSelection::Vr.label(), "VR");
+    assert_eq!(UpdateSource::GitHub.label(), "GitHub");
+    assert_eq!(UpdateSource::Both.label(), "Both");
+    assert_eq!(MAX_CONCURRENT_SCANS_MAX, 32);
 }

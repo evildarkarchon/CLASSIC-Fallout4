@@ -2,14 +2,60 @@
 //!
 //! An Installation Root is the directory that holds one installation's `CLASSIC Data`, User
 //! Settings, and Local Ignore YAML Data. Config already owns the `CLASSIC Data` layout under that
-//! root, so it also owns the single search every frontend uses to find it. Frontends supply the
-//! two process facts (executable folder, working directory) and turn "nothing found" into their
-//! own user-facing "CLASSIC Data not found" message; there is deliberately no fallback here.
+//! root, so it also owns both the single search every frontend uses to find it and the canonical
+//! user-facing "CLASSIC Data not found" message ([`InstallationRootNotFound`]); there is
+//! deliberately no fallback here.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 /// The folder whose presence marks a directory as an Installation Root.
 const CLASSIC_DATA_DIR: &str = "CLASSIC Data";
+
+/// No Installation Root was found from a process's executable folder or working directory.
+///
+/// Frontends supply the two process facts they attempted to search from and format the canonical
+/// user-facing error through [`Self::format_for_app`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallationRootNotFound {
+    /// Folder holding the running executable, when the platform reported one.
+    pub executable_dir: Option<PathBuf>,
+    /// Process working directory, when it could be read.
+    pub working_dir: Option<PathBuf>,
+}
+
+impl InstallationRootNotFound {
+    /// Formats the canonical "CLASSIC Data not found" message for `app_name`.
+    ///
+    /// Absent or empty search-start paths render as `(unavailable)`. A blank `app_name` falls
+    /// back to `"CLASSIC"`.
+    #[must_use]
+    pub fn format_for_app(&self, app_name: &str) -> String {
+        let app_name = app_name.trim();
+        let app_name = if app_name.is_empty() {
+            "CLASSIC"
+        } else {
+            app_name
+        };
+        let describe = |path: &Option<PathBuf>| match path.as_deref().and_then(non_empty) {
+            Some(path) => path.display().to_string(),
+            None => "(unavailable)".to_owned(),
+        };
+        format!(
+            "CLASSIC Data not found. Run {app_name} from the CLASSIC installation folder, or place it next to the CLASSIC Data folder.\n  Executable folder: {}\n  Working directory: {}",
+            describe(&self.executable_dir),
+            describe(&self.working_dir)
+        )
+    }
+}
+
+impl fmt::Display for InstallationRootNotFound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.format_for_app("CLASSIC"))
+    }
+}
+
+impl std::error::Error for InstallationRootNotFound {}
 
 /// Locates the Installation Root from a process's executable folder and working directory.
 ///

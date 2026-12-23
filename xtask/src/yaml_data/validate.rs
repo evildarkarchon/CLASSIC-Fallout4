@@ -17,8 +17,8 @@ pub struct Args {
     /// Path to `CLASSIC Data/databases/`.
     #[arg(long, value_name = "DIR")]
     pub databases_dir: PathBuf,
-    /// Path to client-schema-ranges.yaml (defaults to
-    /// <databases-dir>/client-schema-ranges.yaml).
+    /// Path to `client-schema-ranges.yaml` (defaults to
+    /// `<databases-dir>/client-schema-ranges.yaml`).
     #[arg(long, value_name = "FILE")]
     pub schema_ranges: Option<PathBuf>,
 }

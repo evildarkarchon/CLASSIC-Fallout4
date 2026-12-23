@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use classic_scan_presentation::ScanProgressTracker;
+use classic_scangame_core::GameSetupScanDisplayContent;
 use classic_scanlog_core::custom_scan::validate_custom_scan_folder;
 use classic_user_settings_core::UserSettings;
 
@@ -94,6 +95,7 @@ pub struct ScanState {
     pub progress_tracker: ScanProgressTracker,
     pub progress_percent: Option<f32>,
     pub latest_scan_summary: Option<ScanSummaryData>,
+    pub latest_game_setup_summary: Option<GameSetupScanDisplayContent>,
     pub latest_report_paths: Vec<PathBuf>,
 }
 
@@ -127,6 +129,7 @@ impl ScanState {
             progress_tracker: ScanProgressTracker::new(),
             progress_percent: None,
             latest_scan_summary: None,
+            latest_game_setup_summary: None,
             latest_report_paths: Vec::new(),
         }
     }

@@ -26,9 +26,10 @@ mod tests;
 
 use classic_scan_launch::CrashLogScanLaunchDiagnostic;
 use classic_scan_presentation::{
-    DisplayLine, DisplaySegment, DisplaySeverity, RecoveryDecisionDescription, RecoveryPrompt,
-    ScanProgressTracker, render_event, render_infrastructure_error, render_launch_diagnostics,
-    render_resume_error, render_run_result, render_setup_result,
+    DisplayLine, DisplaySeverity, RecoveryDecisionDescription, RecoveryPrompt, ScanProgressTracker,
+    format_event_status, format_headline, format_segments_plain, render_event,
+    render_infrastructure_error, render_launch_diagnostics, render_resume_error, render_run_result,
+    render_setup_result,
 };
 use classic_scanlog_core::scan_run::contract::{
     Event, InfrastructureError, LocalIgnoreRecoveryDecision, ResumeError, RunResult,
@@ -60,108 +61,23 @@ impl PresentedLine {
     }
 }
 
-/// How much of a path a flattened line keeps.
-#[derive(Clone, Copy)]
-enum PathDetail {
-    /// The whole path. Used in the scrollable overlay, which wraps and can afford it — and which is
-    /// where a user looks for the Autoscan Report a run actually wrote.
-    Full,
-    /// The final component alone. Used in the single-row status line, where one absolute path
-    /// pushes the ordinal, the total, and the outcome off the end of the row.
-    FileName,
-}
-
-/// Concatenates one display line's segments, in core's order, into drawable text.
-///
-/// Truncation is Display Layout, which is the only reason `detail` exists: core deliberately hands
-/// over the whole path so a frontend that wants to link to a report has one, and shortening it for
-/// a narrow row is this frontend's decision to make. Nothing else about the line is this frontend's
-/// to decide — segments keep their order, a label keeps its words, and a count keeps the noun core
-/// already agreed with its value.
-fn flatten_line(line: &DisplayLine, detail: PathDetail) -> String {
-    flatten_segments(&line.segments, detail)
-}
-
-/// Concatenates a bare segment list, in core's order, into drawable text.
-///
-/// Split out of [`flatten_line`] because a `RecoveryDecisionDescription` carries segments without a
-/// severity around them: a decision's description is drawn inside a choice line this frontend
-/// composes, so there is no line to take a severity from. The concatenation rule is the same one,
-/// deliberately shared rather than restated.
-fn flatten_segments(segments: &[DisplaySegment], detail: PathDetail) -> String {
-    segments
-        .iter()
-        .map(|segment| segment_text(segment, detail))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// Renders one segment's payload.
-fn segment_text(segment: &DisplaySegment, detail: PathDetail) -> String {
-    match segment {
-        DisplaySegment::Text(text) | DisplaySegment::Label(text) => (*text).to_string(),
-        // Value then noun, never a re-derived form: `noun` already agrees with `value`, and the
-        // pluralization helper this frontend used to keep is what that agreement replaced.
-        DisplaySegment::Count { value, noun } => format!("{value} {noun}"),
-        DisplaySegment::Path(path) => match detail {
-            PathDetail::Full => path.display().to_string(),
-            PathDetail::FileName => path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                // A path with no final component is a root or an empty path. Neither reaches a
-                // scan-run line in practice, and naming the state beats drawing nothing.
-                .unwrap_or_else(|| "unknown".to_string()),
-        },
-        DisplaySegment::Name(name) | DisplaySegment::Emphasis(name) => name.clone(),
-    }
-}
-
 /// Flattens rendered lines for the scrollable overlay, keeping every line and every path whole.
 fn present_lines(lines: &[DisplayLine]) -> Vec<PresentedLine> {
     lines
         .iter()
         .map(|line| PresentedLine {
             severity: line.severity,
-            text: flatten_line(line, PathDetail::Full),
+            text: line.plain_text(),
         })
         .collect()
-}
-
-/// Collapses every rendered line onto the single sentence-cased row the status line shows.
-///
-/// Grouping lines onto one row is Display Layout, and it is the right call for a run *event*: an
-/// event renders to at most two short lines — a discovery that rejected some of its targeted
-/// inputs states the rejection separately — and both are live progress facts with nowhere else to
-/// appear. Their order stays core's.
-fn present_status(lines: &[DisplayLine]) -> String {
-    let joined = lines
-        .iter()
-        .map(|line| flatten_line(line, PathDetail::FileName))
-        .collect::<Vec<_>>()
-        .join(" - ");
-    sentence_case(&joined)
-}
-
-/// Takes the sentence-cased first rendered line as the status row.
-///
-/// Used where the remaining lines have somewhere better to be. A run result and a failure both
-/// open on the line that states the outcome and can run to a dozen supporting lines behind it —
-/// identity digests, searched locations, a per-log tally — which belong in the scrollable overlay
-/// rather than crushed into one row. Omitting whole lines from one surface is Display Layout; every
-/// one of them is still shown by [`present_lines`].
-fn present_headline(lines: &[DisplayLine]) -> String {
-    lines
-        .first()
-        .map(|line| sentence_case(&flatten_line(line, PathDetail::FileName)))
-        .unwrap_or_default()
 }
 
 /// Returns how gravely the status row should read for a rendered surface.
 ///
 /// The first line's severity, because the first line is the one stating the outcome — the same line
-/// [`present_headline`] takes its words from, and the one [`present_status`] leads with. Taking the
-/// gravest severity across all lines instead would let a run that completed successfully read as a
-/// failure because one of its many detail lines mentioned one.
+/// [`format_headline`] takes its words from, and the one [`format_event_status`] leads with. Taking
+/// the gravest severity across all lines instead would let a run that completed successfully read
+/// as a failure because one of its many detail lines mentioned one.
 fn present_severity(lines: &[DisplayLine]) -> DisplaySeverity {
     lines
         .first()
@@ -172,7 +88,7 @@ fn present_severity(lines: &[DisplayLine]) -> DisplaySeverity {
 pub(crate) fn format_status_line(line: &DisplayLine) -> PresentedLine {
     PresentedLine {
         severity: line.severity,
-        text: sentence_case(&flatten_line(line, PathDetail::FileName)),
+        text: line.status_text(),
     }
 }
 
@@ -283,7 +199,7 @@ impl LocalIgnoreRecoveryPrompt {
                 "{} {} - {}",
                 recovery_decision_key(description.decision),
                 description.label,
-                flatten_segments(&description.description, PathDetail::Full),
+                format_segments_plain(&description.description),
             )));
         }
         lines.push(PresentedLine::local(CANCEL_RECOVERY_CHOICE.to_string()));
@@ -341,7 +257,7 @@ pub(crate) struct EventPresentation {
 pub(crate) fn format_event(event: &Event, tracker: &mut ScanProgressTracker) -> EventPresentation {
     let percent = tracker.observe(event);
     let lines = render_event(event);
-    let status = present_status(&lines);
+    let status = format_event_status(&lines);
     let severity = present_severity(&lines);
 
     match event {
@@ -360,27 +276,6 @@ pub(crate) fn format_event(event: &Event, tracker: &mut ScanProgressTracker) -> 
             status: format!("{percent:.0}% - {status}"),
             severity,
         },
-    }
-}
-
-/// Returns `label` with its first character upper-cased.
-///
-/// A disposition appears twice in this frontend: sentence-initial in the status line, and
-/// mid-sentence in the terminal detail list. Only the second form matches the core Display Label,
-/// and the status line has always shown the capitalized one. Deriving that form here keeps the
-/// vocabulary single-sourced — this owns a capitalization rule, not a second copy of the words —
-/// where a second table would be free to disagree with the first about what happened.
-///
-/// A scan progress phase reaches the status line the same way and for the same reason, which is
-/// why the core labels it in the lower-case participle rather than pre-capitalizing it: the
-/// capitalization is this frontend's sentence position, not part of the phase's name.
-///
-/// A label already opening on a capitalized domain term passes through unchanged.
-fn sentence_case(label: &str) -> String {
-    let mut characters = label.chars();
-    match characters.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + characters.as_str(),
-        None => String::new(),
     }
 }
 
@@ -409,7 +304,7 @@ pub(crate) struct TerminalPresentation {
 pub(crate) fn format_result(result: &RunResult) -> TerminalPresentation {
     let lines = render_run_result(result);
     let percent = ScanProgressTracker::terminal_percent(result);
-    let status = present_headline(&lines);
+    let status = format_headline(&lines);
     let severity = present_severity(&lines);
 
     let mut details = present_lines(&lines);
@@ -452,7 +347,7 @@ pub(crate) fn format_resume_error(error: &ResumeError) -> TerminalPresentation {
 fn present_error(lines: &[DisplayLine]) -> TerminalPresentation {
     TerminalPresentation {
         percent: 0.0,
-        status: present_headline(lines),
+        status: format_headline(lines),
         severity: present_severity(lines),
         details: present_lines(lines),
     }

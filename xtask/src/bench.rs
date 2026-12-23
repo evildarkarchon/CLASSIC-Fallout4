@@ -71,11 +71,11 @@ pub enum BenchCommand {
 /// Arguments for `bench percentiles`.
 #[derive(Debug, Default, Clone, clap::Args)]
 pub struct PercentilesArgs {
-    /// Output JSON file [default: <criterion-dir>/percentiles.json].
+    /// Output JSON file `[default: <criterion-dir>/percentiles.json]`.
     #[arg(long, short = 'o', value_name = "FILE")]
     pub output: Option<PathBuf>,
 
-    /// Criterion results directory [default: <repo-root>/target/criterion].
+    /// Criterion results directory `[default: <repo-root>/target/criterion]`.
     #[arg(long, value_name = "DIR")]
     pub criterion_dir: Option<PathBuf>,
 
@@ -95,7 +95,7 @@ pub struct CleanupArgs {
     #[arg(long, short = 'k', default_value_t = 10, value_name = "N")]
     pub keep: usize,
 
-    /// Criterion results directory [default: <repo-root>/target/criterion].
+    /// Criterion results directory `[default: <repo-root>/target/criterion]`.
     #[arg(long, value_name = "DIR")]
     pub criterion_dir: Option<PathBuf>,
 }

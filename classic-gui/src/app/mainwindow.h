@@ -2,8 +2,11 @@
 
 #include "core/guiusersettings.h"
 #include "widgets/adaptiveprogressbar.h"
+#include "workers/gamefilesworker.h"
 #include "workers/scanrunpresentation.h"
 #include <cstdint>
+#include <memory>
+#include <QDialog>
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QLineEdit>
@@ -44,6 +47,10 @@ public:
     void setStatusMessage(const QString& message);
     /// Overrides the Papyrus Monitor worker poll cadence (used by GUI tests for fast polling).
     void setPapyrusPollIntervalMs(int intervalMs);
+    /// Builds the Game Setup Report completion dialog from core-owned Display Content
+    /// without running a modal event loop (used by `onGameFilesScanFinished` and Qt tests).
+    static std::unique_ptr<QDialog> createGameSetupReportDialog(const GameSetupScanDisplayResult& result,
+                                                                QWidget* parent = nullptr);
 
 private:
     void setupUi();
@@ -110,12 +117,12 @@ private slots:
     void onExit();
     void onCrashScanProgress(float percent, const QString& status, int completed, int total);
     void onScanProgress(float percent, const QString& status);
-    void onScanCompleted(int total, int success, int errors, const QString& message);
+    void onScanCompleted(int total, int success, int errors, const QString& headline);
     /// Restores idle scan controls for the expected no-logs lifecycle state.
-    void onScanNoLogsFound(const QString& message);
+    void onScanNoLogsFound(const QString& headline);
     /// Restores idle scan controls and presents a Rust-owned cancellation terminal summary.
-    void onScanCancelled(const QString& message);
-    void onScanError(const QString& message);
+    void onScanCancelled(const QString& headline);
+    void onScanError(const QString& headline, const QString& richText);
     void onScanWarning(const QString& message);
     void onCrashScanDiscovered(int totalLogs);
     void onCrashLogScanned(int index, bool success, const QString& logPath);
@@ -123,9 +130,7 @@ private slots:
     /// Retains the worker-owned run snapshot after the worker thread terminates.
     void onScanInstalledYamlDataResolved(const classic::gui::ScanRunInstalledYamlDataPresentation& installedYamlData);
     void onShowSettings();
-    void onGameFilesScanFinished(const QString& output, bool requiresAttention, uint32_t totalChecks,
-                                 bool reportWritten, const QString& reportPath, const QString& reportFilename,
-                                 const QString& writeError);
+    void onGameFilesScanFinished(const GameSetupScanDisplayResult& result);
     void onGameFilesScanError(const QString& message);
     void onBackupCompleted(const QString& message);
     void onBackupError(const QString& error);

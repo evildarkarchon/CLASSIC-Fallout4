@@ -174,6 +174,16 @@ QVector<ScanRunDisplaySegmentPresentation> presentScanRunDisplaySegments(
 
 } // namespace
 
+QString joinDisplayLinePlainText(const QVector<ScanRunDisplayLinePresentation>& lines)
+{
+    QStringList joined;
+    joined.reserve(lines.size());
+    for (const auto& line : lines) {
+        joined.append(line.plainText);
+    }
+    return joined.join(QLatin1Char('\n'));
+}
+
 QVector<ScanRunDisplayLinePresentation> presentScanRunDisplayLines(
     const rust::Vec<classic::scanner::ScanRunDisplayLine>& lines)
 {
@@ -183,6 +193,7 @@ QVector<ScanRunDisplayLinePresentation> presentScanRunDisplayLines(
         ScanRunDisplayLinePresentation mapped;
         mapped.severity = line.severity;
         mapped.segments = presentScanRunDisplaySegments(line.segments);
+        mapped.plainText = classic::toQString(line.plain_text);
         presented.append(std::move(mapped));
     }
     return presented;
@@ -208,49 +219,6 @@ QString scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity severity)
     return QStringLiteral("#e0e0e0");
 }
 
-QString renderScanRunDisplayLineAsPlainText(const ScanRunDisplayLinePresentation& line)
-{
-    QStringList rendered;
-    rendered.reserve(line.segments.size());
-    for (const auto& segment : line.segments) {
-        switch (segment.kind) {
-        case classic::scanner::ScanRunDisplaySegmentKind::Count:
-            // The value beside the noun Rust already resolved to agree with it. Re-deciding the
-            // form here is what would let this frontend print "1 logs".
-            rendered.append(QStringLiteral("%1 %2").arg(segment.count).arg(segment.text));
-            continue;
-        case classic::scanner::ScanRunDisplaySegmentKind::Path:
-            // Whole and untruncated. Shortening is a layout choice this shape declines to make,
-            // because plain text is what reaches log files and single-string sinks.
-            rendered.append(segment.path);
-            continue;
-        case classic::scanner::ScanRunDisplaySegmentKind::Text:
-        case classic::scanner::ScanRunDisplaySegmentKind::Label:
-        case classic::scanner::ScanRunDisplaySegmentKind::Name:
-        case classic::scanner::ScanRunDisplaySegmentKind::Emphasis:
-            break;
-        }
-        // Dropped rather than joined, so a segment with an empty payload cannot open a line with a
-        // stray space or double one inside it. No render path in `classic-scan-presentation` emits
-        // an empty payload today; this keeps a future one from being a spacing bug rather than a
-        // no-op. Ordering is unaffected — nothing is moved, only nothing is added.
-        if (!segment.text.isEmpty()) {
-            rendered.append(segment.text);
-        }
-    }
-    return rendered.join(QLatin1Char(' '));
-}
-
-QString renderScanRunDisplayLinesAsPlainText(const QVector<ScanRunDisplayLinePresentation>& lines)
-{
-    QStringList rendered;
-    rendered.reserve(lines.size());
-    for (const auto& line : lines) {
-        rendered.append(renderScanRunDisplayLineAsPlainText(line));
-    }
-    return rendered.join(QLatin1Char('\n'));
-}
-
 QString renderScanRunDisplayLineAsRichText(const ScanRunDisplayLinePresentation& line)
 {
     QStringList rendered;
@@ -265,13 +233,17 @@ QString renderScanRunDisplayLineAsRichText(const ScanRunDisplayLinePresentation&
             // A `file:` anchor rather than escaped text, so the Autoscan Report a run just wrote is
             // one click away and the path is still selectable. The label stays the whole path: a
             // shortened one is not a path a user can copy into anything else.
-            const QString href = QUrl::fromLocalFile(segment.path).toString(QUrl::FullyEncoded);
-            rendered.append(QStringLiteral(R"(<a href="%1">%2</a>)")
-                                .arg(href.toHtmlEscaped(), segment.path.toHtmlEscaped()));
+            if (!segment.path.isEmpty()) {
+                const QString href = QUrl::fromLocalFile(segment.path).toString(QUrl::FullyEncoded);
+                rendered.append(QStringLiteral(R"(<a href="%1">%2</a>)")
+                                    .arg(href.toHtmlEscaped(), segment.path.toHtmlEscaped()));
+            }
             continue;
         }
         case classic::scanner::ScanRunDisplaySegmentKind::Emphasis:
-            rendered.append(QStringLiteral("<i>%1</i>").arg(segment.text.toHtmlEscaped()));
+            if (!segment.text.isEmpty()) {
+                rendered.append(QStringLiteral("<i>%1</i>").arg(segment.text.toHtmlEscaped()));
+            }
             continue;
         case classic::scanner::ScanRunDisplaySegmentKind::Text:
         case classic::scanner::ScanRunDisplaySegmentKind::Label:
@@ -280,7 +252,7 @@ QString renderScanRunDisplayLineAsRichText(const ScanRunDisplayLinePresentation&
         }
         // A `Label` is printed exactly as it arrived. Looking the wording up again through a bridge
         // accessor is what the adapter contract forbids, and what the display-label audit catches.
-        // Empty payloads are dropped for the same reason as in the plain-text shape.
+        // Empty payloads are dropped so they cannot open a line with a stray space or double one.
         if (!segment.text.isEmpty()) {
             rendered.append(segment.text.toHtmlEscaped());
         }
@@ -383,7 +355,8 @@ ScanRunTerminalPresentation presentScanRunExecution(const classic::scanner::Scan
     // whichever of the result, the infrastructure error, or the resume error the presence flags
     // below select — so it is projected once, before anything branches on them.
     presentation.displayLines = presentScanRunDisplayLines(execution.display_lines);
-    presentation.message = renderScanRunDisplayLinesAsPlainText(presentation.displayLines);
+    presentation.headline = classic::toQString(execution.headline);
+    presentation.message = joinDisplayLinePlainText(presentation.displayLines);
     presentation.richText = renderScanRunDisplayLinesAsRichText(presentation.displayLines);
 
     // Projected before anything branches, for the same reason the lines above are: the prompt rides
@@ -412,6 +385,7 @@ ScanRunTerminalPresentation presentScanRunExecution(const classic::scanner::Scan
         // promise rather than anything a run said, so it stays this frontend's to write.
         presentation.message =
             QStringLiteral("Crash Log Scan Run returned neither a result nor an infrastructure error.");
+        presentation.headline = presentation.message;
         presentation.richText = presentation.message.toHtmlEscaped();
         return presentation;
     }
@@ -423,7 +397,7 @@ ScanRunTerminalPresentation presentScanRunExecution(const classic::scanner::Scan
     presentation.unsolved = static_cast<int>(result.unsolved);
     presentation.cancelled = static_cast<int>(result.cancelled);
     presentation.setupDisplayLines = presentScanRunDisplayLines(execution.setup_display_lines);
-    presentation.setupDetails = renderScanRunDisplayLinesAsPlainText(presentation.setupDisplayLines);
+    presentation.setupDetails = joinDisplayLinePlainText(presentation.setupDisplayLines);
     presentation.hasInstalledYamlData = result.has_installed_yaml_data;
     if (result.has_installed_yaml_data) {
         presentation.installedYamlData = presentInstalledYamlData(result.installed_yaml_data);

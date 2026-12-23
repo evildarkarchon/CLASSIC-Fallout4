@@ -63,7 +63,7 @@ impl FromStr for SchemaVersion {
 }
 
 /// Low-level parse failure reason, produced by [`SchemaVersion::from_str`] and
-/// folded into [`YamlSchemaError::Malformed`] by [`extract_schema_version`].
+/// folded into [`super::YamlSchemaError::Malformed`] by [`super::extract_schema_version`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SchemaParseError {
     /// The string contains no `.` separator (e.g., `"1"`).

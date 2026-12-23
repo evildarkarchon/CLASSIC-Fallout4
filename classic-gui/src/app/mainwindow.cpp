@@ -23,7 +23,6 @@
 #include <QSizePolicy>
 #include <QSpacerItem>
 #include <QSplitter>
-#include <QTextDocumentFragment>
 #include <QTextStream>
 #include <QThread>
 #include <QTimer>
@@ -65,8 +64,8 @@
 #include <QElapsedTimer>
 #include <QGroupBox>
 #include <QPlainTextEdit>
+#include <QStyle>
 #include <QTabBar>
-#include <QUrl>
 #include <QUrl>
 
 namespace {
@@ -74,19 +73,6 @@ QString format_elapsed_seconds(const QElapsedTimer& timer)
 {
     const qint64 elapsedMs = timer.isValid() ? timer.elapsed() : 0;
     return QString::number(static_cast<double>(elapsedMs) / 1000.0, 'f', 1);
-}
-
-/// Reduces a rendered Crash Log Scan Run to the one plain line the progress row can hold.
-///
-/// Terminal scan-run signals carry rich text, because they all end in a `QMessageBox` that can
-/// colour a severity and open a path. The progress row cannot: `setStatusMessage` writes a
-/// `QProgressBar` format string, which is plain and single-line. Every render entry point in the
-/// presentation crate opens on the line that states the outcome, so the leading line is the right
-/// one to keep.
-QString scanRunStatusLine(const QString& richText)
-{
-    const QString plain = QTextDocumentFragment::fromHtml(richText).toPlainText();
-    return plain.section(QLatin1Char('\n'), 0, 0);
 }
 
 /// Shows one rendered Crash Log Scan Run block with its paths selectable and openable.
@@ -157,35 +143,47 @@ void presentDegradedUserSettings(QWidget* parent, const classic::gui::GuiUserSet
                              .arg(snapshot.classification, detail));
 }
 
-/// Logs non-silent outcomes from single-pass interactive User Settings startup (ADR-0016).
+/// Maps `GameSetupScanDisplayResult::severity` onto the GUI's dark-theme severity palette.
+QString gameSetupSeverityColor(const QString& severity)
+{
+    if (severity == QStringLiteral("notice")) {
+        return classic::gui::scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity::Notice);
+    }
+    if (severity == QStringLiteral("warning")) {
+        return classic::gui::scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity::Warning);
+    }
+    if (severity == QStringLiteral("failure")) {
+        return classic::gui::scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity::Failure);
+    }
+    if (severity == QStringLiteral("success")) {
+        return classic::gui::scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity::Success);
+    }
+    return classic::gui::scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity::Info);
+}
+
+/// Maps `GameSetupScanDisplayResult::severity` onto a standard Qt dialog icon.
+QStyle::StandardPixmap gameSetupSeverityIcon(const QString& severity)
+{
+    if (severity == QStringLiteral("failure")) {
+        return QStyle::SP_MessageBoxCritical;
+    }
+    if (severity == QStringLiteral("warning")) {
+        return QStyle::SP_MessageBoxWarning;
+    }
+    return QStyle::SP_MessageBoxInformation;
+}
+
+/// Logs warning entries from single-pass interactive User Settings startup (ADR-0016).
 ///
-/// The Rust core owns migration and bootstrap ordering, verified backups, and rollback, so
-/// normal no-op/applied migration and no-op/bootstrapped startup stay silent. Any other
-/// outcome is logged via `qWarning` only, because the status bar is reserved for scan progress
-/// and startup must never block on migration or bootstrap failures.
+/// The Rust core owns migration and bootstrap ordering, verified backups, rollback, and
+/// canonical log copy, so normal no-op/applied migration and no-op/bootstrapped startup stay
+/// silent while Warning entries are emitted via `qWarning` only (the status bar is reserved
+/// for scan progress and startup must never block on migration or bootstrap failures).
 void logInteractiveStartupOutcomes(const classic::gui::GuiUserSettingsInteractiveStartupResult& startup)
 {
-    if (startup.migrationStatus != QStringLiteral("not_required") &&
-        startup.migrationStatus != QStringLiteral("applied")) {
-        if (startup.migrationDiagnostics.empty()) {
-            qWarning().noquote() << QStringLiteral("User Settings migration %1").arg(startup.migrationStatus);
-        } else {
-            for (const auto& diagnostic : startup.migrationDiagnostics) {
-                qWarning().noquote() << QStringLiteral("User Settings migration %1 [%2]: %3")
-                                            .arg(startup.migrationStatus, diagnostic.code, diagnostic.message);
-            }
-        }
-    }
-
-    if (startup.bootstrapStatus == QStringLiteral("conflict") ||
-        startup.bootstrapStatus == QStringLiteral("failed")) {
-        if (startup.bootstrapDiagnostics.empty()) {
-            qWarning().noquote() << QStringLiteral("User Settings bootstrap %1").arg(startup.bootstrapStatus);
-        } else {
-            for (const auto& diagnostic : startup.bootstrapDiagnostics) {
-                qWarning().noquote() << QStringLiteral("User Settings bootstrap %1 [%2]: %3")
-                                            .arg(startup.bootstrapStatus, diagnostic.code, diagnostic.message);
-            }
+    for (const auto& entry : startup.logEntries) {
+        if (entry.level == QStringLiteral("warning")) {
+            qWarning().noquote() << entry.message;
         }
     }
 }
@@ -228,7 +226,8 @@ void MainWindow::initializeControllers()
             return classic::gui::promptLocalIgnoreRecoveryChoice(this, recovery);
         });
     m_gameFilesController = new GameFilesController(m_signalHub, m_threadManager, this);
-    m_backupController = new BackupController(QString(), m_signalHub, this);
+    m_backupController =
+        new BackupController(m_guiSettings.gameSetup.gameRoot.value_or(QString()), m_signalHub, this);
     m_resultsController =
         new ResultsController(m_signalHub, m_tabWidget, m_reportList, m_markdownViewer, m_reportMetadata, this);
     m_resultsController->setAutoSwitchToResults(m_autoSwitchToResultsAfterScan);
@@ -870,107 +869,64 @@ void MainWindow::checkFirstRunPaths()
     }
 
     try {
-        auto snapshot = classic::gui::GuiUserSettings::open(m_dataRoot);
-        const auto intake = classic::scangame::run_game_setup_intake(classic::toRustString(m_dataRoot));
-
-        const auto commitChanges = [this, &snapshot](const classic::gui::GuiUserSettingsChanges& changes) {
-            const auto outcome = classic::gui::GuiUserSettings::commit(m_dataRoot, snapshot.revision, changes);
-            if (outcome.status == QStringLiteral("committed")) {
-                return true;
-            }
-            if (outcome.status == QStringLiteral("conflict")) {
-                QMessageBox::warning(this, QStringLiteral("User Settings Changed"),
-                                     QStringLiteral("User Settings changed while the accepted setup paths were being "
-                                                    "committed. No paths were written.\n\nExpected: %1\nFound: %2")
-                                         .arg(outcome.expectedRevision, outcome.actualRevision));
-            } else {
-                QStringList diagnostics;
-                for (const auto& diagnostic : outcome.diagnostics) {
-                    diagnostics.append(QStringLiteral("[%1] %2").arg(diagnostic.code, diagnostic.message));
-                }
-                QMessageBox::warning(this, QStringLiteral("Setup Paths Not Saved"),
-                                     diagnostics.join(QLatin1Char('\n')));
-            }
-            return false;
-        };
-
-        QString acceptedGameRoot;
-        QString acceptedDocsRoot;
-        const QString intakeGameExecutable = classic::toQString(intake.game_executable);
-        if (!intake.path_updates.empty()) {
-            QStringList proposals;
-            for (const auto& proposal : intake.path_updates) {
-                const QString kind = classic::toQString(proposal.kind);
-                const QString path = classic::toQString(proposal.path);
-                proposals.append(QStringLiteral("%1: %2").arg(kind, path));
-                if (kind == QStringLiteral("game_root")) {
-                    acceptedGameRoot = path;
-                } else if (kind == QStringLiteral("docs_root")) {
-                    acceptedDocsRoot = path;
-                }
-            }
-
-            const auto choice = QMessageBox::question(
-                this, QStringLiteral("Game Setup Paths Detected"),
-                QStringLiteral("Game Setup Intake found these path updates. Save all accepted paths as one User "
-                               "Settings update?\n\n%1")
-                    .arg(proposals.join(QLatin1Char('\n'))),
-                QMessageBox::Yes, QMessageBox::No);
-            if (choice != QMessageBox::Yes) {
-                return;
-            }
+        const auto plan = classic::scangame::plan_first_run_game_setup_intake(classic::toRustString(m_dataRoot));
+        if (!plan.should_prompt) {
+            return;
         }
 
-        QString gamePath = classic::toQString(intake.game_root);
-        QString docsPath = classic::toQString(intake.docs_root);
-        const bool needsGame = gamePath.isEmpty() || !QDir(gamePath).exists();
-        const bool needsDocs = docsPath.isEmpty() || !QDir(docsPath).exists();
-        if (needsGame || needsDocs) {
-            ManualPathDialog dialog(needsGame, needsDocs, snapshot.gameSetup.managedGame,
-                                    classic::toQString(intake.xse_loader_name), this);
-            if (dialog.exec() != QDialog::Accepted) {
-                return;
-            }
-
-            if (needsGame) {
-                gamePath = dialog.gamePath();
-                acceptedGameRoot = gamePath;
-            }
-            if (needsDocs) {
-                docsPath = dialog.docsPath();
-                acceptedDocsRoot = docsPath;
-            }
+        GameSetupIntakeDialog dialog(plan, this);
+        if (dialog.exec() != QDialog::Accepted) {
+            return;
         }
 
-        if (!acceptedGameRoot.isEmpty() || !acceptedDocsRoot.isEmpty()) {
-            const auto normalized = classic::scangame::normalize_accepted_game_setup_paths(
-                classic::toRustString(snapshot.gameSetup.managedGame),
-                classic::toRustString(snapshot.scan.gameVersion), classic::toRustString(acceptedGameRoot),
-                classic::toRustString(acceptedDocsRoot), classic::toRustString(intakeGameExecutable));
-            classic::gui::GuiUserSettingsChanges changes;
-            if (!normalized.game_root.empty()) {
-                changes.gameRoot = {true, classic::toQString(normalized.game_root)};
-            }
-            if (!normalized.game_executable.empty()) {
-                changes.gameExecutable = {true, classic::toQString(normalized.game_executable)};
-            }
-            if (!normalized.documents_root.empty()) {
-                changes.documentsRoot = {true, classic::toQString(normalized.documents_root)};
-            }
-            if (!normalized.ini_folder.empty()) {
-                changes.iniFolder = {true, classic::toQString(normalized.ini_folder)};
-            }
+        const QString acceptedGameRoot = dialog.gamePath();
+        const QString acceptedDocsRoot = dialog.docsPath();
+        const auto normalized = classic::scangame::normalize_accepted_game_setup_paths(
+            plan.managed_game, plan.selected_game_version, classic::toRustString(acceptedGameRoot),
+            classic::toRustString(acceptedDocsRoot), plan.existing_game_executable);
 
-            if (!commitChanges(changes)) {
-                return;
-            }
+        classic::gui::GuiUserSettingsChanges changes;
+        if (!normalized.game_root.empty()) {
+            changes.gameRoot = {true, classic::toQString(normalized.game_root)};
+        }
+        if (!normalized.game_executable.empty()) {
+            changes.gameExecutable = {true, classic::toQString(normalized.game_executable)};
+        }
+        if (!normalized.documents_root.empty()) {
+            changes.documentsRoot = {true, classic::toQString(normalized.documents_root)};
+        }
+        if (!normalized.ini_folder.empty()) {
+            changes.iniFolder = {true, classic::toQString(normalized.ini_folder)};
+        }
+
+        const auto outcome =
+            classic::gui::GuiUserSettings::commit(m_dataRoot, classic::toQString(plan.base_revision), changes);
+        if (outcome.status == QStringLiteral("committed")) {
             // Accepted startup paths must immediately feed later scan launches and remembered-path
             // actions from the exact revision Rust published, not the pre-intake startup snapshot.
             m_guiSettings = classic::gui::GuiUserSettings::open(m_dataRoot);
+            if (m_backupController) {
+                const QString committedGameRoot =
+                    m_guiSettings.gameSetup.gameRoot.value_or(classic::toQString(normalized.game_root));
+                if (!committedGameRoot.isEmpty()) {
+                    m_backupController->setGameRoot(committedGameRoot);
+                }
+            }
+            return;
         }
 
-        if (m_backupController && !gamePath.isEmpty()) {
-            m_backupController->setGameRoot(gamePath);
+        if (outcome.status == QStringLiteral("conflict")) {
+            QMessageBox::warning(this, QStringLiteral("User Settings Changed"),
+                                 QStringLiteral("User Settings changed while the accepted setup paths were being "
+                                                "committed. No paths were written.\n\nExpected: %1\nFound: %2")
+                                     .arg(outcome.expectedRevision, outcome.actualRevision));
+        } else {
+            QStringList diagnostics;
+            for (const auto& diagnostic : outcome.diagnostics) {
+                diagnostics.append(QStringLiteral("[%1] %2").arg(diagnostic.code, diagnostic.message));
+            }
+            QMessageBox::warning(this, QStringLiteral("Setup Paths Not Saved"),
+                                 diagnostics.join(QLatin1Char('\n')));
         }
     } catch (const std::exception& e) {
         setStatusMessage(QStringLiteral("Path detection failed: ") + QString::fromUtf8(e.what()));
@@ -1310,7 +1266,7 @@ void MainWindow::onCrashLogScanned(int /*index*/, bool /*success*/, const QStrin
     }
 }
 
-void MainWindow::onScanCompleted(int total, int success, int errors, const QString& message)
+void MainWindow::onScanCompleted(int total, int success, int errors, const QString& headline)
 {
     Q_UNUSED(success);
     Q_UNUSED(errors);
@@ -1324,31 +1280,17 @@ void MainWindow::onScanCompleted(int total, int success, int errors, const QStri
     m_crashScanLogsCompleted = total;
     initResultsReportDir();
 
-    // The same shape as every other terminal path in this window: the run states its own outcome,
-    // and this window adds only what the run cannot know: the elapsed time, measured from a clock
-    // Rust does not carry.
-    //
-    // The progress row used to end in an Installed YAML Data suffix naming each file's provenance,
-    // schema version, and Local Ignore state. It is gone on purpose: the row reports operation
-    // progress, and the selected YAML Data is diagnostic detail that already reaches the log inside
-    // the rendered run, with a degraded selection still raised as a Scan Warning by
-    // `onScanInstalledYamlDataResolved`.
-    //
-    // This used to read `Scan completed: %1 logs scanned in %2s (%3 succeeded, %4 failed)`, composed
-    // from the counts alone. It was the last sentence about a Crash Log Scan Run that this frontend
-    // wrote for itself, and it re-derived the plural of "logs" — so a one-log run read "1 logs"
-    // here while every other frontend read "1 log". `success` and `errors` stay in the signal
-    // because they are data a consumer may key on; they are simply no longer the raw material for
-    // prose. The counts a user reads now arrive inside the rendered run as `Count` segments whose
-    // noun Rust already agreed with its value.
+    // The same shape as every other terminal path in this window: the run states its own outcome
+    // via Rust's pre-projected single-row `headline`, and this window adds only what the run
+    // cannot know: the elapsed time, measured from a clock Rust does not carry.
     setStatusMessage(QStringLiteral("%1 (%2s)")
-                         .arg(scanRunStatusLine(message))
+                         .arg(headline)
                          .arg(format_elapsed_seconds(m_crashScanTimer)));
 
     // Auto-switch to Results tab is handled by ResultsController::onScanCompleted()
 }
 
-void MainWindow::onScanCancelled(const QString& message)
+void MainWindow::onScanCancelled(const QString& headline)
 {
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
@@ -1357,11 +1299,11 @@ void MainWindow::onScanCancelled(const QString& message)
     m_crashScanInProgress = false;
     initResultsReportDir();
     setStatusMessage(QStringLiteral("%1 (%2s)")
-                         .arg(scanRunStatusLine(message))
+                         .arg(headline)
                          .arg(format_elapsed_seconds(m_crashScanTimer)));
 }
 
-void MainWindow::onScanNoLogsFound(const QString& message)
+void MainWindow::onScanNoLogsFound(const QString& headline)
 {
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
@@ -1369,10 +1311,10 @@ void MainWindow::onScanNoLogsFound(const QString& message)
     m_progressBar->setValue(0);
     m_crashScanInProgress = false;
     initResultsReportDir();
-    setStatusMessage(scanRunStatusLine(message));
+    setStatusMessage(headline);
 }
 
-void MainWindow::onScanError(const QString& message)
+void MainWindow::onScanError(const QString& headline, const QString& richText)
 {
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
@@ -1382,9 +1324,9 @@ void MainWindow::onScanError(const QString& message)
     initResultsReportDir();
     setStatusMessage(QStringLiteral("Scan failed after %1s: %2")
                          .arg(format_elapsed_seconds(m_crashScanTimer))
-                         .arg(scanRunStatusLine(message)));
+                         .arg(headline));
 
-    showScanRunMessage(this, QMessageBox::Critical, QStringLiteral("Scan Error"), message);
+    showScanRunMessage(this, QMessageBox::Critical, QStringLiteral("Scan Error"), richText);
 }
 
 void MainWindow::onScanWarning(const QString& message)
@@ -1426,73 +1368,85 @@ void MainWindow::onShowSettings()
 
 // ── Game Files Scan slots ──────────────────────────────────────────
 
-void MainWindow::onGameFilesScanFinished(const QString& output, bool requiresAttention, uint32_t totalChecks,
-                                         bool reportWritten, const QString& reportPath, const QString& reportFilename,
-                                         const QString& writeError)
+std::unique_ptr<QDialog> MainWindow::createGameSetupReportDialog(const GameSetupScanDisplayResult& result,
+                                                                 QWidget* parent)
+{
+    auto dialog = std::make_unique<QDialog>(parent);
+    dialog->setWindowTitle(QStringLiteral("Game Setup Report"));
+    dialog->resize(760, 560);
+
+    if (auto* style = dialog->style()) {
+        dialog->setWindowIcon(style->standardIcon(gameSetupSeverityIcon(result.severity), nullptr, dialog.get()));
+    }
+
+    auto* layout = new QVBoxLayout(dialog.get());
+
+    QStringList headerLines;
+    if (!result.headline.isEmpty()) {
+        headerLines.push_back(QStringLiteral(R"(<span style="color:%1; font-weight:bold;">%2</span>)")
+                                  .arg(gameSetupSeverityColor(result.severity), result.headline.toHtmlEscaped()));
+    }
+    for (const QString& detail : result.detailLines) {
+        headerLines.push_back(detail.toHtmlEscaped());
+    }
+    auto* headerLabel = new QLabel(headerLines.join(QStringLiteral("<br>")), dialog.get());
+    headerLabel->setObjectName(QStringLiteral("gameSetupHeaderLabel"));
+    headerLabel->setTextFormat(Qt::RichText);
+    headerLabel->setWordWrap(true);
+    headerLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(headerLabel);
+
+    auto* reportView = new QPlainTextEdit(dialog.get());
+    reportView->setObjectName(QStringLiteral("gameSetupReportView"));
+    reportView->setReadOnly(true);
+    reportView->setPlainText(
+        result.reportBody.isEmpty() ? QStringLiteral("No report content available.") : result.reportBody);
+    layout->addWidget(reportView, 1);
+
+    auto* buttonRow = new QHBoxLayout();
+    buttonRow->addStretch();
+
+    if (result.reportWritten && !result.reportPath.isEmpty()) {
+        const QString reportPath = result.reportPath;
+        auto* btnOpenFolder = new QPushButton(QStringLiteral("Open Folder"), dialog.get());
+        btnOpenFolder->setObjectName(QStringLiteral("btnGameSetupOpenFolder"));
+        connect(btnOpenFolder, &QPushButton::clicked, dialog.get(), [reportPath]() {
+            const QFileInfo info(reportPath);
+            QDesktopServices::openUrl(QUrl::fromLocalFile(info.absolutePath()));
+        });
+        buttonRow->addWidget(btnOpenFolder);
+
+        auto* btnOpenReport = new QPushButton(QStringLiteral("Open Report"), dialog.get());
+        btnOpenReport->setObjectName(QStringLiteral("btnGameSetupOpenReport"));
+        connect(btnOpenReport, &QPushButton::clicked, dialog.get(), [reportPath]() {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(reportPath));
+        });
+        buttonRow->addWidget(btnOpenReport);
+    }
+
+    auto* btnClose = new QPushButton(QStringLiteral("Close"), dialog.get());
+    btnClose->setObjectName(QStringLiteral("btnGameSetupClose"));
+    btnClose->setDefault(true);
+    connect(btnClose, &QPushButton::clicked, dialog.get(), &QDialog::accept);
+    buttonRow->addWidget(btnClose);
+
+    layout->addLayout(buttonRow);
+    return dialog;
+}
+
+void MainWindow::onGameFilesScanFinished(const GameSetupScanDisplayResult& result)
 {
     m_btnScanGameFiles->setEnabled(true);
     m_btnScanGameFiles->setText(QStringLiteral("SCAN GAME FILES"));
     m_progressBar->setRange(0, 100);
     m_progressBar->setValue(0);
 
-    QString statusMsg = QStringLiteral("Game files scan completed: %1 checks").arg(totalChecks);
-    if (requiresAttention) {
-        statusMsg += QStringLiteral(" (issues found)");
-    }
-    if (reportWritten && !reportFilename.isEmpty()) {
-        statusMsg += QStringLiteral(" - %1").arg(reportFilename);
-    }
-    setStatusMessage(statusMsg);
+    setStatusMessage(result.headline);
 
     // Game Setup Reports are displayed directly in their own completion dialog rather than
     // routed into the Crash Log Autoscan Report Results tab (ADR-0025).
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Game Setup Report"));
-    dialog.resize(760, 560);
-
-    auto* layout = new QVBoxLayout(&dialog);
-
-    QString headerText = statusMsg;
-    if (reportWritten && !reportPath.isEmpty()) {
-        headerText += QStringLiteral("\nSaved to: %1").arg(QDir::toNativeSeparators(reportPath));
-    } else if (!writeError.isEmpty()) {
-        headerText += QStringLiteral("\nCould not save report: %1").arg(writeError);
-    }
-    auto* headerLabel = new QLabel(headerText, &dialog);
-    headerLabel->setWordWrap(true);
-    headerLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(headerLabel);
-
-    auto* reportView = new QPlainTextEdit(&dialog);
-    reportView->setReadOnly(true);
-    reportView->setPlainText(output.isEmpty() ? QStringLiteral("No report content available.") : output);
-    layout->addWidget(reportView, 1);
-
-    auto* buttonRow = new QHBoxLayout();
-    buttonRow->addStretch();
-
-    if (reportWritten && !reportPath.isEmpty()) {
-        auto* btnOpenFolder = new QPushButton(QStringLiteral("Open Folder"), &dialog);
-        connect(btnOpenFolder, &QPushButton::clicked, &dialog, [reportPath]() {
-            const QFileInfo info(reportPath);
-            QDesktopServices::openUrl(QUrl::fromLocalFile(info.absolutePath()));
-        });
-        buttonRow->addWidget(btnOpenFolder);
-
-        auto* btnOpenReport = new QPushButton(QStringLiteral("Open Report"), &dialog);
-        connect(btnOpenReport, &QPushButton::clicked, &dialog, [reportPath]() {
-            QDesktopServices::openUrl(QUrl::fromLocalFile(reportPath));
-        });
-        buttonRow->addWidget(btnOpenReport);
-    }
-
-    auto* btnClose = new QPushButton(QStringLiteral("Close"), &dialog);
-    btnClose->setDefault(true);
-    connect(btnClose, &QPushButton::clicked, &dialog, &QDialog::accept);
-    buttonRow->addWidget(btnClose);
-
-    layout->addLayout(buttonRow);
-    dialog.exec();
+    auto dialog = createGameSetupReportDialog(result, this);
+    dialog->exec();
 }
 
 void MainWindow::onGameFilesScanError(const QString& message)

@@ -1,8 +1,10 @@
-//! Game Setup bridge for CXX FFI (ADR-0020).
+//! Game Setup bridge for CXX FFI (ADR-0020, ADR-0035).
 //!
 //! Bridges `classic_scangame_core` for the four operations `classic-gui`
 //! consumes:
-//! - read-only **Game Setup Intake** with internal **XSE Folder** resolution
+//! - single-pass first-run **Game Setup Intake** prompt planning (opens
+//!   **User Settings** once, short-circuits before intake probing when not
+//!   `CommitEligibility::Eligible`, and remains strictly read-only)
 //! - canonical **Game Setup Report** scan-and-write via **Durable Publication**
 //! - manual Game/Documents path validation (including restricted-path checks on
 //!   both folders and active-game XSE loader lookup)
@@ -10,9 +12,9 @@
 //!   sync) prior to an explicit caller-consented **User Settings Update** commit
 
 use classic_scangame_core::{
-    GameSetupIntakeResult, game_setup_xse_loader_name,
+    GameSetupScanOutcome,
     normalize_accepted_game_setup_paths as core_normalize_accepted_game_setup_paths,
-    run_game_setup_intake_for_installation,
+    plan_first_run_game_setup_intake_for_installation,
     run_game_setup_scan_and_write_report_for_installation_sync,
     validate_game_setup_paths as core_validate_game_setup_paths,
 };
@@ -24,13 +26,65 @@ fn parse_game_id_or_default(game_id: &str) -> GameId {
     game_id.trim().parse::<GameId>().unwrap_or(GameId::Fallout4)
 }
 
-/// Opens typed User Settings read-only at `installation_root`, resolves the
-/// **XSE Folder** log hint internally, and runs **Game Setup Intake** without
-/// mutating settings or disk.
-fn run_game_setup_intake(installation_root: &str) -> ffi::GameSetupIntakeDto {
-    game_setup_result_to_dto(run_game_setup_intake_for_installation(Path::new(
-        installation_root,
-    )))
+/// Opens typed **User Settings** read-only once at `installation_root`,
+/// short-circuits without intake probing whenever settings are not
+/// `CommitEligibility::Eligible`, and otherwise runs read-only **Game Setup
+/// Intake** and projects the unified first-run prompt plan.
+fn plan_first_run_game_setup_intake(
+    installation_root: &str,
+) -> ffi::FirstRunGameSetupIntakePlanDto {
+    let Some(planned) =
+        plan_first_run_game_setup_intake_for_installation(Path::new(installation_root))
+    else {
+        return empty_first_run_plan_dto();
+    };
+
+    let plan = planned.plan;
+    ffi::FirstRunGameSetupIntakePlanDto {
+        should_prompt: true,
+        base_revision: planned.base_revision.token(),
+        managed_game: plan.game_id.as_str().to_string(),
+        game_display_name: plan.game_display_name.to_string(),
+        selected_game_version: planned.selected_game_version,
+        existing_game_executable: plan.existing_game_executable.unwrap_or_default(),
+        xse_name: plan.expected_xse_name.to_string(),
+        xse_loader_name: plan.expected_xse_loader.to_string(),
+        xse_loader_found: plan.initial_validation.xse_loader_found,
+        game_root_input: plan.game_root_input,
+        game_root_proposed: plan.game_root_proposed,
+        game_root_error: plan
+            .initial_validation
+            .game_root_error
+            .map(|err| err.game_root_message().to_string())
+            .unwrap_or_default(),
+        docs_root_input: plan.docs_root_input,
+        docs_root_proposed: plan.docs_root_proposed,
+        docs_root_error: plan
+            .initial_validation
+            .docs_root_error
+            .map(|err| err.docs_root_message().to_string())
+            .unwrap_or_default(),
+    }
+}
+
+fn empty_first_run_plan_dto() -> ffi::FirstRunGameSetupIntakePlanDto {
+    ffi::FirstRunGameSetupIntakePlanDto {
+        should_prompt: false,
+        base_revision: String::new(),
+        managed_game: String::new(),
+        game_display_name: String::new(),
+        selected_game_version: String::new(),
+        existing_game_executable: String::new(),
+        xse_name: String::new(),
+        xse_loader_name: String::new(),
+        xse_loader_found: false,
+        game_root_input: String::new(),
+        game_root_proposed: false,
+        game_root_error: String::new(),
+        docs_root_input: String::new(),
+        docs_root_proposed: false,
+        docs_root_error: String::new(),
+    }
 }
 
 /// Opens typed User Settings read-only at `installation_root`, runs **Game
@@ -40,29 +94,35 @@ fn run_game_setup_intake(installation_root: &str) -> ffi::GameSetupIntakeDto {
 fn run_game_setup_scan_and_write_report(installation_root: &str) -> ffi::GameSetupScanReportDto {
     let outcome =
         run_game_setup_scan_and_write_report_for_installation_sync(Path::new(installation_root));
-    let attention = outcome.intake.requires_attention();
-    let total_checks = outcome.intake.total_checks() as u32;
-    let rendered_report = outcome.intake.rendered_report;
+    game_setup_scan_outcome_to_dto(outcome)
+}
 
-    match outcome.report {
-        Ok(written) => ffi::GameSetupScanReportDto {
-            rendered_report,
-            requires_attention: attention,
-            total_checks,
-            report_written: true,
-            report_path: written.path.to_string_lossy().into_owned(),
-            report_filename: written.filename,
-            write_error: String::new(),
-        },
-        Err(error) => ffi::GameSetupScanReportDto {
-            rendered_report,
-            requires_attention: attention,
-            total_checks,
-            report_written: false,
-            report_path: String::new(),
-            report_filename: String::new(),
-            write_error: error.to_string(),
-        },
+/// Projects a core [`GameSetupScanOutcome`] into the CXX completion DTO using
+/// `classic-scangame-core`'s structured Display Content, preserving intake
+/// diagnostics when report persistence fails.
+fn game_setup_scan_outcome_to_dto(outcome: GameSetupScanOutcome) -> ffi::GameSetupScanReportDto {
+    let display = outcome.display_content();
+    ffi::GameSetupScanReportDto {
+        severity: display.severity.as_str().to_string(),
+        status_label: display.status_label.to_string(),
+        requires_attention: display.requires_attention,
+        headline: display.headline,
+        detail_lines: display.detail_lines,
+        total_checks: display.total_checks as u32,
+        passed_checks: display.passed_checks as u32,
+        warning_checks: display.warning_checks as u32,
+        failed_checks: display.failed_checks as u32,
+        action_required_checks: display.action_required_checks as u32,
+        skipped_checks: display.skipped_checks as u32,
+        unsupported_checks: display.unsupported_checks as u32,
+        report_written: display.report_written,
+        report_path: display
+            .report_path
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        report_filename: display.report_filename.unwrap_or_default(),
+        write_error: display.write_error.unwrap_or_default(),
+        report_body: display.report_body,
     }
 }
 
@@ -128,90 +188,56 @@ fn normalize_accepted_game_setup_paths(
     }
 }
 
-/// Converts a core intake result into the CXX DTO without changing proposal order.
-fn game_setup_result_to_dto(result: GameSetupIntakeResult) -> ffi::GameSetupIntakeDto {
-    let has_errors = result.has_errors();
-    let attention = result.requires_attention();
-    let total_checks = result.total_checks() as u32;
-    let failed_checks = result.failed_checks() as u32;
-    let xse_loader_name = game_setup_xse_loader_name(result.game_id).to_string();
-    let path_updates = result
-        .path_updates
-        .iter()
-        .map(|update| ffi::GameSetupPathUpdateDto {
-            kind: update.kind.as_str().to_string(),
-            path: update.path.to_string_lossy().into_owned(),
-        })
-        .collect::<Vec<_>>();
-    ffi::GameSetupIntakeDto {
-        rendered_report: result.rendered_report,
-        status: result.status.as_str().to_string(),
-        has_errors,
-        requires_attention: attention,
-        total_checks,
-        failed_checks,
-        action_count: result.actions.len() as u32,
-        path_update_count: path_updates.len() as u32,
-        path_updates,
-        game_root: result
-            .paths
-            .game_root
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        docs_root: result
-            .paths
-            .docs_root
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        game_executable: result
-            .paths
-            .game_exe_path
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        xse_loader_name,
-    }
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // CXX bridge — namespace classic::scangame
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[cxx::bridge(namespace = "classic::scangame")]
 mod ffi {
-    /// One caller-consent-gated path proposal discovered by Game Setup Intake.
-    struct GameSetupPathUpdateDto {
-        kind: String,
-        path: String,
-    }
-
-    /// Flattened Game Setup Intake result with ordered consent-gated path
-    /// proposals and the active game's XSE loader name.
-    struct GameSetupIntakeDto {
-        rendered_report: String,
-        status: String,
-        has_errors: bool,
-        requires_attention: bool,
-        total_checks: u32,
-        failed_checks: u32,
-        action_count: u32,
-        path_update_count: u32,
-        path_updates: Vec<GameSetupPathUpdateDto>,
-        game_root: String,
-        docs_root: String,
-        game_executable: String,
+    /// Single-pass first-run Game Setup Intake prompt plan produced by Rust core.
+    ///
+    /// When `should_prompt` is `false` (settings are not `CommitEligibility::Eligible`,
+    /// or saved Game and Documents folders are already valid with no proposed path
+    /// updates or path-selection actions), callers skip the first-run dialog.
+    struct FirstRunGameSetupIntakePlanDto {
+        should_prompt: bool,
+        base_revision: String,
+        managed_game: String,
+        game_display_name: String,
+        selected_game_version: String,
+        existing_game_executable: String,
+        xse_name: String,
         xse_loader_name: String,
+        xse_loader_found: bool,
+        game_root_input: String,
+        game_root_proposed: bool,
+        game_root_error: String,
+        docs_root_input: String,
+        docs_root_proposed: bool,
+        docs_root_error: String,
     }
 
     /// Result of running Game Setup Intake and publishing the canonical
-    /// Game Setup Report via Durable Publication.
+    /// Game Setup Report via Durable Publication, carrying core-owned
+    /// completion Display Content (`GameSetupScanDisplayContent`).
     struct GameSetupScanReportDto {
-        rendered_report: String,
+        severity: String,
+        status_label: String,
         requires_attention: bool,
+        headline: String,
+        detail_lines: Vec<String>,
         total_checks: u32,
+        passed_checks: u32,
+        warning_checks: u32,
+        failed_checks: u32,
+        action_required_checks: u32,
+        skipped_checks: u32,
+        unsupported_checks: u32,
         report_written: bool,
         report_path: String,
         report_filename: String,
         write_error: String,
+        report_body: String,
     }
 
     /// Structured validation outcome for manually selected Game Setup paths.
@@ -232,9 +258,12 @@ mod ffi {
     }
 
     extern "Rust" {
-        /// Open typed User Settings read-only, resolve the XSE log hint
-        /// internally, and run Game Setup Intake without writing anything.
-        fn run_game_setup_intake(installation_root: &str) -> GameSetupIntakeDto;
+        /// Open typed User Settings read-only once, short-circuit without intake
+        /// probing when not commit-eligible, and plan the unified first-run
+        /// Game Setup Intake prompt without writing anything.
+        fn plan_first_run_game_setup_intake(
+            installation_root: &str,
+        ) -> FirstRunGameSetupIntakePlanDto;
 
         /// Run settings-backed Game Setup Intake and write the canonical
         /// Game Setup Report via Durable Publication.

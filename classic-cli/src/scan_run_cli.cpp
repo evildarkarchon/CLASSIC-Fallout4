@@ -128,7 +128,7 @@ bool append_display_lines(const rust::Vec<scanner::ScanRunDisplayLine>& lines,
     for (const auto& line : lines) {
         const bool to_stderr =
             routing == CliLineRouting::AllToStderr || severity_reaches_stderr(line.severity);
-        messages.push_back({to_stderr, render_cli_display_line(line)});
+        messages.push_back({to_stderr, to_std_string(line.plain_text)});
     }
     return !lines.empty();
 }
@@ -239,51 +239,7 @@ bool match_recovery_choice(std::string_view answer,
     return false;
 }
 
-/// Renders one segment as plain text, reading only the field its kind selects.
-///
-/// The bridge flattens Rust's six-variant segment into a kind tag plus a text, a path, and a count
-/// field, so every branch here is a read rather than a decision. The one branch that composes,
-/// `Count`, prints the value beside the noun Rust already resolved to agree with it — it never
-/// re-decides that noun, which is what stops a CLI user ever reading "1 logs".
-std::string render_cli_display_segment(const scanner::ScanRunDisplaySegment& segment) {
-    switch (segment.kind) {
-    case scanner::ScanRunDisplaySegmentKind::Count:
-        return fmt::format("{} {}", segment.count, to_std_string(segment.text));
-    case scanner::ScanRunDisplaySegmentKind::Path:
-        // Whole and untruncated. Truncating is a choice this frontend declines to make: its output
-        // is meant to be piped, and a shortened path is not one a later command can open.
-        return to_std_string(segment.path);
-    case scanner::ScanRunDisplaySegmentKind::Text:
-    case scanner::ScanRunDisplaySegmentKind::Label:
-    case scanner::ScanRunDisplaySegmentKind::Name:
-    case scanner::ScanRunDisplaySegmentKind::Emphasis:
-        break;
-    }
-    return to_std_string(segment.text);
-}
-
-/// Concatenates a bare segment list, in Rust's order, into one plain-text string.
-///
-/// Split out of `render_cli_display_line` because a recovery decision's description is a segment
-/// list with no line around it: it is drawn inside a menu row this frontend composes, so there is
-/// no severity to route on. The concatenation rule is deliberately the same one rather than a
-/// second copy of it.
-std::string render_cli_display_segments(const rust::Vec<scanner::ScanRunDisplaySegment>& segments) {
-    std::string rendered;
-    for (const auto& segment : segments) {
-        if (!rendered.empty()) {
-            rendered += ' ';
-        }
-        rendered += render_cli_display_segment(segment);
-    }
-    return rendered;
-}
-
 } // namespace
-
-std::string render_cli_display_line(const scanner::ScanRunDisplayLine& line) {
-    return render_cli_display_segments(line.segments);
-}
 
 scanner::ScanRunLaunchOverridesDto make_cli_scan_run_launch_overrides(const CliArgs& args) {
     scanner::ScanRunLaunchOverridesDto overrides{};
@@ -543,7 +499,7 @@ CliLocalIgnoreRecoveryPresentation describe_cli_local_ignore_recovery(
     append_display_lines(prompt.lines, recovery.details);
     for (const auto& description : prompt.decisions) {
         recovery.decisions.push_back({description.decision, to_std_string(description.label),
-                                      render_cli_display_segments(description.description),
+                                      to_std_string(description.description_plain),
                                       description.available});
     }
     return recovery;

@@ -68,22 +68,23 @@ target_include_directories(classic_cxx_bridge PUBLIC
 add_library(classic-cli-common STATIC
     src/thread_pool.cpp
     src/progress.cpp
-    src/cli_args.cpp
 )
 target_include_directories(classic-cli-common PUBLIC src/)
 target_link_libraries(classic-cli-common PUBLIC
     fmt::fmt
-    CLI11::CLI11
 )
 if(MSVC)
     target_compile_options(classic-cli-common PRIVATE /utf-8 /W4)
 endif()
 
 # Bridge-linked sources shared by `classic-cli` and `classic-cli-bridge-tests`.
+# `src/cli_args.cpp` lives here because it queries `classic::settings` for
+# User Settings validation bounds, game-version tokens, and path absoluteness.
 # `src/app_update.cpp` and `src/scanner.cpp` stay per-target because
 # `classic-cli-bridge-tests` intentionally defines a sentinel
 # `CLASSIC_CLI_VERSION="not-a-version"`.
 add_library(classic-cli-bridge-lib STATIC
+    src/cli_args.cpp
     src/scan_run_cli.cpp
     src/yaml_update.cpp
     src/installation_root.cpp
@@ -92,6 +93,7 @@ add_library(classic-cli-bridge-lib STATIC
 target_include_directories(classic-cli-bridge-lib PUBLIC src/)
 target_link_libraries(classic-cli-bridge-lib PUBLIC
     classic-cli-common
+    CLI11::CLI11
     classic_cxx_bridge
 )
 if(MSVC)
@@ -189,11 +191,12 @@ include(CPack)
 
 # ── Unit Tests (Catch2) ──────────────────────────────────────────────
 # Only built when Catch2 is available. Two test executables:
-#   - classic-cli-tests: bridge-free unit tests for ThreadPool / Progress /
-#     CliArgs. Fast to build, no Rust link dependency.
+#   - classic-cli-tests: bridge-free unit and source-audit tests for
+#     ThreadPool / Progress / app-update wiring / display-label audit.
+#     Fast to build, no Rust link dependency.
 #   - classic-cli-bridge-tests: tests that exercise the Rust CXX bridge FFI
-#     (e.g. the yaml-update-delivery entry points). Links against
-#     classic_cxx_bridge.
+#     (including CliArgs backed by `classic::settings`, User Settings, scan
+#     launch, and yaml-update-delivery). Links against classic_cxx_bridge.
 include(CTest)
 find_package(Catch2 3 CONFIG QUIET)
 if(BUILD_TESTING AND Catch2_FOUND)
@@ -202,7 +205,6 @@ if(BUILD_TESTING AND Catch2_FOUND)
     add_executable(classic-cli-tests
         tests/test_thread_pool.cpp
         tests/test_progress.cpp
-        tests/test_cli_args.cpp
         tests/test_app_update_wiring.cpp
         # Reads CLI sources as text rather than linking them, so it belongs here
         # even though the code it audits lives in the bridge-linked target.
@@ -233,6 +235,7 @@ if(BUILD_TESTING AND Catch2_FOUND)
     # round-trip check, proving generated declarations and DTO behavior at
     # both compile time and runtime.
     add_executable(classic-cli-bridge-tests
+        tests/test_cli_args.cpp
         tests/test_yaml_update.cpp
         tests/test_app_update.cpp
         tests/test_scan_run_contract.cpp

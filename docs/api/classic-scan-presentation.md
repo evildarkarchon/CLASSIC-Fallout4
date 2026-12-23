@@ -8,33 +8,42 @@ monotonic per-log phase-weighted progress through `ScanProgressTracker`. Each fr
 
 `GLOSSARY.md` defines **Display Content** and **Display Layout**;
 [`../adr/0007-rust-owns-crash-log-scan-run-display-content.md`](../adr/0007-rust-owns-crash-log-scan-run-display-content.md)
-records the decision and supersedes the ADR-0002 clause that assigned presentation to frontends.
+and [`../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md`](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md)
+record the decisions and supersede the ADR-0002 clause that assigned presentation to frontends.
 
 ## Status: every frontend renders from it; the CXX bridge carries it
 
-`classic-tui` is the first consumer and depends on this crate directly, with no FFI seam in the
-way — which is why it went first: it proved the six-segment model before any DTO existed, at
-which point changing the taxonomy would have cost a change across the CXX bridge and every frontend.
+`classic-tui` and `classic-iced` depend on this crate directly, with no FFI seam in the
+way — calling the render functions plus the shared full plain-text and compact single-row
+projection helpers (`DisplayLine::plain_text`, `DisplayLine::status_text`, `format_segments_plain`,
+`format_lines_plain`, `format_event_status`, `format_headline`) without keeping local flatteners or
+path-shortening fallbacks.
 
-`classic-cli` is the second, and the first across the CXX bridge. It never holds a `RunResult`, so
+`classic-cli` consumes this crate across the CXX bridge. It never holds a `RunResult`, so
 `classic-cpp-bridge` renders while the Rust value is live and carries the lines across as mirrored
-data on the execution envelope and on every observed event. `cxx` cannot express a payload-carrying
-Rust enum, so each segment crosses flattened as a kind tag plus a text, a path, and a count field.
-That flattening is documented under "Display Content on the envelope" in
+data on the execution envelope and on every observed event, alongside pre-projected plain text
+(`ScanRunDisplayLine::plain_text`, `ScanRunRecoveryDecisionDescription::description_plain`), which
+`classic-cli` prints directly rather than re-flattening segments in C++. `cxx` cannot express a
+payload-carrying Rust enum, so each segment also crosses flattened as a kind tag plus a text, a
+path, and a count field. That flattening is documented under "Display Content on the envelope" in
 [`classic-cpp-bridge-data-entrypoints.md`](classic-cpp-bridge-data-entrypoints.md), and the six kinds
 are now frozen by the bridge DTO: adding one costs a change to that DTO and to every frontend
 renderer.
 
-`classic-gui` is the third, and reuses the same bridge DTOs the CLI does — the Qt phase added no
-bridge surface. It renders each line into rich text: a severity becomes
-a colour, a `Count` emphasises its value beside Rust's noun, and a `Path` becomes an actionable
-`file:` anchor, which is the whole reason a path is typed as a path rather than as text. See
+`classic-gui` reuses the same bridge DTOs the CLI does. It reads Rust's pre-projected compact
+single-row `ScanRunContractEvent::status_line` and `ScanRunContractExecutionResult::headline` on
+its single-row `QProgressBar` (matching `classic-iced` and `classic-tui`, without stripping HTML
+markup back to plain text) and renders the intact typed `ScanRunDisplaySegment` vectors into rich
+text for dialogs: a severity becomes a colour, a `Count` emphasises its value beside Rust's noun,
+and a `Path` becomes an actionable `file:` anchor, which is the whole reason a path stays typed as
+a path rather than only plain text. See
 [`classic-gui-scan-progress-consumer.md`](classic-gui-scan-progress-consumer.md).
 
-The three native frontends between them show what "Rust names no colour" buys. The CLI maps severity
+The four native frontends between them show what "Rust names no colour" buys. The CLI maps severity
 onto a choice of output stream and nothing else, so shared wording reaches a pipeable log without a
-single escape sequence; the TUI maps the same severities onto a terminal palette; the GUI maps them
-onto hex colours from its dark theme and turns the paths into links. All three print the same words.
+single escape sequence; the TUI and Iced GUI map the same severities onto their own themes; the Qt
+GUI maps them onto hex colours from its dark theme and turns the paths into links. All four print
+the same words.
 
 The former Node and Python surfaces, which carried the same flattened lines to their own demo CLIs,
 are retired ([ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)).
@@ -60,6 +69,16 @@ pub struct DisplayLine {
     pub severity: DisplaySeverity,
     pub segments: Vec<DisplaySegment>,
 }
+
+impl DisplayLine {
+    pub fn plain_text(&self) -> String;
+    pub fn status_text(&self) -> String;
+}
+
+pub fn format_segments_plain(segments: &[DisplaySegment]) -> String;
+pub fn format_lines_plain(lines: &[DisplayLine]) -> String;
+pub fn format_event_status(lines: &[DisplayLine]) -> String;
+pub fn format_headline(lines: &[DisplayLine]) -> String;
 
 pub struct RecoveryPrompt {
     pub context_lines: Vec<DisplayLine>,
@@ -106,6 +125,27 @@ impl ScanProgressTracker {
 All render entry points are pure over a borrowed value, so wording can be pinned without running a
 scan; `ScanProgressTracker` is pure over observed contract events and terminal results, so progress
 weighting is pinned once here too.
+
+### Plain-text and compact single-row projection (ADR-0035)
+
+Two canonical projection modes turn typed `DisplayLine` and `DisplaySegment` values into strings
+without frontend-local flattening drift:
+
+- **Full plain text** (`DisplayLine::plain_text`, `format_segments_plain`, `format_lines_plain`):
+  renders `Text`, `Label`, `Name`, and `Emphasis` verbatim, `Count` as `"{value} {noun}"`, and
+  `Path` whole and untruncated via `path.display()`, preserving exact casing and skipping empty
+  segment payloads so no leading, trailing, or doubled spaces appear. `format_lines_plain` joins
+  lines with `"\n"`.
+- **Compact single-row status and headline** (`DisplayLine::status_text`, `format_event_status`,
+  `format_headline`): shortens `Path` segments to their non-empty `file_name()` (falling back to
+  `path.display()` whenever `file_name()` is absent or empty, eliminating `classic-tui`'s former
+  `"unknown"` fallback), skips empty segment payloads, joins multiple non-empty event lines with
+  `" - "` in `format_event_status`, and upper-cases the leading Unicode scalar value.
+  `format_headline` projects the first line via `DisplayLine::status_text` (or `""` when empty).
+
+Typed `DisplaySegment` records remain intact alongside these projections so rich-text consumers
+(such as `classic-gui` clickable `file:` anchors and `classic-iced` styled rows) never lose
+segment typing.
 
 ### FCX Mode setup Display Content
 
@@ -359,28 +399,31 @@ prompt against
 ## Locked versus free
 
 **Locked** — byte-identical everywhere, pinned by the tests in `src/lib_tests.rs`,
-`src/recovery_tests.rs`, and `src/progress_tests.rs`: terminal status prose, FCX Mode setup lines,
-infrastructure error prose, resume error prose, the per-log outcome line, the Installed YAML Data
-block, the per-event progress line, Targeted discovery rejection lines, observer delivery failure
-warnings, the Local Ignore recovery decision descriptions, the launch diagnostic lines, and the
-canonical phase-weighted progress ladder.
+`src/display_tests.rs`, `src/recovery_tests.rs`, and `src/progress_tests.rs`: terminal status
+prose, FCX Mode setup lines, infrastructure error prose, resume error prose, the per-log outcome
+line, the Installed YAML Data block, the per-event progress line, Targeted discovery rejection
+lines, observer delivery failure warnings, the Local Ignore recovery decision descriptions, the
+launch diagnostic lines, the full plain-text and compact single-row status/headline projections,
+and the canonical phase-weighted progress ladder.
 
 **Free, and expected to differ** — line ordering and grouping, section headers, colour and emphasis
-mapping, truncation and wrapping, widget choice, collapsibility, pre-discovery indeterminate
-spinner sentinels, and whether a section is shown at all. A CLI's bracketed letters and a TUI's key
-hints are Display Layout, and so is the affordance beside a recovery decision — a button, a key, a
-menu letter. The description next to it is not.
+mapping, wrapping, widget choice, collapsibility, pre-discovery indeterminate spinner sentinels,
+and whether a section is shown at all. A CLI's bracketed letters and a TUI's key hints are Display
+Layout, and so is the affordance beside a recovery decision — a button, a key, a menu letter. The
+description next to it is not.
 
 Two consequences worth naming, because they look like omissions:
 
-- **Paths travel whole.** The per-log outcome line carries the full Crash Log path, not its
-  filename. Truncating to a filename is Display Layout, and a frontend that wants to link to the
-  Autoscan Report needs the path that reaches it.
-- **Capitalization of a line-initial Display Label stays with the frontend.** A progress line led by a
-  `Label` reads as a lowercase participle (`parsing`, `cancelled before start`), because the label is
-  the vocabulary's and re-casing it in core would be a second copy of the wording. Fixed prose that
-  leads a line is written sentence-capitalized. A frontend applies one capitalization rule to all of
-  them.
+- **Paths travel whole in typed segments.** The per-log outcome line's `DisplaySegment::Path`
+  carries the full Crash Log path, not its filename, so rich-text frontends can link to the file or
+  Autoscan Report. Single-row status bars and headlines use the core compact projection
+  (`DisplayLine::status_text`, `format_event_status`, `format_headline`) rather than rolling their
+  own filename truncation.
+- **Line-initial `Label` segments remain lowercase inside typed segments.** A progress line led by
+  a `Label` carries the lowercase participle (`parsing`, `cancelled before start`) from
+  `classic-vocabulary`. Full plain-text projection preserves that exact casing; compact single-row
+  projection (`status_text`, `format_event_status`, `format_headline`) sentence-cases the leading
+  character once in core so every frontend's status row agrees.
 
 ## What this crate does not render
 
@@ -401,7 +444,10 @@ module DAG: being a separate crate makes the one-way edge something Cargo enforc
 something a reviewer has to notice.
 
 `classic-config-core` and `classic-user-settings-core` are excluded from both `[dependencies]` and
-`[dev-dependencies]`, enforced by `tests/dependency_boundary.rs`. Because
+`[dev-dependencies]`, enforced by `tests/dependency_boundary.rs`. For the same reason, structured
+**Game Setup Report** completion Display Content (`GameSetupScanDisplayContent`) lives in
+[`classic-scangame-core`](classic-scangame-core.md) under [ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md)
+rather than adding a `classic-scangame-core` dependency here. Because
 `classic-scanlog-core::scan_run::contract` re-exports the Installed YAML Data metadata value types
 (`InspectedYamlDataFile`, `InstalledYamlDataRole`, `InstalledYamlDataProvenance`,
 `YamlDataContentIdentity`, `SchemaVersion`) and `classic-scan-launch` re-exports
@@ -411,13 +457,17 @@ upstream contracts without reaching below them. `tempfile` and `temp-env` stay s
 
 ## What a frontend looks like
 
-`classic-tui` is the worked example. `ui-applications/classic-tui/src/scan_run.rs` concatenates each
-line's segments into one string, keeps the whole path in the scrollable overlay and shortens it to a
-filename in the one-row status line, groups `render_setup_result` lines in after the rendered run
-lines, renders its Local Ignore recovery overlay from `RecoveryPrompt::context_lines` and
-`RecoveryPrompt::lines` and its post-decision status row from
-`PendingRecoveryWithPrompt::resuming_line()`, and hands the severity through to
-`theme::severity_color`. It composes no sentence about a run and keeps no local `plural` helper.
+`classic-tui` and `classic-iced` are the direct Rust worked examples.
+`ui-applications/classic-tui/src/scan_run.rs` delegates full overlay lines to
+`DisplayLine::plain_text` and single-row status/headline text to `format_event_status` /
+`format_headline` (eliminating its former `"unknown"` path fallback and local segment flatteners),
+groups `render_setup_result` lines in after the rendered run lines, renders its Local Ignore
+recovery overlay from `RecoveryPrompt::context_lines` and `RecoveryPrompt::lines` and its
+post-decision status row from `PendingRecoveryWithPrompt::resuming_line()`, and hands the severity
+through to `theme::severity_color`. `ui-applications/classic-iced/src/workspaces/scan/presentation.rs`
+likewise delegates plain-text, status-row, and headline formatting directly to
+`classic-scan-presentation`. Neither composes a sentence about a run or keeps a local `plural`
+helper.
 
 Its handling of severity on the shared status row is worth copying. That row is written from around
 sixty places, most of them nothing to do with a scan run and carrying no severity, so the TUI stores
@@ -439,13 +489,18 @@ treatments are the split they claim to be. It does not restate a single sentence
 The C++ bridge carries this surface to `classic-cli` and `classic-gui` (the former Node and Python
 surfaces retired under [ADR-0013](../adr/0013-consumer-driven-bridge-and-retire-conformance-anchors.md)).
 Display Content is rendered **before** it crosses the FFI seam and travels as mirrored data,
-because a `RunResult` cannot be held across one. A segment flattens to a kind tag plus a text field,
-a path field, and a count field, with unused fields empty; for a count, the text field carries the
-core-resolved noun. Both C++ frontends consume that one flattening, which is what lets a wording fix
-reach every consumer without separate readings of the same segment.
+because a `RunResult` cannot be held across one. Each `ScanRunDisplayLine` carries both its typed
+`segments` vector (flattened to a kind tag plus a text, a path, and a count field, with unused
+fields empty and `Count`'s text carrying the core-resolved noun) and pre-projected `plain_text`
+(`DisplayLine::plain_text`), while each `ScanRunRecoveryDecisionDescription` carries both typed
+`description` segments and pre-projected `description_plain` (`format_segments_plain`).
+`classic-cli` prints `plain_text` and `description_plain` directly with zero C++ segment
+flattening, while `classic-gui` uses the typed `segments` for rich-text styling and clickable
+`file:` anchors and reads pre-projected `status_line` / `headline` on its single-row progress bar.
 
 The bridge has one execution envelope with presence flags, so a single `display_lines` on it covers
-the run result, the infrastructure error, and the resume error. Beside `display_lines`, the
+the run result, the infrastructure error, and the resume error, accompanied by pre-projected
+`headline` (`format_headline(&display_lines)`). Beside `display_lines`, the
 envelope carries `setup_display_lines` populated from `render_setup_result` whenever `result.setup`
 is present (and empty otherwise) — retiring the four display-only FCX setup DTOs
 (`ScanRunContractSetupResult`, `ScanRunSetupCheckDto`, `ScanRunSetupPathUpdateDto`, `FcxIssueDto`)
@@ -457,9 +512,10 @@ Installed YAML Data warnings directly without filtering whole-run display lines.
 `observer_delivery_failure_display_lines` rendered for the caller's
 `ScanRunObserverFailurePolicy` (empty otherwise).
 
-Events carry `display_lines` too, and `DiscoveryCompleted` additionally populates
-`rejection_display_lines` from `render_discovery_rejections` when targeted inputs were rejected
-(keeping `display_lines` compact for single-row progress/status bars). Launches carry
+Events carry `display_lines` and pre-projected `status_line` (`format_event_status(&display_lines)`)
+too, and `DiscoveryCompleted` additionally populates `rejection_display_lines` from
+`render_discovery_rejections` when targeted inputs were rejected (keeping `display_lines` and
+`status_line` compact for single-row progress/status bars). Launches carry
 `ScanRunLaunchRequestDto.display_lines` with one line per launch diagnostic, in the same order as
 the typed `diagnostics` beside it.
 
@@ -488,9 +544,9 @@ the tag's spelling.
 cargo test -p classic-scan-presentation
 ```
 
-Rust unit tests live in sibling `*_tests.rs` modules (`src/lib_tests.rs`, `src/recovery_tests.rs`,
-`src/progress_tests.rs`, and `src/report_markdown_tests.rs`), declared from their parent files with
-`#[cfg(test)] #[path = "<name>_tests.rs"] mod tests;`.
+Rust unit tests live in sibling `*_tests.rs` modules (`src/lib_tests.rs`, `src/display_tests.rs`,
+`src/recovery_tests.rs`, `src/progress_tests.rs`, and `src/report_markdown_tests.rs`), declared
+from their parent files with `#[cfg(test)] #[path = "<name>_tests.rs"] mod tests;`.
 
 Wording is pinned once, here. Per-frontend golden suites are deliberately not used: they would assert
 the same wording four times, so one rewording would produce four diffs and four chances to disagree —
@@ -514,7 +570,7 @@ formerly `pub(crate)` test-only helpers (`render_installed_yaml_data_header`,
 `render_yaml_data_file`, `render_local_ignore`, `render_local_ignore_reset`,
 `render_installed_yaml_data_diagnostic`, and `render_recovery_prompt`) are private; only
 `recovery::render_resuming_line` remains `pub(crate)` because `pending.rs` calls it in production
-and `PendingRecovery` stays opaque. Every unit test in `src/lib_tests.rs`, `src/recovery_tests.rs`,
+and `PendingRecovery` stays opaque. Every unit test in `src/lib_tests.rs`, `src/display_tests.rs`, `src/recovery_tests.rs`,
 `src/progress_tests.rs`, and `src/report_markdown_tests.rs` (including `rendered_corpus()`) crosses
 the public Display Content interface purely in memory — constructing `InstalledYamlDataRunData` and
 `CrashLogScanLaunchDiagnostic::UserSettings` via `InspectedYamlDataFile::new`,

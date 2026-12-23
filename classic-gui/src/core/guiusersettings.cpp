@@ -41,6 +41,29 @@ std::vector<GuiUserSettingsDiagnostic> diagnosticsFrom(const rust::Vec<Diagnosti
     return result;
 }
 
+/// Copies ordered Rust-owned selectable options without interpreting tokens or labels.
+std::vector<GuiUserSettingsOption> optionsFrom(const rust::Vec<classic::settings::UserSettingsOptionDto>& options)
+{
+    std::vector<GuiUserSettingsOption> result;
+    result.reserve(options.size());
+    for (const auto& option : options) {
+        result.push_back({classic::toQString(option.token), classic::toQString(option.label)});
+    }
+    return result;
+}
+
+/// Copies core-owned Silent Startup Migration / Bootstrap log entries verbatim.
+std::vector<GuiUserSettingsStartupLogEntry> startupLogEntriesFrom(
+    const rust::Vec<classic::settings::UserSettingsStartupLogEntryDto>& entries)
+{
+    std::vector<GuiUserSettingsStartupLogEntry> result;
+    result.reserve(entries.size());
+    for (const auto& entry : entries) {
+        result.push_back({classic::toQString(entry.level), classic::toQString(entry.message)});
+    }
+    return result;
+}
+
 /// Applies one selected optional string to CXX's explicit omitted/null/value representation.
 void applySelection(const SelectedGuiOptionalString& selection, bool& hasField, bool& hasValue, rust::String& value)
 {
@@ -222,10 +245,7 @@ GuiUserSettingsInteractiveStartupResult GuiUserSettings::prepareInteractiveStart
 {
     const auto outcome = classic::settings::user_settings_prepare_interactive_startup(toStdString(classicRoot));
     return {
-        classic::toQString(outcome.migration_status),
-        diagnosticsFrom(outcome.migration_diagnostics),
-        classic::toQString(outcome.bootstrap_status),
-        diagnosticsFrom(outcome.bootstrap_diagnostics),
+        startupLogEntriesFrom(outcome.log_entries),
         snapshotFrom(outcome.snapshot),
     };
 }
@@ -233,6 +253,21 @@ GuiUserSettingsInteractiveStartupResult GuiUserSettings::prepareInteractiveStart
 GuiUserSettingsSnapshot GuiUserSettings::publishedDefaults()
 {
     return snapshotFrom(classic::settings::user_settings_gui_published_defaults());
+}
+
+GuiUserSettingsValidationMetadata GuiUserSettings::validationMetadata()
+{
+    const auto metadata = classic::settings::user_settings_validation_metadata();
+    return {
+        widgetDimension(metadata.max_concurrent_scans_max),
+        optionsFrom(metadata.game_version_options),
+        optionsFrom(metadata.update_source_options),
+    };
+}
+
+bool GuiUserSettings::isAbsoluteUserPath(const QString& path)
+{
+    return classic::settings::user_settings_is_absolute_path(toStdString(path));
 }
 
 GuiUserSettingsCommitResult GuiUserSettings::commit(const QString& classicRoot, const QString& expectedRevision,

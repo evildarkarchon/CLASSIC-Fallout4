@@ -1,11 +1,46 @@
+#include "app/mainwindow.h"
+#include "app/pathdialog.h"
+#include "controllers/backupcontroller.h"
 #include "core/guiusersettings.h"
+#include "core/rust_qt_bridge.h"
+
+#include "classic_cxx_bridge/scangame.h"
 
 #include <QDir>
 #include <QFile>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
 #include <QTemporaryDir>
 #include <QtTest>
 
 namespace {
+
+/// Captures `qWarning` messages during a test scope and restores the prior handler on exit.
+struct ScopedQtWarningCapture {
+    inline static QStringList* activeWarnings = nullptr;
+    QtMessageHandler previous = nullptr;
+    QStringList warnings;
+
+    ScopedQtWarningCapture()
+    {
+        activeWarnings = &warnings;
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext&, const QString& msg) {
+            if (type == QtWarningMsg && activeWarnings != nullptr) {
+                activeWarnings->append(msg);
+            }
+        });
+    }
+
+    ~ScopedQtWarningCapture()
+    {
+        qInstallMessageHandler(previous);
+        activeWarnings = nullptr;
+    }
+
+    ScopedQtWarningCapture(const ScopedQtWarningCapture&) = delete;
+    ScopedQtWarningCapture& operator=(const ScopedQtWarningCapture&) = delete;
+};
 
 /// Writes one current-schema User Settings fixture into a temporary CLASSIC root.
 void writeSettings(const QString& root, const QByteArray& content)
@@ -114,6 +149,17 @@ private slots:
     void prepare_interactive_startup_leaves_degraded_documents_untouched_with_diagnostics();
     /// Unwritable missing root reports failed bootstrap diagnostics and falls back to published defaults.
     void prepare_interactive_startup_reports_failed_bootstrap_with_published_defaults_on_unwritable_root();
+    /// Validation metadata projects core limits and ordered Vocabulary options.
+    void validation_metadata_and_absolute_path_delegate_to_core_rules();
+    /// Single-pass first-run planner skips non-eligible settings without writing to disk.
+    void first_run_intake_planner_skips_non_eligible_settings_read_only();
+    /// Unified Qt intake dialog renders human labels, Detected badges, live XSE status, both-valid Save gating,
+    /// non-destructive Skip, and normalizes commits against saved existing_game_executable.
+    void unified_game_setup_intake_dialog_validates_live_and_commits_with_saved_exe();
+    /// MainWindow startup seeds BackupController with saved gameRoot even when first-run intake does not prompt.
+    void mainwindow_startup_seeds_backup_controller_game_root_without_intake_prompt();
+    /// MainWindow startup emits qWarning only for Warning logEntries and stays silent on Info entries.
+    void mainwindow_startup_logs_only_warning_startup_entries_via_qwarning();
 };
 
 void GuiUserSettingsTests::open_returns_every_gui_group_from_one_revision()
@@ -607,10 +653,10 @@ void GuiUserSettingsTests::prepare_interactive_startup_silently_bootstraps_fresh
 
     const auto first = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
 
-    QCOMPARE(first.migrationStatus, QStringLiteral("not_required"));
-    QVERIFY(first.migrationDiagnostics.empty());
-    QCOMPARE(first.bootstrapStatus, QStringLiteral("bootstrapped"));
-    QVERIFY(first.bootstrapDiagnostics.empty());
+    QCOMPARE(first.logEntries.size(), std::size_t{1});
+    QCOMPARE(first.logEntries.front().level, QStringLiteral("info"));
+    QCOMPARE(first.logEntries.front().message,
+             QStringLiteral("Silent Startup Bootstrap created canonical CLASSIC Settings.yaml"));
     QVERIFY(QFile::exists(settingsPath));
     QVERIFY(!QDir(root.filePath(QStringLiteral("CLASSIC Backup"))).exists());
     QCOMPARE(first.snapshot.classification, QStringLiteral("current"));
@@ -619,9 +665,7 @@ void GuiUserSettingsTests::prepare_interactive_startup_silently_bootstraps_fresh
     QVERIFY(first.snapshot.diagnostics.empty());
 
     const auto second = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
-    QCOMPARE(second.migrationStatus, QStringLiteral("not_required"));
-    QCOMPARE(second.bootstrapStatus, QStringLiteral("not_required"));
-    QVERIFY(second.bootstrapDiagnostics.empty());
+    QVERIFY(second.logEntries.empty());
     QCOMPARE(second.snapshot.revision, first.snapshot.revision);
 }
 
@@ -642,10 +686,10 @@ void GuiUserSettingsTests::prepare_interactive_startup_migrates_legacy_before_bo
 
         const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
 
-        QCOMPARE(outcome.migrationStatus, QStringLiteral("applied"));
-        QVERIFY(outcome.migrationDiagnostics.empty());
-        QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
-        QVERIFY(outcome.bootstrapDiagnostics.empty());
+        QCOMPARE(outcome.logEntries.size(), std::size_t{1});
+        QCOMPARE(outcome.logEntries.front().level, QStringLiteral("info"));
+        QCOMPARE(outcome.logEntries.front().message,
+                 QStringLiteral("Silent Startup Migration migrated User Settings to canonical layout"));
         QCOMPARE(outcome.snapshot.classification, QStringLiteral("current"));
         QCOMPARE(outcome.snapshot.commitEligibility, QStringLiteral("eligible"));
         QVERIFY(outcome.snapshot.revision.startsWith(QStringLiteral("sha256:")));
@@ -667,10 +711,10 @@ void GuiUserSettingsTests::prepare_interactive_startup_migrates_legacy_before_bo
 
         const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
 
-        QCOMPARE(outcome.migrationStatus, QStringLiteral("applied"));
-        QVERIFY(outcome.migrationDiagnostics.empty());
-        QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
-        QVERIFY(outcome.bootstrapDiagnostics.empty());
+        QCOMPARE(outcome.logEntries.size(), std::size_t{1});
+        QCOMPARE(outcome.logEntries.front().level, QStringLiteral("info"));
+        QCOMPARE(outcome.logEntries.front().message,
+                 QStringLiteral("Silent Startup Migration migrated User Settings to canonical layout"));
         QCOMPARE(outcome.snapshot.classification, QStringLiteral("current"));
         QCOMPARE(outcome.snapshot.commitEligibility, QStringLiteral("eligible"));
         QVERIFY(!outcome.snapshot.update.updateCheck);
@@ -704,10 +748,7 @@ void GuiUserSettingsTests::prepare_interactive_startup_leaves_degraded_documents
 
         const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(root.path());
 
-        QCOMPARE(outcome.migrationStatus, QStringLiteral("not_required"));
-        QVERIFY(outcome.migrationDiagnostics.empty());
-        QCOMPARE(outcome.bootstrapStatus, QStringLiteral("not_required"));
-        QVERIFY(outcome.bootstrapDiagnostics.empty());
+        QVERIFY(outcome.logEntries.empty());
         QCOMPARE(outcome.snapshot.classification, testCase.expectedClassification);
         QCOMPARE(outcome.snapshot.commitEligibility, QStringLiteral("blocked_untrusted"));
         QVERIFY(!outcome.snapshot.diagnostics.empty());
@@ -727,12 +768,9 @@ void GuiUserSettingsTests::
 
     const auto outcome = classic::gui::GuiUserSettings::prepareInteractiveStartup(nonexistent);
 
-    QCOMPARE(outcome.migrationStatus, QStringLiteral("not_required"));
-    QVERIFY(outcome.migrationDiagnostics.empty());
-    QCOMPARE(outcome.bootstrapStatus, QStringLiteral("failed"));
-    QCOMPARE(outcome.bootstrapDiagnostics.size(), std::size_t{1});
-    QVERIFY(!outcome.bootstrapDiagnostics.front().code.isEmpty());
-    QVERIFY(!outcome.bootstrapDiagnostics.front().message.isEmpty());
+    QCOMPARE(outcome.logEntries.size(), std::size_t{1});
+    QCOMPARE(outcome.logEntries.front().level, QStringLiteral("warning"));
+    QVERIFY(outcome.logEntries.front().message.startsWith(QStringLiteral("User Settings bootstrap failed [")));
     QVERIFY(!QDir(nonexistent).exists());
 
     const auto defaults = classic::gui::GuiUserSettings::publishedDefaults();
@@ -740,6 +778,398 @@ void GuiUserSettingsTests::
     QCOMPARE(outcome.snapshot.revision, QStringLiteral("missing"));
     QCOMPARE(outcome.snapshot.update.updateCheck, defaults.update.updateCheck);
     QCOMPARE(outcome.snapshot.frontend.autoSwitchAfterScan, defaults.frontend.autoSwitchAfterScan);
+}
+
+void GuiUserSettingsTests::validation_metadata_and_absolute_path_delegate_to_core_rules()
+{
+    const auto metadata = classic::gui::GuiUserSettings::validationMetadata();
+    QCOMPARE(metadata.maxConcurrentScansMax, 32);
+
+    QStringList gameVersionTokens;
+    QStringList gameVersionLabels;
+    for (const auto& option : metadata.gameVersionOptions) {
+        gameVersionTokens.append(option.token);
+        gameVersionLabels.append(option.label);
+    }
+    QCOMPARE(gameVersionTokens, QStringList({QStringLiteral("auto"), QStringLiteral("Original"),
+                                             QStringLiteral("NextGen"), QStringLiteral("AnniversaryEdition"),
+                                             QStringLiteral("VR")}));
+    QCOMPARE(gameVersionLabels, QStringList({QStringLiteral("Auto"), QStringLiteral("Original"),
+                                             QStringLiteral("NextGen"), QStringLiteral("AnniversaryEdition"),
+                                             QStringLiteral("VR")}));
+
+    QStringList updateSourceTokens;
+    QStringList updateSourceLabels;
+    for (const auto& option : metadata.updateSourceOptions) {
+        updateSourceTokens.append(option.token);
+        updateSourceLabels.append(option.label);
+    }
+    QCOMPARE(updateSourceTokens, QStringList({QStringLiteral("GitHub"), QStringLiteral("Both")}));
+    QCOMPARE(updateSourceLabels, QStringList({QStringLiteral("GitHub"), QStringLiteral("Both")}));
+
+    QVERIFY(classic::gui::GuiUserSettings::isAbsoluteUserPath(
+        QStringLiteral("/home/deck/.local/share/Steam/steamapps/compatdata/377160/pfx/drive_c/Unsolved")));
+    QVERIFY(classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("C:/CLASSIC/Unsolved")));
+    QVERIFY(classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("D:\\CLASSIC\\Unsolved")));
+    QVERIFY(classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("\\\\fileserver\\share\\Unsolved")));
+    QVERIFY(classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("//fileserver/share/Unsolved")));
+    QVERIFY(!classic::gui::GuiUserSettings::isAbsoluteUserPath(QString()));
+    QVERIFY(!classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("relative/unsolved")));
+    QVERIFY(!classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("C:relative/unsolved")));
+    QVERIFY(!classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("\\single-backslash")));
+}
+
+namespace {
+
+/// Creates a QTemporaryDir outside Windows %TEMP% (AppData\Local\Temp) so
+/// core restricted-system-path checks treat fixture directories as valid game/docs folders.
+QString makeNonRestrictedTempBase()
+{
+    const QString base = QDir::cleanPath(QStringLiteral(QT_TESTCASE_SOURCEDIR "/../../target/tmp-gui-intake-tests"));
+    QDir().mkpath(base);
+    return base;
+}
+
+class TestableGameSetupIntakeDialog final : public GameSetupIntakeDialog {
+public:
+    explicit TestableGameSetupIntakeDialog(const classic::scangame::FirstRunGameSetupIntakePlanDto& plan)
+        : GameSetupIntakeDialog(plan, nullptr)
+    {
+    }
+
+    QString nextSelectedFolder;
+
+protected:
+    QString selectFolder(const QString& /*caption*/, const QString& /*currentDir*/) override
+    {
+        return nextSelectedFolder;
+    }
+};
+
+} // namespace
+
+void GuiUserSettingsTests::first_run_intake_planner_skips_non_eligible_settings_read_only()
+{
+    const QString base = makeNonRestrictedTempBase();
+
+    // BlockedUntrusted (malformed YAML) -> should_prompt == false, untouched bytes.
+    QTemporaryDir malformedRoot(base + QStringLiteral("/malformed-XXXXXX"));
+    QVERIFY(malformedRoot.isValid());
+    const QByteArray malformedBytes = QByteArrayLiteral("CLASSIC_Settings: [\n");
+    writeSettings(malformedRoot.path(), malformedBytes);
+
+    const auto malformedPlan =
+        classic::scangame::plan_first_run_game_setup_intake(classic::toRustString(malformedRoot.path()));
+    QVERIFY(!malformedPlan.should_prompt);
+    QVERIFY(malformedPlan.base_revision.empty());
+    {
+        QFile file(malformedRoot.filePath(QStringLiteral("CLASSIC Settings.yaml")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), malformedBytes);
+    }
+
+    // RequiresMigration (legacy unversioned YAML) -> should_prompt == false, untouched bytes.
+    QTemporaryDir legacyRoot(base + QStringLiteral("/legacy-XXXXXX"));
+    QVERIFY(legacyRoot.isValid());
+    const QByteArray legacyBytes = QByteArrayLiteral("CLASSIC_Settings:\n  Managed Game: Fallout4\n");
+    writeSettings(legacyRoot.path(), legacyBytes);
+
+    const auto legacyPlan =
+        classic::scangame::plan_first_run_game_setup_intake(classic::toRustString(legacyRoot.path()));
+    QVERIFY(!legacyPlan.should_prompt);
+    QVERIFY(legacyPlan.base_revision.empty());
+    {
+        QFile file(legacyRoot.filePath(QStringLiteral("CLASSIC Settings.yaml")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), legacyBytes);
+    }
+}
+
+void GuiUserSettingsTests::unified_game_setup_intake_dialog_validates_live_and_commits_with_saved_exe()
+{
+    const QString base = makeNonRestrictedTempBase();
+    QTemporaryDir root(base + QStringLiteral("/intake-XXXXXX"));
+    QVERIFY(root.isValid());
+
+    const QString gameDir = root.filePath(QStringLiteral("Fallout4"));
+    const QString docsDir = root.filePath(QStringLiteral("MyGamesFallout4"));
+    const QString restrictedDocs = root.filePath(QStringLiteral("AppData/Fallout4"));
+    QVERIFY(QDir().mkpath(gameDir));
+    QVERIFY(QDir().mkpath(docsDir));
+    QVERIFY(QDir().mkpath(restrictedDocs));
+
+    // Seed a custom saved Game EXE Path inside gameDir, omit Game Folder Path (so core proposes
+    // gameDir from the saved exe), and point Documents Folder Path at an existing restricted dir
+    // (deterministic on any host without triggering host DocsPathFinder auto-detection, while
+    // failing initial_validation so Save starts disabled).
+    const QString customExe = gameDir + QStringLiteral("/Fallout4Custom.exe");
+    {
+        QFile exe(customExe);
+        QVERIFY(exe.open(QIODevice::WriteOnly));
+        exe.write("stub");
+    }
+    const QByteArray initialYaml =
+        QStringLiteral("schema_version: \"1.0\"\n"
+                       "CLASSIC_Settings:\n"
+                       "  Managed Game: Fallout4\n"
+                       "  Game Version: Original\n"
+                       "  Game EXE Path: '%1'\n"
+                       "  Documents Folder Path: '%2'\n")
+            .arg(customExe, restrictedDocs)
+            .toUtf8();
+    writeSettings(root.path(), initialYaml);
+
+    const auto plan = classic::scangame::plan_first_run_game_setup_intake(classic::toRustString(root.path()));
+    QVERIFY(plan.should_prompt);
+    QVERIFY(!plan.base_revision.empty());
+    QCOMPARE(classic::toQString(plan.managed_game), QStringLiteral("Fallout4"));
+    QCOMPARE(classic::toQString(plan.game_display_name), QStringLiteral("Fallout 4"));
+    QCOMPARE(classic::toQString(plan.selected_game_version), QStringLiteral("Original"));
+    QCOMPARE(QDir::cleanPath(classic::toQString(plan.existing_game_executable)), QDir::cleanPath(customExe));
+    QCOMPARE(classic::toQString(plan.xse_name), QStringLiteral("F4SE"));
+    QCOMPARE(classic::toQString(plan.xse_loader_name), QStringLiteral("f4se_loader.exe"));
+    QVERIFY(!plan.xse_loader_found);
+    QVERIFY(plan.game_root_proposed);
+    QVERIFY(!plan.docs_root_proposed);
+    QVERIFY(plan.game_root_error.empty());
+    QVERIFY(classic::toQString(plan.docs_root_error).contains(QStringLiteral("restricted")));
+
+    // Planning must stay strictly read-only.
+    {
+        QFile file(root.filePath(QStringLiteral("CLASSIC Settings.yaml")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), initialYaml);
+    }
+
+    // Skip for Now rejects non-destructively without touching User Settings.
+    {
+        TestableGameSetupIntakeDialog skipDialog(plan);
+        auto* skipBtn = skipDialog.findChild<QPushButton*>(QStringLiteral("skipButton"));
+        QVERIFY(skipBtn);
+        QTest::mouseClick(skipBtn, Qt::LeftButton);
+        QCOMPARE(skipDialog.result(), static_cast<int>(QDialog::Rejected));
+        QFile file(root.filePath(QStringLiteral("CLASSIC Settings.yaml")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), initialYaml);
+    }
+
+    TestableGameSetupIntakeDialog dialog(plan);
+
+    // Human-facing labels only: no raw Vocabulary Tokens anywhere in dialog labels.
+    bool sawGameFolderLabel = false;
+    bool sawDocsFolderLabel = false;
+    for (const auto* label : dialog.findChildren<QLabel*>()) {
+        const QString text = label->text();
+        QVERIFY2(!text.contains(QStringLiteral("game_root")), qPrintable(text));
+        QVERIFY2(!text.contains(QStringLiteral("docs_root")), qPrintable(text));
+        if (text == QStringLiteral("Game Folder")) {
+            sawGameFolderLabel = true;
+        }
+        if (text == QStringLiteral("Documents Folder")) {
+            sawDocsFolderLabel = true;
+        }
+    }
+    QVERIFY(sawGameFolderLabel);
+    QVERIFY(sawDocsFolderLabel);
+
+    auto* gameBadge = dialog.findChild<QLabel*>(QStringLiteral("gameDetectedBadge"));
+    auto* docsBadge = dialog.findChild<QLabel*>(QStringLiteral("docsDetectedBadge"));
+    auto* gameEdit = dialog.findChild<QLineEdit*>(QStringLiteral("gameFolderEdit"));
+    auto* docsEdit = dialog.findChild<QLineEdit*>(QStringLiteral("docsFolderEdit"));
+    auto* gameErr = dialog.findChild<QLabel*>(QStringLiteral("gameFolderError"));
+    auto* docsErr = dialog.findChild<QLabel*>(QStringLiteral("docsFolderError"));
+    auto* xseStatus = dialog.findChild<QLabel*>(QStringLiteral("xseLoaderStatus"));
+    auto* browseDocsBtn = dialog.findChild<QPushButton*>(QStringLiteral("browseDocsButton"));
+    auto* saveBtn = dialog.findChild<QPushButton*>(QStringLiteral("saveButton"));
+    QVERIFY(gameBadge && docsBadge && gameEdit && docsEdit && gameErr && docsErr && xseStatus && browseDocsBtn &&
+            saveBtn);
+
+    // Initial state: Game Detected badge shown, Docs badge hidden, Save disabled until both valid.
+    QVERIFY(!gameBadge->isHidden());
+    QVERIFY(docsBadge->isHidden());
+    QVERIFY(gameErr->isHidden());
+    QVERIFY(!docsErr->isHidden());
+    QVERIFY(docsErr->text().contains(QStringLiteral("restricted")));
+    QVERIFY(!dialog.canSave());
+    QVERIFY(!saveBtn->isEnabled());
+    QCOMPARE(xseStatus->text(), QStringLiteral("Expected XSE loader: f4se_loader.exe (F4SE)"));
+
+    // Live validation: non-existent Docs folder stays rejected and keeps Save disabled.
+    docsEdit->setText(root.filePath(QStringLiteral("MissingDocs")));
+    QVERIFY(!docsErr->isHidden());
+    QVERIFY(!dialog.canSave());
+    QVERIFY(!saveBtn->isEnabled());
+
+    // Place f4se_loader.exe inside gameDir and re-trigger edit -> live XSE status updates to found,
+    // and editing Game Folder clears its Detected badge.
+    {
+        QFile loader(gameDir + QStringLiteral("/f4se_loader.exe"));
+        QVERIFY(loader.open(QIODevice::WriteOnly));
+        loader.write("stub");
+    }
+    gameEdit->setText(gameDir + QStringLiteral(" "));
+    QVERIFY(gameBadge->isHidden());
+    QCOMPARE(xseStatus->text(),
+             QStringLiteral("Expected XSE loader: f4se_loader.exe (F4SE) — found in selected folder"));
+    QVERIFY(!dialog.canSave()); // Docs is still missing.
+
+    // Browse seam selects valid Docs folder -> inline error clears and Save becomes enabled.
+    dialog.nextSelectedFolder = docsDir;
+    QTest::mouseClick(browseDocsBtn, Qt::LeftButton);
+    QVERIFY(docsErr->isHidden());
+    QVERIFY(dialog.canSave());
+    QVERIFY(saveBtn->isEnabled());
+
+    // Clicking Save Setup Paths accepts the dialog.
+    QTest::mouseClick(saveBtn, Qt::LeftButton);
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Accepted));
+
+    // Normalizing against plan.existing_game_executable preserves Fallout4Custom.exe and syncs ini_folder,
+    // and committing against plan.base_revision succeeds in one atomic update.
+    const auto normalized = classic::scangame::normalize_accepted_game_setup_paths(
+        plan.managed_game, plan.selected_game_version, classic::toRustString(dialog.gamePath()),
+        classic::toRustString(dialog.docsPath()), plan.existing_game_executable);
+    QCOMPARE(QDir::cleanPath(classic::toQString(normalized.game_executable)), QDir::cleanPath(customExe));
+    QCOMPARE(QDir::cleanPath(classic::toQString(normalized.documents_root)), QDir::cleanPath(docsDir));
+    QCOMPARE(QDir::cleanPath(classic::toQString(normalized.ini_folder)), QDir::cleanPath(docsDir));
+
+    classic::gui::GuiUserSettingsChanges changes;
+    changes.gameRoot = {true, classic::toQString(normalized.game_root)};
+    changes.gameExecutable = {true, classic::toQString(normalized.game_executable)};
+    changes.documentsRoot = {true, classic::toQString(normalized.documents_root)};
+    changes.iniFolder = {true, classic::toQString(normalized.ini_folder)};
+
+    const auto committed =
+        classic::gui::GuiUserSettings::commit(root.path(), classic::toQString(plan.base_revision), changes);
+    QCOMPARE(committed.status, QStringLiteral("committed"));
+
+    const auto reopened = classic::gui::GuiUserSettings::open(root.path());
+    QCOMPARE(QDir::cleanPath(reopened.gameSetup.gameRoot.value_or(QString())), QDir::cleanPath(gameDir));
+    QCOMPARE(QDir::cleanPath(reopened.gameSetup.gameExecutable.value_or(QString())), QDir::cleanPath(customExe));
+    QCOMPARE(QDir::cleanPath(reopened.gameSetup.documentsRoot.value_or(QString())), QDir::cleanPath(docsDir));
+
+    // After committing valid folders, re-running the planner returns should_prompt == false.
+    const auto afterPlan = classic::scangame::plan_first_run_game_setup_intake(classic::toRustString(root.path()));
+    QVERIFY(!afterPlan.should_prompt);
+}
+
+void GuiUserSettingsTests::mainwindow_startup_seeds_backup_controller_game_root_without_intake_prompt()
+{
+    const QString base = makeNonRestrictedTempBase();
+    QTemporaryDir root(base + QStringLiteral("/mw-backup-XXXXXX"));
+    QVERIFY(root.isValid());
+
+    const QString gameDir = root.filePath(QStringLiteral("Starfield"));
+    const QString docsDir = root.filePath(QStringLiteral("StarfieldDocs"));
+    const QString exePath = gameDir + QStringLiteral("/Starfield.exe");
+    QVERIFY(QDir().mkpath(root.filePath(QStringLiteral("CLASSIC Data"))));
+    QVERIFY(QDir().mkpath(gameDir));
+    QVERIFY(QDir().mkpath(docsDir));
+    {
+        QFile exe(exePath);
+        QVERIFY(exe.open(QIODevice::WriteOnly));
+        exe.write("stub");
+    }
+
+    const QByteArray yaml =
+        QStringLiteral("schema_version: \"1.0\"\n"
+                       "CLASSIC_Settings:\n"
+                       "  Update Check: false\n"
+                       "  Managed Game: Starfield\n"
+                       "  Game Version: Original\n"
+                       "  Game Folder Path: '%1'\n"
+                       "  Game EXE Path: '%2'\n"
+                       "  Documents Folder Path: '%3'\n")
+            .arg(gameDir, exePath, docsDir)
+            .toUtf8();
+    writeSettings(root.path(), yaml);
+
+    // Confirm first-run intake does not prompt for this fixture.
+    const auto plan = classic::scangame::plan_first_run_game_setup_intake(classic::toRustString(root.path()));
+    QVERIFY(!plan.should_prompt);
+
+    // Full startup (`runStartup = true`): BackupController must still receive saved gameRoot.
+    {
+        MainWindow window(nullptr, root.path(), /*runStartup=*/true);
+        auto* backupController = window.findChild<BackupController*>();
+        QVERIFY(backupController);
+        QCOMPARE(QDir::cleanPath(backupController->gameRoot()), QDir::cleanPath(gameDir));
+    }
+
+    // Without running checkFirstRunPaths (same post-init state as Skip/Cancel): BackupController is already seeded.
+    {
+        MainWindow window(nullptr, root.path(), /*runStartup=*/false);
+        auto* backupController = window.findChild<BackupController*>();
+        QVERIFY(backupController);
+        QCOMPARE(QDir::cleanPath(backupController->gameRoot()), QDir::cleanPath(gameDir));
+    }
+}
+
+void GuiUserSettingsTests::mainwindow_startup_logs_only_warning_startup_entries_via_qwarning()
+{
+    auto hasStartupWarning = [](const QStringList& warnings, const QString& prefix) {
+        for (const QString& line : warnings) {
+            if (line.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // Info-only bootstrap and clean migration stay silent on qWarning.
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        ScopedQtWarningCapture capture;
+        MainWindow window(nullptr, root.path(), false);
+        QVERIFY(!hasStartupWarning(capture.warnings, QStringLiteral("Silent Startup")));
+        QVERIFY(!hasStartupWarning(capture.warnings, QStringLiteral("User Settings bootstrap")));
+        QVERIFY(!hasStartupWarning(capture.warnings, QStringLiteral("User Settings migration")));
+    }
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        writeSettings(root.path(), QByteArrayLiteral("fcx_mode: true\nupdate_check: false\n"));
+        ScopedQtWarningCapture capture;
+        MainWindow window(nullptr, root.path(), false);
+        QVERIFY(!hasStartupWarning(capture.warnings, QStringLiteral("Silent Startup")));
+        QVERIFY(!hasStartupWarning(capture.warnings, QStringLiteral("User Settings migration")));
+    }
+
+    // Failed bootstrap emits the core Warning log entry via qWarning.
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString nonexistent = root.filePath(QStringLiteral("missing-startup-root"));
+        ScopedQtWarningCapture capture;
+        MainWindow window(nullptr, nonexistent, false);
+        QVERIFY2(hasStartupWarning(capture.warnings, QStringLiteral("User Settings bootstrap failed [")),
+                 qPrintable(QStringLiteral("Expected bootstrap failure qWarning, got: ") +
+                            capture.warnings.join(QStringLiteral(" | "))));
+    }
+
+    // Failed migration emits the core Warning log entry via qWarning.
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QVERIFY(QDir(root.path()).mkpath(QStringLiteral("CLASSIC Data")));
+        {
+            QFile legacy(root.filePath(QStringLiteral("CLASSIC Data/CLASSIC Settings.yaml")));
+            QVERIFY(legacy.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            const QByteArray content = completeSettings();
+            QCOMPARE(legacy.write(content), content.size());
+        }
+        {
+            QFile blocker(root.filePath(QStringLiteral("CLASSIC Backup")));
+            QVERIFY(blocker.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QVERIFY(blocker.write("blocking file") > 0);
+        }
+        ScopedQtWarningCapture capture;
+        MainWindow window(nullptr, root.path(), false);
+        QVERIFY2(hasStartupWarning(capture.warnings, QStringLiteral("User Settings migration failed [")),
+                 qPrintable(QStringLiteral("Expected migration failure qWarning, got: ") +
+                            capture.warnings.join(QStringLiteral(" | "))));
+    }
 }
 
 #include "test_suite_registry.h"

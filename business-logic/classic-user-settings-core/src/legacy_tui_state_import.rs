@@ -2,8 +2,8 @@
 
 use crate::commit::{PublicationErrorCodes, acquire_commit_lock, format_publication_error};
 use crate::{
-    CommitEligibility, DocumentClassification, Revision, UserSettings, UserSettingsCommitOutcome,
-    UserSettingsUpdate, UserSettingsUpdatePreview,
+    CommitEligibility, DocumentClassification, Revision, TUI_ACTIVE_TAB_MAX, UserSettings,
+    UserSettingsCommitOutcome, UserSettingsUpdate, UserSettingsUpdatePreview,
 };
 use classic_durable_publication as durable_publication;
 use serde_json::Value;
@@ -437,11 +437,13 @@ fn parse_legacy_state(bytes: &[u8]) -> Result<LegacyTuiState, LegacyTuiStateImpo
         .get("active_tab")
         .and_then(Value::as_u64)
         .and_then(|value| u8::try_from(value).ok())
-        .filter(|value| *value <= 3)
+        .filter(|value| *value <= TUI_ACTIVE_TAB_MAX)
         .ok_or_else(|| {
             LegacyTuiStateImportError::new(
                 "legacy_tui_state_active_tab_invalid",
-                "legacy TUI active_tab must be an integer from 0 through 3",
+                format!(
+                    "legacy TUI active_tab must be an integer from 0 through {TUI_ACTIVE_TAB_MAX}"
+                ),
             )
         })?;
     let results_panel_width = object

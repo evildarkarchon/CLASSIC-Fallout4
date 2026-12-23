@@ -113,8 +113,13 @@ pub(crate) fn aliased_optional_absolute_path_preference(
     }
 }
 
-/// Accepts native, Unix/Proton, Windows drive, and UNC absolute paths on every platform.
-pub(crate) fn is_absolute_user_path(path: &str) -> bool {
+/// Returns whether `path` is a supported absolute User Settings path.
+///
+/// Accepts native, Unix/Proton leading `/`, Windows drive (`X:/`, `X:\`), and UNC (`\\`, `//`)
+/// paths on every build platform so User Settings documents remain valid when edited or inspected
+/// off-device.
+#[must_use]
+pub fn is_absolute_user_path(path: &str) -> bool {
     let bytes = path.as_bytes();
     std::path::Path::new(path).is_absolute()
         // User Settings may be inspected off-device, so Unix/Proton paths must
@@ -179,3 +184,6 @@ fn push_optional_path_diagnostic(
         OptionalPathNode::Missing | OptionalPathNode::Valid(_) => {}
     }
 }
+
+#[rustfmt::skip]
+#[cfg(test)] #[path = "preference_tests.rs"] mod tests;

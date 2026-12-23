@@ -486,13 +486,27 @@ fn view_bottom_status_bar<'a>(
             }
             bar = bar.push(cancel_btn);
         }
-    } else if scan_ws.latest_scan_summary().is_some() {
-        bar = bar.push(
-            button(text("View Scan Summary").font(theme::INTER_BOLD).size(11))
+    } else {
+        if scan_ws.latest_game_setup_summary().is_some() {
+            bar = bar.push(
+                button(
+                    text("View Game Setup Report")
+                        .font(theme::INTER_BOLD)
+                        .size(11),
+                )
                 .padding([4, 10])
                 .style(theme::pill_button)
-                .on_press(Message::Scan(scan::Message::OpenLatestScanSummary)),
-        );
+                .on_press(Message::Scan(scan::Message::OpenLatestGameSetupSummary)),
+            );
+        }
+        if scan_ws.latest_scan_summary().is_some() {
+            bar = bar.push(
+                button(text("View Scan Summary").font(theme::INTER_BOLD).size(11))
+                    .padding([4, 10])
+                    .style(theme::pill_button)
+                    .on_press(Message::Scan(scan::Message::OpenLatestScanSummary)),
+            );
+        }
     }
 
     if let Some(feedback) = &shell.clipboard_feedback {

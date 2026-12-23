@@ -101,10 +101,11 @@ struct ScanRunDisplaySegmentPresentation {
 ///
 /// `severity` says how gravely the line should read. It names no colour: mapping it onto a palette
 /// is this frontend's own choice, which is why the same line reads plain in the native CLI and
-/// coloured here.
+/// coloured here. `plainText` carries Rust's pre-projected full plain-text line verbatim.
 struct ScanRunDisplayLinePresentation {
     classic::scanner::ScanRunDisplaySeverity severity = classic::scanner::ScanRunDisplaySeverity::Info;
     QVector<ScanRunDisplaySegmentPresentation> segments;
+    QString plainText;
 };
 
 /// Presentation-ready projection of one discovery-ordered per-log outcome.
@@ -210,6 +211,9 @@ struct ScanRunTerminalPresentation {
     ScanRunTerminalKind kind = ScanRunTerminalKind::InfrastructureError;
     QVector<ScanRunDisplayLinePresentation> displayLines;
     QVector<ScanRunDisplayLinePresentation> setupDisplayLines;
+    /// Compact single-row terminal headline pre-projected by Rust (`execution.headline`) for the
+    /// status bar, with filename-shortened paths and leading sentence-casing.
+    QString headline;
     QString message;
     QString richText;
     QString setupDetails;
@@ -245,15 +249,6 @@ QVector<ScanRunDisplayLinePresentation> presentScanRunDisplayLines(
 /// coloured here. Values are the dark theme's, so a run reads like the rest of the window.
 QString scanRunSeverityColor(classic::scanner::ScanRunDisplaySeverity severity);
 
-/// Concatenates one display line's segments into plain text, in the order Rust put them in.
-///
-/// Exposed for the renderer-conformance test, which asserts ordering and the count's noun without
-/// re-pinning wording `classic-scan-presentation` already pins once.
-QString renderScanRunDisplayLineAsPlainText(const ScanRunDisplayLinePresentation& line);
-
-/// Joins every line's plain text with newlines, preserving Rust's line order.
-QString renderScanRunDisplayLinesAsPlainText(const QVector<ScanRunDisplayLinePresentation>& lines);
-
 /// Concatenates one display line's segments into rich text, in the order Rust put them in.
 ///
 /// Per-kind styling is this frontend's whole contribution: a `Path` becomes an actionable
@@ -262,11 +257,15 @@ QString renderScanRunDisplayLinesAsPlainText(const QVector<ScanRunDisplayLinePre
 /// a whole takes its severity's colour. No segment's words are changed, and a `Label` is rendered
 /// exactly as handed over rather than looked up again.
 ///
-/// Exposed for the renderer-conformance test for the same reason as the plain-text renderer.
+/// Exposed for the renderer-conformance test so segment order, count nouns, path anchors, and
+/// severity colours remain pinned independently of full execution envelopes.
 QString renderScanRunDisplayLineAsRichText(const ScanRunDisplayLinePresentation& line);
 
 /// Joins every line's rich text with `<br>`, preserving Rust's line order.
 QString renderScanRunDisplayLinesAsRichText(const QVector<ScanRunDisplayLinePresentation>& lines);
+
+/// Joins Rust's pre-projected per-line `plainText` fields with newlines, preserving line order.
+QString joinDisplayLinePlainText(const QVector<ScanRunDisplayLinePresentation>& lines);
 
 /// Renders Rust's pre-selected actionable Installed YAML Data warning lines under the GUI's bold
 /// warning header, or returns an empty string when `warningDisplayLines` is empty.

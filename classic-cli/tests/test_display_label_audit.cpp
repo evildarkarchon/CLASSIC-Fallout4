@@ -523,15 +523,19 @@ TEST_CASE("Every CLI Display Label arrives inside a rendered display line", "[di
         CHECK(source.find(rendered.label_accessor) == std::string::npos);
     }
 
-    // The positive half, moved down one level: the renderer must read every
-    // segment kind, because a `Label` it fails to handle is a Display Label that
-    // crossed the bridge and was then silently dropped. Checking all six rather
-    // than just `Label` costs nothing and catches the same mistake for a path or
-    // a count.
-    for (const auto& kind : {"Text", "Label", "Count", "Path", "Name", "Emphasis"}) {
-        INFO("src/scan_run_cli.cpp never reads ScanRunDisplaySegmentKind::"
-             << kind << ", so a segment of that kind would be rendered as something else or not at all");
-        CHECK(source.find(std::string("ScanRunDisplaySegmentKind::") + kind) != std::string::npos);
+    // The positive half: the CLI consumes Rust's pre-projected `plain_text` and
+    // `description_plain` directly instead of re-flattening `ScanRunDisplaySegment` payloads in
+    // C++, while routing every severity variant onto stdout or stderr.
+    INFO("src/scan_run_cli.cpp must consume pre-projected line.plain_text directly");
+    CHECK(source.find(".plain_text") != std::string::npos);
+    INFO("src/scan_run_cli.cpp must consume pre-projected description.description_plain directly");
+    CHECK(source.find(".description_plain") != std::string::npos);
+    INFO("src/scan_run_cli.cpp must not re-flatten ScanRunDisplaySegmentKind payloads in C++");
+    CHECK(source.find("ScanRunDisplaySegmentKind::") == std::string::npos);
+    for (const auto& severity : {"Info", "Notice", "Warning", "Failure", "Success"}) {
+        INFO("src/scan_run_cli.cpp never reads ScanRunDisplaySeverity::"
+             << severity << ", so a line of that severity would not be routed deliberately");
+        CHECK(source.find(std::string("ScanRunDisplaySeverity::") + severity) != std::string::npos);
     }
 }
 
@@ -566,6 +570,9 @@ TEST_CASE("The shared deny-list is readable and not empty", "[display-label][aud
     CHECK(phrases.size() >= 10);
     CHECK(std::find(phrases.begin(), phrases.end(), "Crash Log Scan Run failed during") != phrases.end());
     CHECK(std::find(phrases.begin(), phrases.end(), "FCX setup:") != phrases.end());
+    CHECK(std::find(phrases.begin(), phrases.end(), "Game files scan completed:") != phrases.end());
+    CHECK(std::find(phrases.begin(), phrases.end(), "Game Files scan finished (") != phrases.end());
+    CHECK(std::find(phrases.begin(), phrases.end(), "Game Files scan complete (") != phrases.end());
 
     // No constraint on an entry's shape is asserted any more, and that is
     // deliberate. An earlier version required each entry to contain a space,
@@ -596,6 +603,14 @@ TEST_CASE("The phrase detector catches the drift it exists for", "[display-label
         CHECK(setup_drift.find("FCX setup:") != std::string::npos);
         CHECK(setup_drift.find("Proposed {} path:") != std::string::npos);
         CHECK(setup_drift.find("Required action:") != std::string::npos);
+
+        const std::string game_setup_drift = string_literals(
+            "const auto a = \"Game files scan completed: 2 checks\";\n"
+            "const auto b = \"Game Files scan finished (2 checks)\";\n"
+            "const auto c = \"Game Files scan complete (2 checks)\";\n");
+        CHECK(game_setup_drift.find("Game files scan completed:") != std::string::npos);
+        CHECK(game_setup_drift.find("Game Files scan finished (") != std::string::npos);
+        CHECK(game_setup_drift.find("Game Files scan complete (") != std::string::npos);
     }
 
     SECTION("a comment describing the drift is documentation, not the drift") {

@@ -4,6 +4,7 @@
 //! not a tree: grouping, sections, and collapsibility are Display Layout and belong to the
 //! frontend, which composes them from lines.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 /// How a display line should read in severity terms.
@@ -78,6 +79,131 @@ impl DisplayLine {
     pub(crate) const fn new(severity: DisplaySeverity, segments: Vec<DisplaySegment>) -> Self {
         Self { severity, segments }
     }
+
+    /// Projects this line into full plain text in segment order.
+    ///
+    /// Renders `Count` segments as `"{value} {noun}"`, keeps `Path` segments whole and
+    /// untruncated, preserves exact casing, and skips empty segment payloads so no leading,
+    /// trailing, or doubled spaces are emitted.
+    #[must_use]
+    pub fn plain_text(&self) -> String {
+        format_segments_plain(&self.segments)
+    }
+
+    /// Projects this line into compact single-row status text.
+    ///
+    /// Shortens `Path` segments to their non-empty `file_name()` (falling back to
+    /// `path.display()` when `file_name()` is absent or empty), skips empty segment payloads,
+    /// and sentence-cases the leading character.
+    #[must_use]
+    pub fn status_text(&self) -> String {
+        sentence_case(&join_segments(&self.segments, true))
+    }
+}
+
+/// Concatenates a bare slice of [`DisplaySegment`]s in order into full plain text.
+///
+/// Renders `Text`, `Label`, `Name`, and `Emphasis` verbatim, `Count` as `"{value} {noun}"`,
+/// and `Path` untruncated via `path.display()`. Empty rendered payloads are skipped so segments
+/// never introduce leading, trailing, or doubled spaces.
+#[must_use]
+pub fn format_segments_plain(segments: &[DisplaySegment]) -> String {
+    join_segments(segments, false)
+}
+
+/// Projects a sequence of [`DisplayLine`]s into newline-separated full plain text.
+///
+/// Each line is rendered via [`DisplayLine::plain_text`], preserving core's line order,
+/// untruncated paths, and exact casing.
+#[must_use]
+pub fn format_lines_plain(lines: &[DisplayLine]) -> String {
+    lines
+        .iter()
+        .map(DisplayLine::plain_text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Projects a rendered event's [`DisplayLine`]s onto one compact single-row status string.
+///
+/// Each non-empty line is rendered with filename-shortened paths (falling back to
+/// `path.display()` when `file_name()` is absent or empty) and empty segment payloads skipped,
+/// joined with `" - "`, and sentence-cased on the leading character.
+#[must_use]
+pub fn format_event_status(lines: &[DisplayLine]) -> String {
+    let mut joined = String::new();
+    for line in lines {
+        let rendered = join_segments(&line.segments, true);
+        if rendered.is_empty() {
+            continue;
+        }
+        if !joined.is_empty() {
+            joined.push_str(" - ");
+        }
+        joined.push_str(&rendered);
+    }
+    sentence_case(&joined)
+}
+
+/// Extracts the leading compact single-row headline from a rendered result or failure.
+///
+/// Projects the first line via [`DisplayLine::status_text`], returning an empty string when
+/// `lines` is empty.
+#[must_use]
+pub fn format_headline(lines: &[DisplayLine]) -> String {
+    lines
+        .first()
+        .map(DisplayLine::status_text)
+        .unwrap_or_default()
+}
+
+/// Renders one segment's payload, optionally shortening `Path` segments to their filename.
+fn render_segment(segment: &DisplaySegment, shorten_paths: bool) -> Cow<'_, str> {
+    match segment {
+        DisplaySegment::Text(text) | DisplaySegment::Label(text) => Cow::Borrowed(text),
+        DisplaySegment::Count { value, noun } => Cow::Owned(format!("{value} {noun}")),
+        DisplaySegment::Path(path) => {
+            if shorten_paths {
+                let compact = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| path.display().to_string());
+                Cow::Owned(compact)
+            } else {
+                Cow::Owned(path.display().to_string())
+            }
+        }
+        DisplaySegment::Name(name) | DisplaySegment::Emphasis(name) => Cow::Borrowed(name.as_str()),
+    }
+}
+
+/// Concatenates rendered segment payloads with single spaces, skipping empty payloads.
+fn join_segments(segments: &[DisplaySegment], shorten_paths: bool) -> String {
+    let mut out = String::new();
+    for segment in segments {
+        let rendered = render_segment(segment, shorten_paths);
+        if rendered.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&rendered);
+    }
+    out
+}
+
+/// Upper-cases the first Unicode scalar value of `input`, leaving the rest unchanged.
+fn sentence_case(input: &str) -> String {
+    let mut chars = input.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut out = String::with_capacity(input.len());
+    out.extend(first.to_uppercase());
+    out.push_str(chars.as_str());
+    out
 }
 
 /// A noun in both grammatical numbers, so a count can never disagree with the word beside it.
@@ -139,3 +265,7 @@ pub(crate) const fn count(value: u64, noun: CountedNoun) -> DisplaySegment {
 pub(crate) const fn count_usize(value: usize, noun: CountedNoun) -> DisplaySegment {
     count(value as u64, noun)
 }
+
+#[cfg(test)]
+#[path = "display_tests.rs"]
+mod tests;

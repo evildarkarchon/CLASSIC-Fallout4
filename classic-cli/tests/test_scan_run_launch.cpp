@@ -306,7 +306,8 @@ TEST_CASE("CLI shows launch diagnostics from their Display Content lines", "[cli
     REQUIRE_FALSE(view.display_lines.empty());
     REQUIRE(messages.size() == view.display_lines.size());
     for (std::size_t index = 0; index < messages.size(); ++index) {
-        REQUIRE(messages[index].text == render_cli_display_line(view.display_lines[index]));
+        REQUIRE_FALSE(view.display_lines[index].plain_text.empty());
+        REQUIRE(messages[index].text == std::string(view.display_lines[index].plain_text));
         const bool attention = view.display_lines[index].severity == scanner::ScanRunDisplaySeverity::Warning ||
                                view.display_lines[index].severity == scanner::ScanRunDisplaySeverity::Failure;
         REQUIRE(messages[index].error == attention);
@@ -441,10 +442,14 @@ TEST_CASE("CLI launch normalizes AE version alias and treats explicit managed ga
     const auto settings_path = root.path() / "CLASSIC Settings.yaml";
     const auto before = read_bytes(settings_path);
 
-    SECTION("AE version alias normalizes to AnniversaryEdition") {
-        CliArgs args{};
-        args.game_version = "AE";
-        args.game_version_was_explicit = true;
+    SECTION("AE version alias parsed from CLI args normalizes to AnniversaryEdition in Rust") {
+        char arg0[] = "classic-cli";
+        char arg1[] = "--game-version";
+        char arg2[] = "AE";
+        char* argv[] = {arg0, arg1, arg2};
+        const CliArgs args = parse_args(3, argv);
+        REQUIRE(args.game_version == "AE");
+        REQUIRE(args.game_version_was_explicit);
 
         const auto view = launch_view(args, root.path());
 

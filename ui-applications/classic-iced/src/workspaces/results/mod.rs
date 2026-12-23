@@ -15,7 +15,9 @@ use classic_scanlog_core::report_discovery::{
     AutoscanReportCatalog, CatalogDirectories, CatalogEntry, CatalogRefreshBatch,
     CatalogRefreshPlan, RefreshOutcome, SelectedReportStatus,
 };
-use classic_user_settings_core::UserSettings;
+use classic_user_settings_core::{
+    ICED_RESULTS_ZOOM_PERCENT_MAX, ICED_RESULTS_ZOOM_PERCENT_MIN, UserSettings,
+};
 use classic_web_core::{SafeLinkTarget, classify_safe_link};
 use iced::Subscription;
 use iced::widget::markdown;
@@ -31,10 +33,6 @@ pub mod workflow;
 
 pub use workflow::FileOpenOutcome;
 
-/// Minimum Results Markdown zoom percentage (`80%`).
-pub const MIN_RESULTS_ZOOM_PERCENT: u16 = 80;
-/// Maximum Results Markdown zoom percentage (`200%`).
-pub const MAX_RESULTS_ZOOM_PERCENT: u16 = 200;
 /// Default Results Markdown zoom percentage (`100%`).
 pub const DEFAULT_RESULTS_ZOOM_PERCENT: u16 = 100;
 /// Zoom button / shortcut increment (`10%`).
@@ -47,13 +45,13 @@ pub const NORMAL_CHUNK_TARGET_BYTES: usize = 32 * 1024;
 /// Per-frame byte budget for anomalously large (`> 256 KB`) reports (`~128 KB`).
 pub const LARGE_FRAME_BUDGET_BYTES: usize = 128 * 1024;
 
-/// Clamps a Results zoom percentage to `80..=200%`.
+/// Clamps a Results zoom percentage to `UI.iced.results_zoom_percent` core bounds.
 #[must_use]
 pub const fn clamp_zoom_percent(percent: u16) -> u16 {
-    if percent < MIN_RESULTS_ZOOM_PERCENT {
-        MIN_RESULTS_ZOOM_PERCENT
-    } else if percent > MAX_RESULTS_ZOOM_PERCENT {
-        MAX_RESULTS_ZOOM_PERCENT
+    if percent < ICED_RESULTS_ZOOM_PERCENT_MIN {
+        ICED_RESULTS_ZOOM_PERCENT_MIN
+    } else if percent > ICED_RESULTS_ZOOM_PERCENT_MAX {
+        ICED_RESULTS_ZOOM_PERCENT_MAX
     } else {
         percent
     }

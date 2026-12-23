@@ -508,6 +508,10 @@ mod ffi {
     struct ScanRunDisplayLine {
         severity: ScanRunDisplaySeverity,
         segments: Vec<ScanRunDisplaySegment>,
+        /// Full plain-text projection rendered by `classic-scan-presentation`
+        /// (`DisplayLine::plain_text`), with untruncated paths, exact casing, and empty
+        /// segment payloads skipped.
+        plain_text: String,
     }
 
     /// One Local Ignore recovery decision, named and explained, with its availability
@@ -525,6 +529,9 @@ mod ffi {
         label: String,
         /// What choosing it will actually do, concatenated in order like any other line.
         description: Vec<ScanRunDisplaySegment>,
+        /// Full plain-text projection of `description` rendered by
+        /// `classic-scan-presentation` (`format_segments_plain`).
+        description_plain: String,
         /// Whether this run can honor the decision.
         available: bool,
     }
@@ -619,6 +626,9 @@ mod ffi {
         /// Empty when no payload is present, which is what a moved-from envelope leaves
         /// behind.
         display_lines: Vec<ScanRunDisplayLine>,
+        /// Compact single-row terminal headline rendered by `classic-scan-presentation`
+        /// (`format_headline`) from `display_lines`, or empty when no payload is present.
+        headline: String,
         /// FCX Mode setup Display Content rendered by `classic-scan-presentation`, or empty when
         /// the run did not evaluate FCX setup (including non-FCX runs and error/empty envelopes).
         setup_display_lines: Vec<ScanRunDisplayLine>,
@@ -681,6 +691,11 @@ mod ffi {
         /// renders. An adapter that shows only some kinds omits whole lines, which the
         /// adapter contract allows.
         display_lines: Vec<ScanRunDisplayLine>,
+        /// Compact single-row status line rendered by `classic-scan-presentation`
+        /// (`format_event_status`) from `display_lines`, with filename-shortened paths
+        /// (falling back to the full path when no filename is available), multi-line events
+        /// joined with `" - "`, and leading sentence-casing.
+        status_line: String,
         /// Detailed rejection lines for Targeted discovery, populated only on `DiscoveryCompleted`
         /// when rejections exist.
         ///

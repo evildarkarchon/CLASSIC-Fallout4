@@ -564,22 +564,26 @@ fn game_files_scan_writes_autoscan_report_and_atomic_setup_path_commit_persists(
     );
 
     // Run Game Files scan + report write on shared Tokio runtime
-    let outcome = get_runtime()
-        .block_on(run_game_files_scan_and_write_report(
-            temp.path().to_path_buf(),
-            committed.game_setup_settings().clone(),
-        ))
-        .expect("Game Files scan should write report");
+    let display = get_runtime().block_on(run_game_files_scan_and_write_report(
+        temp.path().to_path_buf(),
+        committed.game_setup_settings().clone(),
+    ));
 
-    assert!(outcome.report.path.exists());
-    assert!(outcome.report.filename.starts_with("GameFiles-"));
-    assert!(outcome.report.filename.ends_with(".md"));
-    assert!(!outcome.report.filename.ends_with("-AUTOSCAN.md"));
+    assert!(display.report_written, "error: {:?}", display.write_error);
+    let report_path = display.report_path.as_ref().expect("report path");
+    let report_filename = display.report_filename.as_deref().expect("report filename");
+    assert!(report_path.exists());
+    assert!(report_filename.starts_with("GameFiles-"));
+    assert!(report_filename.ends_with(".md"));
+    assert!(!report_filename.ends_with("-AUTOSCAN.md"));
     assert_eq!(
-        outcome.report.path.parent(),
+        report_path.parent(),
         Some(temp.path().join("Game Setup Reports").as_path())
     );
-    let on_disk = std::fs::read_to_string(&outcome.report.path).unwrap();
+    assert!(display.headline.starts_with("Game Setup scan completed: "));
+    assert!(display.report_body.contains("Game Setup Intake:"));
+    assert!(!display.report_body.starts_with("# Game Files Scan Report"));
+    let on_disk = std::fs::read_to_string(report_path).unwrap();
     assert!(on_disk.contains("# Game Files Scan Report"));
 }
 
@@ -642,16 +646,17 @@ fn game_files_scan_reports_non_compliant_unpacked_dds_and_ba2_dx10_textures() {
         .into_simple_result()
         .expect("commit should succeed");
 
-    let outcome = get_runtime()
-        .block_on(run_game_files_scan_and_write_report(
-            temp.path().to_path_buf(),
-            committed.game_setup_settings().clone(),
-        ))
-        .expect("Game Files scan should write report");
+    let display = get_runtime().block_on(run_game_files_scan_and_write_report(
+        temp.path().to_path_buf(),
+        committed.game_setup_settings().clone(),
+    ));
 
-    assert!(outcome.failed_checks >= 1);
-    assert!(outcome.report.requires_attention);
-    let on_disk = std::fs::read_to_string(&outcome.report.path).unwrap();
+    assert!(display.report_written, "error: {:?}", display.write_error);
+    assert!(display.failed_checks >= 1);
+    assert!(display.requires_attention);
+    assert!(display.report_body.contains("[failed] texture_dimensions:"));
+    let on_disk = std::fs::read_to_string(display.report_path.as_ref().unwrap()).unwrap();
+    assert!(on_disk.contains("# Game Files Scan Report"));
     assert!(on_disk.contains("[failed] texture_dimensions:"));
     assert!(on_disk.contains("Data/Textures/props/bad_mod2.dds (1022x512"));
     assert!(on_disk.contains("Data/Mod - Textures.ba2 :: textures/mod/bad_both.dds (1023x511"));

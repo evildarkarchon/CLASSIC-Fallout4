@@ -60,18 +60,18 @@ YAML Data install and one-step rollback over a `<target>.prev` rollback generati
 
 ### `game_local`
 
-Game Local facts and independent persistence for runtime-discovered paths in a Game Local YAML document.
+Read-only Game Local facts for optional per-installation path overrides (`persist_game_local_paths` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md)).
 
 - `GameLocalFacts` - the recorded `Game_Info` folders (`root_folder_game`, `root_folder_docs`, `docs_folder_xse`) as plain trimmed `Option<PathBuf>` values
 - `read_game_local_facts(yaml_dir_data, game)` - fail-soft reader for `<yaml_dir_data>/CLASSIC {game} Local.yaml`
 - `game_local_yaml_path(yaml_dir_data, game)` - the Game Local document path
-- `persist_game_local_paths(path, game_root, docs_root)` - root-reexported writer that updates supplied Game Local path keys without opening User Settings
 
 ### `installation_root`
 
-The one Installation Root search every frontend shares (#275).
+The one Installation Root search and canonical missing-root error every frontend shares (#275, [ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md)).
 
 - `locate_installation_root(executable_dir, working_dir)` - root-reexported locator returning the first of six candidates that holds `CLASSIC Data`, or `None`; see [Installation Root Location](#installation-root-location)
+- `InstallationRootNotFound { executable_dir, working_dir }` - root-reexported `Display` + `std::error::Error` type with `format_for_app(app_name: &str) -> String` for the canonical "CLASSIC Data not found" message
 
 ### `yamldata`
 
@@ -164,7 +164,7 @@ Changing a token is breaking for consumers; rewording a label is not. Labels nev
 - Installed YAML Data request/result/snapshot/provenance/diagnostic/error types and loading/inspection functions from `installed_yaml_data`
 - `yaml_cache_dir`, `yaml_cache_dir_with_env`, `ensure_yaml_cache_dir`, `ensure_yaml_cache_dir_with_env` from `yaml_cache`
 - `GameLocalFacts`, `read_game_local_facts`, `game_local_yaml_path` from `game_local` (`persist_game_local_paths` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md))
-- `locate_installation_root` from `installation_root`
+- `InstallationRootNotFound`, `locate_installation_root` from `installation_root`
 - `install_atomic`, `rollback`, `InstallOutcome`, `RollbackOutcome` from `atomic_install`
 
 *(The zero-caller `get_runtime` re-export from `classic-shared-core` retired under [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md); callers import `classic_shared_core::get_runtime` directly.)*
@@ -235,15 +235,24 @@ The two process facts are **inputs**, so callers and tests choose where the sear
 5. executable parent's `install` folder
 6. working directory's `install` folder
 
-There is no fallback: `None` means no Installation Root, and each caller turns that into its own user-facing "CLASSIC Data not found" message. An absent or empty input skips only the candidates derived from it (an empty path would otherwise silently mean the working directory); a `CLASSIC Data` *file* does not count. The search only inspects metadata, never writes, and returns a path built verbatim from the caller's input (no canonicalization).
+There is no fallback: `None` means no Installation Root. When a frontend stops on `None`, it formats the canonical user-facing error through `InstallationRootNotFound` ([ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md)):
 
-Callers: the GUI (`MainWindow::findDataRoot()` passes `QCoreApplication::applicationDirPath()` and `QDir::currentPath()`), the TUI (`classic_tui::state::locate_installation_root()`, which refuses to start with a "CLASSIC Data not found" message instead of falling back to the executable folder), Iced, update-core's first-party YAML Data check/apply when no explicit `installation_root` is supplied, and every CLI:
+```rust
+pub struct InstallationRootNotFound {
+    pub executable_dir: Option<PathBuf>,
+    pub working_dir: Option<PathBuf>,
+}
 
-- the C++ CLI (`classic-cli/src/installation_root.cpp`) passes its `GetModuleFileNameW` folder and working directory for the scan, `--check-app-update`, `--check-yaml-updates`, and `--apply-yaml-updates` paths;
+impl InstallationRootNotFound {
+    pub fn format_for_app(&self, app_name: &str) -> String;
+}
+```
 
-On no match each CLI prints a "CLASSIC Data not found" message naming both search starts and exits with status `2` before any scan, settings, or update work; none falls back to the working directory.
+`InstallationRootNotFound` implements `Display` (delegating to `format_for_app("CLASSIC")`) and `std::error::Error`. `format_for_app` renders one canonical layout naming both search starts (`\n  Executable folder: ...\n  Working directory: ...`), renders absent or empty paths as `(unavailable)`, and falls back to `"CLASSIC"` when `app_name` is blank. An absent or empty input to `locate_installation_root` skips only the candidates derived from it (an empty path would otherwise silently mean the working directory); a `CLASSIC Data` *file* does not count. The search only inspects metadata, never writes, and returns a path built verbatim from the caller's input (no canonicalization).
 
-The C++ bridge exposes it as CXX `classic::config::locate_installation_root(executable_dir, working_dir) -> rust::String` (empty input = unavailable, empty result = not found). Unit and integration tests in `classic-config-core`, `classic-cpp-bridge`, `classic-cli`, and `classic-gui` pin each candidate position, first-match-wins, and the no-match result.
+Callers: the GUI (`MainWindow::findDataRoot()` passes `QCoreApplication::applicationDirPath()` and `QDir::currentPath()`, keeping its non-fatal startup when absent), the TUI (`classic_tui::state::locate_installation_root()`, returning `InstallationRootNotFound`), Iced (formatting through `InstallationRootNotFound::format_for_app`), update-core's first-party YAML Data check/apply when no explicit `installation_root` is supplied, and the native CLI (`classic-cli/src/installation_root.cpp` passes its `GetModuleFileNameW` folder and working directory for the scan, `--check-app-update`, `--check-yaml-updates`, and `--apply-yaml-updates` paths, formatting missing-root errors through `classic::config::format_installation_root_not_found("classic-cli", ...)` and exiting with status `2` before any scan, settings, or update work).
+
+The C++ bridge exposes both operations as CXX `classic::config::locate_installation_root(executable_dir, working_dir) -> rust::String` (empty input = unavailable, empty result = not found) and `classic::config::format_installation_root_not_found(app_name, executable_dir, working_dir) -> rust::String`. Unit and integration tests in `classic-config-core`, `classic-cpp-bridge`, `classic-cli`, and `classic-gui` pin each candidate position, first-match-wins, the no-match result, and the canonical missing-root formatting.
 
 ## YAML Data install and rollback
 
@@ -547,7 +556,7 @@ Malformed structured sections (including `Mods_CONF`, `Mods_CORE`, `Mods_FREQ`, 
 - [`classic-version-registry-core`](../../business-logic/classic-version-registry-core) - version metadata and fallback resolution
 - [`classic-update-core`](classic-update-core.md) - YAML Data Update Channel; drives `install_atomic` and `rollback` against the YAML cache location owned here
 - [`classic-scanlog-core`](../../business-logic/classic-scanlog-core) - consumes `InstalledYamlDataSnapshot` (`YamlDataCore` and `CrashgenEntryRaw`) directly during Crash Log Scan Run execution, and evaluates the crashgen rule model through `CrashgenSettingsAnalyzer` ([ADR-0031](../adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md))
-- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - bridges `locate_installation_root` (`classic::config::locate_installation_root`) and `load_installed_help_popup_main` (`classic::config::load_help_popup_main`) synchronously to C++ frontends (`save_local_yaml_paths` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md))
+- [`classic-cpp-bridge`](../../cpp-bindings/classic-cpp-bridge) - bridges `locate_installation_root` (`classic::config::locate_installation_root`), `InstallationRootNotFound::format_for_app` (`classic::config::format_installation_root_not_found`), and `load_installed_help_popup_main` (`classic::config::load_help_popup_main`) synchronously to C++ frontends (`save_local_yaml_paths` retired under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md))
 
 In practice, `classic-config-core` is the data-loading layer between raw YAML files and higher-level analysis, frontend, and CXX bridge code.
 

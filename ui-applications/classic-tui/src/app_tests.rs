@@ -2,6 +2,8 @@ use super::{
     App, AsyncMessage, LastScanRun, Overlay, PapyrusMonitorStatus, TabIndex, open_url_default,
 };
 use crate::widgets::path_input::PathValidationState;
+use classic_scan_presentation::DisplaySeverity;
+use classic_scangame_core::{GameSetupDisplaySeverity, GameSetupScanDisplayContent};
 use classic_scanlog_core::scan_run::contract::{
     Cancellation, Event as ScanRunEvent, LocalIgnoreRecoveryDecision, LogDisposition, LogEvent,
     ResumeError, RunResult, SettledRunResult,
@@ -2054,11 +2056,6 @@ fn start_game_files_scan_writes_report_and_opens_game_setup_overlay_without_poll
     app.handle_async_message(message);
 
     assert!(!app.scan_in_progress);
-    assert!(
-        app.scan_status.starts_with("Game files scan completed:"),
-        "unexpected status: {}",
-        app.scan_status
-    );
     assert_eq!(app.active_overlay, Some(Overlay::GameSetupReport));
     assert_ne!(app.active_tab, TabIndex::Results);
     app.refresh_results_reports_with_status(false);
@@ -2066,19 +2063,122 @@ fn start_game_files_scan_writes_report_and_opens_game_setup_overlay_without_poll
         app.results.catalog.entries().is_empty(),
         "Game Setup Reports must never appear in the Autoscan Report Catalog"
     );
-    let report = app
+    let display = app
         .game_setup_report_overlay
         .as_ref()
-        .expect("written Game Setup Report should populate overlay");
-    assert!(report.filename.starts_with("GameFiles-"));
-    assert!(report.filename.ends_with(".md"));
-    assert!(!report.filename.ends_with("-AUTOSCAN.md"));
+        .expect("Game Setup completion Display Content should populate overlay");
+    assert_eq!(app.scan_status, display.headline);
     assert!(
-        report
-            .path
-            .starts_with(root.path().join("Game Setup Reports"))
+        app.scan_status.starts_with("Game Setup scan completed:"),
+        "unexpected status: {}",
+        app.scan_status
     );
-    assert!(report.content.starts_with("# Game Files Scan Report\n\n"));
+    assert!(display.report_written);
+    let filename = display
+        .report_filename
+        .as_deref()
+        .expect("report filename populated");
+    assert!(filename.starts_with("GameFiles-"));
+    assert!(filename.ends_with(".md"));
+    assert!(!filename.ends_with("-AUTOSCAN.md"));
+    let saved_path = display.report_path.as_ref().expect("report path populated");
+    assert!(saved_path.starts_with(root.path().join("Game Setup Reports")));
+    // Saved Markdown file retains its `# Game Files Scan Report` header while in-app overlay
+    // renders unified `intake.rendered_report` (`display.report_body`).
+    let on_disk = std::fs::read_to_string(saved_path).expect("saved report readable");
+    assert!(on_disk.starts_with("# Game Files Scan Report\n\n"));
+    assert!(display.report_body.contains("Game Setup Intake:"));
+    assert!(!display.report_body.starts_with("# Game Files Scan Report"));
+}
+
+#[test]
+fn start_game_files_scan_preserves_display_content_and_opens_overlay_on_write_failure() {
+    let (root, mut app) = app_with_settings_yaml(
+        "schema_version: \"1.0\"\nUI:\n  preferences:\n    auto_switch_after_scan: false\n",
+    );
+    // Block `<root>/Game Setup Reports` directory creation with a regular file.
+    std::fs::write(root.path().join("Game Setup Reports"), b"blocker").unwrap();
+
+    app.start_game_files_scan();
+    let message = get_runtime()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), app.async_rx.recv()).await
+        })
+        .expect("game files scan should finish promptly")
+        .expect("game files scan channel should deliver a result");
+    app.handle_async_message(message);
+
+    assert!(!app.scan_in_progress);
+    assert_eq!(app.active_overlay, Some(Overlay::GameSetupReport));
+    let display = app
+        .game_setup_report_overlay
+        .as_ref()
+        .expect("Game Setup completion Display Content must be retained on write failure");
+    assert!(!display.report_written);
+    assert_eq!(display.severity, GameSetupDisplaySeverity::Warning);
+    assert!(display.write_error.is_some());
+    assert_eq!(app.scan_status, display.headline);
+    assert!(app.scan_status.ends_with(" — report not saved"));
+    assert_eq!(app.scan_status_severity(), Some(DisplaySeverity::Warning));
+    assert!(display.total_checks > 0);
+    assert!(display.report_body.contains("Game Setup Intake:"));
+
+    // Render the overlay into a TestBackend and verify core summary lines + report_body appear.
+    let backend = ratatui::backend::TestBackend::new(110, 32);
+    let mut terminal = ratatui::Terminal::new(backend).expect("test terminal");
+    terminal
+        .draw(|frame| app.render(frame))
+        .expect("overlay should render");
+    let rendered: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect();
+    assert!(rendered.contains("Game Setup scan completed:"));
+    assert!(rendered.contains("Could not save report:"));
+    assert!(rendered.contains("Game Setup Intake:"));
+}
+
+#[test]
+fn game_files_scan_fatal_error_sets_failure_severity_headline_and_opens_overlay() {
+    let (_root, mut app) = app_with_settings_yaml("schema_version: \"1.0\"\n");
+    let fatal_display = GameSetupScanDisplayContent {
+        severity: GameSetupDisplaySeverity::Failure,
+        status: classic_scangame_core::GameSetupIntakeStatus::FatalError,
+        status_label: "fatal error",
+        requires_attention: true,
+        total_checks: 0,
+        passed_checks: 0,
+        warning_checks: 0,
+        failed_checks: 0,
+        action_required_checks: 0,
+        skipped_checks: 0,
+        unsupported_checks: 0,
+        headline: "Game Setup scan failed: worker panicked".to_string(),
+        detail_lines: vec![
+            "Status: fatal error".to_string(),
+            "Checks: 0 total (0 passed, 0 warnings, 0 failed)".to_string(),
+            "Could not save report: worker panicked".to_string(),
+        ],
+        report_written: false,
+        report_path: None,
+        report_filename: None,
+        write_error: Some("worker panicked".to_string()),
+        report_body: "Game Setup Intake: Fallout4 (fatal_error)\n".to_string(),
+    };
+
+    app.handle_async_message(AsyncMessage::GameFilesScanFinished(Box::new(
+        fatal_display.clone(),
+    )));
+
+    assert!(!app.scan_in_progress);
+    assert_eq!(app.scan_progress, 0.0);
+    assert_eq!(app.scan_status, fatal_display.headline);
+    assert_eq!(app.scan_status_severity(), Some(DisplaySeverity::Failure));
+    assert_eq!(app.active_overlay, Some(Overlay::GameSetupReport));
+    assert_eq!(app.game_setup_report_overlay.as_ref(), Some(&fatal_display));
 }
 
 #[test]
@@ -2169,7 +2269,7 @@ fn start_game_files_scan_lists_non_compliant_unpacked_dds_and_ba2_dx10_textures_
         .game_setup_report_overlay
         .as_ref()
         .expect("Game Setup Report overlay populated")
-        .content;
+        .report_body;
     assert!(content.contains("[failed] texture_dimensions:"));
     assert!(content.contains("Data/Textures/armor/bad_width.dds (1023x512"));
     assert!(content.contains("Data/Pack - Textures.ba2 :: textures/pack/bad_mod2.dds (1022x512"));
@@ -2715,6 +2815,125 @@ fn open_url_default_rejects_non_https_and_malformed_inputs_before_open() {
         assert!(
             error.contains(expected_fragment),
             "expected error for `{raw_url}` to contain `{expected_fragment}`, got: `{error}`"
+        );
+    }
+}
+
+#[test]
+fn startup_log_entries_emit_info_and_warning_via_tracing() {
+    use classic_user_settings_core::{
+        AutomaticBootstrapOutcome, AutomaticMigrationOutcome, MigrationPlanningOutcome, Revision,
+        UserSettings,
+    };
+    use std::io;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+
+    struct GuardWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for GuardWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuf {
+        type Writer = GuardWriter;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            GuardWriter(Arc::clone(&self.0))
+        }
+    }
+
+    let older_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        older_root.path().join("CLASSIC Settings.yaml"),
+        "schema_version: \"0.5\"\nCLASSIC_Settings:\n  FCX Mode: true\n",
+    )
+    .unwrap();
+    let MigrationPlanningOutcome::Unsupported(diagnostics) =
+        UserSettings::open(older_root.path()).plan_migration()
+    else {
+        panic!("older schema must produce Unsupported diagnostics");
+    };
+
+    let buffer = SharedBuf::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(buffer.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
+        .finish();
+
+    tracing::subscriber::with_default(subscriber, || {
+        super::log_startup_entries(
+            &AutomaticBootstrapOutcome::Bootstrapped {
+                revision: Revision::Missing,
+            }
+            .startup_log_entries(),
+        );
+        super::log_startup_entries(
+            &AutomaticMigrationOutcome::Unavailable(diagnostics).startup_log_entries(),
+        );
+        super::log_startup_entries(
+            &AutomaticMigrationOutcome::Unavailable(Vec::new()).startup_log_entries(),
+        );
+    });
+
+    let captured = String::from_utf8(buffer.0.lock().unwrap().clone()).expect("utf8 logs");
+    assert!(
+        captured.contains("INFO")
+            && captured
+                .contains("Silent Startup Bootstrap created canonical CLASSIC Settings.yaml"),
+        "expected Bootstrapped to log at INFO: {captured}"
+    );
+    assert!(
+        captured.contains("WARN")
+            && captured
+                .contains("User Settings migration unavailable [unsupported_schema_version_gap]:"),
+        "expected Unavailable [code]: message diagnostic at WARN: {captured}"
+    );
+    assert!(
+        captured.contains("WARN")
+            && captured.contains("User Settings migration unavailable; continuing read-only"),
+        "expected empty Unavailable fallback at WARN: {captured}"
+    );
+}
+
+#[test]
+fn tab_index_bounds_and_game_setup_severity_mapping_stay_single_sourced() {
+    assert_eq!(
+        TabIndex::NAMES.len(),
+        usize::from(classic_user_settings_core::TUI_ACTIVE_TAB_MAX) + 1
+    );
+    assert_eq!(TabIndex::from_index(0), TabIndex::MainOptions);
+    assert_eq!(TabIndex::from_index(1), TabIndex::FileBackup);
+    assert_eq!(TabIndex::from_index(2), TabIndex::Articles);
+    assert_eq!(
+        TabIndex::from_index(usize::from(classic_user_settings_core::TUI_ACTIVE_TAB_MAX)),
+        TabIndex::Results
+    );
+    assert_eq!(
+        TabIndex::from_index(usize::from(classic_user_settings_core::TUI_ACTIVE_TAB_MAX) + 1),
+        TabIndex::MainOptions
+    );
+
+    for severity in [
+        GameSetupDisplaySeverity::Info,
+        GameSetupDisplaySeverity::Notice,
+        GameSetupDisplaySeverity::Warning,
+        GameSetupDisplaySeverity::Failure,
+        GameSetupDisplaySeverity::Success,
+    ] {
+        assert_eq!(
+            crate::theme::game_setup_severity_color(severity),
+            crate::theme::severity_color(crate::theme::game_setup_to_display_severity(severity))
         );
     }
 }

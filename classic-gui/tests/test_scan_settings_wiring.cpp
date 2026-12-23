@@ -60,6 +60,11 @@ private slots:
     /// with description tooltips, holds zero hardcoded article URLs, and wires MarkdownViewer::linkRejected
     /// to MainWindow::setStatusMessage.
     void mainwindow_populates_articles_from_rust_bridge_and_wires_link_rejected();
+    /// Verifies MainWindow retires QTextDocumentFragment::fromHtml / scanRunStatusLine and
+    /// ScanWorker consumes Rust's pre-projected status_line and headline while preserving rich-text errors.
+    void gui_consumes_pre_projected_status_line_and_headline_without_html_stripping();
+    /// Verifies SettingsDialog sources limits, options, and path absoluteness from core without dead AE aliases.
+    void settings_dialog_sources_limits_options_and_path_absoluteness_from_core();
 };
 
 void ScanSettingsWiringTests::mainwindow_sources_initial_policy_from_rust_defaults()
@@ -154,6 +159,18 @@ void ScanSettingsWiringTests::game_files_worker_marks_required_actions_as_attent
              "GameFilesWorker should forward Rust-owned requires_attention without re-deriving it in C++");
     QVERIFY2(sourceText.contains(QStringLiteral("result.report_written")),
              "GameFilesWorker should forward Durable Publication report-write status to the GUI");
+    QVERIFY2(sourceText.contains(QStringLiteral("result.headline")) &&
+                 sourceText.contains(QStringLiteral("result.detail_lines")) &&
+                 sourceText.contains(QStringLiteral("result.report_body")),
+             "GameFilesWorker should project core-owned GameSetupScanDisplayContent fields");
+
+    const QString mainWindowPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/app/mainwindow.cpp");
+    QFile mainWindowFile(mainWindowPath);
+    QVERIFY2(mainWindowFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(mainWindowPath)));
+    const QString mainWindowSource = QString::fromUtf8(mainWindowFile.readAll());
+    QVERIFY2(!mainWindowSource.contains(QStringLiteral("Game files scan completed:")),
+             "MainWindow must consume core-owned GameSetupScanDisplayContent headline instead of composing local completion prose");
 }
 
 void ScanSettingsWiringTests::game_files_worker_catches_non_standard_exceptions()
@@ -233,16 +250,17 @@ void ScanSettingsWiringTests::mainwindow_defers_setup_commit_until_manual_comple
     QVERIFY2(start >= 0 && end > start, "checkFirstRunPaths should be readable as one function body");
     const QString body = source.mid(start, end - start);
 
-    QCOMPARE(body.count(QStringLiteral("commitChanges(changes)")), 1);
-    const qsizetype manualDialog = body.indexOf(QStringLiteral("ManualPathDialog dialog"));
-    const qsizetype finalCommit = body.indexOf(QStringLiteral("commitChanges(changes)"));
-    QVERIFY2(manualDialog >= 0 && finalCommit > manualDialog,
-             "Accepted detected paths must wait for manual completion before the single commit");
-    QVERIFY2(body.contains(QStringLiteral("GuiUserSettings::commit(m_dataRoot, snapshot.revision, changes)")) &&
+    QCOMPARE(body.count(QStringLiteral("GuiUserSettings::commit(")), 1);
+    const qsizetype planCall = body.indexOf(QStringLiteral("plan_first_run_game_setup_intake("));
+    const qsizetype intakeDialog = body.indexOf(QStringLiteral("GameSetupIntakeDialog dialog"));
+    const qsizetype finalCommit = body.indexOf(QStringLiteral("GuiUserSettings::commit("));
+    QVERIFY2(planCall >= 0 && intakeDialog > planCall && finalCommit > intakeDialog,
+             "First-run intake must plan in a single pass and wait for unified dialog acceptance before committing");
+    QVERIFY2(body.contains(QStringLiteral("GuiUserSettings::commit(m_dataRoot, classic::toQString(plan.base_revision), changes)")) &&
                  !body.contains(QStringLiteral("classification == QStringLiteral(\"missing\")")) &&
                  !body.contains(QStringLiteral("bootstrapWithSelectedPaths")) &&
                  !body.contains(QStringLiteral("commitSelectedPaths")),
-             "Missing and existing documents should route through one unified GuiUserSettings::commit");
+             "Missing and existing documents should route through one revision-checked GuiUserSettings::commit");
 }
 
 void ScanSettingsWiringTests::mainwindow_preserves_legacy_settings_on_failed_migration()
@@ -281,6 +299,10 @@ void ScanSettingsWiringTests::mainwindow_preserves_legacy_settings_on_failed_mig
              "The silent migration should present no migration dialogs");
     QVERIFY2(!sourceText.contains(QStringLiteral("QFile::rename")) && !sourceText.contains(QStringLiteral("QSaveFile")),
              "MainWindow should not implement migration publication itself");
+    QVERIFY2(sourceText.contains(QStringLiteral("startup.logEntries")) &&
+                 !sourceText.contains(QStringLiteral("User Settings migration %1")) &&
+                 !sourceText.contains(QStringLiteral("User Settings bootstrap %1")),
+             "MainWindow::logInteractiveStartupOutcomes should consume core-owned startup.logEntries");
 }
 
 void ScanSettingsWiringTests::mainwindow_locates_installation_root_through_config()
@@ -960,6 +982,66 @@ void ScanSettingsWiringTests::mainwindow_populates_articles_from_rust_bridge_and
         R"(connect\(\s*m_markdownViewer\s*,\s*&MarkdownViewer::linkRejected\s*,\s*this\s*,\s*&MainWindow::setStatusMessage\s*\))"));
     QVERIFY2(linkRejectedWire.match(source).hasMatch(),
              "MainWindow::connectSignals() must wire MarkdownViewer::linkRejected to MainWindow::setStatusMessage");
+}
+
+void ScanSettingsWiringTests::gui_consumes_pre_projected_status_line_and_headline_without_html_stripping()
+{
+    const QString mainWindowPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/app/mainwindow.cpp");
+    QFile mainWindowFile(mainWindowPath);
+    QVERIFY2(mainWindowFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(mainWindowPath)));
+    const QString mainWindowSource = QString::fromUtf8(mainWindowFile.readAll());
+
+    QVERIFY2(!mainWindowSource.contains(QStringLiteral("QTextDocumentFragment")),
+             "MainWindow must not use QTextDocumentFragment::fromHtml to extract scan status lines");
+    QVERIFY2(!mainWindowSource.contains(QStringLiteral("scanRunStatusLine")),
+             "MainWindow must delete local scanRunStatusLine HTML-stripping helper");
+
+    const QString workerPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/workers/scanworker.cpp");
+    QFile workerFile(workerPath);
+    QVERIFY2(workerFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(workerPath)));
+    const QString workerSource = QString::fromUtf8(workerFile.readAll());
+
+    QVERIFY2(workerSource.contains(QStringLiteral("event.status_line")),
+             "GuiScanRunObserver must drive progress status directly from pre-projected event.status_line");
+    QVERIFY2(!workerSource.contains(QStringLiteral("QString eventStatus(")),
+             "ScanWorker must not keep a local C++ eventStatus flattener");
+    QVERIFY2(workerSource.contains(QStringLiteral("terminal.headline")),
+             "ScanWorker must emit pre-projected terminal.headline for status bar updates");
+
+    const QString presentationPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/workers/scanrunpresentation.cpp");
+    QFile presentationFile(presentationPath);
+    QVERIFY2(presentationFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(presentationPath)));
+    const QString presentationSource = QString::fromUtf8(presentationFile.readAll());
+
+    QVERIFY2(!presentationSource.contains(QStringLiteral("renderScanRunDisplayLineAsPlainText")),
+             "scanrunpresentation.cpp must delete local C++ plain-text line flattener");
+    QVERIFY2(!presentationSource.contains(QStringLiteral("renderScanRunDisplayLinesAsPlainText")),
+             "scanrunpresentation.cpp must delete local C++ plain-text lines flattener");
+    QVERIFY2(presentationSource.contains(QStringLiteral("renderScanRunDisplayLineAsRichText")),
+             "scanrunpresentation.cpp must preserve rich-text segment rendering");
+}
+
+void ScanSettingsWiringTests::settings_dialog_sources_limits_options_and_path_absoluteness_from_core()
+{
+    const QString sourcePath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/app/settingsdialog.cpp");
+    QFile file(sourcePath);
+    QVERIFY2(file.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(sourcePath)));
+    const QString source = QString::fromUtf8(file.readAll());
+
+    QVERIFY2(source.contains(QStringLiteral("GuiUserSettings::validationMetadata()")),
+             "SettingsDialog must populate options and spinbox limits from GuiUserSettings::validationMetadata()");
+    QVERIFY2(source.contains(QStringLiteral("GuiUserSettings::isAbsoluteUserPath(")),
+             "SettingsDialog must validate Unsolved Logs Destination via GuiUserSettings::isAbsoluteUserPath()");
+    QVERIFY2(!source.contains(QStringLiteral("QDir::isAbsolutePath(")),
+             "SettingsDialog must not use OS-native QDir::isAbsolutePath() on Unsolved Logs Destination");
+    QVERIFY2(!source.contains(QStringLiteral("gameVersionStrings")),
+             "SettingsDialog must not keep a hardcoded gameVersionStrings table");
+    QVERIFY2(!source.contains(QStringLiteral("\"AE\"")),
+             "SettingsDialog must not keep the dead AE read alias");
 }
 
 #include "test_suite_registry.h"

@@ -7,8 +7,12 @@
 //! Deliberately carries **zero** dependency on `crate::workspaces::updates`: the `Updates` section
 //! body is supplied lazily by the caller as an opaque `Element<'a, M>`.
 
-use classic_user_settings_core::{CommitEligibility, Revision, UserSettings};
+use classic_user_settings_core::{
+    CommitEligibility, GameVersionSelection, MAX_CONCURRENT_SCANS_MAX, Revision, UpdateSource,
+    UserSettings,
+};
 use classic_version_registry_core::VersionRegistry;
+use classic_vocabulary::Vocabulary;
 use iced::widget::{
     Column, Row, Space, button, checkbox, column, container, row, rule, scrollable, text,
     text_input,
@@ -19,8 +23,7 @@ use crate::shell::signal::SettingsSection;
 use crate::shell::state::is_missing_settings_fallback;
 use crate::theme::{self, layout, palette};
 use crate::workspaces::settings::{
-    FieldEdit, GAME_VERSION_OPTIONS, MAX_CONCURRENT_SCANS_LIMIT, Message, SettingsFilePicker,
-    SettingsFolderPicker, SettingsWorkspace, UPDATE_SOURCE_OPTIONS, game_version_label,
+    FieldEdit, Message, SettingsFilePicker, SettingsFolderPicker, SettingsWorkspace,
 };
 
 const SETTINGS_SUBNAV_WIDTH: f32 = 172.0;
@@ -377,15 +380,11 @@ fn view_general_section(workspace: &SettingsWorkspace) -> Element<'_, Message> {
     let locked = workspace.saving || workspace.reloading;
 
     let mut version_buttons = Row::new().spacing(8).align_y(Alignment::Center);
-    for version in GAME_VERSION_OPTIONS {
+    for &version in GameVersionSelection::VARIANTS {
         let selected = workspace.draft.game_version_selection == version;
-        let mut btn = button(
-            text(game_version_label(version))
-                .font(theme::INTER_BOLD)
-                .size(12),
-        )
-        .padding([6, 12])
-        .style(theme::option_pill_button(selected));
+        let mut btn = button(text(version.label()).font(theme::INTER_BOLD).size(12))
+            .padding([6, 12])
+            .style(theme::option_pill_button(selected));
         if !locked {
             btn = btn.on_press(Message::Edit(FieldEdit::GameVersion(version)));
         }
@@ -408,9 +407,9 @@ fn view_general_section(workspace: &SettingsWorkspace) -> Element<'_, Message> {
     );
 
     let mut update_source_buttons = Row::new().spacing(8).align_y(Alignment::Center);
-    for source in UPDATE_SOURCE_OPTIONS {
+    for &source in UpdateSource::VARIANTS {
         let selected = workspace.draft.update_source == source;
-        let mut btn = button(text(source.as_str()).font(theme::INTER_BOLD).size(12))
+        let mut btn = button(text(source.label()).font(theme::INTER_BOLD).size(12))
             .padding([6, 12])
             .style(theme::option_pill_button(selected));
         if !locked {
@@ -474,9 +473,9 @@ fn view_scanning_section(workspace: &SettingsWorkspace) -> Element<'_, Message> 
     let mut inc_btn = button(text("+").font(theme::INTER_BOLD).size(13))
         .padding([4, 12])
         .style(theme::secondary_button);
-    if !locked && concurrency_val < MAX_CONCURRENT_SCANS_LIMIT {
+    if !locked && concurrency_val < MAX_CONCURRENT_SCANS_MAX {
         inc_btn = inc_btn.on_press(Message::Edit(FieldEdit::MaxConcurrentScans(
-            (concurrency_val + 1).min(MAX_CONCURRENT_SCANS_LIMIT),
+            (concurrency_val + 1).min(MAX_CONCURRENT_SCANS_MAX),
         )));
     }
 
@@ -525,7 +524,9 @@ fn view_scanning_section(workspace: &SettingsWorkspace) -> Element<'_, Message> 
             Space::new().height(Length::Fixed(4.0)),
             field_label(
                 "Max Concurrent Scans",
-                "0 selects adaptive CPU-based concurrency (range 0–32)."
+                &format!(
+                    "0 selects adaptive CPU-based concurrency (range 0–{MAX_CONCURRENT_SCANS_MAX})."
+                ),
             ),
             row![
                 dec_btn,
@@ -824,13 +825,13 @@ fn settings_card<'a>(title: &str, body: impl Into<Element<'a, Message>>) -> Elem
     .into()
 }
 
-fn field_label<'a>(title: &'a str, help: &'a str) -> Element<'a, Message> {
+fn field_label<'a>(title: &'a str, help: &str) -> Element<'a, Message> {
     column![
         text(title)
             .font(theme::INTER_BOLD)
             .size(12)
             .color(palette::TEXT_PRIMARY),
-        text(help)
+        text(help.to_string())
             .font(theme::INTER)
             .size(11)
             .color(palette::TEXT_SECONDARY),

@@ -15,6 +15,19 @@ struct GuiUserSettingsDiagnostic {
     QString message;
 };
 
+/// One Rust-owned selectable User Settings option pairing its canonical token with its core Display Label.
+struct GuiUserSettingsOption {
+    QString token;
+    QString label;
+};
+
+/// Rust-owned validation bounds and ordered selectable options consumed by the Settings dialog.
+struct GuiUserSettingsValidationMetadata {
+    int maxConcurrentScansMax{};
+    std::vector<GuiUserSettingsOption> gameVersionOptions;
+    std::vector<GuiUserSettingsOption> updateSourceOptions;
+};
+
 /// Typed update preferences consumed by the native GUI.
 struct GuiUpdatePreferences {
     bool updateCheck{};
@@ -137,12 +150,15 @@ struct GuiUserSettingsCommitResult {
     std::vector<GuiUserSettingsDiagnostic> diagnostics;
 };
 
-/// Result of single-pass interactive User Settings startup (ADR-0016).
+/// One core-formatted Silent Startup Migration or Bootstrap log entry.
+struct GuiUserSettingsStartupLogEntry {
+    QString level;
+    QString message;
+};
+
+/// Result of single-pass interactive User Settings startup (ADR-0016, ADR-0035).
 struct GuiUserSettingsInteractiveStartupResult {
-    QString migrationStatus;
-    std::vector<GuiUserSettingsDiagnostic> migrationDiagnostics;
-    QString bootstrapStatus;
-    std::vector<GuiUserSettingsDiagnostic> bootstrapDiagnostics;
+    std::vector<GuiUserSettingsStartupLogEntry> logEntries;
     GuiUserSettingsSnapshot snapshot;
 };
 
@@ -151,6 +167,12 @@ class GuiUserSettings final {
 public:
     /// Returns all GUI-consumed Rust-owned published defaults without filesystem access.
     static GuiUserSettingsSnapshot publishedDefaults();
+
+    /// Returns Rust-owned validation bounds and ordered selectable options for Settings controls.
+    static GuiUserSettingsValidationMetadata validationMetadata();
+
+    /// Returns whether a user-supplied path is absolute under the cross-platform Rust core rule.
+    static bool isAbsoluteUserPath(const QString& path);
 
     /// Opens all GUI-consumed typed groups from one source revision without persistence.
     static GuiUserSettingsSnapshot open(const QString& classicRoot);

@@ -1282,7 +1282,10 @@
       {
         "path": "cpp-bindings/classic-cpp-bridge/src/scangame.rs",
         "symbols": [
-          "run_game_setup_intake_from_user_settings"
+          "run_game_setup_intake_from_user_settings",
+          "run_game_setup_intake",
+          "GameSetupIntakeDto",
+          "GameSetupPathUpdateDto"
         ]
       },
       {

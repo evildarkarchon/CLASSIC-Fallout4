@@ -53,13 +53,47 @@ classic::scanner::ScanRunDisplaySegment segment(classic::scanner::ScanRunDisplay
     return created;
 }
 
+/// Builds a fixture `plain_text` string matching Rust's full plain-text projection so synthetic
+/// bridge DTOs in unit fixtures mirror the real bridge invariant (`plain_text` always populated).
+std::string fixturePlainText(std::initializer_list<classic::scanner::ScanRunDisplaySegment> segments)
+{
+    using Kind = classic::scanner::ScanRunDisplaySegmentKind;
+    std::string out;
+    for (const auto& created : segments) {
+        std::string piece;
+        switch (created.kind) {
+        case Kind::Count:
+            piece = std::to_string(created.count) + " " + std::string(created.text);
+            break;
+        case Kind::Path:
+            piece = std::string(created.path);
+            break;
+        case Kind::Text:
+        case Kind::Label:
+        case Kind::Name:
+        case Kind::Emphasis:
+            piece = std::string(created.text);
+            break;
+        }
+        if (piece.empty()) {
+            continue;
+        }
+        if (!out.empty()) {
+            out.push_back(' ');
+        }
+        out.append(piece);
+    }
+    return out;
+}
+
 /// Creates one Qt-owned display line from bridge segments, through the real projection.
 ///
 /// Built through `presentScanRunDisplayLines` rather than by filling the Qt struct directly, so the
 /// flattening the bridge applies is exercised by every case below rather than assumed.
 classic::gui::ScanRunDisplayLinePresentation presentedLine(
     classic::scanner::ScanRunDisplaySeverity severity,
-    std::initializer_list<classic::scanner::ScanRunDisplaySegment> segments)
+    std::initializer_list<classic::scanner::ScanRunDisplaySegment> segments,
+    const char* plainText = nullptr)
 {
     rust::Vec<classic::scanner::ScanRunDisplayLine> lines;
     classic::scanner::ScanRunDisplayLine line{};
@@ -67,6 +101,7 @@ classic::gui::ScanRunDisplayLinePresentation presentedLine(
     for (const auto& created : segments) {
         line.segments.push_back(created);
     }
+    line.plain_text = plainText != nullptr ? std::string(plainText) : fixturePlainText(segments);
     lines.push_back(std::move(line));
     return classic::gui::presentScanRunDisplayLines(lines).first();
 }
@@ -74,13 +109,15 @@ classic::gui::ScanRunDisplayLinePresentation presentedLine(
 /// Appends one rendered line to an execution envelope's mirrored Display Content.
 void appendDisplayLine(classic::scanner::ScanRunContractExecutionResult& execution,
                        classic::scanner::ScanRunDisplaySeverity severity,
-                       std::initializer_list<classic::scanner::ScanRunDisplaySegment> segments)
+                       std::initializer_list<classic::scanner::ScanRunDisplaySegment> segments,
+                       const char* plainText = nullptr)
 {
     classic::scanner::ScanRunDisplayLine line{};
     line.severity = severity;
     for (const auto& created : segments) {
         line.segments.push_back(created);
     }
+    line.plain_text = plainText != nullptr ? std::string(plainText) : fixturePlainText(segments);
     execution.display_lines.push_back(std::move(line));
 }
 
@@ -94,19 +131,22 @@ void appendInstalledYamlDataWarningLine(classic::scanner::ScanRunContractExecuti
     for (const auto& created : segments) {
         line.segments.push_back(created);
     }
+    line.plain_text = fixturePlainText(segments);
     execution.installed_yaml_data_warning_lines.push_back(std::move(line));
 }
 
 /// Appends one rendered line to an execution envelope's FCX Mode setup Display Content.
 void appendSetupDisplayLine(classic::scanner::ScanRunContractExecutionResult& execution,
                             classic::scanner::ScanRunDisplaySeverity severity,
-                            std::initializer_list<classic::scanner::ScanRunDisplaySegment> segments)
+                            std::initializer_list<classic::scanner::ScanRunDisplaySegment> segments,
+                            const char* plainText = nullptr)
 {
     classic::scanner::ScanRunDisplayLine line{};
     line.severity = severity;
     for (const auto& created : segments) {
         line.segments.push_back(created);
     }
+    line.plain_text = plainText != nullptr ? std::string(plainText) : fixturePlainText(segments);
     execution.setup_display_lines.push_back(std::move(line));
 }
 
@@ -160,6 +200,7 @@ private slots:
     void every_severity_maps_to_this_frontends_own_styling();
     void rendered_lines_reach_the_terminal_presentation_in_rust_order();
     void present_display_lines_preserves_severity_and_typed_segments();
+    void present_execution_consumes_pre_projected_plain_text_and_headline_directly();
 
     // There is no Display Label coverage block here any more, and that is deliberate. The last two
     // enums this frontend labelled itself — Local Ignore state and YAML Data provenance — served
@@ -767,8 +808,7 @@ void ScanRunPresentationTests::display_line_segments_concatenate_in_the_order_ru
                                      segment(Kind::Path, "", "C:/alpha/beta.log"), segment(Kind::Label, "yankee"),
                                      segment(Kind::Name, "xray"), segment(Kind::Text, "whiskey")});
 
-    QCOMPARE(classic::gui::renderScanRunDisplayLineAsPlainText(line),
-             QStringLiteral("zulu 4 widgets C:/alpha/beta.log yankee xray whiskey"));
+    QCOMPARE(line.plainText, QStringLiteral("zulu 4 widgets C:/alpha/beta.log yankee xray whiskey"));
 
     // The rich-text shape carries the same six payloads in the same six positions; only the markup
     // around them is this frontend's.
@@ -780,6 +820,14 @@ void ScanRunPresentationTests::display_line_segments_concatenate_in_the_order_ru
         QVERIFY2(found >= 0, qPrintable(QStringLiteral("rich text dropped %1").arg(payload)));
         cursor = found + payload.size();
     }
+
+    // Empty payloads across Text, Path, and Emphasis must be skipped without leading or doubled spaces.
+    const auto withEmpties = presentedLine(
+        classic::scanner::ScanRunDisplaySeverity::Info,
+        {segment(Kind::Text, ""), segment(Kind::Text, "alpha"), segment(Kind::Path, "", ""),
+         segment(Kind::Emphasis, ""), segment(Kind::Text, "beta")});
+    QCOMPARE(classic::gui::renderScanRunDisplayLineAsRichText(withEmpties),
+             QStringLiteral("<span style=\"color:#e0e0e0;\">alpha beta</span>"));
 }
 
 void ScanRunPresentationTests::a_count_prints_the_noun_rust_resolved_rather_than_re_deciding_it()
@@ -794,11 +842,11 @@ void ScanRunPresentationTests::a_count_prints_the_noun_rust_resolved_rather_than
     const auto plural =
         presentedLine(classic::scanner::ScanRunDisplaySeverity::Info, {segment(Kind::Count, "sprockets", "", 12)});
 
-    QCOMPARE(classic::gui::renderScanRunDisplayLineAsPlainText(singular), QStringLiteral("1 sprocket"));
-    QCOMPARE(classic::gui::renderScanRunDisplayLineAsPlainText(plural), QStringLiteral("12 sprockets"));
     // The value is emphasised and the noun is not, which is styling; neither word changes.
     // Escaped rather than a raw string literal: moc's preprocessor cannot parse `R"(...)"` inside a
     // `QStringLiteral`, and it reads this file to find the test class.
+    QCOMPARE(classic::gui::renderScanRunDisplayLineAsRichText(singular),
+             QStringLiteral("<span style=\"color:#e0e0e0;\"><b>1</b> sprocket</span>"));
     QCOMPARE(classic::gui::renderScanRunDisplayLineAsRichText(plural),
              QStringLiteral("<span style=\"color:#e0e0e0;\"><b>12</b> sprockets</span>"));
 }
@@ -816,9 +864,8 @@ void ScanRunPresentationTests::a_path_segment_renders_as_selectable_actionable_t
     const QString rich = classic::gui::renderScanRunDisplayLineAsRichText(line);
     QVERIFY(rich.contains(QStringLiteral("href=\"file:///C:/CLASSIC/Crash%20Logs/crash-AUTOSCAN.md\"")));
     QVERIFY(rich.contains(QStringLiteral(">C:/CLASSIC/Crash Logs/crash-AUTOSCAN.md</a>")));
-    // Plain text stays a bare path, because that is what reaches log files and one-row surfaces.
-    QCOMPARE(classic::gui::renderScanRunDisplayLineAsPlainText(line),
-             QStringLiteral("unreal report lead C:/CLASSIC/Crash Logs/crash-AUTOSCAN.md"));
+    // Plain text arrives pre-projected from Rust with the full path intact.
+    QCOMPARE(line.plainText, QStringLiteral("unreal report lead C:/CLASSIC/Crash Logs/crash-AUTOSCAN.md"));
 }
 
 void ScanRunPresentationTests::every_severity_maps_to_this_frontends_own_styling()
@@ -880,6 +927,7 @@ void ScanRunPresentationTests::present_display_lines_preserves_severity_and_type
     first.segments.push_back(segment(Kind::Text, "sentinel text"));
     first.segments.push_back(segment(Kind::Count, "sprockets", "", 12));
     first.segments.push_back(segment(Kind::Path, "", "C:/CLASSIC/Crash Logs/crash-AUTOSCAN.md"));
+    first.plain_text = "sentinel text 12 sprockets C:/CLASSIC/Crash Logs/crash-AUTOSCAN.md";
     lines.push_back(std::move(first));
 
     classic::scanner::ScanRunDisplayLine second{};
@@ -887,12 +935,15 @@ void ScanRunPresentationTests::present_display_lines_preserves_severity_and_type
     second.segments.push_back(segment(Kind::Label, "sentinel label"));
     second.segments.push_back(segment(Kind::Name, "sentinel name"));
     second.segments.push_back(segment(Kind::Emphasis, "sentinel emphasis"));
+    second.plain_text = "sentinel label sentinel name sentinel emphasis";
     lines.push_back(std::move(second));
 
     const auto presented = classic::gui::presentScanRunDisplayLines(lines);
 
     QCOMPARE(presented.size(), 2);
     QCOMPARE(presented[0].severity, Severity::Success);
+    QCOMPARE(presented[0].plainText,
+             QStringLiteral("sentinel text 12 sprockets C:/CLASSIC/Crash Logs/crash-AUTOSCAN.md"));
     QCOMPARE(presented[0].segments.size(), 3);
     QCOMPARE(presented[0].segments[0].kind, Kind::Text);
     QCOMPARE(presented[0].segments[0].text, QStringLiteral("sentinel text"));
@@ -908,6 +959,7 @@ void ScanRunPresentationTests::present_display_lines_preserves_severity_and_type
     QCOMPARE(presented[0].segments[2].count, quint64{0});
 
     QCOMPARE(presented[1].severity, Severity::Warning);
+    QCOMPARE(presented[1].plainText, QStringLiteral("sentinel label sentinel name sentinel emphasis"));
     QCOMPARE(presented[1].segments.size(), 3);
     QCOMPARE(presented[1].segments[0].kind, Kind::Label);
     QCOMPARE(presented[1].segments[0].text, QStringLiteral("sentinel label"));
@@ -915,6 +967,39 @@ void ScanRunPresentationTests::present_display_lines_preserves_severity_and_type
     QCOMPARE(presented[1].segments[1].text, QStringLiteral("sentinel name"));
     QCOMPARE(presented[1].segments[2].kind, Kind::Emphasis);
     QCOMPARE(presented[1].segments[2].text, QStringLiteral("sentinel emphasis"));
+}
+
+void ScanRunPresentationTests::present_execution_consumes_pre_projected_plain_text_and_headline_directly()
+{
+    using Kind = classic::scanner::ScanRunDisplaySegmentKind;
+    using Severity = classic::scanner::ScanRunDisplaySeverity;
+
+    auto execution = executionWithStatus(classic::scanner::ScanRunContractStatus::SetupFailed);
+    execution.headline = "Pre-projected single-row headline";
+    appendDisplayLine(execution, Severity::Failure,
+                      {segment(Kind::Text, "decoy run segment"),
+                       segment(Kind::Path, "", "C:/Games/Fallout 4/Fallout4.exe")},
+                      "pre-projected run plain text");
+    appendSetupDisplayLine(execution, Severity::Warning,
+                           {segment(Kind::Text, "decoy setup segment"),
+                            segment(Kind::Path, "", "C:/Games/Fallout 4/Fallout4Custom.ini")},
+                           "pre-projected setup plain text");
+
+    const auto presentation = classic::gui::presentScanRunExecution(execution);
+
+    // Headline, plain message, and setupDetails come directly from Rust's pre-projected fields,
+    // never recomputed from segments or stripped from HTML.
+    QCOMPARE(presentation.headline, QStringLiteral("Pre-projected single-row headline"));
+    QCOMPARE(presentation.message, QStringLiteral("pre-projected run plain text"));
+    QCOMPARE(presentation.setupDetails, QStringLiteral("pre-projected setup plain text"));
+    // Typed rich text stays driven by typed segments with severity colors and clickable file: links.
+    QVERIFY(presentation.richText.contains(QStringLiteral("decoy run segment")));
+    QVERIFY(presentation.richText.contains(QStringLiteral("href=\"file:///C:/Games/Fallout%204/Fallout4.exe\"")));
+    QVERIFY(presentation.richText.contains(QStringLiteral("decoy setup segment")));
+    QVERIFY(presentation.richText.contains(
+        QStringLiteral("href=\"file:///C:/Games/Fallout%204/Fallout4Custom.ini\"")));
+    QVERIFY(presentation.richText.contains(classic::gui::scanRunSeverityColor(Severity::Failure)));
+    QVERIFY(presentation.richText.contains(classic::gui::scanRunSeverityColor(Severity::Warning)));
 }
 
 void ScanRunPresentationTests::consumed_resume_error_preserves_typed_context()
@@ -994,6 +1079,7 @@ void ScanRunPresentationTests::invalid_execution_envelope_is_presented_as_an_inf
     QCOMPARE(presentation.kind, classic::gui::ScanRunTerminalKind::InfrastructureError);
     QCOMPARE(presentation.message,
              QStringLiteral("Crash Log Scan Run returned neither a result nor an infrastructure error."));
+    QCOMPARE(presentation.headline, presentation.message);
 }
 
 #include "test_suite_registry.h"

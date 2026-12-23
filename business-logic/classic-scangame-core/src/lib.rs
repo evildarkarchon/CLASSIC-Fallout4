@@ -6,6 +6,7 @@
 
 pub(crate) mod config_cache;
 pub(crate) mod documents_check;
+pub(crate) mod game_setup_display;
 pub(crate) mod game_setup_intake;
 pub(crate) mod game_setup_report;
 pub(crate) mod game_setup_workflow;
@@ -24,6 +25,7 @@ pub(crate) mod version_parse;
 pub(crate) mod xse;
 pub(crate) mod xse_folder;
 
+pub use game_setup_display::{GameSetupDisplaySeverity, GameSetupScanDisplayContent};
 pub use game_setup_intake::{
     GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupIntake,
     GameSetupIntakeResult, GameSetupIntakeStatus, GameSetupPathUpdate, GameSetupPathUpdateKind,
@@ -31,11 +33,12 @@ pub use game_setup_intake::{
 };
 pub use game_setup_report::{GameSetupReportError, WrittenGameSetupReport};
 pub use game_setup_workflow::{
-    AcceptedGameSetupPaths, GameSetupPathFieldError, GameSetupPathsValidation,
-    GameSetupScanOutcome, build_accepted_game_setup_paths_update, game_setup_xse_loader_name,
-    game_setup_xse_name, normalize_accepted_game_setup_paths,
-    run_game_setup_intake_for_installation, run_game_setup_intake_from_settings,
-    run_game_setup_scan_and_write_report,
+    AcceptedGameSetupPaths, GameSetupIntakePromptPlan, GameSetupPathFieldError,
+    GameSetupPathsValidation, GameSetupScanOutcome, PlannedFirstRunGameSetupIntake,
+    build_accepted_game_setup_paths_update, game_setup_xse_loader_name, game_setup_xse_name,
+    normalize_accepted_game_setup_paths, plan_first_run_game_setup_intake,
+    plan_first_run_game_setup_intake_for_installation, run_game_setup_intake_for_installation,
+    run_game_setup_intake_from_settings, run_game_setup_scan_and_write_report,
     run_game_setup_scan_and_write_report_for_installation_sync, validate_game_setup_paths,
 };
 pub use ini::{ConfigIssue, IssueSeverity};
