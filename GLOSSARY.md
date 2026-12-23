@@ -273,7 +273,7 @@ The human-facing prose naming one variant of a CLASSIC domain concept, capitaliz
 _Avoid_: name, stage name, user message, enum string, Vocabulary Token
 
 **Display Content**:
-What a CLASSIC domain surface says to a person: which display lines exist, what each line states, and which Display Labels, counts, paths, and names it carries. Every embedded value stays a typed value rather than text spliced into a sentence, so a frontend receives the same statement of the same facts no matter which medium renders it. Display Content decides wording, not appearance.
+What a CLASSIC domain surface says to a person: its severity, wording, and **Display Labels**, paired with actionable values such as counts, paths, names, or URLs as typed fields (whether in segmented lines or structured outcome records) so frontends never parse or re-author prose. Display Content decides wording, not appearance.
 _Avoid_: presentation, rendering, formatted output, message string, view model
 
 **Display Layout**:
