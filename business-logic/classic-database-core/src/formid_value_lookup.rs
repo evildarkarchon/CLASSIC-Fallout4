@@ -226,14 +226,14 @@ impl FormIdValueLookup {
             )));
         }
 
-        let pool = DatabasePool::new(
+        let pool = DatabasePool::open(
+            vec![database_path],
             Some(1),
             Duration::from_secs(DEFAULT_CACHE_TTL_SECS),
             game_table,
-        );
-        pool.initialize(vec![database_path])
-            .await
-            .map_err(|error| FormIdValueLookupError::initialization_failure(error.to_string()))?;
+        )
+        .await
+        .map_err(|error| FormIdValueLookupError::initialization_failure(error.to_string()))?;
         Ok(Self {
             adapter: FormIdValueLookupAdapter::Sqlite(Arc::new(pool)),
         })
@@ -273,8 +273,7 @@ impl FormIdValueLookup {
             return Ok(Self::disabled());
         }
 
-        let pool = DatabasePool::new_scan_workload(game_table);
-        pool.initialize(existing_paths)
+        let pool = DatabasePool::open_scan_workload(existing_paths, game_table)
             .await
             .map_err(|error| FormIdValueLookupError::initialization_failure(error.to_string()))?;
 

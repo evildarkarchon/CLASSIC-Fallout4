@@ -11,14 +11,56 @@ use classic_database_core::{
     FormIdValueLookup, FormIdValueLookupEntry, FormIdValueLookupInMemoryReply,
     FormIdValueLookupOutcome,
 };
-use sqlx::sqlite::SqlitePoolOptions;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
 // ============================================================================
 // Test Fixture Helpers
 // ============================================================================
+
+async fn populate_test_database_at_path(
+    db_path: &Path,
+    table_name: &str,
+    entries: &[(&str, &str, &str)],
+) {
+    let opts = SqliteConnectOptions::new()
+        .filename(db_path)
+        .create_if_missing(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(opts)
+        .await
+        .expect("SQLite fixture connection should succeed");
+
+    let create_table_sql = format!(
+        "CREATE TABLE IF NOT EXISTS {table_name} (
+            formid TEXT NOT NULL,
+            plugin TEXT NOT NULL,
+            entry TEXT NOT NULL,
+            PRIMARY KEY (formid, plugin)
+        )"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(create_table_sql.as_str()))
+        .execute(&pool)
+        .await
+        .expect("table creation should succeed");
+
+    for (formid, plugin, entry) in entries {
+        let insert_sql =
+            format!("INSERT OR REPLACE INTO {table_name} (formid, plugin, entry) VALUES (?, ?, ?)");
+        sqlx::query(sqlx::AssertSqlSafe(insert_sql.as_str()))
+            .bind(*formid)
+            .bind(*plugin)
+            .bind(*entry)
+            .execute(&pool)
+            .await
+            .expect("fixture insert should succeed");
+    }
+
+    pool.close().await;
+}
 
 async fn create_raw_sqlite_fixture(statements: &[&str]) -> (NamedTempFile, PathBuf) {
     let temp_file = NamedTempFile::with_suffix(".db").expect("temporary SQLite file should open");
@@ -166,6 +208,67 @@ mod single_file_sqlite {
         assert_eq!(error.code(), "operational_failure");
         assert_eq!(error.formid(), None);
         assert_eq!(error.plugin(), None);
+    }
+
+    #[tokio::test]
+    async fn opens_and_queries_paths_containing_url_special_characters() {
+        let temp_dir = tempfile::tempdir().expect("temp dir should open");
+        let special_dir = temp_dir.path().join("dir#segment%20literal");
+        std::fs::create_dir_all(&special_dir).expect("special subdir should be created");
+
+        let special_db = special_dir.join("formid#main%23v1.db");
+        populate_test_database_at_path(
+            &special_db,
+            "Fallout4",
+            &[("000A01", "HashMod.esp", "Hash Entry")],
+        )
+        .await;
+
+        let single = FormIdValueLookup::sqlite(special_db.clone(), "Fallout4".to_string())
+            .await
+            .expect("sqlite() should open paths containing '#' and '%'");
+        assert_eq!(
+            single
+                .lookup("000A01", "HashMod.esp")
+                .await
+                .expect("lookup on special-character path should succeed"),
+            FormIdValueLookupOutcome::Found("Hash Entry".to_string())
+        );
+        single.close().await.expect("close should succeed");
+
+        #[cfg(unix)]
+        let candidate_paths = {
+            let query_db = special_dir.join("formid?mode=invalid#frag.db");
+            populate_test_database_at_path(
+                &query_db,
+                "Fallout4",
+                &[("000A02", "QueryMod.esp", "Query Entry")],
+            )
+            .await;
+            vec![special_db, query_db]
+        };
+        #[cfg(not(unix))]
+        let candidate_paths = vec![special_db];
+
+        let multi = FormIdValueLookup::sqlite_databases(candidate_paths, "Fallout4".to_string())
+            .await
+            .expect("sqlite_databases() should open paths containing URL special characters");
+        assert_eq!(
+            multi
+                .lookup("000A01", "HashMod.esp")
+                .await
+                .expect("multi lookup on special-character path should succeed"),
+            FormIdValueLookupOutcome::Found("Hash Entry".to_string())
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            multi
+                .lookup("000A02", "QueryMod.esp")
+                .await
+                .expect("multi lookup on '?' path should succeed"),
+            FormIdValueLookupOutcome::Found("Query Entry".to_string())
+        );
+        multi.close().await.expect("close should succeed");
     }
 }
 
@@ -315,6 +418,93 @@ mod multi_file_sqlite_databases {
         assert_eq!(error.formid(), None);
         assert_eq!(error.plugin(), None);
     }
+
+    #[tokio::test]
+    async fn duplicate_rows_across_databases_resolve_in_caller_first_seen_order() {
+        let temp_dir = tempfile::tempdir().expect("temp dir should open");
+        let z_path = temp_dir.path().join("z_first.db");
+        let a_path = temp_dir.path().join("a_second.db");
+
+        populate_test_database_at_path(
+            &z_path,
+            "Fallout4",
+            &[
+                ("000B01", "Dup.esp", "From Z Single"),
+                ("000B02", "DupCase.esp", "From Z Batch"),
+            ],
+        )
+        .await;
+        populate_test_database_at_path(
+            &a_path,
+            "Fallout4",
+            &[
+                ("000B01", "Dup.esp", "From A Single"),
+                ("000B02", "DupCase.esp", "From A Batch"),
+            ],
+        )
+        .await;
+
+        // Caller order [Z, A, Z] must prefer Z even though 'a_second.db' sorts lexicographically before 'z_first.db'.
+        let z_then_a = FormIdValueLookup::sqlite_databases(
+            vec![z_path.clone(), a_path.clone(), z_path.clone()],
+            "Fallout4".to_string(),
+        )
+        .await
+        .expect("multi-DB lookup [Z, A, Z] should open");
+
+        assert_eq!(
+            z_then_a
+                .lookup("000B01", "Dup.esp")
+                .await
+                .expect("single lookup should succeed"),
+            FormIdValueLookupOutcome::Found("From Z Single".to_string())
+        );
+        assert_eq!(
+            z_then_a
+                .lookup_batch(vec![("000B02".to_string(), "DUPCASE.ESP".to_string())])
+                .await
+                .expect("batch lookup should succeed"),
+            vec![FormIdValueLookupOutcome::Found("From Z Batch".to_string())]
+        );
+        // Subsequent cached lookup must preserve first-match-wins (not overwritten by second DB).
+        assert_eq!(
+            z_then_a
+                .lookup("000B02", "DupCase.esp")
+                .await
+                .expect("cached lookup after batch should preserve first-match-wins"),
+            FormIdValueLookupOutcome::Found("From Z Batch".to_string())
+        );
+        z_then_a.close().await.expect("close should succeed");
+
+        // Reversing caller order to [A, Z] must deterministically prefer A.
+        let a_then_z =
+            FormIdValueLookup::sqlite_databases(vec![a_path, z_path], "Fallout4".to_string())
+                .await
+                .expect("multi-DB lookup [A, Z] should open");
+
+        assert_eq!(
+            a_then_z
+                .lookup("000B01", "Dup.esp")
+                .await
+                .expect("single lookup should succeed"),
+            FormIdValueLookupOutcome::Found("From A Single".to_string())
+        );
+        assert_eq!(
+            a_then_z
+                .lookup_batch(vec![("000B02".to_string(), "DUPCASE.ESP".to_string())])
+                .await
+                .expect("batch lookup should succeed"),
+            vec![FormIdValueLookupOutcome::Found("From A Batch".to_string())]
+        );
+        assert_eq!(
+            a_then_z
+                .lookup("000B02", "DupCase.esp")
+                .await
+                .expect("cached lookup after batch should preserve first-match-wins"),
+            FormIdValueLookupOutcome::Found("From A Batch".to_string())
+        );
+        a_then_z.close().await.expect("close should succeed");
+    }
 }
 
 // ============================================================================
@@ -449,6 +639,78 @@ mod table_validation_and_presence {
         assert_eq!(cached_err.code(), "operational_failure");
 
         wrong_game.close().await.expect("close should succeed");
+    }
+
+    #[tokio::test]
+    async fn table_less_database_is_closed_immediately_at_open_and_file_can_be_deleted_while_open()
+    {
+        let temp_dir = tempfile::tempdir().expect("temp dir should open");
+        let skyrim_path = temp_dir.path().join("skyrim-only.db");
+        let fo4_path = temp_dir.path().join("fallout4.db");
+        let skyrim_solo_path = temp_dir.path().join("skyrim-solo.db");
+
+        populate_test_database_at_path(
+            &skyrim_path,
+            "Skyrim",
+            &[("000502", "Skyrim.esm", "Skyrim Record")],
+        )
+        .await;
+        populate_test_database_at_path(
+            &fo4_path,
+            "Fallout4",
+            &[("000501", "Fallout4.esm", "FO4 Record")],
+        )
+        .await;
+        populate_test_database_at_path(
+            &skyrim_solo_path,
+            "Skyrim",
+            &[("000503", "Skyrim.esm", "Solo Skyrim")],
+        )
+        .await;
+
+        let mixed = FormIdValueLookup::sqlite_databases(
+            vec![skyrim_path.clone(), fo4_path.clone()],
+            "Fallout4".to_string(),
+        )
+        .await
+        .expect("mixed-game databases should open");
+
+        // Table-less DB must already be closed so removing its file succeeds while `mixed` stays open.
+        std::fs::remove_file(&skyrim_path)
+            .expect("table-less DB file must be deletable while lookup handle stays open");
+
+        assert_eq!(
+            mixed
+                .lookup("000501", "Fallout4.esm")
+                .await
+                .expect("active DB lookup should still succeed after table-less DB deletion"),
+            FormIdValueLookupOutcome::Found("FO4 Record".to_string())
+        );
+
+        mixed.close().await.expect("close should succeed");
+        std::fs::remove_file(&fo4_path).expect("active DB file must be deletable after close()");
+
+        // When zero opened DBs expose `game_table`, open still succeeds, file handles are closed
+        // immediately, and queries still fail strictly with the missing-table diagnostic.
+        let solo_wrong_game =
+            FormIdValueLookup::sqlite(skyrim_solo_path.clone(), "Fallout4".to_string())
+                .await
+                .expect("wrong-game single DB should still open");
+
+        std::fs::remove_file(&skyrim_solo_path)
+            .expect("solo table-less DB file must be deletable immediately after open");
+
+        let err = solo_wrong_game
+            .lookup("000501", "Fallout4.esm")
+            .await
+            .expect_err("empty active-pool handle must fail strictly on query");
+        assert_eq!(err.code(), "operational_failure");
+        assert!(
+            err.message()
+                .contains("no initialized database exposes active game table \"Fallout4\"")
+        );
+
+        solo_wrong_game.close().await.expect("close should succeed");
     }
 }
 
@@ -874,6 +1136,149 @@ mod concurrency_and_lifecycle {
         assert_eq!(
             in_memory.lookup("000902", "Close.esp").await.unwrap(),
             FormIdValueLookupOutcome::Found("Stable".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn post_close_queries_across_clones_fail_with_explicit_closed_handle_error() {
+        let temp_dir = tempfile::tempdir().expect("temp dir should open");
+        let active_path = temp_dir.path().join("close-active.db");
+        let skyrim_path = temp_dir.path().join("close-skyrim.db");
+
+        populate_test_database_at_path(
+            &active_path,
+            "Fallout4",
+            &[
+                ("000902", "Close.esp", "Cached Close Entry"),
+                ("000903", "Close.esp", "Uncached Close Entry"),
+            ],
+        )
+        .await;
+        populate_test_database_at_path(
+            &skyrim_path,
+            "Skyrim",
+            &[("000904", "Skyrim.esm", "Skyrim Entry")],
+        )
+        .await;
+
+        let lookup = FormIdValueLookup::sqlite(active_path.clone(), "Fallout4".to_string())
+            .await
+            .expect("active lookup should open");
+        let cloned = lookup.clone();
+
+        // Warm one key into the cache before closing.
+        assert_eq!(
+            lookup
+                .lookup("000902", "Close.esp")
+                .await
+                .expect("warm lookup before close should succeed"),
+            FormIdValueLookupOutcome::Found("Cached Close Entry".to_string())
+        );
+
+        lookup.close().await.expect("first close should succeed");
+        lookup.close().await.expect("second close should succeed");
+
+        // Closing releases OS file handles so the DB file can be removed on Windows.
+        std::fs::remove_file(&active_path).expect("active DB file must be deletable after close()");
+
+        for (formid, label) in [("000902", "cached"), ("000903", "uncached")] {
+            let err = cloned
+                .lookup(formid, "Close.esp")
+                .await
+                .expect_err(&format!("{label} single lookup after close must fail"));
+            assert_eq!(err.code(), "operational_failure");
+            assert_eq!(err.formid(), Some(formid));
+            assert_eq!(err.plugin(), Some("Close.esp"));
+            assert!(
+                err.message().to_lowercase().contains("closed"),
+                "expected closed-handle diagnostic for {label} lookup, got: {}",
+                err.message()
+            );
+            assert!(
+                !err.message()
+                    .contains("no initialized database exposes active game table"),
+                "closed handle must not report missing active game table, got: {}",
+                err.message()
+            );
+        }
+
+        let batch_err = cloned
+            .lookup_batch(vec![("000902".to_string(), "Close.esp".to_string())])
+            .await
+            .expect_err("non-empty batch lookup after close must fail");
+        assert_eq!(batch_err.code(), "operational_failure");
+        assert!(
+            batch_err.message().to_lowercase().contains("closed"),
+            "expected closed-handle diagnostic for batch lookup, got: {}",
+            batch_err.message()
+        );
+        assert!(
+            !batch_err
+                .message()
+                .contains("no initialized database exposes active game table"),
+            "closed handle batch must not report missing active game table, got: {}",
+            batch_err.message()
+        );
+
+        // Empty batch lookups still short-circuit to Ok(Vec::new()) after close.
+        assert_eq!(
+            cloned
+                .lookup_batch(Vec::new())
+                .await
+                .expect("empty batch lookup after close should return empty Vec"),
+            Vec::new()
+        );
+
+        // Wrong-game (empty active-pool) handle must also report closed-handle error after close,
+        // NOT the missing-table error.
+        let wrong_game = FormIdValueLookup::sqlite(skyrim_path, "Fallout4".to_string())
+            .await
+            .expect("wrong-game lookup should open");
+        let wrong_game_clone = wrong_game.clone();
+        wrong_game.close().await.expect("close should succeed");
+
+        let wg_single_err = wrong_game_clone
+            .lookup("000902", "Close.esp")
+            .await
+            .expect_err("single lookup on closed wrong-game handle must fail");
+        assert_eq!(wg_single_err.code(), "operational_failure");
+        assert!(
+            wg_single_err.message().to_lowercase().contains("closed"),
+            "expected closed-handle diagnostic on closed wrong-game handle, got: {}",
+            wg_single_err.message()
+        );
+        assert!(
+            !wg_single_err
+                .message()
+                .contains("no initialized database exposes active game table"),
+            "closed wrong-game handle must report closed error, not missing table, got: {}",
+            wg_single_err.message()
+        );
+
+        let wg_batch_err = wrong_game_clone
+            .lookup_batch(vec![("000902".to_string(), "Close.esp".to_string())])
+            .await
+            .expect_err("non-empty batch on closed wrong-game handle must fail");
+        assert_eq!(wg_batch_err.code(), "operational_failure");
+        assert!(
+            wg_batch_err.message().to_lowercase().contains("closed"),
+            "expected closed-handle diagnostic on closed wrong-game batch, got: {}",
+            wg_batch_err.message()
+        );
+        assert!(
+            !wg_batch_err
+                .message()
+                .contains("no initialized database exposes active game table"),
+            "closed wrong-game batch must report closed error, not missing table, got: {}",
+            wg_batch_err.message()
+        );
+
+        assert_eq!(
+            wrong_game_clone
+                .lookup_batch(Vec::new())
+                .await
+                .expect("empty batch on closed wrong-game handle should still return empty Vec"),
+            Vec::new()
         );
     }
 }

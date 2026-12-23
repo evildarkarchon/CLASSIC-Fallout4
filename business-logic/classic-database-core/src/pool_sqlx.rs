@@ -9,14 +9,13 @@
 
 use dashmap::DashMap;
 use futures::future::join_all;
-use log::{debug, info, warn};
+use log::{debug, warn};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{Row, SqlitePool};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::str::FromStr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use thiserror::Error;
@@ -182,8 +181,6 @@ impl Hash for CacheKey {
 
 #[derive(Debug, Clone)]
 struct ConnectionAllocationPlan {
-    configured_budget: usize,
-    effective_budget: usize,
     allocations: Vec<(PathBuf, usize)>,
 }
 
@@ -191,8 +188,10 @@ struct ConnectionAllocator;
 
 impl ConnectionAllocator {
     fn calculate_max_connections() -> usize {
-        let cpus = num_cpus::get();
-        let optimal = cpus * 4; // 4 connections per CPU core for async I/O
+        let cpus = std::thread::available_parallelism()
+            .map(usize::from)
+            .unwrap_or(1);
+        let optimal = cpus.saturating_mul(4); // 4 connections per CPU core for async I/O
         optimal.clamp(8, 64)
     }
 
@@ -202,15 +201,16 @@ impl ConnectionAllocator {
     ) -> ConnectionAllocationPlan {
         if db_paths.is_empty() {
             return ConnectionAllocationPlan {
-                configured_budget,
-                effective_budget: 0,
                 allocations: Vec::new(),
             };
         }
 
-        let mut ordered_paths = db_paths.to_vec();
-        ordered_paths.sort();
-        ordered_paths.dedup();
+        let mut seen = HashSet::with_capacity(db_paths.len());
+        let ordered_paths: Vec<PathBuf> = db_paths
+            .iter()
+            .filter(|path| seen.insert((*path).clone()))
+            .cloned()
+            .collect();
 
         let active_count = ordered_paths.len();
         let effective_budget = configured_budget.max(active_count);
@@ -226,133 +226,7 @@ impl ConnectionAllocator {
             })
             .collect();
 
-        ConnectionAllocationPlan {
-            configured_budget,
-            effective_budget,
-            allocations,
-        }
-    }
-}
-
-#[derive(Default)]
-struct PoolStatsInner {
-    total_queries: AtomicU64,
-    cache_hits: AtomicU64,
-    cache_misses: AtomicU64,
-    total_connections: AtomicU64,
-    active_connections: AtomicU64,
-    cache_evictions: AtomicU64,
-    cleanup_runs: AtomicU64,
-    cleanup_removed: AtomicU64,
-    cleanup_elapsed_total_ns: AtomicU64,
-    cleanup_elapsed_max_ns: AtomicU64,
-    eviction_elapsed_total_ns: AtomicU64,
-    eviction_elapsed_max_ns: AtomicU64,
-    stable_shape_selections: AtomicU64,
-    stable_shape_padding_pairs: AtomicU64,
-    stable_shape_buckets: [AtomicU64; STABLE_BATCH_BUCKETS.len()],
-}
-
-#[derive(Clone)]
-struct PoolStats {
-    inner: Arc<PoolStatsInner>,
-}
-
-impl PoolStats {
-    fn new() -> Self {
-        Self {
-            inner: Arc::new(PoolStatsInner::default()),
-        }
-    }
-
-    fn increment_total_queries(&self, count: u64) {
-        self.inner.total_queries.fetch_add(count, Ordering::Relaxed);
-    }
-
-    fn increment_cache_hits(&self, count: u64) {
-        self.inner.cache_hits.fetch_add(count, Ordering::Relaxed);
-    }
-
-    fn increment_cache_misses(&self, count: u64) {
-        self.inner.cache_misses.fetch_add(count, Ordering::Relaxed);
-    }
-
-    fn record_connection_created(&self) {
-        self.inner.total_connections.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn set_active_connections(&self, count: u64) {
-        self.inner
-            .active_connections
-            .store(count, Ordering::Relaxed);
-    }
-
-    fn active_connections(&self) -> u64 {
-        self.inner.active_connections.load(Ordering::Relaxed)
-    }
-
-    fn total_queries(&self) -> u64 {
-        self.inner.total_queries.load(Ordering::Relaxed)
-    }
-
-    fn record_elapsed_ns(total: &AtomicU64, max: &AtomicU64, elapsed: Duration) {
-        let elapsed_ns = elapsed.as_nanos().min(u64::MAX as u128) as u64;
-        total.fetch_add(elapsed_ns, Ordering::Relaxed);
-        max.fetch_max(elapsed_ns, Ordering::Relaxed);
-    }
-
-    fn record_eviction_pass(&self, evicted: u64, elapsed: Duration) {
-        if evicted > 0 {
-            self.inner
-                .cache_evictions
-                .fetch_add(evicted, Ordering::Relaxed);
-        }
-
-        Self::record_elapsed_ns(
-            &self.inner.eviction_elapsed_total_ns,
-            &self.inner.eviction_elapsed_max_ns,
-            elapsed,
-        );
-    }
-
-    fn record_cleanup_run(&self, removed: u64, elapsed: Duration) {
-        Self::record_elapsed_ns(
-            &self.inner.cleanup_elapsed_total_ns,
-            &self.inner.cleanup_elapsed_max_ns,
-            elapsed,
-        );
-        self.inner.cleanup_runs.fetch_add(1, Ordering::Relaxed);
-        self.inner
-            .cleanup_removed
-            .fetch_add(removed, Ordering::Relaxed);
-    }
-
-    fn record_stable_shape_selection(&self, bucket_len: usize, padded_pairs: usize) {
-        self.inner
-            .stable_shape_selections
-            .fetch_add(1, Ordering::Relaxed);
-        if padded_pairs > 0 {
-            self.inner
-                .stable_shape_padding_pairs
-                .fetch_add(padded_pairs as u64, Ordering::Relaxed);
-        }
-
-        if let Some(index) = STABLE_BATCH_BUCKETS
-            .iter()
-            .position(|&bucket| bucket == bucket_len)
-        {
-            self.inner.stable_shape_buckets[index].fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
-    fn maintenance_snapshot(&self) -> (u64, u64, u64, u64, u64) {
-        (
-            self.inner.cleanup_runs.load(Ordering::Relaxed),
-            self.inner.cleanup_elapsed_total_ns.load(Ordering::Relaxed),
-            self.inner.cleanup_elapsed_max_ns.load(Ordering::Relaxed),
-            self.inner.eviction_elapsed_total_ns.load(Ordering::Relaxed),
-            self.inner.eviction_elapsed_max_ns.load(Ordering::Relaxed),
-        )
+        ConnectionAllocationPlan { allocations }
     }
 }
 
@@ -428,10 +302,6 @@ impl QueryCache {
         )
     }
 
-    fn len(&self) -> usize {
-        self.entries.len()
-    }
-
     fn clear_entries(&self) {
         self.entries.clear();
     }
@@ -458,13 +328,7 @@ impl QueryCache {
         capacity.saturating_sub(bulk_window)
     }
 
-    fn insert_with_eviction(
-        &self,
-        cache_key: CacheKey,
-        value: String,
-        cache_ttl: Duration,
-        stats: &PoolStats,
-    ) {
+    fn insert_with_eviction(&self, cache_key: CacheKey, value: String, cache_ttl: Duration) {
         self.entries
             .insert(cache_key, CacheEntry::new(value, cache_ttl));
 
@@ -472,15 +336,10 @@ impl QueryCache {
             return;
         }
 
-        self.evict_to_target(Self::preferred_eviction_target(self.capacity), stats);
+        self.evict_to_target(Self::preferred_eviction_target(self.capacity));
     }
 
-    fn insert_many_with_eviction(
-        &self,
-        entries: Vec<(CacheKey, String)>,
-        cache_ttl: Duration,
-        stats: &PoolStats,
-    ) {
+    fn insert_many_with_eviction(&self, entries: Vec<(CacheKey, String)>, cache_ttl: Duration) {
         if entries.is_empty() {
             return;
         }
@@ -494,23 +353,16 @@ impl QueryCache {
             return;
         }
 
-        self.evict_to_target(Self::preferred_eviction_target(self.capacity), stats);
+        self.evict_to_target(Self::preferred_eviction_target(self.capacity));
     }
 
-    fn evict_to_target(&self, target_size: usize, stats: &PoolStats) {
+    fn evict_to_target(&self, target_size: usize) {
         if self.entries.len() <= target_size {
             return;
         }
 
-        let maintenance_start = Instant::now();
-        let mut total_evicted = 0_u64;
-
         // Policy step 1: purge expired entries first in one pass.
-        let before_expired_clear = self.entries.len();
         self.entries.retain(|_, value| !value.is_expired());
-        let after_expired_clear = self.entries.len();
-        total_evicted = total_evicted
-            .saturating_add(before_expired_clear.saturating_sub(after_expired_clear) as u64);
 
         // Policy step 2: if still over target, evict oldest entries in bulk.
         while self.entries.len() > target_size {
@@ -546,14 +398,10 @@ impl QueryCache {
             if removed_in_pass == 0 {
                 break;
             }
-
-            total_evicted = total_evicted.saturating_add(removed_in_pass);
         }
-
-        stats.record_eviction_pass(total_evicted, maintenance_start.elapsed());
     }
 
-    fn maybe_run_proactive_cleanup(&self, operation_count: u64, stats: &PoolStats) {
+    fn maybe_run_proactive_cleanup(&self, operation_count: u64) {
         let updated_ops = self
             .ops_since_cleanup
             .fetch_add(operation_count, Ordering::Relaxed)
@@ -575,9 +423,7 @@ impl QueryCache {
             return;
         }
 
-        let cleanup_start = Instant::now();
-        let removed = self.clear(true) as u64;
-        stats.record_cleanup_run(removed, cleanup_start.elapsed());
+        let _ = self.clear(true);
         self.ops_since_cleanup.store(0, Ordering::Relaxed);
 
         if let Ok(mut last_cleanup) = self.last_cleanup_at.write() {
@@ -628,98 +474,42 @@ async fn probe_sqlite_table_exists(
     .map(|exists| exists != 0)
 }
 
-#[derive(Clone)]
-struct RegisteredPool {
-    pool: SqlitePool,
-    has_active_game_table: bool,
+/// Crate-private async SQLite connection pool backing [`crate::FormIdValueLookup`].
+pub(crate) struct DatabasePool {
+    /// Immutable slice of opened pools confirmed to expose `game_table`.
+    active_pools: Arc<[(PathBuf, SqlitePool)]>,
+    /// Explicit closed-lifecycle flag shared across all clones via `Arc<DatabasePool>`.
+    closed: AtomicBool,
+    /// Query result cache, stable query templates, and cache policy.
+    query_cache: QueryCache,
+    /// Immutable active game table name (e.g., "Fallout4", "Skyrim").
+    game_table: String,
 }
 
-#[derive(Clone)]
-struct PoolRegistry {
-    pools: Arc<DashMap<PathBuf, RegisteredPool>>,
-    configured_budget: usize,
-}
-
-impl PoolRegistry {
-    fn new(configured_budget: usize) -> Self {
-        Self {
-            pools: Arc::new(DashMap::new()),
-            configured_budget,
-        }
-    }
-
-    fn pool_snapshots(&self) -> Vec<(PathBuf, SqlitePool)> {
-        self.pools
-            .iter()
-            .map(|entry| (entry.key().clone(), entry.value().pool.clone()))
-            .collect()
-    }
-
-    fn registered_pool_snapshots(&self) -> Vec<(PathBuf, RegisteredPool)> {
-        self.pools
-            .iter()
-            .map(|entry| (entry.key().clone(), entry.value().clone()))
-            .collect()
-    }
-
-    fn len(&self) -> usize {
-        self.pools.len()
-    }
-
-    async fn close_active_pools(&self, stats: &PoolStats) {
-        let existing_pools = self.pool_snapshots();
-
-        for (db_path, pool) in existing_pools {
-            pool.close().await;
-            debug!("Closed connection pool for {:?}", db_path);
-        }
-
-        self.pools.clear();
-        stats.set_active_connections(0);
-    }
-
-    async fn rebuild_allocated_pools(
-        &self,
+impl DatabasePool {
+    async fn open_with_cache_config(
         db_paths: Vec<PathBuf>,
-        active_game_table: &str,
-        query_cache: &QueryCache,
-        stats: &PoolStats,
-    ) -> Result<(), DatabaseError> {
-        let plan = ConnectionAllocator::derive_allocation(self.configured_budget, &db_paths);
+        max_connections: Option<usize>,
+        cache_config: QueryCacheConfig,
+        game_table: String,
+    ) -> Result<Self, DatabaseError> {
+        Self::validate_table_identifier(&game_table)?;
 
-        info!(
-            "Applying global connection budget: configured={}, effective={}, active_pools={}",
-            plan.configured_budget,
-            plan.effective_budget,
-            plan.allocations.len()
-        );
+        let configured_budget =
+            max_connections.unwrap_or_else(ConnectionAllocator::calculate_max_connections);
+        let plan = ConnectionAllocator::derive_allocation(configured_budget, &db_paths);
 
-        self.close_active_pools(stats).await;
-        query_cache.clear_entries();
-
-        if plan.allocations.is_empty() {
-            return Ok(());
-        }
-
-        let mut staged_pools: Vec<(PathBuf, RegisteredPool, usize)> =
+        let mut active_pools: Vec<(PathBuf, SqlitePool)> =
             Vec::with_capacity(plan.allocations.len());
 
         for (path, allocation) in &plan.allocations {
-            let opts = match SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))
-            {
-                Ok(opts) => opts
-                    .synchronous(SqliteSynchronous::Normal)
-                    .read_only(true)
-                    .pragma("cache_size", "10000")
-                    .pragma("temp_store", "MEMORY")
-                    .pragma("mmap_size", "30000000"),
-                Err(e) => {
-                    for (_, staged, _) in staged_pools {
-                        staged.pool.close().await;
-                    }
-                    return Err(DatabaseError::OpenError(format!("{:?}: {}", path, e)));
-                }
-            };
+            let opts = SqliteConnectOptions::new()
+                .filename(path)
+                .synchronous(SqliteSynchronous::Normal)
+                .read_only(true)
+                .pragma("cache_size", "10000")
+                .pragma("temp_store", "MEMORY")
+                .pragma("mmap_size", "30000000");
 
             let pool = match SqlitePoolOptions::new()
                 .max_connections(*allocation as u32)
@@ -730,116 +520,75 @@ impl PoolRegistry {
             {
                 Ok(pool) => pool,
                 Err(e) => {
-                    for (_, staged, _) in staged_pools {
-                        staged.pool.close().await;
+                    for (_, pool) in active_pools {
+                        pool.close().await;
                     }
                     return Err(DatabaseError::OpenError(format!("{:?}: {}", path, e)));
                 }
             };
 
-            let has_active_game_table =
-                match probe_sqlite_table_exists(&pool, active_game_table).await {
-                    Ok(exists) => exists,
-                    Err(e) => {
-                        pool.close().await;
-                        for (_, staged, _) in staged_pools {
-                            staged.pool.close().await;
-                        }
-                        return Err(DatabaseError::OpenError(format!("{:?}: {}", path, e)));
+            let has_active_game_table = match probe_sqlite_table_exists(&pool, &game_table).await {
+                Ok(exists) => exists,
+                Err(e) => {
+                    pool.close().await;
+                    for (_, active_pool) in active_pools {
+                        active_pool.close().await;
                     }
-                };
+                    return Err(DatabaseError::OpenError(format!("{:?}: {}", path, e)));
+                }
+            };
 
-            staged_pools.push((
-                path.clone(),
-                RegisteredPool {
-                    pool,
-                    has_active_game_table,
-                },
-                *allocation,
-            ));
+            if has_active_game_table {
+                debug!(
+                    "Opened active SQLite pool for {:?} with allocation {}",
+                    path, allocation
+                );
+                active_pools.push((path.clone(), pool));
+            } else {
+                debug!(
+                    "Closing database {:?} immediately: active game table {:?} is absent",
+                    path, game_table
+                );
+                pool.close().await;
+            }
         }
 
-        let active_count = staged_pools.len() as u64;
-
-        for (path, registered, allocation) in staged_pools {
-            self.pools.insert(path.clone(), registered);
-
-            info!(
-                "Created sqlx pool for {:?} with allocation {} (global budget mode)",
-                path, allocation
-            );
-            stats.record_connection_created();
-        }
-
-        stats.set_active_connections(active_count);
-
-        Ok(())
-    }
-}
-
-/// Crate-private async SQLite connection pool backing [`crate::FormIdValueLookup`].
-#[derive(Clone)]
-pub(crate) struct DatabasePool {
-    /// Connection pools and global connection-budget policy.
-    registry: PoolRegistry,
-    /// Query result cache, stable query templates, and cache policy.
-    query_cache: QueryCache,
-    /// Shared counters used for close diagnostics and internal unit tests.
-    stats: PoolStats,
-    /// Immutable active game table name (e.g., "Fallout4", "Skyrim").
-    game_table: String,
-}
-
-impl DatabasePool {
-    fn with_cache_config(
-        max_connections: Option<usize>,
-        cache_config: QueryCacheConfig,
-        game_table: String,
-    ) -> Self {
-        let max_conn =
-            max_connections.unwrap_or_else(ConnectionAllocator::calculate_max_connections);
-
-        info!(
-            "Initializing async DatabasePool (sqlx) with max_connections={}, cache_ttl={:?}, game_table={}",
-            max_conn, cache_config.ttl, game_table
-        );
-
-        Self {
-            registry: PoolRegistry::new(max_conn),
+        Ok(Self {
+            active_pools: Arc::from(active_pools),
+            closed: AtomicBool::new(false),
             query_cache: QueryCache::with_config(cache_config),
-            stats: PoolStats::new(),
             game_table,
-        }
+        })
     }
 
-    /// Creates a new database pool with default cache capacity and cleanup settings.
-    pub(crate) fn new(
+    /// Opens a database pool with default cache capacity and cleanup settings.
+    pub(crate) async fn open(
+        db_paths: Vec<PathBuf>,
         max_connections: Option<usize>,
         cache_ttl: Duration,
         game_table: String,
-    ) -> Self {
-        Self::with_cache_config(
+    ) -> Result<Self, DatabaseError> {
+        Self::open_with_cache_config(
+            db_paths,
             max_connections,
             QueryCacheConfig::default_with_ttl(cache_ttl),
             game_table,
         )
+        .await
     }
 
-    /// Creates a database pool configured with internal scan-workload defaults.
-    pub(crate) fn new_scan_workload(game_table: String) -> Self {
-        Self::with_cache_config(None, QueryCacheConfig::scan_workload(), game_table)
-    }
-
-    /// Initialize database connections for given paths.
-    pub(crate) async fn initialize(&self, db_paths: Vec<PathBuf>) -> Result<(), DatabaseError> {
-        info!(
-            "Initializing sqlx pools for {} requested database files",
-            db_paths.len()
-        );
-
-        self.registry
-            .rebuild_allocated_pools(db_paths, &self.game_table, &self.query_cache, &self.stats)
-            .await
+    /// Opens a database pool configured with internal scan-workload defaults.
+    pub(crate) async fn open_scan_workload(
+        db_paths: Vec<PathBuf>,
+        game_table: String,
+    ) -> Result<Self, DatabaseError> {
+        Self::open_with_cache_config(
+            db_paths,
+            None,
+            QueryCacheConfig::scan_workload(),
+            game_table,
+        )
+        .await
     }
 
     /// Queries one FormID while preserving every operational query failure.
@@ -848,7 +597,8 @@ impl DatabasePool {
         formid: &str,
         plugin: &str,
     ) -> Result<Option<String>, DatabaseError> {
-        self.query_cache.maybe_run_proactive_cleanup(1, &self.stats);
+        self.ensure_open()?;
+        self.query_cache.maybe_run_proactive_cleanup(1);
 
         let game_table = self.game_table.as_str();
         Self::validate_table_identifier(game_table)?;
@@ -858,20 +608,13 @@ impl DatabasePool {
         // Check cache first
         if let Some(entry) = self.query_cache.get_entry(&cache_key) {
             if !entry.is_expired() {
-                self.stats.increment_cache_hits(1);
-                self.stats.increment_total_queries(1);
                 debug!("Cache hit for FormID: {} Plugin: {}", formid, plugin);
                 return Ok(Some(entry.value));
             } else {
-                // Expired entry: evict and fall through — counted as a cache miss below.
                 self.query_cache.remove_entry(&cache_key);
                 debug!("Cache expired for FormID: {} Plugin: {}", formid, plugin);
             }
         }
-
-        // Covers both cold-miss and expired-miss paths.
-        self.stats.increment_cache_misses(1);
-        self.stats.increment_total_queries(1);
 
         // Stage 1: exact-case plugin match for full composite-index utilization.
         // Stage 2: case-insensitive fallback for compatibility with mismatched plugin casing.
@@ -883,10 +626,10 @@ impl DatabasePool {
             "SELECT entry FROM {} WHERE formid=? AND plugin=? COLLATE nocase",
             game_table
         );
-        let pool_entries = self.queryable_pool_snapshots()?;
+        let pool_entries = self.active_pools_or_err()?;
 
         for (query_label, query) in [("exact", &exact_query), ("nocase", &nocase_query)] {
-            for (db_path, pool) in &pool_entries {
+            for (db_path, pool) in pool_entries {
                 match sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                     .bind(formid)
                     .bind(plugin)
@@ -895,13 +638,14 @@ impl DatabasePool {
                 {
                     Ok(Some(row)) => {
                         let value: String = row.try_get(0)?;
-                        let cache_ttl = self.query_cache.current_ttl();
-                        self.query_cache.insert_with_eviction(
-                            cache_key.clone(),
-                            value.clone(),
-                            cache_ttl,
-                            &self.stats,
-                        );
+                        if !self.closed.load(Ordering::Acquire) {
+                            let cache_ttl = self.query_cache.current_ttl();
+                            self.query_cache.insert_with_eviction(
+                                cache_key.clone(),
+                                value.clone(),
+                                cache_ttl,
+                            );
+                        }
                         debug!(
                             "Found FormID {} in database {:?} via {} query",
                             formid, db_path, query_label
@@ -921,6 +665,16 @@ impl DatabasePool {
 
         debug!("FormID {} not found in any database", formid);
         Ok(None)
+    }
+
+    fn ensure_open(&self) -> Result<(), DatabaseError> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(DatabaseError::QueryError(
+                "FormID Value Lookup handle is closed".to_string(),
+            ));
+        }
+
+        Ok(())
     }
 
     /// Validate that `table` is a safe unquoted SQLite identifier.
@@ -1009,35 +763,17 @@ impl DatabasePool {
         padded
     }
 
-    /// Returns initialized database pools whose cached read-only `sqlite_schema`
-    /// probe confirmed the active game table exists.
-    ///
-    /// Databases for other supported games are ignored without hiding failures
-    /// from databases that expose the active table. Fails strictly when no
-    /// initialized database exposes the active table.
-    fn queryable_pool_snapshots(&self) -> Result<Vec<(PathBuf, SqlitePool)>, DatabaseError> {
-        let registered_entries = self.registry.registered_pool_snapshots();
-        let mut queryable_pools = Vec::with_capacity(registered_entries.len());
-
-        for (db_path, entry) in registered_entries {
-            if entry.has_active_game_table {
-                queryable_pools.push((db_path, entry.pool));
-            } else {
-                debug!(
-                    "Skipping database {:?} without active game table {:?}",
-                    db_path, self.game_table
-                );
-            }
-        }
-
-        if queryable_pools.is_empty() {
+    /// Returns the immutable active-table pool slice, or fails strictly when no
+    /// opened database exposes the active game table.
+    fn active_pools_or_err(&self) -> Result<&[(PathBuf, SqlitePool)], DatabaseError> {
+        if self.active_pools.is_empty() {
             return Err(DatabaseError::QueryError(format!(
                 "no initialized database exposes active game table {:?}",
                 self.game_table
             )));
         }
 
-        Ok(queryable_pools)
+        Ok(&self.active_pools)
     }
 
     /// Executes one strict batch query in parallel against preselected database pools.
@@ -1110,7 +846,12 @@ impl DatabasePool {
                 }
             };
 
-            resolved_lookup_keys.insert(lookup_key.clone());
+            // Preserve deterministic caller first-seen database precedence across
+            // both returned results and cached entries.
+            if !resolved_lookup_keys.insert(lookup_key) {
+                continue;
+            }
+
             cache_inserts.push((
                 CacheKey::new(game_table, &db_formid, &db_plugin),
                 entry.clone(),
@@ -1131,16 +872,16 @@ impl DatabasePool {
         formid_plugin_pairs: Vec<(String, String)>,
         batch_size: usize,
     ) -> Result<HashMap<String, String>, DatabaseError> {
+        if formid_plugin_pairs.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        self.ensure_open()?;
         self.query_cache
-            .maybe_run_proactive_cleanup(formid_plugin_pairs.len() as u64, &self.stats);
+            .maybe_run_proactive_cleanup(formid_plugin_pairs.len() as u64);
 
         let game_table = self.game_table.as_str();
         Self::validate_table_identifier(game_table)?;
-
-        info!(
-            "Starting optimized batch lookup for {} FormID/plugin pairs (parallel + UNION ALL)",
-            formid_plugin_pairs.len()
-        );
 
         let mut results: HashMap<String, String> = HashMap::new();
         let mut uncached_pairs: Vec<(String, String, String)> = Vec::new();
@@ -1154,7 +895,6 @@ impl DatabasePool {
                 if !entry.is_expired() {
                     let result_key = format!("{}:{}", formid, plugin);
                     results.insert(result_key, entry.value);
-                    self.stats.increment_cache_hits(1);
                     continue;
                 } else {
                     self.query_cache.remove_entry(&cache_key);
@@ -1162,18 +902,14 @@ impl DatabasePool {
             }
 
             uncached_pairs.push((formid.clone(), plugin.clone(), normalized_plugin));
-            self.stats.increment_cache_misses(1);
         }
-
-        self.stats
-            .increment_total_queries(formid_plugin_pairs.len() as u64);
 
         if uncached_pairs.is_empty() {
             return Ok(results);
         }
 
         let cache_ttl = self.query_cache.current_ttl();
-        let pool_entries = self.queryable_pool_snapshots()?;
+        let pool_entries = self.active_pools_or_err()?;
         let effective_batch_size = batch_size.clamp(1, MAX_STABLE_BATCH_BUCKET);
 
         for batch in uncached_pairs.chunks(effective_batch_size) {
@@ -1189,8 +925,6 @@ impl DatabasePool {
 
             let bucket_len = Self::select_stable_bucket_len(batch.len());
             let padded_batch = Self::pad_batch_to_bucket(batch, bucket_len);
-            self.stats
-                .record_stable_shape_selection(bucket_len, bucket_len.saturating_sub(batch.len()));
 
             let exact_query = self
                 .query_cache
@@ -1200,7 +934,7 @@ impl DatabasePool {
                 .map(|(formid, plugin, _)| (formid.clone(), plugin.clone()))
                 .collect();
             let exact_rows = self
-                .execute_parallel_batch_query(&pool_entries, &exact_query, &exact_bindings)
+                .execute_parallel_batch_query(pool_entries, &exact_query, &exact_bindings)
                 .await?;
 
             let mut resolved_lookup_keys: HashSet<(String, String)> = HashSet::new();
@@ -1230,10 +964,6 @@ impl DatabasePool {
                         Self::select_stable_bucket_len(unresolved_pairs.len());
                     let padded_fallback =
                         Self::pad_batch_to_bucket(&unresolved_pairs, fallback_bucket_len);
-                    self.stats.record_stable_shape_selection(
-                        fallback_bucket_len,
-                        fallback_bucket_len.saturating_sub(unresolved_pairs.len()),
-                    );
 
                     let fallback_query = self.query_cache.get_or_build_template(
                         game_table,
@@ -1246,7 +976,7 @@ impl DatabasePool {
                         .collect();
                     let fallback_rows = self
                         .execute_parallel_batch_query(
-                            &pool_entries,
+                            pool_entries,
                             &fallback_query,
                             &fallback_bindings,
                         )
@@ -1262,15 +992,11 @@ impl DatabasePool {
                 }
             }
 
-            self.query_cache
-                .insert_many_with_eviction(cache_inserts, cache_ttl, &self.stats);
+            if !self.closed.load(Ordering::Acquire) {
+                self.query_cache
+                    .insert_many_with_eviction(cache_inserts, cache_ttl);
+            }
         }
-
-        info!(
-            "Optimized batch lookup completed: found {}/{} entries",
-            results.len(),
-            formid_plugin_pairs.len()
-        );
 
         Ok(results)
     }
@@ -1282,37 +1008,13 @@ impl DatabasePool {
 
     /// Close all connections and clear caches.
     pub(crate) async fn close(&self) -> Result<(), DatabaseError> {
-        let pool_count = self.registry.len();
-        let cache_size = self.query_cache.len();
-
-        let active_before = self.stats.active_connections();
-        let total_queries = self.stats.total_queries();
-        let (cleanup_runs, cleanup_ns_total, cleanup_ns_max, eviction_ns_total, eviction_ns_max) =
-            self.stats.maintenance_snapshot();
-
-        info!(
-            "Closing all database connections: {} pool(s), {} cached queries, {} active connection(s)",
-            pool_count, cache_size, active_before
-        );
-
-        // Clear query result cache but keep reusable SQL templates.
+        self.closed.store(true, Ordering::Release);
         self.query_cache.clear_entries();
 
-        // Close all pools and clear tracked connection metadata.
-        self.registry.close_active_pools(&self.stats).await;
-
-        info!(
-            "Database pool closed successfully. Total queries processed: {}",
-            total_queries
-        );
-        info!(
-            "Database maintenance timings: cleanup_runs={}, cleanup_total_ms={:.3}, cleanup_max_ms={:.3}, eviction_total_ms={:.3}, eviction_max_ms={:.3}",
-            cleanup_runs,
-            cleanup_ns_total as f64 / 1_000_000.0,
-            cleanup_ns_max as f64 / 1_000_000.0,
-            eviction_ns_total as f64 / 1_000_000.0,
-            eviction_ns_max as f64 / 1_000_000.0
-        );
+        for (db_path, pool) in self.active_pools.iter() {
+            pool.close().await;
+            debug!("Closed connection pool for {:?}", db_path);
+        }
 
         Ok(())
     }
