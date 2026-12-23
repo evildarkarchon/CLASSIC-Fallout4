@@ -10,16 +10,16 @@ use std::sync::Arc;
 
 use crate::documents_check::{DocumentsCheckState, check_documents_folder};
 use crate::path_discovery::{DocsPathFinder, GamePathFinder, normalize_game_executable_path};
-use crate::pe_version::extract_pe_version;
+use crate::pe_version::{PeVersionError, extract_pe_version};
 use crate::version_parse::parse_version;
 use crate::xse::{
     XseError, XseType, detect_xse_runtime_dll_version, get_xse_info, xse_folder_name,
 };
-use classic_file_io_core::FileHasher;
+use classic_file_io_core::{FileHasher, FileIOError};
 use classic_shared_core::GameId;
 use classic_user_settings_core::GameSetupSettings;
 use classic_version_registry_core::{
-    GameVersion as RegistryGameVersion, MatchConfidence, VersionInfo, VersionRegistry,
+    ExecutableMatchConfidence, GameVersion as RegistryGameVersion, VersionInfo, VersionRegistry,
 };
 use classic_vocabulary::Vocabulary;
 use semver::Version;
@@ -574,8 +574,12 @@ impl GameSetupIntake {
             ));
         }
 
-        let detected_runtime =
-            run_executable_checks(&paths, version_context.info.as_ref(), &mut checks);
+        let detected_runtime = run_executable_checks(
+            &paths,
+            version_context.info.as_ref(),
+            version_context.probed_exe,
+            &mut checks,
+        );
         run_documents_checks(
             documents_game_name(self.game_id, version_context.info.as_ref()),
             &paths,
@@ -726,10 +730,17 @@ impl GameSetupIntakeResult {
     }
 }
 
+struct ProbedExecutable {
+    path: PathBuf,
+    pe_version: Result<RegistryGameVersion, PeVersionError>,
+    exe_hash: Option<Result<String, FileIOError>>,
+}
+
 struct VersionContext {
     info: Option<VersionInfo>,
     facts: GameSetupVersionFacts,
     checks: Vec<GameSetupCheck>,
+    probed_exe: Option<ProbedExecutable>,
 }
 
 /// Resolve version registry metadata from `registry` using any game executable
@@ -746,8 +757,7 @@ fn resolve_version_context_with_registry(
         ..GameSetupVersionFacts::default()
     };
 
-    let candidates = registry_auto_candidates(registry, intake.game_id);
-    if candidates.is_empty() {
+    if !registry.has_versions_for_game(intake.game_id) {
         return VersionContext {
             info: None,
             facts,
@@ -759,20 +769,26 @@ fn resolve_version_context_with_registry(
                     intake.game_id
                 ),
             )],
+            probed_exe: None,
         };
-    };
+    }
 
-    let info = if selected == "auto" {
+    let (info, probed_exe) = if selected == "auto" {
         match exe_path {
             Some(path) if path.exists() => {
-                detect_registry_info_from_exe(path, &candidates, &mut facts)
+                let (info, probed) =
+                    detect_registry_info_from_exe(path, intake.game_id, registry, &mut facts);
+                (info, Some(probed))
             }
-            _ => None,
+            _ => (None, None),
         }
     } else {
-        registry
-            .resolve_version_info(intake.game_id.as_str(), &selected)
-            .cloned()
+        (
+            registry
+                .resolve_version_info(intake.game_id.as_str(), &selected)
+                .cloned(),
+            None,
+        )
     };
 
     let checks = match &info {
@@ -796,51 +812,65 @@ fn resolve_version_context_with_registry(
         info,
         facts,
         checks,
+        probed_exe,
     }
 }
 
 fn detect_registry_info_from_exe(
     exe_path: &Path,
-    candidates: &[VersionInfo],
+    game_id: GameId,
+    registry: &VersionRegistry,
     facts: &mut GameSetupVersionFacts,
-) -> Option<VersionInfo> {
-    if let Ok((major, minor, patch, build)) = extract_pe_version(exe_path) {
-        let detected = RegistryGameVersion::new(
+) -> (Option<VersionInfo>, ProbedExecutable) {
+    let pe_version = extract_pe_version(exe_path).map(|(major, minor, patch, build)| {
+        RegistryGameVersion::new(
             u32::from(major),
             u32::from(minor),
             u32::from(patch),
             u32::from(build),
-        );
+        )
+    });
+
+    if let Ok(detected) = &pe_version {
         facts.detected_exe_version = Some(detected.to_string());
-        if let Some(info) = candidates.iter().find(|info| info.version == detected) {
-            facts.match_confidence =
-                Some(match_confidence_name(MatchConfidence::Exact).to_string());
-            return Some(info.clone());
+        if let Some(matched) = registry.match_executable(game_id, Some(detected), None) {
+            facts.match_confidence = Some(
+                match matched.confidence {
+                    ExecutableMatchConfidence::Exact => "exact",
+                    ExecutableMatchConfidence::Range => "range",
+                }
+                .to_string(),
+            );
+            return (
+                Some(matched.version_info.clone()),
+                ProbedExecutable {
+                    path: exe_path.to_path_buf(),
+                    pe_version,
+                    exe_hash: None,
+                },
+            );
         }
-        if let Some(info) = candidates
-            .iter()
-            .find(|info| info.is_compatible_with(&detected))
-        {
-            facts.match_confidence =
-                Some(match_confidence_name(MatchConfidence::Range).to_string());
-            return Some(info.clone());
-        }
-        facts.match_confidence = Some(match_confidence_name(MatchConfidence::Unknown).to_string());
+        facts.match_confidence = Some("unknown".to_string());
     }
 
-    let hash = FileHasher::hash_file(exe_path).ok()?;
-    candidates
-        .iter()
-        .find(|info| {
-            info.exe_hash
-                .as_deref()
-                .is_some_and(|expected| expected.eq_ignore_ascii_case(&hash))
-        })
-        .map(|info| {
-            facts.match_confidence =
-                Some(match_confidence_name(MatchConfidence::Exact).to_string());
-            info.clone()
-        })
+    let hash_result = FileHasher::hash_file(exe_path);
+    let matched_info = hash_result.as_ref().ok().and_then(|hash| {
+        registry
+            .match_executable(game_id, None, Some(hash))
+            .map(|matched| {
+                facts.match_confidence = Some("exact".to_string());
+                matched.version_info.clone()
+            })
+    });
+
+    (
+        matched_info,
+        ProbedExecutable {
+            path: exe_path.to_path_buf(),
+            pe_version,
+            exe_hash: Some(hash_result),
+        },
+    )
 }
 
 /// Resolve paths whose exact shape depends on selected Version Registry metadata.
@@ -1017,12 +1047,15 @@ fn docs_relative_path(docs_name: &str) -> String {
 
 /// Run the game-executable checks (PE version, hash, install location).
 ///
+/// Reuses `probed_exe` when its path matches `paths.game_exe_path` so auto-detection
+/// and executable checks do not re-read PE metadata or re-hash the same executable.
 /// Returns the executable's detected PE version, the installed game runtime, so
 /// later checks can use it without re-reading the executable. `None` when the
 /// executable is unresolved, missing, or its version resource is unreadable.
 fn run_executable_checks(
     paths: &GameSetupResolvedPaths,
     info: Option<&VersionInfo>,
+    probed_exe: Option<ProbedExecutable>,
     checks: &mut Vec<GameSetupCheck>,
 ) -> Option<RegistryGameVersion> {
     let Some(exe_path) = &paths.game_exe_path else {
@@ -1043,14 +1076,21 @@ fn run_executable_checks(
         return None;
     }
 
-    let detected_runtime = extract_pe_version(exe_path).map(|(major, minor, patch, build)| {
-        RegistryGameVersion::new(
-            u32::from(major),
-            u32::from(minor),
-            u32::from(patch),
-            u32::from(build),
-        )
-    });
+    let cached = probed_exe.filter(|probed| probed.path == *exe_path);
+    let (detected_runtime, cached_hash) = match cached {
+        Some(probed) => (probed.pe_version, probed.exe_hash),
+        None => (
+            extract_pe_version(exe_path).map(|(major, minor, patch, build)| {
+                RegistryGameVersion::new(
+                    u32::from(major),
+                    u32::from(minor),
+                    u32::from(patch),
+                    u32::from(build),
+                )
+            }),
+            None,
+        ),
+    };
     match (&detected_runtime, info) {
         (Ok(detected), Some(info)) => {
             let state = if info.is_compatible_with(detected) {
@@ -1080,10 +1120,8 @@ fn run_executable_checks(
         )),
     }
 
-    match (
-        FileHasher::hash_file(exe_path),
-        info.and_then(|info| info.exe_hash.as_deref()),
-    ) {
+    let hash_result = cached_hash.unwrap_or_else(|| FileHasher::hash_file(exe_path));
+    match (hash_result, info.and_then(|info| info.exe_hash.as_deref())) {
         (Ok(actual), Some(expected)) => {
             let state = if actual.eq_ignore_ascii_case(expected) {
                 GameSetupCheckState::Passed
@@ -1249,7 +1287,7 @@ fn run_xse_checks(
         ));
     }
 
-    run_address_library_check(paths, info, registry, checks);
+    run_address_library_check(game_id, paths, info, registry, checks);
     run_xse_script_hash_checks(paths, info, checks);
 }
 
@@ -1453,6 +1491,7 @@ fn run_xse_loader_version_check(
 }
 
 fn run_address_library_check(
+    game_id: GameId,
     paths: &GameSetupResolvedPaths,
     info: Option<&VersionInfo>,
     registry: &VersionRegistry,
@@ -1494,9 +1533,11 @@ fn run_address_library_check(
         return;
     }
 
-    let known_wrong = known_address_library_files(registry, info.map(|info| info.game.as_str()))
+    let family_game_id = game_id_for_version_info(game_id, info);
+    let known_wrong = registry
+        .address_library_files(family_game_id)
         .into_iter()
-        .filter(|filename| filename != &expected.filename && plugins_path.join(filename).exists())
+        .filter(|&filename| filename != expected.filename && plugins_path.join(filename).exists())
         .collect::<Vec<_>>();
     let details = if known_wrong.is_empty() {
         vec![format!("expected={}", expected.filename)]
@@ -1636,19 +1677,7 @@ fn game_id_for_selected_version(game_id: GameId, selected_version: &str) -> Game
 
 /// Return the game identity implied by resolved Version Registry metadata.
 fn game_id_for_version_info(game_id: GameId, info: Option<&VersionInfo>) -> GameId {
-    let Some(info) = info else {
-        return game_id;
-    };
-
-    // The Fallout 4 VR registry row keeps `game: Fallout4` for shared data,
-    // while `is_vr`/`docs_name` identify the executable and documents shape.
-    if matches!(info.game.as_str(), "Fallout4" | "Fallout4VR")
-        && (info.is_vr || info.docs_name == "Fallout4VR" || info.id == "FO4_VR")
-    {
-        return GameId::Fallout4VR;
-    }
-
-    info.game.parse::<GameId>().unwrap_or(game_id)
+    info.and_then(VersionInfo::game_id).unwrap_or(game_id)
 }
 
 /// Return the executable name to validate for resolved setup metadata.
@@ -1684,77 +1713,6 @@ fn non_empty_pathbuf(path: PathBuf) -> Option<PathBuf> {
     } else {
         Some(path)
     }
-}
-
-fn registry_auto_candidates(registry: &VersionRegistry, game_id: GameId) -> Vec<VersionInfo> {
-    let default_id = registry
-        .unknown_version_handling()
-        .get_default(game_id.as_str());
-    let mut candidates = Vec::new();
-    for game_name in registry_game_names(game_id) {
-        for info in registry.get_all_for_game(game_name, None) {
-            if registry_info_matches_game_id(info, game_id, default_id)
-                && !candidates
-                    .iter()
-                    .any(|candidate: &VersionInfo| candidate.id == info.id)
-            {
-                candidates.push(info.clone());
-            }
-        }
-    }
-    candidates
-}
-
-fn registry_game_names(game_id: GameId) -> &'static [&'static str] {
-    match game_id {
-        GameId::Fallout4 => &["Fallout4"],
-        GameId::Fallout4VR => &["Fallout4VR", "Fallout4"],
-        GameId::Skyrim | GameId::Starfield => &[],
-    }
-}
-
-fn registry_info_matches_game_id(
-    info: &VersionInfo,
-    game_id: GameId,
-    default_id: Option<&str>,
-) -> bool {
-    if default_id == Some(info.id.as_str()) {
-        return true;
-    }
-
-    match game_id {
-        GameId::Fallout4 => {
-            info.game == "Fallout4" && !info.is_vr && info.docs_name != "Fallout4VR"
-        }
-        GameId::Fallout4VR => {
-            info.game == "Fallout4VR"
-                || (info.game == "Fallout4" && info.is_vr)
-                || info.docs_name == "Fallout4VR"
-        }
-        GameId::Skyrim | GameId::Starfield => info.game == game_id.as_str(),
-    }
-}
-
-fn match_confidence_name(confidence: MatchConfidence) -> &'static str {
-    match confidence {
-        MatchConfidence::Exact => "exact",
-        MatchConfidence::Range => "range",
-        MatchConfidence::Nearest => "nearest",
-        MatchConfidence::Default => "default",
-        MatchConfidence::Unknown => "unknown",
-    }
-}
-
-fn known_address_library_files(registry: &VersionRegistry, game: Option<&str>) -> Vec<String> {
-    let Some(game) = game else {
-        return Vec::new();
-    };
-    registry
-        .get_all_for_game(game, None)
-        .into_iter()
-        .filter_map(|info| info.address_library.as_ref())
-        .map(|address_library| address_library.filename.clone())
-        .collect()
 }
 
 #[cfg(test)]
