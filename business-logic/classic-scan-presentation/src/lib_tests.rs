@@ -29,8 +29,7 @@ use classic_config_core::{
     YamlDataContentIdentity, load_installed_yaml_data_with_env, yaml_cache_dir_with_env,
 };
 use classic_scan_launch::{
-    CrashLogScanIntent, CrashLogScanLaunchDiagnostic, CrashLogScanLaunchOverrides,
-    SavedGameSpecificValue, prepare_launch,
+    CrashLogScanLaunchDiagnostic, SavedGameSpecificValue, UserSettingsDiagnostic,
 };
 use classic_scanlog_core::scan_run::contract::{
     Event, InfrastructureError, InfrastructureErrorStage, InstalledYamlDataRunData,
@@ -1992,27 +1991,6 @@ fn not_applied(value: SavedGameSpecificValue) -> CrashLogScanLaunchDiagnostic {
     }
 }
 
-/// Returns the User Settings diagnostics a launch surfaces for a malformed document.
-///
-/// User Settings diagnostics have no public constructor, so the fixture is a real launch
-/// against a temporary Installation Root rather than a hand-built value.
-fn malformed_settings_launch_diagnostics() -> Vec<CrashLogScanLaunchDiagnostic> {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(
-        root.path().join("CLASSIC Settings.yaml"),
-        "schema_version: \"1.0\"\nCLASSIC_Settings:\n  Broken Sequence: [one, two\n",
-    )
-    .unwrap();
-    prepare_launch(
-        root.path(),
-        CrashLogScanIntent::Standard,
-        &CrashLogScanLaunchOverrides::new(),
-    )
-    .unwrap()
-    .diagnostics()
-    .to_vec()
-}
-
 /// Pins the game-differs line for each saved value, including the game version's fallback.
 #[test]
 fn launch_diagnostic_pins_each_saved_value_not_applied() {
@@ -2059,26 +2037,45 @@ fn launch_diagnostic_pins_each_saved_value_not_applied() {
 /// Pins a User Settings diagnostic surfaced by a launch: its message, never its code.
 #[test]
 fn launch_diagnostic_pins_a_user_settings_diagnostic() {
-    let diagnostics = malformed_settings_launch_diagnostics();
-    let CrashLogScanLaunchDiagnostic::UserSettings(first) = &diagnostics[0] else {
-        panic!("a malformed document reports User Settings diagnostics first");
-    };
+    let diagnostics = [
+        CrashLogScanLaunchDiagnostic::UserSettings(UserSettingsDiagnostic::new(
+            "malformed_document",
+            "CLASSIC Settings.yaml could not be parsed as YAML",
+        )),
+        CrashLogScanLaunchDiagnostic::UserSettings(UserSettingsDiagnostic::new(
+            "future_schema_version",
+            "CLASSIC Settings.yaml uses an unsupported schema version",
+        )),
+    ];
 
+    let rendered = render_launch_diagnostic(&diagnostics[0]);
     assert_eq!(
-        render_launch_diagnostic(&diagnostics[0]),
+        rendered,
         DisplayLine {
             severity: Warning,
             segments: vec![
                 Label("User Settings"),
                 Text("-"),
-                Emphasis(first.message().to_string()),
+                Emphasis("CLASSIC Settings.yaml could not be parsed as YAML".to_string()),
             ],
         }
     );
     // One line per diagnostic, in launch order.
     assert_eq!(
-        render_launch_diagnostics(&diagnostics).len(),
-        diagnostics.len()
+        render_launch_diagnostics(&diagnostics),
+        vec![
+            rendered,
+            DisplayLine {
+                severity: Warning,
+                segments: vec![
+                    Label("User Settings"),
+                    Text("-"),
+                    Emphasis(
+                        "CLASSIC Settings.yaml uses an unsupported schema version".to_string()
+                    ),
+                ],
+            },
+        ]
     );
 }
 
@@ -2329,9 +2326,12 @@ fn rendered_corpus() -> Vec<DisplayLine> {
     ] {
         lines.push(render_launch_diagnostic(&not_applied(value)));
     }
-    lines.extend(render_launch_diagnostics(
-        &malformed_settings_launch_diagnostics(),
-    ));
+    lines.extend(render_launch_diagnostics(&[
+        CrashLogScanLaunchDiagnostic::UserSettings(UserSettingsDiagnostic::new(
+            "malformed_document",
+            "CLASSIC Settings.yaml could not be parsed as YAML",
+        )),
+    ]));
 
     for rejected in [0, 1, 2] {
         lines.extend(render_discovery_rejections(&discovery(1, rejected, 0)));
