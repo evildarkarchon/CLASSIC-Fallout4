@@ -28,11 +28,11 @@ pub use classic_config_core::InstalledYamlDataDiagnosticKind as InstalledYamlDat
 /// Structured attribution for one scan-run selection, fallback, or generation event.
 pub use classic_config_core::InstalledYamlDataDiagnostic as InstalledYamlDataRunDiagnostic;
 
-/// Typed Game Setup Intake enums and FCX configuration-issue types owned by
+/// Typed Game Setup Intake types and FCX configuration-issue types owned by
 /// `classic-scangame-core` and exposed directly on [`CrashLogScanSetupResult`].
 pub use classic_scangame_core::{
-    ConfigIssue, GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus,
-    GameSetupPathUpdateKind, GameSetupRequiredAction, IssueSeverity,
+    ConfigIssue, GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus,
+    GameSetupPathUpdate, GameSetupPathUpdateKind, GameSetupRequiredAction, IssueSeverity,
 };
 
 /// Typed User Settings facts supplied by a Crash Log Scan adapter.
@@ -266,9 +266,9 @@ pub struct CrashLogScanSetupResult {
     /// Top-level setup status.
     pub status: GameSetupIntakeStatus,
     /// Typed setup checks.
-    pub checks: Vec<CrashLogScanSetupCheck>,
+    pub checks: Vec<GameSetupCheck>,
     /// Proposed path updates that callers may persist.
-    pub path_updates: Vec<CrashLogScanSetupPathUpdate>,
+    pub path_updates: Vec<GameSetupPathUpdate>,
     /// Read-only FCX configuration issues detected from game files.
     pub configuration_issues: Vec<ConfigIssue>,
     /// User actions required before setup can complete.
@@ -279,28 +279,6 @@ pub struct CrashLogScanSetupResult {
     pub message: Option<String>,
     /// Canonical setup report text.
     pub rendered_report: String,
-}
-
-/// One typed setup check attached to a Crash Log Scan Setup Result.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CrashLogScanSetupCheck {
-    /// Typed check kind.
-    pub kind: GameSetupCheckKind,
-    /// Typed check state.
-    pub state: GameSetupCheckState,
-    /// Short human-readable summary.
-    pub message: String,
-    /// Optional detail lines.
-    pub details: Vec<String>,
-}
-
-/// Proposed setup path update.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CrashLogScanSetupPathUpdate {
-    /// Typed proposed path kind.
-    pub kind: GameSetupPathUpdateKind,
-    /// Proposed path value.
-    pub path: PathBuf,
 }
 
 /// Standard Crash Log Scan Run Unsolved Logs intent.

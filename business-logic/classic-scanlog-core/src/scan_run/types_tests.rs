@@ -116,13 +116,13 @@ fn the_run_status_labels_are_the_glossary_wording() {
 fn setup_result_fields_use_the_typed_scangame_vocabulary_enums() {
     let setup = CrashLogScanSetupResult {
         status: GameSetupIntakeStatus::ActionRequired,
-        checks: vec![CrashLogScanSetupCheck {
+        checks: vec![crate::GameSetupCheck {
             kind: GameSetupCheckKind::ExecutableVersion,
             state: GameSetupCheckState::Failed,
             message: "Version mismatch".to_string(),
             details: vec!["detail".to_string()],
         }],
-        path_updates: vec![CrashLogScanSetupPathUpdate {
+        path_updates: vec![crate::GameSetupPathUpdate {
             kind: GameSetupPathUpdateKind::GameRoot,
             path: PathBuf::from("detected-game"),
         }],
@@ -141,13 +141,17 @@ fn setup_result_fields_use_the_typed_scangame_vocabulary_enums() {
         rendered_report: String::new(),
     };
 
+    let unified_check: &crate::scan_run::GameSetupCheck = &setup.checks[0];
+    let scangame_check: &classic_scangame_core::GameSetupCheck = unified_check;
+    let unified_update: &crate::scan_run::GameSetupPathUpdate = &setup.path_updates[0];
+    let scangame_update: &classic_scangame_core::GameSetupPathUpdate = unified_update;
     let unified_issue: &crate::ConfigIssue = &setup.configuration_issues[0];
     let scangame_issue: &classic_scangame_core::ConfigIssue = unified_issue;
 
     assert_eq!(setup.status.as_str(), "action_required");
-    assert_eq!(setup.checks[0].kind.as_str(), "executable_version");
-    assert_eq!(setup.checks[0].state.as_str(), "failed");
-    assert_eq!(setup.path_updates[0].kind.as_str(), "game_root");
+    assert_eq!(scangame_check.kind.as_str(), "executable_version");
+    assert_eq!(scangame_check.state.as_str(), "failed");
+    assert_eq!(scangame_update.kind.as_str(), "game_root");
     assert_eq!(
         scangame_issue.file_path,
         PathBuf::from("Fallout4Custom.ini")

@@ -89,9 +89,9 @@ pub use report_discovery::{
 };
 pub use scan_run::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanFacts,
-    CrashLogScanOptions, CrashLogScanRejectedInput, CrashLogScanRunStatus, CrashLogScanSetupCheck,
-    CrashLogScanSetupContext, CrashLogScanSetupPathUpdate, CrashLogScanSetupResult,
-    GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus, GameSetupPathUpdateKind,
+    CrashLogScanOptions, CrashLogScanRejectedInput, CrashLogScanRunStatus,
+    CrashLogScanSetupContext, CrashLogScanSetupResult, GameSetupCheck, GameSetupCheckKind,
+    GameSetupCheckState, GameSetupIntakeStatus, GameSetupPathUpdate, GameSetupPathUpdateKind,
     GameSetupRequiredAction, ScanProgressPhase, StandardCrashLogScanSource,
     StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
 };

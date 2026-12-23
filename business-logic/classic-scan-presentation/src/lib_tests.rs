@@ -42,9 +42,9 @@ use classic_scanlog_core::scan_run::contract::{
 };
 use classic_scanlog_core::{
     ConfigIssue, CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource,
-    CrashLogScanRejectedInput, CrashLogScanSetupCheck, CrashLogScanSetupPathUpdate,
-    CrashLogScanSetupResult, GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus,
-    GameSetupPathUpdateKind, GameSetupRequiredAction, IssueSeverity, ScanProgressPhase,
+    CrashLogScanRejectedInput, CrashLogScanSetupResult, GameSetupCheck, GameSetupCheckKind,
+    GameSetupCheckState, GameSetupIntakeStatus, GameSetupPathUpdate, GameSetupPathUpdateKind,
+    GameSetupRequiredAction, IssueSeverity, ScanProgressPhase,
 };
 use classic_shared_core::GameId;
 use classic_vocabulary::Vocabulary;
@@ -1657,7 +1657,7 @@ fn setup_result_pins_all_check_states_kinds_and_details() {
     state_setup.checks = state_cases
         .iter()
         .enumerate()
-        .map(|(index, (state, _, _))| CrashLogScanSetupCheck {
+        .map(|(index, (state, _, _))| GameSetupCheck {
             kind: GameSetupCheckKind::GamePath,
             state: *state,
             message: format!("state check {index}"),
@@ -1723,7 +1723,7 @@ fn setup_result_pins_all_check_states_kinds_and_details() {
     let mut kind_setup = empty_setup(GameSetupIntakeStatus::Ready);
     kind_setup.checks = kind_cases
         .iter()
-        .map(|(kind, _)| CrashLogScanSetupCheck {
+        .map(|(kind, _)| GameSetupCheck {
             kind: *kind,
             state: GameSetupCheckState::Passed,
             message: "ok".to_string(),
@@ -1793,7 +1793,7 @@ fn setup_result_pins_path_updates_config_issues_actions_and_fatal_errors() {
         checks: Vec::new(),
         path_updates: update_cases
             .iter()
-            .map(|(kind, _, path)| CrashLogScanSetupPathUpdate {
+            .map(|(kind, _, path)| GameSetupPathUpdate {
                 kind: *kind,
                 path: PathBuf::from(path),
             })
@@ -2349,7 +2349,7 @@ fn rendered_corpus() -> Vec<DisplayLine> {
         setup.checks = GameSetupCheckState::VARIANTS
             .iter()
             .zip(GameSetupCheckKind::VARIANTS.iter().cycle())
-            .map(|(&state, &kind)| CrashLogScanSetupCheck {
+            .map(|(&state, &kind)| GameSetupCheck {
                 kind,
                 state,
                 message: "a check message".to_string(),
@@ -2358,7 +2358,7 @@ fn rendered_corpus() -> Vec<DisplayLine> {
             .collect();
         setup.path_updates = GameSetupPathUpdateKind::VARIANTS
             .iter()
-            .map(|&kind| CrashLogScanSetupPathUpdate {
+            .map(|&kind| GameSetupPathUpdate {
                 kind,
                 path: PathBuf::from("C:/Games/Fallout 4"),
             })
