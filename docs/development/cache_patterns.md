@@ -48,7 +48,7 @@ struct BoundedFifoCache {
     order: VecDeque<LookupKey>,
 }
 
-query_cache: RwLock<BoundedFifoCache>
+cache: RwLock<BoundedFifoCache>
 ```
 
 **Normalization and Value Contract**:
@@ -102,7 +102,7 @@ These guidelines govern the sole active caching pattern in CLASSIC: owned-handle
 
 ### Ownership and Lifecycle
 
-- **Scope caches to an owned handle, never process-global state.** Keep the cache as a field on the owning type (for example `query_cache: RwLock<BoundedFifoCache>` on `SqliteEngine`) so callers control lifetime, invalidation, and memory bounds without cross-operation staleness.
+- **Scope caches to an owned handle, never process-global state.** Keep the cache as a field on the owning type (for example `cache: RwLock<BoundedFifoCache>` on `SqliteEngine`) so callers control lifetime, invalidation, and memory bounds without cross-operation staleness.
 - **Do not introduce process-global `static` caches** for file reads, hashing, or runtime metrics; [ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md) and [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md) retired all process-global stores in favor of stateless disk reads and offline profiling.
 
 ### Thread Safety
@@ -111,7 +111,7 @@ When an owned read-heavy handle is shared across concurrent tasks, back the cach
 
 ```rust
 fn read_cache(&self) -> RwLockReadGuard<'_, BoundedFifoCache> {
-    self.query_cache
+    self.cache
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }

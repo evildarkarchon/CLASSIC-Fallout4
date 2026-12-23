@@ -88,30 +88,57 @@ fn bounded_fifo_cache_evicts_oldest_in_order_handles_updates_and_clears() {
 
 #[test]
 fn stable_bucket_selection_and_padding_cover_five_reachable_buckets() {
-    assert_eq!(SqliteEngine::select_stable_bucket_len(0), 0);
-    assert_eq!(SqliteEngine::select_stable_bucket_len(1), 8);
-    assert_eq!(SqliteEngine::select_stable_bucket_len(8), 8);
-    assert_eq!(SqliteEngine::select_stable_bucket_len(9), 16);
-    assert_eq!(SqliteEngine::select_stable_bucket_len(16), 16);
-    assert_eq!(SqliteEngine::select_stable_bucket_len(17), 32);
-    assert_eq!(SqliteEngine::select_stable_bucket_len(32), 32);
-    assert_eq!(SqliteEngine::select_stable_bucket_len(33), 64);
-    assert_eq!(SqliteEngine::select_stable_bucket_len(64), 64);
-    assert_eq!(SqliteEngine::select_stable_bucket_len(65), 128);
-    assert_eq!(SqliteEngine::select_stable_bucket_len(128), 128);
-    assert_eq!(SqliteEngine::select_stable_bucket_len(129), 128);
+    assert_eq!(StableBatchBucket::for_len(0), None);
+    for (len, expected_bucket, expected_len) in [
+        (1, StableBatchBucket::B8, 8),
+        (8, StableBatchBucket::B8, 8),
+        (9, StableBatchBucket::B16, 16),
+        (16, StableBatchBucket::B16, 16),
+        (17, StableBatchBucket::B32, 32),
+        (32, StableBatchBucket::B32, 32),
+        (33, StableBatchBucket::B64, 64),
+        (64, StableBatchBucket::B64, 64),
+        (65, StableBatchBucket::B128, 128),
+        (128, StableBatchBucket::B128, 128),
+        (129, StableBatchBucket::B128, 128),
+    ] {
+        let bucket =
+            StableBatchBucket::for_len(len).expect("non-zero length should select a stable bucket");
+        assert_eq!(bucket, expected_bucket);
+        assert_eq!(bucket.len(), expected_len);
+    }
+
+    let mut seen_slots = HashSet::new();
+    for bucket in [
+        StableBatchBucket::B8,
+        StableBatchBucket::B16,
+        StableBatchBucket::B32,
+        StableBatchBucket::B64,
+        StableBatchBucket::B128,
+    ] {
+        for case_insensitive in [false, true] {
+            let slot = bucket.template_slot(case_insensitive);
+            assert!(slot < BATCH_TEMPLATE_SLOTS);
+            assert!(seen_slots.insert(slot), "duplicate template slot {slot}");
+        }
+    }
+    assert_eq!(seen_slots.len(), BATCH_TEMPLATE_SLOTS);
 
     let empty: Vec<(&str, &str)> = Vec::new();
-    assert!(SqliteEngine::pad_batch_to_bucket(&empty, 8).is_empty());
+    assert!(SqliteEngine::pad_batch_to_bucket(&empty, StableBatchBucket::B8).is_empty());
 
     let partial = vec![("0001", "A.esp"), ("0002", "B.esp"), ("0003", "C.esp")];
-    let padded = SqliteEngine::pad_batch_to_bucket(&partial, 8);
+    let padded = SqliteEngine::pad_batch_to_bucket(&partial, StableBatchBucket::B8);
     assert_eq!(padded.len(), 8);
     assert_eq!(&padded[..3], &partial[..]);
     assert!(padded[3..].iter().all(|pair| *pair == ("0003", "C.esp")));
 
     // Already at or above bucket length returns unchanged pairs.
-    assert_eq!(SqliteEngine::pad_batch_to_bucket(&partial, 3), partial);
+    let full_bucket: Vec<(&str, &str)> = (0..8).map(|_| ("0001", "A.esp")).collect();
+    assert_eq!(
+        SqliteEngine::pad_batch_to_bucket(&full_bucket, StableBatchBucket::B8),
+        full_bucket
+    );
 }
 
 #[test]

@@ -90,40 +90,7 @@ async fn create_test_database(
 ) -> (NamedTempFile, PathBuf) {
     let temp_file = NamedTempFile::with_suffix(".db").expect("temporary SQLite file should open");
     let db_path = temp_file.path().to_path_buf();
-
-    let conn_str = format!("sqlite://{}?mode=rwc", db_path.display());
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect(&conn_str)
-        .await
-        .expect("SQLite fixture connection should succeed");
-
-    let create_table_sql = format!(
-        "CREATE TABLE IF NOT EXISTS {table_name} (
-            formid TEXT NOT NULL,
-            plugin TEXT NOT NULL,
-            entry TEXT NOT NULL,
-            PRIMARY KEY (formid, plugin)
-        )"
-    );
-    sqlx::query(sqlx::AssertSqlSafe(create_table_sql.as_str()))
-        .execute(&pool)
-        .await
-        .expect("table creation should succeed");
-
-    for (formid, plugin, entry) in entries {
-        let insert_sql =
-            format!("INSERT OR REPLACE INTO {table_name} (formid, plugin, entry) VALUES (?, ?, ?)");
-        sqlx::query(sqlx::AssertSqlSafe(insert_sql.as_str()))
-            .bind(*formid)
-            .bind(*plugin)
-            .bind(*entry)
-            .execute(&pool)
-            .await
-            .expect("fixture insert should succeed");
-    }
-
-    pool.close().await;
+    populate_test_database_at_path(&db_path, table_name, entries).await;
     (temp_file, db_path)
 }
 

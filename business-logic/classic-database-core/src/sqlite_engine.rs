@@ -24,14 +24,55 @@ use crate::formid_value_lookup::{FormIdValueLookupError, FormIdValueLookupOutcom
 /// Unified run-scoped query cache capacity (entries include both hits and negative misses).
 const QUERY_CACHE_CAPACITY: usize = 30_000;
 
-/// Maximum number of deduplicated uncached pairs queried in one `UNION ALL` SQL statement.
-const MAX_BATCH_CHUNK_SIZE: usize = 128;
-
 /// Reachable stable-shape `UNION ALL` batch buckets for SQLite prepared-statement reuse.
-const STABLE_BATCH_BUCKETS: [usize; 5] = [8, 16, 32, 64, 128];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StableBatchBucket {
+    B8 = 0,
+    B16 = 1,
+    B32 = 2,
+    B64 = 3,
+    B128 = 4,
+}
+
+impl StableBatchBucket {
+    const COUNT: usize = 5;
+
+    fn for_len(actual_len: usize) -> Option<Self> {
+        match actual_len {
+            0 => None,
+            1..=8 => Some(Self::B8),
+            9..=16 => Some(Self::B16),
+            17..=32 => Some(Self::B32),
+            33..=64 => Some(Self::B64),
+            _ => Some(Self::B128),
+        }
+    }
+
+    const fn len(self) -> usize {
+        match self {
+            Self::B8 => 8,
+            Self::B16 => 16,
+            Self::B32 => 32,
+            Self::B64 => 64,
+            Self::B128 => 128,
+        }
+    }
+
+    const fn template_slot(self, case_insensitive: bool) -> usize {
+        let base = self as usize;
+        if case_insensitive {
+            base + Self::COUNT
+        } else {
+            base
+        }
+    }
+}
+
+/// Maximum number of deduplicated uncached pairs queried in one `UNION ALL` SQL statement.
+const MAX_BATCH_CHUNK_SIZE: usize = StableBatchBucket::B128.len();
 
 /// Fixed template slots: 5 exact-case buckets + 5 `COLLATE nocase` buckets.
-const BATCH_TEMPLATE_SLOTS: usize = STABLE_BATCH_BUCKETS.len() * 2;
+const BATCH_TEMPLATE_SLOTS: usize = StableBatchBucket::COUNT * 2;
 
 /// Internal error type for SQLite engine initialization and SQL query execution.
 #[derive(Debug, Error)]
@@ -342,21 +383,8 @@ impl SqliteEngine {
         query
     }
 
-    fn select_stable_bucket_len(actual_len: usize) -> usize {
-        if actual_len == 0 {
-            return 0;
-        }
-
-        for bucket in STABLE_BATCH_BUCKETS {
-            if actual_len <= bucket {
-                return bucket;
-            }
-        }
-
-        MAX_BATCH_CHUNK_SIZE
-    }
-
-    fn pad_batch_to_bucket<T: Clone>(batch: &[T], bucket_len: usize) -> Vec<T> {
+    fn pad_batch_to_bucket<T: Clone>(batch: &[T], bucket: StableBatchBucket) -> Vec<T> {
+        let bucket_len = bucket.len();
         if batch.is_empty() || batch.len() >= bucket_len {
             return batch.to_vec();
         }
@@ -369,22 +397,48 @@ impl SqliteEngine {
         padded
     }
 
-    fn batch_template(&self, bucket_len: usize, case_insensitive: bool) -> &str {
-        let bucket_idx = STABLE_BATCH_BUCKETS
-            .iter()
-            .position(|&bucket| bucket == bucket_len)
-            .expect("bucket_len must be one of STABLE_BATCH_BUCKETS");
-        let slot = bucket_idx
-            + if case_insensitive {
-                STABLE_BATCH_BUCKETS.len()
-            } else {
-                0
-            };
-        self.batch_templates[slot]
+    fn batch_template(&self, bucket: StableBatchBucket, case_insensitive: bool) -> &str {
+        self.batch_templates[bucket.template_slot(case_insensitive)]
             .get_or_init(|| {
-                Self::build_union_all_query(&self.game_table, bucket_len, case_insensitive)
+                Self::build_union_all_query(&self.game_table, bucket.len(), case_insensitive)
             })
             .as_str()
+    }
+
+    async fn run_batch_pass(
+        &self,
+        pool_entries: &[(PathBuf, SqlitePool)],
+        pairs: &[(String, String)],
+        unique_map: &HashMap<LookupKey, usize>,
+        unique_uncached: &mut [UniqueBatchEntry],
+        chunk_range: std::ops::Range<usize>,
+        case_insensitive: bool,
+    ) -> Result<(), FormIdValueLookupError> {
+        let batch_pairs: Vec<(&str, &str)> = unique_uncached[chunk_range]
+            .iter()
+            .filter(|entry| entry.resolved.is_none())
+            .map(|entry| {
+                let slot = entry.slots[0];
+                (pairs[slot].0.as_str(), pairs[slot].1.as_str())
+            })
+            .collect();
+
+        let Some(bucket) = StableBatchBucket::for_len(batch_pairs.len()) else {
+            return Ok(());
+        };
+
+        let padded_pairs = Self::pad_batch_to_bucket(&batch_pairs, bucket);
+        let query = self.batch_template(bucket, case_insensitive);
+        let rows = Self::execute_parallel_batch_query(pool_entries, query, &padded_pairs)
+            .await
+            .map_err(|error| {
+                FormIdValueLookupError::operational_failure(
+                    &pairs[0].0,
+                    &pairs[0].1,
+                    error.to_string(),
+                )
+            })?;
+        Self::merge_batch_rows(rows, pairs, unique_map, unique_uncached)
     }
 
     async fn execute_parallel_batch_query(
@@ -580,54 +634,16 @@ impl SqliteEngine {
         for chunk_start in (0..unique_uncached.len()).step_by(MAX_BATCH_CHUNK_SIZE) {
             let chunk_end = (chunk_start + MAX_BATCH_CHUNK_SIZE).min(unique_uncached.len());
 
-            let exact_pairs: Vec<(&str, &str)> = unique_uncached[chunk_start..chunk_end]
-                .iter()
-                .map(|entry| {
-                    let slot = entry.slots[0];
-                    (pairs[slot].0.as_str(), pairs[slot].1.as_str())
-                })
-                .collect();
-            let exact_bucket_len = Self::select_stable_bucket_len(exact_pairs.len());
-            let padded_exact = Self::pad_batch_to_bucket(&exact_pairs, exact_bucket_len);
-            let exact_query = self.batch_template(exact_bucket_len, false);
-
-            let exact_rows =
-                Self::execute_parallel_batch_query(pool_entries, exact_query, &padded_exact)
-                    .await
-                    .map_err(|error| {
-                        FormIdValueLookupError::operational_failure(
-                            &pairs[0].0,
-                            &pairs[0].1,
-                            error.to_string(),
-                        )
-                    })?;
-            Self::merge_batch_rows(exact_rows, &pairs, &unique_map, &mut unique_uncached)?;
-
-            let unresolved_pairs: Vec<(&str, &str)> = unique_uncached[chunk_start..chunk_end]
-                .iter()
-                .filter(|entry| entry.resolved.is_none())
-                .map(|entry| {
-                    let slot = entry.slots[0];
-                    (pairs[slot].0.as_str(), pairs[slot].1.as_str())
-                })
-                .collect();
-
-            if !unresolved_pairs.is_empty() {
-                let nocase_bucket_len = Self::select_stable_bucket_len(unresolved_pairs.len());
-                let padded_nocase = Self::pad_batch_to_bucket(&unresolved_pairs, nocase_bucket_len);
-                let nocase_query = self.batch_template(nocase_bucket_len, true);
-
-                let nocase_rows =
-                    Self::execute_parallel_batch_query(pool_entries, nocase_query, &padded_nocase)
-                        .await
-                        .map_err(|error| {
-                            FormIdValueLookupError::operational_failure(
-                                &pairs[0].0,
-                                &pairs[0].1,
-                                error.to_string(),
-                            )
-                        })?;
-                Self::merge_batch_rows(nocase_rows, &pairs, &unique_map, &mut unique_uncached)?;
+            for case_insensitive in [false, true] {
+                self.run_batch_pass(
+                    pool_entries,
+                    &pairs,
+                    &unique_map,
+                    &mut unique_uncached,
+                    chunk_start..chunk_end,
+                    case_insensitive,
+                )
+                .await?;
             }
         }
 
