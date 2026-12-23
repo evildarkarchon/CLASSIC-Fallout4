@@ -131,42 +131,42 @@ bool ScanController::isScanning() const
     return m_scanning;
 }
 
-void ScanController::onWorkerFinished(int total, int success, int errors, const QString& message)
+void ScanController::onWorkerFinished(int total, int success, int errors, const QString& headline)
 {
     m_scanning = false;
     m_currentWorker = nullptr;
-    emit scanFinished(total, success, errors, message);
+    emit scanFinished(total, success, errors, headline);
     if (m_signalHub) {
         emit m_signalHub->scanCompleted();
     }
 }
 
-void ScanController::onWorkerNoLogsFound(const QString& message)
+void ScanController::onWorkerNoLogsFound(const QString& headline)
 {
     m_scanning = false;
     m_currentWorker = nullptr;
-    emit scanNoLogsFound(message);
+    emit scanNoLogsFound(headline);
     if (m_signalHub) {
-        emit m_signalHub->scanNoLogsFound(message);
+        emit m_signalHub->scanNoLogsFound(headline);
     }
 }
 
-void ScanController::onWorkerCancelled(const QString& message)
+void ScanController::onWorkerCancelled(const QString& headline)
 {
     m_scanning = false;
     m_currentWorker = nullptr;
-    emit scanCancelled(message);
+    emit scanCancelled(headline);
     if (m_signalHub) {
-        emit m_signalHub->scanCancelled(message);
+        emit m_signalHub->scanCancelled(headline);
     }
 }
 
-void ScanController::onWorkerError(const QString& message)
+void ScanController::onWorkerError(const QString& headline, const QString& richText)
 {
     m_scanning = false;
     m_currentWorker = nullptr;
-    emit scanError(message);
+    emit scanError(headline, richText);
     if (m_signalHub) {
-        emit m_signalHub->scanError(message);
+        emit m_signalHub->scanError(headline);
     }
 }

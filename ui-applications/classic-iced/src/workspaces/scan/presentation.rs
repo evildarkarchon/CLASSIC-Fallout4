@@ -9,7 +9,9 @@
 
 use std::path::PathBuf;
 
-use classic_scan_presentation::{DisplayLine, DisplaySegment, DisplaySeverity};
+use classic_scan_presentation::{
+    DisplayLine, DisplaySegment, DisplaySeverity, format_segments_plain,
+};
 use iced::widget::{Column, Row, button, text};
 use iced::{Alignment, Color, Element, Length};
 
@@ -25,54 +27,6 @@ pub const fn severity_color(severity: DisplaySeverity) -> Color {
         DisplaySeverity::Failure => palette::SEVERITY_DANGER,
         DisplaySeverity::Success => palette::ACCENT_PRIMARY,
     }
-}
-
-/// Concatenates one [`DisplayLine`]'s segments in core's exact order into plain text.
-#[must_use]
-pub fn flatten_line(line: &DisplayLine, full_paths: bool) -> String {
-    flatten_segments(&line.segments, full_paths)
-}
-
-/// Concatenates a bare slice of [`DisplaySegment`]s in core's exact order into plain text.
-#[must_use]
-pub fn flatten_segments(segments: &[DisplaySegment], full_paths: bool) -> String {
-    segments
-        .iter()
-        .map(|segment| segment_text(segment, full_paths))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// Flattens a slice of [`DisplayLine`]s into a multi-line plain-text block (for `Copy Summary`
-/// and `Copy Details`).
-#[must_use]
-pub fn format_lines_plain(lines: &[DisplayLine]) -> String {
-    lines
-        .iter()
-        .map(|line| flatten_line(line, true))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Collapses rendered event lines onto a single bottom-bar progress status row using filenames
-/// for paths.
-#[must_use]
-pub fn format_event_status(lines: &[DisplayLine]) -> String {
-    let joined = lines
-        .iter()
-        .map(|line| flatten_line(line, false))
-        .collect::<Vec<_>>()
-        .join(" - ");
-    sentence_case(&joined)
-}
-
-/// Extracts the leading single-row headline from a rendered result or failure for the bottom bar.
-#[must_use]
-pub fn format_headline(lines: &[DisplayLine]) -> String {
-    lines
-        .first()
-        .map(|line| sentence_case(&flatten_line(line, false)))
-        .unwrap_or_default()
 }
 
 /// Renders a sequence of [`DisplayLine`]s as an Iced [`Column`], turning every
@@ -109,8 +63,7 @@ where
         .any(|seg| matches!(seg, DisplaySegment::Path(_)));
 
     if !has_path {
-        let content = flatten_line(line, true);
-        return text(content)
+        return text(line.plain_text())
             .font(theme::INTER)
             .size(12)
             .color(color)
@@ -120,20 +73,21 @@ where
     // Group contiguous non-path segments around each Path segment so reading order is strictly
     // preserved and every path is both clickable (`on_open_path`) and copyable (`on_copy_path`).
     let mut children: Vec<Element<'a, M>> = Vec::new();
-    let mut text_run: Vec<String> = Vec::new();
+    let mut run_start: Option<usize> = None;
 
-    let flush_text = |items: &mut Vec<Element<'a, M>>, run: &mut Vec<String>| {
-        if !run.is_empty() {
-            let chunk = run.join(" ");
-            run.clear();
-            items.push(text(chunk).font(theme::INTER).size(12).color(color).into());
+    let flush_text = |items: &mut Vec<Element<'a, M>>, start: &mut Option<usize>, end: usize| {
+        if let Some(from) = start.take() {
+            let chunk = format_segments_plain(&line.segments[from..end]);
+            if !chunk.is_empty() {
+                items.push(text(chunk).font(theme::INTER).size(12).color(color).into());
+            }
         }
     };
 
-    for segment in &line.segments {
+    for (index, segment) in line.segments.iter().enumerate() {
         match segment {
             DisplaySegment::Path(path) => {
-                flush_text(&mut children, &mut text_run);
+                flush_text(&mut children, &mut run_start, index);
                 let path_str = path.display().to_string();
                 let open_link = button(text(path_str.clone()).font(theme::MONOSPACE).size(11))
                     .padding([1, 2])
@@ -146,47 +100,18 @@ where
                 children.push(open_link.into());
                 children.push(copy_btn.into());
             }
-            other => {
-                text_run.push(segment_text(other, true));
+            _ => {
+                run_start.get_or_insert(index);
             }
         }
     }
-    flush_text(&mut children, &mut text_run);
+    flush_text(&mut children, &mut run_start, line.segments.len());
 
     Row::with_children(children)
         .spacing(6)
         .align_y(Alignment::Center)
         .wrap()
         .into()
-}
-
-fn segment_text(segment: &DisplaySegment, full_paths: bool) -> String {
-    match segment {
-        DisplaySegment::Text(text) | DisplaySegment::Label(text) => (*text).to_string(),
-        DisplaySegment::Count { value, noun } => format!("{value} {noun}"),
-        DisplaySegment::Path(path) => {
-            if full_paths {
-                path.display().to_string()
-            } else {
-                path.file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| path.display().to_string())
-            }
-        }
-        DisplaySegment::Name(name) | DisplaySegment::Emphasis(name) => name.clone(),
-    }
-}
-
-fn sentence_case(input: &str) -> String {
-    let mut chars = input.chars();
-    let Some(first) = chars.next() else {
-        return String::new();
-    };
-    let mut out = String::with_capacity(input.len());
-    out.extend(first.to_uppercase());
-    out.push_str(chars.as_str());
-    out
 }
 
 #[cfg(test)]

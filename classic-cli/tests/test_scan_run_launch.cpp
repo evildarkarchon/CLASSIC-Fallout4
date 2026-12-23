@@ -306,7 +306,8 @@ TEST_CASE("CLI shows launch diagnostics from their Display Content lines", "[cli
     REQUIRE_FALSE(view.display_lines.empty());
     REQUIRE(messages.size() == view.display_lines.size());
     for (std::size_t index = 0; index < messages.size(); ++index) {
-        REQUIRE(messages[index].text == render_cli_display_line(view.display_lines[index]));
+        REQUIRE_FALSE(view.display_lines[index].plain_text.empty());
+        REQUIRE(messages[index].text == std::string(view.display_lines[index].plain_text));
         const bool attention = view.display_lines[index].severity == scanner::ScanRunDisplaySeverity::Warning ||
                                view.display_lines[index].severity == scanner::ScanRunDisplaySeverity::Failure;
         REQUIRE(messages[index].error == attention);

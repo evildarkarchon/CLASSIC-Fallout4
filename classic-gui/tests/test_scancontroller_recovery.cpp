@@ -255,7 +255,7 @@ void ScanControllerRecoveryTests::worker_thread_settlement_marshals_prompt_and_s
         QObject::connect(&worker, &ScanWorker::noLogsFound,
                          [&terminal](const QString&) { terminal = QStringLiteral("no-crash-logs-found"); });
         QObject::connect(&worker, &ScanWorker::error,
-                         [&terminal](const QString&) { terminal = QStringLiteral("error"); });
+                         [&terminal](const QString&, const QString&) { terminal = QStringLiteral("error"); });
         worker.doScan(root.path(), {crashLog});
         workerThread.quit();
     });

@@ -60,6 +60,9 @@ private slots:
     /// with description tooltips, holds zero hardcoded article URLs, and wires MarkdownViewer::linkRejected
     /// to MainWindow::setStatusMessage.
     void mainwindow_populates_articles_from_rust_bridge_and_wires_link_rejected();
+    /// Verifies MainWindow retires QTextDocumentFragment::fromHtml / scanRunStatusLine and
+    /// ScanWorker consumes Rust's pre-projected status_line and headline while preserving rich-text errors.
+    void gui_consumes_pre_projected_status_line_and_headline_without_html_stripping();
 };
 
 void ScanSettingsWiringTests::mainwindow_sources_initial_policy_from_rust_defaults()
@@ -960,6 +963,46 @@ void ScanSettingsWiringTests::mainwindow_populates_articles_from_rust_bridge_and
         R"(connect\(\s*m_markdownViewer\s*,\s*&MarkdownViewer::linkRejected\s*,\s*this\s*,\s*&MainWindow::setStatusMessage\s*\))"));
     QVERIFY2(linkRejectedWire.match(source).hasMatch(),
              "MainWindow::connectSignals() must wire MarkdownViewer::linkRejected to MainWindow::setStatusMessage");
+}
+
+void ScanSettingsWiringTests::gui_consumes_pre_projected_status_line_and_headline_without_html_stripping()
+{
+    const QString mainWindowPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/app/mainwindow.cpp");
+    QFile mainWindowFile(mainWindowPath);
+    QVERIFY2(mainWindowFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(mainWindowPath)));
+    const QString mainWindowSource = QString::fromUtf8(mainWindowFile.readAll());
+
+    QVERIFY2(!mainWindowSource.contains(QStringLiteral("QTextDocumentFragment")),
+             "MainWindow must not use QTextDocumentFragment::fromHtml to extract scan status lines");
+    QVERIFY2(!mainWindowSource.contains(QStringLiteral("scanRunStatusLine")),
+             "MainWindow must delete local scanRunStatusLine HTML-stripping helper");
+
+    const QString workerPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/workers/scanworker.cpp");
+    QFile workerFile(workerPath);
+    QVERIFY2(workerFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(workerPath)));
+    const QString workerSource = QString::fromUtf8(workerFile.readAll());
+
+    QVERIFY2(workerSource.contains(QStringLiteral("event.status_line")),
+             "GuiScanRunObserver must drive progress status directly from pre-projected event.status_line");
+    QVERIFY2(!workerSource.contains(QStringLiteral("QString eventStatus(")),
+             "ScanWorker must not keep a local C++ eventStatus flattener");
+    QVERIFY2(workerSource.contains(QStringLiteral("terminal.headline")),
+             "ScanWorker must emit pre-projected terminal.headline for status bar updates");
+
+    const QString presentationPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/workers/scanrunpresentation.cpp");
+    QFile presentationFile(presentationPath);
+    QVERIFY2(presentationFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(presentationPath)));
+    const QString presentationSource = QString::fromUtf8(presentationFile.readAll());
+
+    QVERIFY2(!presentationSource.contains(QStringLiteral("renderScanRunDisplayLineAsPlainText")),
+             "scanrunpresentation.cpp must delete local C++ plain-text line flattener");
+    QVERIFY2(!presentationSource.contains(QStringLiteral("renderScanRunDisplayLinesAsPlainText")),
+             "scanrunpresentation.cpp must delete local C++ plain-text lines flattener");
+    QVERIFY2(presentationSource.contains(QStringLiteral("renderScanRunDisplayLineAsRichText")),
+             "scanrunpresentation.cpp must preserve rich-text segment rendering");
 }
 
 #include "test_suite_registry.h"

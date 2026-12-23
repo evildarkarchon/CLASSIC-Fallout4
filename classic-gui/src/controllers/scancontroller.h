@@ -43,14 +43,11 @@ signals:
     void scanDiscovered(int totalLogs);
     void scanConcurrencySelected(int concurrency);
     void scanLogScanned(int index, bool success, const QString& logPath);
-    /// Relays a completed run's counts together with the rendered run the worker produced.
-    ///
-    /// `message` is the same rich text `scanCancelled`, `scanNoLogsFound`, and `scanError` carry.
-    /// A consumer states the outcome from it rather than composing one from the counts.
-    void scanFinished(int total, int success, int errors, const QString& message);
-    void scanNoLogsFound(const QString& message);
-    void scanCancelled(const QString& message);
-    void scanError(const QString& message);
+    /// Relays a completed run's counts together with Rust's pre-projected single-row headline.
+    void scanFinished(int total, int success, int errors, const QString& headline);
+    void scanNoLogsFound(const QString& headline);
+    void scanCancelled(const QString& headline);
+    void scanError(const QString& headline, const QString& richText);
     void scanWarning(const QString& message);
     void scanProgress(float percent, const QString& status, int completed, int total);
     void scanReportDirectoriesResolved(const QStringList& reportDirs);
@@ -58,12 +55,12 @@ signals:
     void scanInstalledYamlDataResolved(const classic::gui::ScanRunInstalledYamlDataPresentation& installedYamlData);
 
 private slots:
-    void onWorkerFinished(int total, int success, int errors, const QString& message);
+    void onWorkerFinished(int total, int success, int errors, const QString& headline);
     /// Completes GUI cleanup for the expected no-logs terminal lifecycle state.
-    void onWorkerNoLogsFound(const QString& message);
+    void onWorkerNoLogsFound(const QString& headline);
     /// Completes GUI cleanup for an expected safe-seam cancellation without presenting an error.
-    void onWorkerCancelled(const QString& message);
-    void onWorkerError(const QString& message);
+    void onWorkerCancelled(const QString& headline);
+    void onWorkerError(const QString& headline, const QString& richText);
 
 private:
     /// Runs the configured recovery prompt on the controller's GUI thread, defaulting safely to cancellation.

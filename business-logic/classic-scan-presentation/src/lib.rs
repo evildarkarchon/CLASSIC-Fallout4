@@ -72,7 +72,10 @@ mod recovery;
 mod render;
 mod report_markdown;
 
-pub use display::{DisplayLine, DisplaySegment, DisplaySeverity};
+pub use display::{
+    DisplayLine, DisplaySegment, DisplaySeverity, format_event_status, format_headline,
+    format_lines_plain, format_segments_plain,
+};
 pub use launch::{render_launch_diagnostic, render_launch_diagnostics};
 pub use pending::{PendingRecoveryWithPrompt, take_pending_recovery};
 pub use progress::ScanProgressTracker;

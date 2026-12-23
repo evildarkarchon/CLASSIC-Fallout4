@@ -120,7 +120,9 @@ void ScanWorkerCancellationTests::requestCancel_before_execution_reaches_the_rus
     worker.doScan(root.path(), {crashLog});
 
     QCOMPARE(cancelledSpy.count(), 1);
-    QVERIFY(cancelledSpy.at(0).at(0).toString().contains(QStringLiteral("before discovery")));
+    const QString cancelledHeadline = cancelledSpy.at(0).at(0).toString();
+    QVERIFY2(cancelledHeadline.contains(QStringLiteral("before discovery")), qPrintable(cancelledHeadline));
+    QVERIFY2(!cancelledHeadline.contains(QStringLiteral("<span")), qPrintable(cancelledHeadline));
     QCOMPARE(errorSpy.count(), 0);
     QCOMPARE(finishedSpy.count(), 0);
 }
@@ -430,10 +432,16 @@ void ScanWorkerCancellationTests::a_failed_progress_view_ends_the_run_without_pr
 
     QVERIFY2(!promptCalled, "an abandoned recovery must not ask a recovery question");
     QCOMPARE(errorSpy.count(), 1);
-    const QString deliveredError = errorSpy.at(0).at(0).toString();
-    QVERIFY2(deliveredError.startsWith(QStringLiteral("<span style=\"color:")), qPrintable(deliveredError));
-    QVERIFY2(deliveredError.contains(QStringLiteral("Scan progress delivery failed; safe cancellation was requested.")),
-             qPrintable(deliveredError));
+    const QString deliveredHeadline = errorSpy.at(0).at(0).toString();
+    const QString deliveredRichText = errorSpy.at(0).at(1).toString();
+    QVERIFY2(!deliveredHeadline.contains(QStringLiteral("<span")), qPrintable(deliveredHeadline));
+    QVERIFY2(deliveredHeadline.contains(
+                 QStringLiteral("Scan progress delivery failed; safe cancellation was requested.")),
+             qPrintable(deliveredHeadline));
+    QVERIFY2(deliveredRichText.startsWith(QStringLiteral("<span style=\"color:")), qPrintable(deliveredRichText));
+    QVERIFY2(deliveredRichText.contains(
+                 QStringLiteral("Scan progress delivery failed; safe cancellation was requested.")),
+             qPrintable(deliveredRichText));
     QCOMPARE(finishedSpy.count(), 0);
 
     QFile ignoreFile(ignorePath);

@@ -1635,6 +1635,10 @@ fn assert_display_lines_match(
             "line {index} lost the severity core gave it"
         );
         assert_eq!(
+            actual_line.plain_text, expected_line.plain_text,
+            "line {index} plain_text diverged"
+        );
+        assert_eq!(
             actual_line.segments.len(),
             expected_line.segments.len(),
             "line {index} changed segment count"
@@ -1898,6 +1902,10 @@ fn assert_decisions_match(
         assert_eq!(
             actual_decision.available, expected_decision.available,
             "decision {index} availability"
+        );
+        assert_eq!(
+            actual_decision.description_plain, expected_decision.description_plain,
+            "decision {index} description_plain diverged"
         );
         assert_eq!(
             actual_decision.description.len(),
@@ -2694,4 +2702,209 @@ fn settle_streams_monotonic_progress_percent_without_second_discovery() {
         "settle phase events should lazily seed total and advance between 0% and 100%: {events:?}"
     );
     assert_eq!(events.last().expect("final settle event").1, 100.0);
+}
+
+// --- Pre-projected plain_text, description_plain, status_line, and headline (ADR-0035) -
+
+#[test]
+fn display_lines_to_dto_pre_projects_plain_text_while_keeping_typed_segments_intact() {
+    let lines = vec![DisplayLine {
+        severity: DisplaySeverity::Success,
+        segments: vec![
+            DisplaySegment::Text(""),
+            DisplaySegment::Text("Report:"),
+            DisplaySegment::Count {
+                value: 1,
+                noun: "crash log",
+            },
+            DisplaySegment::Emphasis(String::new()),
+            DisplaySegment::Path(PathBuf::from("C:/CLASSIC/Crash Logs/crash-01.log")),
+            DisplaySegment::Label("succeeded"),
+        ],
+    }];
+
+    let dtos = display_lines_to_dto(&lines);
+    assert_eq!(dtos.len(), 1);
+    assert_eq!(
+        dtos[0].plain_text,
+        "Report: 1 crash log C:/CLASSIC/Crash Logs/crash-01.log succeeded"
+    );
+    assert_eq!(dtos[0].segments.len(), 6);
+    assert_eq!(dtos[0].segments[2].kind, ffi::ScanRunDisplaySegmentKind::Count);
+    assert_eq!(dtos[0].segments[2].count, 1);
+    assert_eq!(dtos[0].segments[2].text, "crash log");
+    assert_eq!(dtos[0].segments[4].kind, ffi::ScanRunDisplaySegmentKind::Path);
+    assert_eq!(dtos[0].segments[4].path, "C:/CLASSIC/Crash Logs/crash-01.log");
+}
+
+#[test]
+fn recovery_prompt_to_dto_pre_projects_description_plain_and_line_plain_text() {
+    let prompt = RecoveryPrompt {
+        context_lines: vec![DisplayLine {
+            severity: DisplaySeverity::Info,
+            segments: vec![
+                DisplaySegment::Text("Path:"),
+                DisplaySegment::Path(PathBuf::from("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml")),
+            ],
+        }],
+        lines: vec![DisplayLine {
+            severity: DisplaySeverity::Warning,
+            segments: vec![DisplaySegment::Text("Local Ignore is malformed.")],
+        }],
+        decisions: vec![
+            RecoveryDecisionDescription {
+                decision: contract::LocalIgnoreRecoveryDecision::ProceedWithoutIgnore,
+                label: "Proceed Without Ignore",
+                description: vec![
+                    DisplaySegment::Text("Scan with empty ignore list at"),
+                    DisplaySegment::Path(PathBuf::from("C:/CLASSIC/CLASSIC Ignore.yaml")),
+                ],
+                available: true,
+            },
+            RecoveryDecisionDescription {
+                decision: contract::LocalIgnoreRecoveryDecision::ResetToDefault,
+                label: "Reset To Default",
+                description: vec![
+                    DisplaySegment::Text(""),
+                    DisplaySegment::Text("Replace with defaults."),
+                ],
+                available: false,
+            },
+        ],
+    };
+
+    let dto = recovery_prompt_to_dto(&prompt);
+    assert_eq!(
+        dto.context_lines[0].plain_text,
+        "Path: C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml"
+    );
+    assert_eq!(dto.lines[0].plain_text, "Local Ignore is malformed.");
+    assert_eq!(
+        dto.decisions[0].description_plain,
+        "Scan with empty ignore list at C:/CLASSIC/CLASSIC Ignore.yaml"
+    );
+    assert_eq!(dto.decisions[0].description.len(), 2);
+    assert_eq!(
+        dto.decisions[0].description[1].kind,
+        ffi::ScanRunDisplaySegmentKind::Path
+    );
+    assert_eq!(dto.decisions[1].description_plain, "Replace with defaults.");
+}
+
+#[test]
+fn event_to_dto_pre_projects_compact_status_line_alongside_full_display_lines() {
+    let phase_event = event_to_dto(contract::Event::LogPhase {
+        log: contract::LogEvent {
+            discovery_index: 0,
+            crash_log: PathBuf::from("C:/CLASSIC/Crash Logs/crash-live.log"),
+            completed: 0,
+            total: 2,
+        },
+        phase: ScanProgressPhase::Analyze,
+    });
+    assert_eq!(
+        phase_event.status_line,
+        "Analyzing crash-live.log - 1 of 2 logs"
+    );
+    assert_eq!(
+        phase_event.display_lines[0].plain_text,
+        "analyzing C:/CLASSIC/Crash Logs/crash-live.log - 1 of 2 logs"
+    );
+    assert!(
+        phase_event.display_lines[0]
+            .segments
+            .iter()
+            .any(|seg| seg.kind == ffi::ScanRunDisplaySegmentKind::Path
+                && seg.path == "C:/CLASSIC/Crash Logs/crash-live.log")
+    );
+
+    // A path without a filename falls back to the full path rather than "unknown".
+    let root_path_event = event_to_dto(contract::Event::LogStarted(contract::LogEvent {
+        discovery_index: 0,
+        crash_log: PathBuf::from("/"),
+        completed: 0,
+        total: 1,
+    }));
+    assert_eq!(root_path_event.status_line, "Scanning / - 1 of 1 log");
+
+    // Multi-line discovery events join with " - " and keep leading sentence-casing.
+    let discovery_event = event_to_dto(contract::Event::DiscoveryCompleted(
+        CrashLogScanDiscoveryResult {
+            source: CrashLogScanDiscoverySource::Targeted,
+            accepted_logs: vec![PathBuf::from("C:/logs/a.log")],
+            rejected_inputs: vec![classic_scanlog_core::CrashLogScanRejectedInput {
+                path: PathBuf::from("C:/logs/bad.txt"),
+                reason: "unsupported".to_string(),
+            }],
+            searched_locations: Vec::new(),
+        },
+    ));
+    assert_eq!(
+        discovery_event.status_line,
+        "Discovered 1 crash log - Rejected 1 targeted input"
+    );
+    assert_eq!(
+        discovery_event.rejection_display_lines[1].plain_text,
+        "Rejected: C:/logs/bad.txt - unsupported"
+    );
+}
+
+#[test]
+fn execution_envelopes_pre_project_headline_for_result_infrastructure_resume_and_empty() {
+    let run_result = contract::RunResult::from(contract::SettledRunResult {
+        status: CrashLogScanRunStatus::Completed,
+        discovery: None,
+        setup: None,
+        installed_yaml_data: None,
+        effective_concurrency: None,
+        message: None,
+        total: 1,
+        succeeded: 1,
+        failed: 0,
+        unsolved: 0,
+        cancelled: 0,
+        logs: Vec::new(),
+        observer_delivery_failure: None,
+    });
+    let success = success_execution_result_dto(
+        run_result,
+        contract::ObserverFailurePolicy::ContinueRun,
+        None,
+    );
+    assert_eq!(success.headline, "Completed - 1 log scanned");
+    assert_eq!(success.display_lines[0].plain_text, "completed - 1 log scanned");
+
+    let infra = infrastructure_execution_result_dto(
+        contract::InfrastructureError {
+            stage: contract::InfrastructureErrorStage::FormIdDatabaseAccess,
+            message: "locked".to_string(),
+            path: Some(PathBuf::from("C:/CLASSIC/databases/Fallout4.db")),
+            observer_delivery_failure: None,
+        },
+        contract::ObserverFailurePolicy::ContinueRun,
+    );
+    assert_eq!(
+        infra.headline,
+        "Crash Log Scan Run failed during FormID database access - locked"
+    );
+    assert_eq!(
+        infra.display_lines[1].plain_text,
+        "Path: C:/CLASSIC/databases/Fallout4.db"
+    );
+
+    let resume = execution_result_from_settled(
+        Err(contract::ResumeError::ContinuationConsumed),
+        contract::ObserverFailurePolicy::ContinueRun,
+    );
+    assert_eq!(
+        resume.headline,
+        "Crash Log Scan recovery failed - this recovery decision was already applied"
+    );
+    assert_eq!(
+        resume.display_lines[0].plain_text,
+        "Crash Log Scan recovery failed - this recovery decision was already applied"
+    );
+
+    let empty = empty_execution_result_dto();
+    assert!(empty.headline.is_empty());
 }

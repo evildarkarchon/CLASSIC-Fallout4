@@ -19,23 +19,6 @@ namespace {
 
 namespace scanner = classic::scanner;
 
-/// Produces the one-row progress text for one observed lifecycle event.
-///
-/// The words come from Rust, already rendered on the observer callback before the event crossed the
-/// bridge — there is no later opportunity, because this process receives a projected copy and never
-/// holds the Rust event. What stays this frontend's is the shape: the progress row is a single
-/// `QProgressBar` format string, so a discovery that also states a rejection is joined onto one line
-/// rather than shown as two.
-QString eventStatus(const scanner::ScanRunContractEvent& event)
-{
-    QStringList rendered;
-    rendered.reserve(static_cast<qsizetype>(event.display_lines.size()));
-    for (const auto& line : classic::gui::presentScanRunDisplayLines(event.display_lines)) {
-        rendered.append(classic::gui::renderScanRunDisplayLineAsPlainText(line));
-    }
-    return rendered.join(QStringLiteral(" - "));
-}
-
 QStringList terminalReportDirectories(const classic::gui::ScanRunTerminalPresentation& terminal)
 {
     QStringList directories;
@@ -88,7 +71,7 @@ GuiScanRunObserver::on_scan_run_event(const classic::scanner::ScanRunContractEve
 {
     try {
         const float percent = static_cast<float>(event.progress_percent);
-        const QString status = eventStatus(event);
+        const QString status = classic::toQString(event.status_line);
         int completed = static_cast<int>(event.completed);
         int total = static_cast<int>(event.total);
         using EventKind = scanner::ScanRunContractEventKind;
@@ -149,14 +132,19 @@ void ScanWorker::doScan(const QString& installationRoot, const QStringList& targ
             // Typed refusals are reserved for input Rust cannot launch from, such as an XSE log
             // location that cannot be inspected. A missing FCX folder is not one: it launches and
             // the run's Crash Log Scan Setup Result reports it.
-            emit error(classic::toQString(launchError.message));
+            const QString launchMessage = classic::toQString(launchError.message);
+            emit error(launchMessage, launchMessage);
             return;
         }
         const auto launchView = scanner::scan_run_launch_view(*launch);
         const QString launchWarningText = classic::gui::formatScanRunLaunchWarning(launchView);
         if (!launchWarningText.isEmpty()) {
-            qWarning().noquote() << classic::gui::renderScanRunDisplayLinesAsPlainText(
-                classic::gui::presentScanRunDisplayLines(launchView.display_lines));
+            QStringList plainLines;
+            plainLines.reserve(static_cast<qsizetype>(launchView.display_lines.size()));
+            for (const auto& line : launchView.display_lines) {
+                plainLines.append(classic::toQString(line.plain_text));
+            }
+            qWarning().noquote() << plainLines.join(QLatin1Char('\n'));
             emit launchWarning(launchWarningText);
         }
         auto request = scanner::scan_run_launch_request(*launch);
@@ -221,8 +209,13 @@ void ScanWorker::doScan(const QString& installationRoot, const QStringList& targ
         // already abandoned the recovery inside Rust, so a run that reaches here with a failure
         // never paused; one during settlement is reported by the settled envelope.
         if (execution.has_observer_delivery_failure) {
+            const QString fallback = classic::toQString(execution.observer_delivery_failure_message);
+            const QString headline =
+                execution.observer_delivery_failure_display_lines.empty()
+                    ? fallback
+                    : classic::toQString(execution.observer_delivery_failure_display_lines[0].plain_text);
             const QString rendered = classic::gui::formatScanRunObserverDeliveryFailure(execution);
-            emit error(rendered.isEmpty() ? classic::toQString(execution.observer_delivery_failure_message) : rendered);
+            emit error(headline.isEmpty() ? fallback : headline, rendered.isEmpty() ? fallback : rendered);
             return;
         }
 
@@ -259,29 +252,23 @@ void ScanWorker::doScan(const QString& installationRoot, const QStringList& targ
             emit logScanned(log.discoveryIndex, log.succeeded, log.crashLog);
         }
 
-        // Every terminal signal carries the rendered run as rich text, because each ends in a
-        // `QMessageBox` — a widget that can style a severity and open a path the run just wrote.
-        // The window reduces it to one plain line for the progress row, which is the only surface
-        // here that cannot hold more.
-        //
-        // `finished` was the exception until it carried a message: it published three counts and no
-        // words, so the window had nothing to state the outcome with and wrote its own sentence,
-        // re-deciding both the wording and the plural of "logs". Handing it the same rendered run
-        // the other three get is what removed that.
+        // Status-bar outcomes receive Rust's pre-projected single-row `terminal.headline` directly
+        // without stripping HTML markup; failure outcomes additionally pass `terminal.richText` so
+        // the modal error dialog preserves clickable `file:` anchors and severity colours.
         switch (terminal.kind) {
         case TerminalKind::Completed:
             emit progress(100.0F, QStringLiteral("Complete"));
             // Unsolved logs finished too, so they belong in the completed count.
             emit progressDetailed(100.0F, QStringLiteral("Complete"),
                                   terminal.succeeded + terminal.failed + terminal.unsolved, terminal.total);
-            emit finished(terminal.total, terminal.succeeded, terminal.failed, terminal.richText);
+            emit finished(terminal.total, terminal.succeeded, terminal.failed, terminal.headline);
             break;
         case TerminalKind::CancelledBeforeDiscovery:
         case TerminalKind::Cancelled:
-            emit cancelled(terminal.richText);
+            emit cancelled(terminal.headline);
             break;
         case TerminalKind::NoCrashLogsFound:
-            emit noLogsFound(terminal.richText);
+            emit noLogsFound(terminal.headline);
             break;
         // Every recovery the run paused for was settled above, and a settled run cannot pause again,
         // so `LocalIgnoreRecoveryRequired` is listed only to keep this switch exhaustive. It ends the
@@ -289,14 +276,17 @@ void ScanWorker::doScan(const QString& installationRoot, const QStringList& targ
         case TerminalKind::SetupFailed:
         case TerminalKind::InfrastructureError:
         case TerminalKind::LocalIgnoreRecoveryRequired:
-            emit error(terminal.richText);
+            emit error(terminal.headline, terminal.richText);
             break;
         }
     } catch (const rust::Error& error) {
-        emit this->error(QString::fromUtf8(error.what()));
+        const QString message = QString::fromUtf8(error.what());
+        emit this->error(message, message);
     } catch (const std::exception& error) {
-        emit this->error(QString::fromUtf8(error.what()));
+        const QString message = QString::fromUtf8(error.what());
+        emit this->error(message, message);
     } catch (...) {
-        emit error(QStringLiteral("Crash Log Scan Run failed with an unknown adapter error."));
+        const QString message = QStringLiteral("Crash Log Scan Run failed with an unknown adapter error.");
+        emit error(message, message);
     }
 }

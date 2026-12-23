@@ -509,3 +509,67 @@ fn launch_diagnostics_prepend_onto_failed_summary_and_pickers_emit_scoped_effect
         Outcome::signal(ShellSignal::ActiveWorkDrained)
     );
 }
+
+#[test]
+fn stream_events_and_completed_headline_skip_empty_segments_and_preserve_root_paths() {
+    let (temp, settings, mut ws) = setup_workspace();
+    let idle = ctx(temp.path(), &settings, false, false, false);
+
+    let event_out = ws.reduce(
+        Message::CrashLogScanStream(CrashLogScanStreamEvent::Event(Box::new(
+            classic_scanlog_core::scan_run::contract::Event::LogStarted(
+                classic_scanlog_core::scan_run::contract::LogEvent {
+                    discovery_index: 0,
+                    crash_log: PathBuf::from("/"),
+                    completed: 0,
+                    total: 1,
+                },
+            ),
+        ))),
+        idle,
+    );
+    assert_eq!(
+        event_out.signals,
+        vec![ShellSignal::SetBottomStatus(
+            "Scanning / - 1 of 1 log".to_string()
+        )]
+    );
+
+    let completed = CrashLogScanTerminal {
+        status: CrashLogScanRunStatus::Completed,
+        total: 1,
+        succeeded: 1,
+        failed: 0,
+        unsolved: 0,
+        cancelled: 0,
+        terminal_percent: 100.0,
+        report_paths: Vec::new(),
+        lines: vec![DisplayLine {
+            severity: DisplaySeverity::Success,
+            segments: vec![
+                DisplaySegment::Text(""),
+                DisplaySegment::Label("completed"),
+                DisplaySegment::Emphasis(String::new()),
+                DisplaySegment::Text("-"),
+                DisplaySegment::Count {
+                    value: 1,
+                    noun: "log",
+                },
+                DisplaySegment::Text("scanned"),
+                DisplaySegment::Text(""),
+            ],
+        }],
+        is_clean_completed: false,
+    };
+    let done_out = ws.reduce(
+        Message::CrashLogScanStream(CrashLogScanStreamEvent::Completed(completed)),
+        idle,
+    );
+    assert!(
+        done_out.signals.contains(&ShellSignal::SetBottomStatus(
+            "Completed - 1 log scanned".to_string()
+        )),
+        "headline must skip empty segment payloads without leading/trailing/doubled spaces: {:?}",
+        done_out.signals
+    );
+}

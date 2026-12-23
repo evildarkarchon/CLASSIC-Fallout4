@@ -23,7 +23,6 @@
 #include <QSizePolicy>
 #include <QSpacerItem>
 #include <QSplitter>
-#include <QTextDocumentFragment>
 #include <QTextStream>
 #include <QThread>
 #include <QTimer>
@@ -74,19 +73,6 @@ QString format_elapsed_seconds(const QElapsedTimer& timer)
 {
     const qint64 elapsedMs = timer.isValid() ? timer.elapsed() : 0;
     return QString::number(static_cast<double>(elapsedMs) / 1000.0, 'f', 1);
-}
-
-/// Reduces a rendered Crash Log Scan Run to the one plain line the progress row can hold.
-///
-/// Terminal scan-run signals carry rich text, because they all end in a `QMessageBox` that can
-/// colour a severity and open a path. The progress row cannot: `setStatusMessage` writes a
-/// `QProgressBar` format string, which is plain and single-line. Every render entry point in the
-/// presentation crate opens on the line that states the outcome, so the leading line is the right
-/// one to keep.
-QString scanRunStatusLine(const QString& richText)
-{
-    const QString plain = QTextDocumentFragment::fromHtml(richText).toPlainText();
-    return plain.section(QLatin1Char('\n'), 0, 0);
 }
 
 /// Shows one rendered Crash Log Scan Run block with its paths selectable and openable.
@@ -1310,7 +1296,7 @@ void MainWindow::onCrashLogScanned(int /*index*/, bool /*success*/, const QStrin
     }
 }
 
-void MainWindow::onScanCompleted(int total, int success, int errors, const QString& message)
+void MainWindow::onScanCompleted(int total, int success, int errors, const QString& headline)
 {
     Q_UNUSED(success);
     Q_UNUSED(errors);
@@ -1324,31 +1310,17 @@ void MainWindow::onScanCompleted(int total, int success, int errors, const QStri
     m_crashScanLogsCompleted = total;
     initResultsReportDir();
 
-    // The same shape as every other terminal path in this window: the run states its own outcome,
-    // and this window adds only what the run cannot know: the elapsed time, measured from a clock
-    // Rust does not carry.
-    //
-    // The progress row used to end in an Installed YAML Data suffix naming each file's provenance,
-    // schema version, and Local Ignore state. It is gone on purpose: the row reports operation
-    // progress, and the selected YAML Data is diagnostic detail that already reaches the log inside
-    // the rendered run, with a degraded selection still raised as a Scan Warning by
-    // `onScanInstalledYamlDataResolved`.
-    //
-    // This used to read `Scan completed: %1 logs scanned in %2s (%3 succeeded, %4 failed)`, composed
-    // from the counts alone. It was the last sentence about a Crash Log Scan Run that this frontend
-    // wrote for itself, and it re-derived the plural of "logs" — so a one-log run read "1 logs"
-    // here while every other frontend read "1 log". `success` and `errors` stay in the signal
-    // because they are data a consumer may key on; they are simply no longer the raw material for
-    // prose. The counts a user reads now arrive inside the rendered run as `Count` segments whose
-    // noun Rust already agreed with its value.
+    // The same shape as every other terminal path in this window: the run states its own outcome
+    // via Rust's pre-projected single-row `headline`, and this window adds only what the run
+    // cannot know: the elapsed time, measured from a clock Rust does not carry.
     setStatusMessage(QStringLiteral("%1 (%2s)")
-                         .arg(scanRunStatusLine(message))
+                         .arg(headline)
                          .arg(format_elapsed_seconds(m_crashScanTimer)));
 
     // Auto-switch to Results tab is handled by ResultsController::onScanCompleted()
 }
 
-void MainWindow::onScanCancelled(const QString& message)
+void MainWindow::onScanCancelled(const QString& headline)
 {
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
@@ -1357,11 +1329,11 @@ void MainWindow::onScanCancelled(const QString& message)
     m_crashScanInProgress = false;
     initResultsReportDir();
     setStatusMessage(QStringLiteral("%1 (%2s)")
-                         .arg(scanRunStatusLine(message))
+                         .arg(headline)
                          .arg(format_elapsed_seconds(m_crashScanTimer)));
 }
 
-void MainWindow::onScanNoLogsFound(const QString& message)
+void MainWindow::onScanNoLogsFound(const QString& headline)
 {
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
@@ -1369,10 +1341,10 @@ void MainWindow::onScanNoLogsFound(const QString& message)
     m_progressBar->setValue(0);
     m_crashScanInProgress = false;
     initResultsReportDir();
-    setStatusMessage(scanRunStatusLine(message));
+    setStatusMessage(headline);
 }
 
-void MainWindow::onScanError(const QString& message)
+void MainWindow::onScanError(const QString& headline, const QString& richText)
 {
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
@@ -1382,9 +1354,9 @@ void MainWindow::onScanError(const QString& message)
     initResultsReportDir();
     setStatusMessage(QStringLiteral("Scan failed after %1s: %2")
                          .arg(format_elapsed_seconds(m_crashScanTimer))
-                         .arg(scanRunStatusLine(message)));
+                         .arg(headline));
 
-    showScanRunMessage(this, QMessageBox::Critical, QStringLiteral("Scan Error"), message);
+    showScanRunMessage(this, QMessageBox::Critical, QStringLiteral("Scan Error"), richText);
 }
 
 void MainWindow::onScanWarning(const QString& message)

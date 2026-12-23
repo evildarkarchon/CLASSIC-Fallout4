@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use classic_scan_launch::{CrashLogScanIntent, CrashLogScanLaunchOverrides};
 use classic_scan_presentation::{
     DisplayLine, DisplaySegment, DisplaySeverity, PendingRecoveryWithPrompt, ScanProgressTracker,
-    render_event,
+    format_event_status, format_headline, render_event,
 };
 use classic_scanlog_core::scan_run::contract::{Cancellation, LocalIgnoreRecoveryDecision};
 use classic_user_settings_core::{CommitEligibility, UserSettings};
@@ -757,7 +757,7 @@ impl ScanWorkspace {
                 }
                 let rendered = render_event(&boxed_event);
                 if !self.state.active_scan.is_cancelling() && !ctx.shutting_down {
-                    let status = presentation::format_event_status(&rendered);
+                    let status = format_event_status(&rendered);
                     if !status.is_empty() {
                         return Outcome::signal(ShellSignal::SetBottomStatus(status));
                     }
@@ -785,7 +785,7 @@ impl ScanWorkspace {
                 let prompt = pending.prompt().clone();
                 let status_line = run_message
                     .clone()
-                    .unwrap_or_else(|| presentation::format_headline(&prompt.lines));
+                    .unwrap_or_else(|| format_headline(&prompt.lines));
                 self.pending_recovery = Some(pending);
                 self.state.active_scan = ActiveScanKind::CrashLogRecoveryPending;
 
@@ -813,7 +813,7 @@ impl ScanWorkspace {
                 let mut all_lines = std::mem::take(&mut self.launch_diagnostics_buffer);
                 all_lines.extend(terminal.lines);
 
-                let headline = presentation::format_headline(&all_lines);
+                let headline = format_headline(&all_lines);
                 let has_reports = !terminal.report_paths.is_empty();
                 if has_reports {
                     self.state.latest_report_paths = terminal.report_paths.clone();
@@ -881,7 +881,7 @@ impl ScanWorkspace {
 
                 let mut all_lines = std::mem::take(&mut self.launch_diagnostics_buffer);
                 all_lines.extend(lines);
-                let headline = presentation::format_headline(&all_lines);
+                let headline = format_headline(&all_lines);
 
                 let summary = ScanSummaryData {
                     title: "Scan Summary".to_string(),
@@ -938,7 +938,7 @@ impl ScanWorkspace {
         let status = if cancelling {
             "Cancelling scan…".to_string()
         } else {
-            presentation::format_headline(&[pending.resuming_line()])
+            pending.resuming_line().status_text()
         };
 
         self.stage_recovery_settlement(pending);

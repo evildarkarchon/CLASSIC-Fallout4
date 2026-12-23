@@ -89,9 +89,32 @@ scanner::ScanRunDisplayLine display_line(scanner::ScanRunDisplaySeverity severit
                                          std::vector<scanner::ScanRunDisplaySegment> segments) {
     scanner::ScanRunDisplayLine line{};
     line.severity = severity;
+    std::string plain;
     for (auto& value : segments) {
+        std::string piece;
+        switch (value.kind) {
+        case scanner::ScanRunDisplaySegmentKind::Count:
+            piece = std::to_string(value.count) + " " + std::string(value.text);
+            break;
+        case scanner::ScanRunDisplaySegmentKind::Path:
+            piece = std::string(value.path);
+            break;
+        case scanner::ScanRunDisplaySegmentKind::Text:
+        case scanner::ScanRunDisplaySegmentKind::Label:
+        case scanner::ScanRunDisplaySegmentKind::Name:
+        case scanner::ScanRunDisplaySegmentKind::Emphasis:
+            piece = std::string(value.text);
+            break;
+        }
+        if (!piece.empty()) {
+            if (!plain.empty()) {
+                plain += ' ';
+            }
+            plain += piece;
+        }
         line.segments.push_back(std::move(value));
     }
+    line.plain_text = std::move(plain);
     return line;
 }
 
@@ -227,50 +250,50 @@ TEST_CASE("CLI scan adapter submits raw Targeted inputs to Rust discovery", "[sc
     REQUIRE(std::string(execution.result.discovery.rejected_inputs[0].path) == "C:/not-a-crash-log.txt");
 }
 
-TEST_CASE("CLI display line rendering concatenates Rust's segments in order", "[scanner][scan-run][render]") {
-    const auto line = display_line(scanner::ScanRunDisplaySeverity::Info,
-                                   {segment(scanner::ScanRunDisplaySegmentKind::Text, "fixed prose"),
-                                    segment(scanner::ScanRunDisplaySegmentKind::Label, "a display label"),
-                                    count_segment(3, "widgets"),
-                                    path_segment("C:/one two/three.log"),
-                                    segment(scanner::ScanRunDisplaySegmentKind::Name, "a domain name"),
-                                    segment(scanner::ScanRunDisplaySegmentKind::Emphasis, "set apart")});
-
-    REQUIRE(render_cli_display_line(line) ==
-            "fixed prose a display label 3 widgets C:/one two/three.log a domain name set apart");
-}
-
-TEST_CASE("CLI display line rendering prints the noun Rust resolved for a count",
+TEST_CASE("CLI scan presentation consumes pre-projected plain_text directly",
           "[scanner][scan-run][render]") {
-    // The singular case is the one that matters: a frontend re-deriving the form from the value
-    // would have to agree with Rust by luck. Reading the noun Rust sent cannot disagree, so a
-    // deliberately mismatched pair still round-trips exactly.
-    REQUIRE(render_cli_display_line(display_line(scanner::ScanRunDisplaySeverity::Info,
-                                                 {count_segment(1, "log")})) == "1 log");
-    REQUIRE(render_cli_display_line(display_line(scanner::ScanRunDisplaySeverity::Info,
-                                                 {count_segment(0, "logs")})) == "0 logs");
-    REQUIRE(render_cli_display_line(display_line(scanner::ScanRunDisplaySeverity::Info,
-                                                 {count_segment(7, "crash log")})) == "7 crash log");
+    // Set `plain_text` to an exact Rust-projected string while putting distinct decoy payloads in
+    // `segments` (and an empty segment list on the second line). If the CLI ever re-flattened
+    // `segments` in C++, either line would diverge from `plain_text`.
+    auto execution = execution_with_result(scanner::ScanRunContractStatus::NoCrashLogsFound);
+    scanner::ScanRunDisplayLine with_decoy_segments{};
+    with_decoy_segments.severity = scanner::ScanRunDisplaySeverity::Info;
+    with_decoy_segments.segments.push_back(segment(scanner::ScanRunDisplaySegmentKind::Text, "stale segment"));
+    with_decoy_segments.plain_text =
+        "Report: 1 crash log C:/CLASSIC/Crash Logs/crash-2026-08-06-AUTOSCAN.md";
+
+    scanner::ScanRunDisplayLine without_segments{};
+    without_segments.severity = scanner::ScanRunDisplaySeverity::Warning;
+    without_segments.plain_text = "plain warning with no terminal escape styling";
+
+    execution.display_lines.push_back(std::move(with_decoy_segments));
+    execution.display_lines.push_back(std::move(without_segments));
+
+    const auto presentation = present_cli_scan_run_execution(execution, 0.25);
+
+    REQUIRE(presentation.exit_code == 0);
+    REQUIRE(presentation.messages.size() == 2);
+    REQUIRE_FALSE(presentation.messages[0].error);
+    REQUIRE(presentation.messages[0].text ==
+            "Report: 1 crash log C:/CLASSIC/Crash Logs/crash-2026-08-06-AUTOSCAN.md");
+    REQUIRE(presentation.messages[1].error);
+    REQUIRE(presentation.messages[1].text == "plain warning with no terminal escape styling");
 }
 
-TEST_CASE("CLI display line rendering keeps a path whole", "[scanner][scan-run][render]") {
-    // Truncating would make the path useless to the command a user pipes this output into.
-    const auto rendered = render_cli_display_line(
-        display_line(scanner::ScanRunDisplaySeverity::Info,
-                     {segment(scanner::ScanRunDisplaySegmentKind::Text, "Report:"),
-                      path_segment("C:/CLASSIC/Crash Logs/crash-2026-08-06-AUTOSCAN.md")}));
+TEST_CASE("CLI scan events consume pre-projected plain_text directly", "[scanner][scan-run][render]") {
+    scanner::ScanRunContractEvent event{};
+    event.kind = scanner::ScanRunContractEventKind::LogFinished;
+    scanner::ScanRunDisplayLine line{};
+    line.severity = scanner::ScanRunDisplaySeverity::Failure;
+    line.segments.push_back(segment(scanner::ScanRunDisplaySegmentKind::Text, "stale event segment"));
+    line.plain_text = "failed C:/CLASSIC/Crash Logs/crash-01.log - 1 of 2 logs";
+    event.display_lines.push_back(std::move(line));
 
-    REQUIRE(rendered == "Report: C:/CLASSIC/Crash Logs/crash-2026-08-06-AUTOSCAN.md");
-}
+    const auto messages = describe_cli_scan_run_event(event);
 
-TEST_CASE("CLI display line rendering introduces no terminal styling", "[scanner][scan-run][render]") {
-    // Shared wording must not push escape sequences into a user's logs, so the CLI's per-segment
-    // styling is deliberately the empty choice for every kind, emphasis included.
-    const auto rendered =
-        render_cli_display_line(display_line(scanner::ScanRunDisplaySeverity::Failure,
-                                             {segment(scanner::ScanRunDisplaySegmentKind::Emphasis, "loud")}));
-
-    REQUIRE(rendered == "loud");
+    REQUIRE(messages.size() == 1);
+    REQUIRE(messages[0].error);
+    REQUIRE(messages[0].text == "failed C:/CLASSIC/Crash Logs/crash-01.log - 1 of 2 logs");
 }
 
 TEST_CASE("CLI scan presentation states a terminal result in Rust's words and order",
@@ -530,6 +553,7 @@ TEST_CASE("CLI Local Ignore recovery description offers retained discovery and d
     retained_line.segments.push_back(std::move(count_segment));
     retained_line.segments.push_back(
         segment(scanner::ScanRunDisplaySegmentKind::Text, "will be scanned once you decide."));
+    retained_line.plain_text = "Retained discovery: 2 crash logs will be scanned once you decide.";
     prompt.lines.push_back(text_line("Rust asks the question here"));
     prompt.lines.push_back(std::move(retained_line));
 
@@ -552,12 +576,14 @@ TEST_CASE("CLI Local Ignore recovery description carries every decision Rust des
         scanner::ScanRunRecoveryDecisionDescription proceed{};
         proceed.decision = scanner::ScanRunLocalIgnoreRecoveryDecision::ProceedWithoutIgnore;
         proceed.label = "Proceed Without Ignore";
-        proceed.description.push_back(segment(scanner::ScanRunDisplaySegmentKind::Text, "what proceeding does"));
+        proceed.description.push_back(segment(scanner::ScanRunDisplaySegmentKind::Text, "decoy segment"));
+        proceed.description_plain = "what proceeding does";
         proceed.available = true;
         scanner::ScanRunRecoveryDecisionDescription reset{};
         reset.decision = scanner::ScanRunLocalIgnoreRecoveryDecision::ResetToDefault;
         reset.label = "Reset To Default";
-        reset.description.push_back(segment(scanner::ScanRunDisplaySegmentKind::Text, "what resetting does"));
+        reset.description.push_back(segment(scanner::ScanRunDisplaySegmentKind::Text, "decoy reset segment"));
+        reset.description_plain = "what resetting does";
         reset.available = false;
         prompt.decisions.push_back(std::move(proceed));
         prompt.decisions.push_back(std::move(reset));
@@ -882,9 +908,11 @@ TEST_CASE("A real Crash Log Scan Run reaches the CLI already carrying what it sa
 
     REQUIRE(execution.has_result);
     REQUIRE_FALSE(execution.display_lines.empty());
+    REQUIRE_FALSE(execution.display_lines[0].plain_text.empty());
+    REQUIRE_FALSE(execution.headline.empty());
     const auto presentation = present_cli_scan_run_execution(execution, 0.1);
     REQUIRE_FALSE(presentation.messages.empty());
-    REQUIRE_FALSE(presentation.messages[0].text.empty());
+    REQUIRE(presentation.messages[0].text == std::string(execution.display_lines[0].plain_text));
 }
 
 TEST_CASE("CLI progress consumes bridge progress_percent across phases while keeping durable stdout quiet",

@@ -204,6 +204,10 @@ fn non_managed_game_reports_withheld_values_with_display_lines() {
     assert_eq!(first.segments[0].text, "saved game version not applied");
     assert_eq!(first.segments[2].kind, ffi::ScanRunDisplaySegmentKind::Name);
     assert_eq!(first.segments[2].text, "Fallout 4 VR");
+    assert_eq!(
+        first.plain_text,
+        "saved game version not applied - this scan targets Fallout 4 VR but saved settings belong to the managed game Fallout 4 - the game version is detected automatically"
+    );
 }
 
 #[test]

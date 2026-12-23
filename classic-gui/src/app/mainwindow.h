@@ -110,12 +110,12 @@ private slots:
     void onExit();
     void onCrashScanProgress(float percent, const QString& status, int completed, int total);
     void onScanProgress(float percent, const QString& status);
-    void onScanCompleted(int total, int success, int errors, const QString& message);
+    void onScanCompleted(int total, int success, int errors, const QString& headline);
     /// Restores idle scan controls for the expected no-logs lifecycle state.
-    void onScanNoLogsFound(const QString& message);
+    void onScanNoLogsFound(const QString& headline);
     /// Restores idle scan controls and presents a Rust-owned cancellation terminal summary.
-    void onScanCancelled(const QString& message);
-    void onScanError(const QString& message);
+    void onScanCancelled(const QString& headline);
+    void onScanError(const QString& headline, const QString& richText);
     void onScanWarning(const QString& message);
     void onCrashScanDiscovered(int totalLogs);
     void onCrashLogScanned(int index, bool success, const QString& logPath);

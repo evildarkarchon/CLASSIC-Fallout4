@@ -1,7 +1,7 @@
 use super::{
     CANCEL_RECOVERY_CHOICE, LocalIgnoreRecoveryPrompt, PresentedLine, TerminalPresentation,
     describe_local_ignore_recovery, format_error, format_event, format_result, format_resume_error,
-    join_presented, sentence_case,
+    join_presented,
 };
 use classic_config_core::YamlDataContentIdentity;
 use classic_scan_presentation::{
@@ -43,6 +43,15 @@ fn executable_configuration(max_concurrent: usize) -> Configuration {
         options: Options::new(false, false),
         scan_facts: CrashLogScanFacts::default(),
         max_concurrent: Some(max_concurrent),
+    }
+}
+
+/// Independent test oracle for sentence-casing a Display Label on the status row.
+fn expected_sentence_case(label: &str) -> String {
+    let mut characters = label.chars();
+    match characters.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + characters.as_str(),
+        None => String::new(),
     }
 }
 
@@ -346,6 +355,43 @@ fn a_path_is_whole_in_the_overlay_and_shortened_in_the_status_row() {
     );
 }
 
+/// Verifies a path without a final filename component falls back to the full path rather than
+/// printing `"unknown"`, and empty segment payloads never introduce stray spaces.
+#[test]
+fn path_without_file_name_falls_back_to_full_path_instead_of_unknown() {
+    for raw in ["/", "C:/", ".."] {
+        let event = Event::LogStarted(LogEvent {
+            discovery_index: 0,
+            crash_log: PathBuf::from(raw),
+            completed: 0,
+            total: 1,
+        });
+        let mut tracker = ScanProgressTracker::new();
+        let status = format_event(&event, &mut tracker).status;
+        assert!(
+            status.contains(&format!("Scanning {raw} - 1 of 1 log")),
+            "status row must fall back to full path `{raw}`, got: {status}"
+        );
+        assert!(
+            !status.contains("unknown"),
+            "status row must never fall back to \"unknown\": {status}"
+        );
+    }
+
+    let line_with_empty = DisplayLine {
+        severity: classic_scan_presentation::DisplaySeverity::Info,
+        segments: vec![
+            DisplaySegment::Text(""),
+            DisplaySegment::Text("scanning"),
+            DisplaySegment::Emphasis(String::new()),
+            DisplaySegment::Path(PathBuf::from("/")),
+            DisplaySegment::Text(""),
+        ],
+    };
+    let status = super::format_status_line(&line_with_empty);
+    assert_eq!(status.text, "Scanning /");
+}
+
 /// Verifies severity is mapped rather than reworded, and that failures are distinguishable.
 #[test]
 fn severity_reaches_the_frontend_without_changing_a_word() {
@@ -527,7 +573,7 @@ fn the_status_row_is_sentence_cased() {
     )
     .status;
 
-    assert!(status.contains(&sentence_case(ScanProgressPhase::Analyze.label())));
+    assert!(status.contains(&expected_sentence_case(ScanProgressPhase::Analyze.label())));
 }
 
 /// Verifies the gauge reports completed work rather than discovered work.
@@ -616,7 +662,7 @@ fn every_scan_progress_phase_renders_its_display_label() {
         // Sentence-initial in the status line, which is this frontend's capitalization rule rather
         // than part of the phase's name. Calling `sentence_case` rather than reimplementing it
         // keeps that rule single-sourced for the same reason the words themselves are.
-        let expected = sentence_case(phase.label());
+        let expected = expected_sentence_case(phase.label());
         assert!(
             presentation.status.contains(&expected),
             "the status line for {phase:?} should name the Display Label: {}",
@@ -694,7 +740,7 @@ fn every_terminal_run_status_renders_its_display_label() {
 
         let label = status.label();
         assert!(
-            presentation.status.contains(&sentence_case(label)),
+            presentation.status.contains(&expected_sentence_case(label)),
             "the status line for {status:?} should name the Display Label: {}",
             presentation.status
         );

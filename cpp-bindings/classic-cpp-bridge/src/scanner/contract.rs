@@ -5,7 +5,8 @@ use classic_config_core::{
 };
 use classic_scan_presentation::{
     DisplayLine, DisplaySegment, DisplaySeverity, PendingRecoveryWithPrompt, RecoveryPrompt,
-    ScanProgressTracker, render_discovery_rejections, render_event, render_infrastructure_error,
+    ScanProgressTracker, format_event_status, format_headline, format_segments_plain,
+    render_discovery_rejections, render_event, render_infrastructure_error,
     render_installed_yaml_data_warning, render_local_ignore_recovery,
     render_observer_delivery_failure, render_resume_error, render_run_result, render_setup_result,
     take_pending_recovery,
@@ -267,29 +268,35 @@ fn execution_result_from_settled(
         Err(contract::ResumeError::Infrastructure(error)) => {
             infrastructure_execution_result_dto(error, policy)
         }
-        Err(error) => ffi::ScanRunContractExecutionResult {
-            has_result: false,
-            result: empty_run_result_dto(),
-            has_error: false,
-            error: empty_infrastructure_error_dto(),
-            has_resume_error: true,
+        Err(error) => {
             // Rendered before `resume_error_to_dto` consumes the error. The rendered lines
             // deliberately omit the stable resume error code that `code` still carries: the
             // code is machine-facing identity for a consumer to match on, and a sentence is
             // not where it belongs.
-            display_lines: display_lines_to_dto(&render_resume_error(&error)),
-            setup_display_lines: Vec::new(),
-            installed_yaml_data_warning_lines: Vec::new(),
-            resume_error: resume_error_to_dto(error),
-            // A resume that failed is not waiting on a decision; it already had one.
-            has_recovery_prompt: false,
-            recovery_prompt: empty_recovery_prompt_dto(),
-            // Every non-infrastructure resume error is decided before any event is delivered,
-            // so no delivery can have failed yet.
-            has_observer_delivery_failure: false,
-            observer_delivery_failure_message: String::new(),
-            observer_delivery_failure_display_lines: Vec::new(),
-        },
+            let rendered_lines = render_resume_error(&error);
+            let headline = format_headline(&rendered_lines);
+            let display_lines = display_lines_to_dto(&rendered_lines);
+            ffi::ScanRunContractExecutionResult {
+                has_result: false,
+                result: empty_run_result_dto(),
+                has_error: false,
+                error: empty_infrastructure_error_dto(),
+                has_resume_error: true,
+                display_lines,
+                headline,
+                setup_display_lines: Vec::new(),
+                installed_yaml_data_warning_lines: Vec::new(),
+                resume_error: resume_error_to_dto(error),
+                // A resume that failed is not waiting on a decision; it already had one.
+                has_recovery_prompt: false,
+                recovery_prompt: empty_recovery_prompt_dto(),
+                // Every non-infrastructure resume error is decided before any event is delivered,
+                // so no delivery can have failed yet.
+                has_observer_delivery_failure: false,
+                observer_delivery_failure_message: String::new(),
+                observer_delivery_failure_display_lines: Vec::new(),
+            }
+        }
     }
 }
 
@@ -305,7 +312,9 @@ fn success_execution_result_dto(
     ) = observer_delivery_failure_to_dto(result.observer_delivery_failure.take(), policy);
     // Rendered from the borrowed result before `run_result_to_dto` consumes it. The
     // caller has already taken the pending recovery out, which is what makes the borrow legal.
-    let display_lines = display_lines_to_dto(&render_run_result(&result));
+    let rendered_lines = render_run_result(&result);
+    let headline = format_headline(&rendered_lines);
+    let display_lines = display_lines_to_dto(&rendered_lines);
     let setup_display_lines = result
         .setup
         .as_ref()
@@ -347,6 +356,7 @@ fn success_execution_result_dto(
         has_resume_error: false,
         resume_error: empty_resume_error_dto(),
         display_lines,
+        headline,
         setup_display_lines,
         installed_yaml_data_warning_lines,
         has_recovery_prompt,
@@ -361,7 +371,9 @@ fn infrastructure_execution_result_dto(
     mut error: contract::InfrastructureError,
     policy: contract::ObserverFailurePolicy,
 ) -> ffi::ScanRunContractExecutionResult {
-    let display_lines = display_lines_to_dto(&render_infrastructure_error(&error));
+    let rendered_lines = render_infrastructure_error(&error);
+    let headline = format_headline(&rendered_lines);
+    let display_lines = display_lines_to_dto(&rendered_lines);
     let (
         has_observer_delivery_failure,
         observer_delivery_failure_message,
@@ -375,6 +387,7 @@ fn infrastructure_execution_result_dto(
         has_resume_error: false,
         resume_error: empty_resume_error_dto(),
         display_lines,
+        headline,
         setup_display_lines: Vec::new(),
         installed_yaml_data_warning_lines: Vec::new(),
         // A run that failed run-wide never reached a decision to pause on.
@@ -415,6 +428,7 @@ pub(super) fn display_lines_to_dto(lines: &[DisplayLine]) -> Vec<ffi::ScanRunDis
         .map(|line| ffi::ScanRunDisplayLine {
             severity: map_display_severity(line.severity),
             segments: line.segments.iter().map(display_segment_to_dto).collect(),
+            plain_text: line.plain_text(),
         })
         .collect()
 }
@@ -480,6 +494,7 @@ fn recovery_prompt_to_dto(prompt: &RecoveryPrompt) -> ffi::ScanRunRecoveryPrompt
                     .iter()
                     .map(display_segment_to_dto)
                     .collect(),
+                description_plain: format_segments_plain(&description.description),
                 available: description.available,
             })
             .collect(),
@@ -888,6 +903,7 @@ fn empty_execution_result_dto() -> ffi::ScanRunContractExecutionResult {
         resume_error: empty_resume_error_dto(),
         // No payload is present, so there is nothing for this envelope to say.
         display_lines: Vec::new(),
+        headline: String::new(),
         setup_display_lines: Vec::new(),
         installed_yaml_data_warning_lines: Vec::new(),
         has_recovery_prompt: false,
@@ -930,7 +946,9 @@ fn observe_event_to_dto(
 /// C++. There is no later opportunity: the C++ observer receives a projected copy and never
 /// holds the Rust event.
 fn event_to_dto(value: contract::Event) -> ffi::ScanRunContractEvent {
-    let display_lines = display_lines_to_dto(&render_event(&value));
+    let rendered_lines = render_event(&value);
+    let status_line = format_event_status(&rendered_lines);
+    let display_lines = display_lines_to_dto(&rendered_lines);
     let rejection_display_lines = match &value {
         contract::Event::DiscoveryCompleted(discovery) => {
             display_lines_to_dto(&render_discovery_rejections(discovery))
@@ -939,6 +957,7 @@ fn event_to_dto(value: contract::Event) -> ffi::ScanRunContractEvent {
     };
     let mut event = tagged_event_to_dto(value);
     event.display_lines = display_lines;
+    event.status_line = status_line;
     event.rejection_display_lines = rejection_display_lines;
     event
 }
@@ -993,6 +1012,7 @@ fn empty_event_dto(kind: ffi::ScanRunContractEventKind) -> ffi::ScanRunContractE
         // Filled by `event_to_dto` once the event has been rendered; the tag-filling
         // helpers below never populate them.
         display_lines: Vec::new(),
+        status_line: String::new(),
         rejection_display_lines: Vec::new(),
     }
 }

@@ -2,6 +2,7 @@
 //! `Backups Folder Unavailable`, `Scan Summary`, `Local Ignore Recovery Decision`, unified
 //! `Game Setup Intake`, `Dirty Settings Guard`, and `Decision` confirmation modals).
 
+use classic_scan_presentation::{format_lines_plain, format_segments_plain};
 use classic_user_settings_core::UserSettings;
 use classic_vocabulary::Vocabulary;
 use iced::widget::{
@@ -442,7 +443,7 @@ fn view_scan_summary_modal(summary: &ScanSummaryData) -> Element<'_, Message> {
     .padding(10)
     .style(theme::inset_code_container);
 
-    let plain_summary = scan_presentation::format_lines_plain(&summary.lines);
+    let plain_summary = format_lines_plain(&summary.lines);
 
     let mut footer = row![
         button(text("Copy Summary").font(theme::INTER).size(12))
@@ -505,12 +506,10 @@ pub fn format_recovery_details_text(data: &LocalIgnoreRecoveryModalData) -> Stri
         sections.push(msg.clone());
     }
     if !data.prompt.lines.is_empty() {
-        sections.push(scan_presentation::format_lines_plain(&data.prompt.lines));
+        sections.push(format_lines_plain(&data.prompt.lines));
     }
     if !data.prompt.context_lines.is_empty() {
-        sections.push(scan_presentation::format_lines_plain(
-            &data.prompt.context_lines,
-        ));
+        sections.push(format_lines_plain(&data.prompt.context_lines));
     }
     sections.join("\n\n")
 }
@@ -531,7 +530,7 @@ fn view_local_ignore_recovery_modal(data: &LocalIgnoreRecoveryModalData) -> Elem
 
     let mut decisions_col = Column::new().spacing(8).width(Length::Fill);
     for desc in data.prompt.decisions.iter().filter(|d| d.available) {
-        let description_text = scan_presentation::flatten_segments(&desc.description, true);
+        let description_text = format_segments_plain(&desc.description);
         let choice_card = container(
             column![
                 button(text(desc.label).font(theme::INTER_BOLD).size(13))
