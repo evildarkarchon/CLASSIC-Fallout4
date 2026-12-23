@@ -87,10 +87,10 @@ pub use report_discovery::{
 };
 pub use scan_run::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanFacts,
-    CrashLogScanRejectedInput, CrashLogScanRunStatus, CrashLogScanSetupCheck,
-    CrashLogScanSetupContext, CrashLogScanSetupPathUpdate, CrashLogScanSetupResult,
-    GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus, GameSetupPathUpdateKind,
-    GameSetupRequiredAction, ScanProgressPhase, StandardCrashLogScanSource,
-    StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
+    CrashLogScanRejectedInput, CrashLogScanRunStatus, CrashLogScanSetupContext,
+    CrashLogScanSetupResult, GameSetupCheck, GameSetupCheckKind, GameSetupCheckState,
+    GameSetupIntakeStatus, GameSetupPathUpdate, GameSetupPathUpdateKind, GameSetupRequiredAction,
+    ScanProgressPhase, StandardCrashLogScanSource, StandardUnsolvedLogsIntent,
+    TargetedCrashLogScanSource,
 };
 pub use simplified_logs::{is_inside_simplified_logs, simplified_logs_directory};

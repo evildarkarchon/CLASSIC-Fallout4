@@ -9,12 +9,12 @@ use super::executor::ScanRunExecutor;
 use super::intake::{CrashLogScanOptions, ScanIntakeReadiness, ScanReadyAnalysis};
 use super::types::{
     Cancellation, Configuration, CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource,
-    CrashLogScanRejectedInput, CrashLogScanSetupCheck, CrashLogScanSetupContext,
-    CrashLogScanSetupPathUpdate, CrashLogScanSetupResult, Event, InfrastructureError,
-    InfrastructureErrorStage, InstalledYamlDataRunData, LocalIgnoreRecoveryDecision,
-    LogDisposition, LogEvent, LogResult, Observer, ObserverDeliveryFailure, ObserverFailurePolicy,
-    Request, ResumeError, RunStatus, SettledRunResult, StandardUnsolvedLogsIntent,
-    project_local_ignore_reset_conflict, project_local_ignore_reset_error,
+    CrashLogScanRejectedInput, CrashLogScanSetupContext, CrashLogScanSetupResult, Event,
+    InfrastructureError, InfrastructureErrorStage, InstalledYamlDataRunData,
+    LocalIgnoreRecoveryDecision, LogDisposition, LogEvent, LogResult, Observer,
+    ObserverDeliveryFailure, ObserverFailurePolicy, Request, ResumeError, RunStatus,
+    SettledRunResult, StandardUnsolvedLogsIntent, project_local_ignore_reset_conflict,
+    project_local_ignore_reset_error,
 };
 use crate::error::{Result, ScanLogError};
 use crate::log_collection::{LogCollector, resolve_targeted_inputs_excluding_simplified_logs};
@@ -1273,24 +1273,8 @@ fn setup_from_game_setup(
 
     CrashLogScanSetupResult {
         status: value.status,
-        checks: value
-            .checks
-            .into_iter()
-            .map(|check| CrashLogScanSetupCheck {
-                kind: check.kind,
-                state: check.state,
-                message: check.message,
-                details: check.details,
-            })
-            .collect(),
-        path_updates: value
-            .path_updates
-            .into_iter()
-            .map(|update| CrashLogScanSetupPathUpdate {
-                kind: update.kind,
-                path: update.path,
-            })
-            .collect(),
+        checks: value.checks,
+        path_updates: value.path_updates,
         configuration_issues,
         actions: value.actions,
         fatal_errors: value.fatal_errors,
