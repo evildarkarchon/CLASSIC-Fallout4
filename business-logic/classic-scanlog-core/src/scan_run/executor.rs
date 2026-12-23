@@ -403,7 +403,7 @@ impl ScanRunExecutor {
 
         enter_phase(ScanProgressPhase::Finalize);
 
-        let report_lines = AutoscanReportAssembler::new().assemble(
+        let report = AutoscanReportAssembler::new().assemble(
             &AutoscanReportFacts {
                 classic_version: self.snapshot.yaml_data().classic_version.clone(),
                 crashlog_filename: crashgen.crashlog_filename.clone(),
@@ -453,8 +453,8 @@ impl ScanRunExecutor {
         let mut autoscan_report = None;
         let mut report_write_error = None;
 
-        if !report_lines.is_empty() {
-            match write_autoscan_report(&crash_log, &report_lines).await {
+        if !report.is_empty() {
+            match write_autoscan_report(&crash_log, &report).await {
                 Ok(path) => autoscan_report = Some(path),
                 Err(write_error) => {
                     disposition = LogDisposition::Failed;

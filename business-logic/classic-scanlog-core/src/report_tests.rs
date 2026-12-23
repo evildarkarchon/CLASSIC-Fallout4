@@ -46,7 +46,7 @@ fn settings_result(
 
 #[test]
 fn autoscan_report_assembler_applies_canonical_order_to_typed_contributions() {
-    let report_lines = AutoscanReportAssembler::new().assemble(
+    let text: String = AutoscanReportAssembler::new().assemble(
         &base_facts(),
         AutoscanReportContributions {
             crashgen_settings: Some(settings_result(
@@ -78,7 +78,6 @@ fn autoscan_report_assembler_applies_canonical_order_to_typed_contributions() {
             ..AutoscanReportContributions::default()
         },
     );
-    let text = report_lines.join("");
 
     let header = text.find("# crash.log").unwrap();
     let error = text.find("### Error Information").unwrap();
@@ -102,7 +101,7 @@ fn autoscan_report_assembler_applies_canonical_order_to_typed_contributions() {
 
 #[test]
 fn autoscan_report_assembler_renders_resolved_and_unresolved_formids() {
-    let report_lines = AutoscanReportAssembler::new().assemble(
+    let text = AutoscanReportAssembler::new().assemble(
         &base_facts(),
         AutoscanReportContributions {
             formid_findings: Some(FormIDFindingAnalysisResult {
@@ -133,7 +132,6 @@ fn autoscan_report_assembler_renders_resolved_and_unresolved_formids() {
             ..AutoscanReportContributions::default()
         },
     );
-    let text = report_lines.join("");
 
     assert!(text.contains("- Found.esp | 01ABCDEF | Resolved value | 1\n"));
     assert!(text.contains("- Missing.esp | 02123456 | 2\n"));
@@ -144,17 +142,14 @@ fn autoscan_report_assembler_renders_resolved_and_unresolved_formids() {
 #[test]
 fn autoscan_report_assembler_preserves_legacy_output_for_completed_empty_formid_analysis() {
     let absent = AutoscanReportAssembler::new()
-        .assemble(&base_facts(), AutoscanReportContributions::default())
-        .join("");
-    let completed_empty = AutoscanReportAssembler::new()
-        .assemble(
-            &base_facts(),
-            AutoscanReportContributions {
-                formid_findings: Some(FormIDFindingAnalysisResult::default()),
-                ..AutoscanReportContributions::default()
-            },
-        )
-        .join("");
+        .assemble(&base_facts(), AutoscanReportContributions::default());
+    let completed_empty = AutoscanReportAssembler::new().assemble(
+        &base_facts(),
+        AutoscanReportContributions {
+            formid_findings: Some(FormIDFindingAnalysisResult::default()),
+            ..AutoscanReportContributions::default()
+        },
+    );
 
     assert!(!absent.contains("### Checking FormIDs"));
     assert_eq!(completed_empty, absent);
@@ -162,23 +157,21 @@ fn autoscan_report_assembler_preserves_legacy_output_for_completed_empty_formid_
 
 #[test]
 fn autoscan_report_assembler_renders_formid_section_for_unresolved_only_findings() {
-    let report = AutoscanReportAssembler::new()
-        .assemble(
-            &base_facts(),
-            AutoscanReportContributions {
-                formid_findings: Some(FormIDFindingAnalysisResult {
-                    findings: vec![FormIDFinding {
-                        identifier: "03999999".to_string(),
-                        occurrences: 4,
-                        plugin: None,
-                        value_lookup_status: FormIDValueLookupStatus::NotApplicable,
-                        value: None,
-                    }],
-                }),
-                ..AutoscanReportContributions::default()
-            },
-        )
-        .join("");
+    let report = AutoscanReportAssembler::new().assemble(
+        &base_facts(),
+        AutoscanReportContributions {
+            formid_findings: Some(FormIDFindingAnalysisResult {
+                findings: vec![FormIDFinding {
+                    identifier: "03999999".to_string(),
+                    occurrences: 4,
+                    plugin: None,
+                    value_lookup_status: FormIDValueLookupStatus::NotApplicable,
+                    value: None,
+                }],
+            }),
+            ..AutoscanReportContributions::default()
+        },
+    );
 
     assert!(report.contains("### Checking FormIDs"));
     assert!(report.contains("- Unknown Plugin | 03999999 | 4\n"));
@@ -187,7 +180,7 @@ fn autoscan_report_assembler_renders_formid_section_for_unresolved_only_findings
 
 #[test]
 fn autoscan_report_assembler_owns_plugin_evidence_sorting_and_legacy_prose() {
-    let report_lines = AutoscanReportAssembler::new().assemble(
+    let text = AutoscanReportAssembler::new().assemble(
         &base_facts(),
         AutoscanReportContributions {
             plugin_evidence: Some(PluginEvidenceAnalysisResult {
@@ -205,7 +198,6 @@ fn autoscan_report_assembler_owns_plugin_evidence_sorting_and_legacy_prose() {
             ..AutoscanReportContributions::default()
         },
     );
-    let text = report_lines.join("");
 
     assert!(text.contains(
         "The following PLUGINS were found in the CRASH STACK:\n\
@@ -220,25 +212,59 @@ You can try disabling these plugins and check if the game still crashes, though 
 #[test]
 fn autoscan_report_assembler_distinguishes_absent_from_completed_empty_plugin_evidence() {
     let absent = AutoscanReportAssembler::new()
-        .assemble(&base_facts(), AutoscanReportContributions::default())
-        .join("");
-    let completed_empty = AutoscanReportAssembler::new()
-        .assemble(
-            &base_facts(),
-            AutoscanReportContributions {
-                plugin_evidence: Some(PluginEvidenceAnalysisResult::default()),
-                ..AutoscanReportContributions::default()
-            },
-        )
-        .join("");
+        .assemble(&base_facts(), AutoscanReportContributions::default());
+    let completed_empty = AutoscanReportAssembler::new().assemble(
+        &base_facts(),
+        AutoscanReportContributions {
+            plugin_evidence: Some(PluginEvidenceAnalysisResult::default()),
+            ..AutoscanReportContributions::default()
+        },
+    );
 
     assert!(!absent.contains("COULDN'T FIND ANY PLUGIN SUSPECTS"));
     assert!(completed_empty.contains("* COULDN'T FIND ANY PLUGIN SUSPECTS *\n\n"));
 }
 
 #[test]
+fn autoscan_report_assembler_renders_plugin_limit_notice_leading_plugin_section() {
+    let mut facts = base_facts();
+    facts.plugin_limit_notice = Some("  Line one  \n\n    Line two   ".to_string());
+
+    let with_evidence = AutoscanReportAssembler::new().assemble(
+        &facts,
+        AutoscanReportContributions {
+            plugin_evidence: Some(PluginEvidenceAnalysisResult::default()),
+            ..AutoscanReportContributions::default()
+        },
+    );
+    assert!(with_evidence.contains(
+        "### Checking for Plugin-related Errors\n\n\
+         Line one  \n\
+         \n\
+         Line two  \n\
+         \n\
+         * COULDN'T FIND ANY PLUGIN SUSPECTS *\n\n"
+    ));
+
+    let notice_only =
+        AutoscanReportAssembler::new().assemble(&facts, AutoscanReportContributions::default());
+    assert!(notice_only.contains(
+        "### Checking for Plugin-related Errors\n\n\
+         Line one  \n\
+         \n\
+         Line two  \n\n\
+         ---\n\n"
+    ));
+
+    facts.plugin_limit_notice = Some("   \n\t  ".to_string());
+    let blank_notice =
+        AutoscanReportAssembler::new().assemble(&facts, AutoscanReportContributions::default());
+    assert!(!blank_notice.contains("### Checking for Plugin-related Errors"));
+}
+
+#[test]
 fn autoscan_report_assembler_owns_named_record_sorting_counts_and_legacy_prose() {
-    let report_lines = AutoscanReportAssembler::new().assemble(
+    let text = AutoscanReportAssembler::new().assemble(
         &base_facts(),
         AutoscanReportContributions {
             named_record_findings: Some(NamedRecordFindingAnalysisResult {
@@ -256,7 +282,6 @@ fn autoscan_report_assembler_owns_named_record_sorting_counts_and_legacy_prose()
             ..AutoscanReportContributions::default()
         },
     );
-    let text = report_lines.join("");
 
     let actor = text.find("- ActorBase_Player | 2\n").unwrap();
     let weapon = text.find("- Weapon_Pistol | 1\n").unwrap();
@@ -268,8 +293,27 @@ fn autoscan_report_assembler_owns_named_record_sorting_counts_and_legacy_prose()
 }
 
 #[test]
+fn autoscan_report_assembler_distinguishes_absent_from_completed_empty_named_records() {
+    let absent = AutoscanReportAssembler::new()
+        .assemble(&base_facts(), AutoscanReportContributions::default());
+    let completed_empty = AutoscanReportAssembler::new().assemble(
+        &base_facts(),
+        AutoscanReportContributions {
+            named_record_findings: Some(NamedRecordFindingAnalysisResult::default()),
+            ..AutoscanReportContributions::default()
+        },
+    );
+
+    assert!(!absent.contains("### Checking for Named Records"));
+    assert!(
+        completed_empty
+            .contains("### Checking for Named Records\n\n* COULDN'T FIND ANY NAMED RECORDS *\n\n")
+    );
+}
+
+#[test]
 fn autoscan_report_assembler_renders_error_information_placement_before_separator() {
-    let report_lines = AutoscanReportAssembler::new().assemble(
+    let text = AutoscanReportAssembler::new().assemble(
         &base_facts(),
         AutoscanReportContributions {
             crashgen_settings: Some(settings_result(
@@ -279,7 +323,6 @@ fn autoscan_report_assembler_renders_error_information_placement_before_separato
             ..AutoscanReportContributions::default()
         },
     );
-    let text = report_lines.join("");
 
     let valid_status = text.find("valid version of Buffout 4").unwrap();
     let notice = text
@@ -296,7 +339,7 @@ fn autoscan_report_assembler_renders_error_information_placement_before_separato
 
 #[test]
 fn autoscan_report_assembler_renders_settings_placement_under_settings_guidance() {
-    let report_lines = AutoscanReportAssembler::new().assemble(
+    let text = AutoscanReportAssembler::new().assemble(
         &base_facts(),
         AutoscanReportContributions {
             crashgen_settings: Some(settings_result(
@@ -306,7 +349,6 @@ fn autoscan_report_assembler_renders_settings_placement_under_settings_guidance(
             ..AutoscanReportContributions::default()
         },
     );
-    let text = report_lines.join("");
 
     let settings_header = text
         .find("### Checking for Settings-related Issues")
@@ -318,7 +360,7 @@ fn autoscan_report_assembler_renders_settings_placement_under_settings_guidance(
 
 #[test]
 fn autoscan_report_assembler_renders_disabled_setting_notices() {
-    let report_lines = AutoscanReportAssembler::new().assemble(
+    let text = AutoscanReportAssembler::new().assemble(
         &base_facts(),
         AutoscanReportContributions {
             crashgen_settings: Some(CrashgenSettingsAnalysisResult {
@@ -330,7 +372,6 @@ fn autoscan_report_assembler_renders_disabled_setting_notices() {
             ..AutoscanReportContributions::default()
         },
     );
-    let text = report_lines.join("");
 
     assert!(text.contains("### Checking for Settings-related Issues"));
     assert!(text.contains("ArchiveLimit is disabled in your Buffout 4 settings"));
@@ -338,9 +379,8 @@ fn autoscan_report_assembler_renders_disabled_setting_notices() {
 
 #[test]
 fn autoscan_report_assembler_renders_no_suspects_footer_when_no_findings_exist() {
-    let report_lines = AutoscanReportAssembler::new()
+    let text = AutoscanReportAssembler::new()
         .assemble(&base_facts(), AutoscanReportContributions::default());
-    let text = report_lines.join("");
 
     assert!(text.contains("* **NO SUSPECTS DETECTED** *"));
 }
@@ -396,9 +436,8 @@ fn autoscan_report_assembler_renders_fcx_content_from_run_setup() {
         rendered_report: "Run-owned setup facts\n".to_string(),
     }));
 
-    let report_lines =
+    let text =
         AutoscanReportAssembler::new().assemble(&facts, AutoscanReportContributions::default());
-    let text = report_lines.join("");
 
     assert!(text.contains("FCX LOCAL FILE CHECKS ARE ENABLED"));
     assert!(text.contains("Use FCX only with crash logs from your own installation"));
@@ -419,7 +458,7 @@ fn autoscan_report_assembler_renders_fcx_content_from_run_setup() {
 
 #[test]
 fn autoscan_report_assembler_owns_crash_suspect_presentation() {
-    let report_lines = AutoscanReportAssembler::new().assemble(
+    let text = AutoscanReportAssembler::new().assemble(
         &base_facts(),
         AutoscanReportContributions {
             crash_suspects: Some(CrashSuspectAnalysisResult {
@@ -435,7 +474,6 @@ fn autoscan_report_assembler_owns_crash_suspect_presentation() {
             ..AutoscanReportContributions::default()
         },
     );
-    let text = report_lines.join("");
 
     assert!(text.contains(
         "- **Checking for Authored Suspect.................................. SUSPECT FOUND! > Severity : 5** \n\n-----\n"
@@ -467,14 +505,13 @@ fn autoscan_report_assembler_sorts_solution_matches_by_plugin_load_order() {
         ..ModGuidanceAnalysisResult::default()
     };
 
-    let report_lines = AutoscanReportAssembler::new().assemble(
+    let text = AutoscanReportAssembler::new().assemble(
         &base_facts(),
         AutoscanReportContributions {
             mod_guidance: Some(guidance),
             ..AutoscanReportContributions::default()
         },
     );
-    let text = report_lines.join("");
 
     let earlier = text.find("[02], [10] Later Authored Entry").unwrap();
     let middle = text.find("[05] Middle Entry").unwrap();
@@ -497,15 +534,13 @@ fn autoscan_report_assembler_omits_absent_mod_conflict_fix_line() {
         ..ModGuidanceAnalysisResult::default()
     };
 
-    let text = AutoscanReportAssembler::new()
-        .assemble(
-            &base_facts(),
-            AutoscanReportContributions {
-                mod_guidance: Some(guidance),
-                ..AutoscanReportContributions::default()
-            },
-        )
-        .join("");
+    let text = AutoscanReportAssembler::new().assemble(
+        &base_facts(),
+        AutoscanReportContributions {
+            mod_guidance: Some(guidance),
+            ..AutoscanReportContributions::default()
+        },
+    );
 
     // The description is the whole body: no empty fix bullet sits between it and
     // the separator.
@@ -547,15 +582,13 @@ fn autoscan_report_assembler_renders_mod_conflicts_as_markdown_bullet_lists() {
         ..ModGuidanceAnalysisResult::default()
     };
 
-    let text = AutoscanReportAssembler::new()
-        .assemble(
-            &base_facts(),
-            AutoscanReportContributions {
-                mod_guidance: Some(guidance),
-                ..AutoscanReportContributions::default()
-            },
-        )
-        .join("");
+    let text = AutoscanReportAssembler::new().assemble(
+        &base_facts(),
+        AutoscanReportContributions {
+            mod_guidance: Some(guidance),
+            ..AutoscanReportContributions::default()
+        },
+    );
 
     assert!(
         text.contains(concat!(
@@ -573,4 +606,23 @@ fn autoscan_report_assembler_renders_mod_conflicts_as_markdown_bullet_lists() {
         )),
         "{text}"
     );
+}
+
+#[test]
+fn write_autoscan_report_persists_str_content_verbatim() {
+    let dir = tempfile::tempdir().unwrap();
+    let log_path = dir.path().join("crash-2026-01-01.log");
+    let content = AutoscanReportAssembler::new()
+        .assemble(&base_facts(), AutoscanReportContributions::default());
+
+    let written_path = classic_shared_core::get_runtime()
+        .block_on(write_autoscan_report(&log_path, &content))
+        .unwrap();
+
+    assert_eq!(
+        written_path,
+        dir.path().join("crash-2026-01-01-AUTOSCAN.md")
+    );
+    let persisted = std::fs::read_to_string(&written_path).unwrap();
+    assert_eq!(persisted, content);
 }
