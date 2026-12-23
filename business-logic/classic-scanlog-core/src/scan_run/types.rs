@@ -7,9 +7,8 @@
 //! translation glue.
 
 use classic_config_core::{
-    InspectedYamlDataFile, InstalledYamlDataSnapshot, LocalIgnoreRecoveryPlan,
-    LocalIgnoreResetConflict, LocalIgnoreResetError, LocalIgnoreResetResult,
-    LocalIgnoreYamlDataState, YamlDataContentIdentity,
+    InstalledYamlDataSnapshot, LocalIgnoreRecoveryPlan, LocalIgnoreResetConflict,
+    LocalIgnoreResetError, LocalIgnoreResetResult, LocalIgnoreYamlDataState,
 };
 use classic_shared_core::GameId;
 use classic_vocabulary::Vocabulary;
@@ -26,6 +25,17 @@ pub use classic_config_core::InstalledYamlDataDiagnosticKind as InstalledYamlDat
 
 /// Structured attribution for one scan-run selection, fallback, or generation event.
 pub use classic_config_core::InstalledYamlDataDiagnostic as InstalledYamlDataRunDiagnostic;
+
+/// Installed YAML Data metadata value types owned by `classic-config-core` and
+/// embedded directly in [`InstalledYamlDataRunData`].
+pub use classic_config_core::{
+    InspectedYamlDataFile, InstalledYamlDataProvenance, InstalledYamlDataRole,
+    YamlDataContentIdentity,
+};
+
+/// Schema version value type owned by `classic-shared-core` and carried by
+/// [`InspectedYamlDataFile`].
+pub use classic_shared_core::yaml::SchemaVersion;
 
 /// Typed Game Setup Intake types and FCX configuration-issue types owned by
 /// `classic-scangame-core` and exposed directly on [`CrashLogScanSetupResult`].

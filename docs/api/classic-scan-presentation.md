@@ -390,17 +390,24 @@ Two consequences worth naming, because they look like omissions:
 
 ## Dependencies and direction
 
-Depends on `classic-scanlog-core`, `classic-vocabulary`, `classic-config-core`, and
-`classic-scan-launch` (whose diagnostics it renders), one way only. Neither `classic-scanlog-core`
-nor `classic-scan-launch` gains a dependency on this crate.
+Depends strictly on `classic-scanlog-core`, `classic-scan-launch` (whose diagnostics it renders),
+and `classic-vocabulary`, one way only
+([ADR-0033](../adr/0033-constructable-scan-presentation-metadata-records.md)). Neither
+`classic-scanlog-core` nor `classic-scan-launch` gains a dependency on this crate.
 
 It remains a separate crate rather than a module inside `classic-scanlog-core` even now that
 `classic-scanlog-core`'s internal `scan_run` layout has been refactored into a strictly acyclic
 module DAG: being a separate crate makes the one-way edge something Cargo enforces rather than
 something a reviewer has to notice.
 
-The `classic-config-core` edge exists because the scan-run contract exposes Installed YAML Data types
-it does not re-export. `classic-tui` carries the same dependency for the same reason.
+`classic-config-core` and `classic-user-settings-core` are excluded from both `[dependencies]` and
+`[dev-dependencies]`, enforced by `tests/dependency_boundary.rs`. Because
+`classic-scanlog-core::scan_run::contract` re-exports the Installed YAML Data metadata value types
+(`InspectedYamlDataFile`, `InstalledYamlDataRole`, `InstalledYamlDataProvenance`,
+`YamlDataContentIdentity`, `SchemaVersion`) and `classic-scan-launch` re-exports
+`UserSettingsDiagnostic`, this crate renders and tests both surfaces directly through its existing
+upstream contracts without reaching below them. `tempfile` and `temp-env` stay strictly in
+`[dev-dependencies]` for `tests/pending_recovery.rs`.
 
 ## What a frontend looks like
 
@@ -491,15 +498,37 @@ reintroducing, in the test layer, exactly the drift this crate exists to remove.
 prove is narrower and belongs at the display-label audit seam it already has: that it did not reword
 what core handed it.
 
-Beyond one exact-sequence test per locked item, three tests guard the crate's invariants:
+Beyond one exact-sequence test per locked item, four tests guard the crate's invariants:
 
 - No fixed-prose segment payload carries a placeholder character, so core cannot quietly go back to
-  interpolating.
-- Every `Count`'s noun agrees with its value's grammatical number.
+  interpolating (`fixed_prose_never_carries_a_placeholder`).
+- A selected Installed YAML Data file line never opens on its role label
+  (`a_selected_file_line_never_opens_on_its_role_label`).
+- Every `Count`'s noun agrees with its value's grammatical number (`every_count_agrees_with_its_value`).
 - Every registered noun reaches the test corpus in **both** grammatical numbers, so a fixture that
-  stops covering the singular fails loudly instead of leaving the agreement test checking nothing.
+  stops covering the singular fails loudly instead of leaving the agreement test checking nothing
+  (`the_corpus_exercises_every_noun_in_both_numbers`).
 
-The Installed YAML Data line renderers remain `pub(crate)` so individual line shapes stay pinned
-directly in `src/lib_tests.rs`, while `render_installed_yaml_data` and
-`render_installed_yaml_data_warning` are also pinned end-to-end (including full block assembly order
-and actionable warning filtering) using isolated `classic-config-core` fixtures.
+Under [ADR-0033](../adr/0033-constructable-scan-presentation-metadata-records.md), all six
+formerly `pub(crate)` test-only helpers (`render_installed_yaml_data_header`,
+`render_yaml_data_file`, `render_local_ignore`, `render_local_ignore_reset`,
+`render_installed_yaml_data_diagnostic`, and `render_recovery_prompt`) are private; only
+`recovery::render_resuming_line` remains `pub(crate)` because `pending.rs` calls it in production
+and `PendingRecovery` stays opaque. Every unit test in `src/lib_tests.rs`, `src/recovery_tests.rs`,
+`src/progress_tests.rs`, and `src/report_markdown_tests.rs` (including `rendered_corpus()`) crosses
+the public Display Content interface purely in memory — constructing `InstalledYamlDataRunData` and
+`CrashLogScanLaunchDiagnostic::UserSettings` via `InspectedYamlDataFile::new`,
+`InstalledYamlDataRunDiagnostic::new`, `SchemaVersion::new`, `YamlDataContentIdentity::from_bytes`,
+and `UserSettingsDiagnostic::new` — with zero disk I/O, zero `tempfile` or `temp-env` usage, and
+zero Durable Publication.
+
+Two integration test files complement the pure unit tests:
+
+- `tests/pending_recovery.rs` remains the sole on-disk integration test suite (keeping `tempfile`
+  and `temp-env` strictly in `[dev-dependencies]`) because verifying `PendingRecoveryWithPrompt`
+  end-to-end legitimately requires a real paused Crash Log Scan Run holding an unforgeable
+  single-use continuation.
+- `tests/dependency_boundary.rs` locks the crate's `[dependencies]` strictly to
+  `classic-scanlog-core`, `classic-scan-launch`, and `classic-vocabulary`, forbids
+  `classic-config-core` and `classic-user-settings-core` across all dependency tables, and asserts
+  that `src/*_tests.rs` unit-test modules contain zero `tempfile` or `temp-env` usage.

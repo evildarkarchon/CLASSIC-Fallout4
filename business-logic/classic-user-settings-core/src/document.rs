@@ -281,7 +281,8 @@ pub struct Diagnostic {
 
 impl Diagnostic {
     /// Creates a structured diagnostic from a stable code and contextual message.
-    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
+    #[must_use]
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),

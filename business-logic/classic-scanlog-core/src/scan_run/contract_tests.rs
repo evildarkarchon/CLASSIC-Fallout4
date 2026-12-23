@@ -3955,6 +3955,34 @@ fn installed_yaml_data_run_diagnostic_reexports_the_configuration_types() {
 }
 
 #[test]
+fn installed_yaml_data_metadata_reexports_the_upstream_types() {
+    // Re-exported directly rather than mirrored by shadow presentation DTOs,
+    // preserving single-source TypeId identity across crates (ADR-0033).
+    assert_eq!(
+        std::any::TypeId::of::<contract::InspectedYamlDataFile>(),
+        std::any::TypeId::of::<classic_config_core::InspectedYamlDataFile>()
+    );
+    assert_eq!(
+        std::any::TypeId::of::<contract::InstalledYamlDataRole>(),
+        std::any::TypeId::of::<classic_config_core::InstalledYamlDataRole>()
+    );
+    assert_eq!(
+        std::any::TypeId::of::<contract::InstalledYamlDataProvenance>(),
+        std::any::TypeId::of::<classic_config_core::InstalledYamlDataProvenance>()
+    );
+    assert_eq!(
+        std::any::TypeId::of::<contract::YamlDataContentIdentity>(),
+        std::any::TypeId::of::<classic_config_core::YamlDataContentIdentity>()
+    );
+    assert_eq!(
+        std::any::TypeId::of::<contract::SchemaVersion>(),
+        std::any::TypeId::of::<classic_shared_core::yaml::SchemaVersion>()
+    );
+    assert_vocabulary_conformance::<contract::InstalledYamlDataRole>();
+    assert_vocabulary_conformance::<contract::InstalledYamlDataProvenance>();
+}
+
+#[test]
 fn every_twin_variant_is_listed_for_iteration() {
     // Nothing at runtime can observe whether `VARIANTS` is complete - no Rust
     // construct reports how many variants an enum has - so adding a variant

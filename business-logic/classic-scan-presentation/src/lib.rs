@@ -49,11 +49,14 @@
 //!
 //! # Dependency direction
 //!
-//! This crate depends on the scanlog core crate and the shared vocabulary crate, one way
-//! only. It remains a separate crate rather than a module inside the scanlog core crate
-//! even now that `classic-scanlog-core`'s intra-crate `scan_run` cycle has been resolved:
-//! being a separate crate makes the one-way edge something Cargo enforces rather than
-//! something a reviewer has to notice.
+//! This crate depends on `classic-scanlog-core`, `classic-scan-launch`, and
+//! `classic-vocabulary`, one way only (ADR-0033). Neither `classic-scanlog-core` nor
+//! `classic-scan-launch` depends on this crate, and `classic-config-core` and
+//! `classic-user-settings-core` stay out of both `[dependencies]` and `[dev-dependencies]`
+//! (enforced by `tests/dependency_boundary.rs`). It remains a separate crate rather than a
+//! module inside the scanlog core crate even now that `classic-scanlog-core`'s intra-crate
+//! `scan_run` cycle has been resolved: being a separate crate makes the one-way edge
+//! something Cargo enforces rather than something a reviewer has to notice.
 //!
 //! # Consumers
 //!

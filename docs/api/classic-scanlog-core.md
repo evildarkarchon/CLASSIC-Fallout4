@@ -412,6 +412,17 @@ rather than defining a duplicating twin:
 `InstalledYamlDataRunDiagnostic` is likewise an aliased `pub use` of
 `classic_config_core::InstalledYamlDataDiagnostic`.
 
+In addition, `scan_run::types` / `scan_run::contract` directly re-exports the
+plain Installed YAML Data metadata value types embedded in
+`InstalledYamlDataRunData` ([ADR-0033](../adr/0033-constructable-scan-presentation-metadata-records.md)):
+`InspectedYamlDataFile`, `InstalledYamlDataRole`,
+`InstalledYamlDataProvenance`, and `YamlDataContentIdentity` from
+`classic-config-core`, plus `SchemaVersion` from `classic_shared_core::yaml`.
+`scan_run::contract_tests` pins exact `TypeId` identity for every re-exported
+type so downstream presentation code and pure in-memory tests construct and
+render `InstalledYamlDataRunData` directly from `scan_run::contract` without
+adding a `classic-config-core` dependency.
+
 Re-exporting directly carries the authoritative tokens and Display Labels in
 without an intermediate translation layer: `Parse` reads as `parse failure`,
 `Read` as `read failure`, `Generated` as `generated from selected Main

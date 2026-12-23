@@ -30,7 +30,7 @@ mod error;
 mod launch;
 mod overrides;
 
-pub use classic_user_settings_core::GameVersionSelection;
+pub use classic_user_settings_core::{Diagnostic as UserSettingsDiagnostic, GameVersionSelection};
 pub use diagnostic::{
     CrashLogScanLaunchDiagnostic, CrashLogScanLaunchDiagnosticKind, SavedGameSpecificValue,
 };

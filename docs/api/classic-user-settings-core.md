@@ -53,7 +53,7 @@ Open reads bytes directly and never uses `Path::exists()`, so permission failure
 - `crash_log_scan_settings()` — typed `CrashLogScanSettings`
 - `game_setup_settings()` — typed `GameSetupSettings`
 - `frontend_state()` — typed, namespaced `FrontendState`
-- `diagnostics()` — ordered structured `Diagnostic { code, message }` values
+- `diagnostics()` — ordered structured `Diagnostic` values (with private fields, `code()` / `message()` getters, and a public `#[must_use] Diagnostic::new(code, message)` constructor so downstream consumers and tests such as `classic-scan-presentation` via `classic_scan_launch::UserSettingsDiagnostic` can construct plain diagnostic values purely in memory without disk fixtures under [ADR-0033](../adr/0033-constructable-scan-presentation-metadata-records.md))
 - `original_bytes()` — exact source content retained for later semantic preservation and byte-exact migration backups
 - `commit_eligibility()` — `Eligible`, `RequiresMigration`, or `BlockedUntrusted`
 - `plan_migration()` — `NotRequired`, a revision-anchored `UserSettingsMigrationPlan`, or structured unsupported diagnostics
