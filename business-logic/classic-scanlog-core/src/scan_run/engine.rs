@@ -1,24 +1,25 @@
 //! Private execution engine for Crash Log Scan Runs.
 //!
-//! Depends strictly one-way on `types`, `intake`, and `executor` (plus `test_support`
-//! under `#[cfg(test)]`), operating directly on `types::Request`, `types::Event`,
-//! `types::LogResult`, `types::SettledRunResult`, `types::InfrastructureError`,
-//! and `types::Cancellation` without shadow structs or translation glue.
+//! Depends strictly one-way on `types`, `intake`, `discovery`, and `executor` (plus
+//! `test_support` under `#[cfg(test)]`), operating directly on `types::Request`,
+//! `types::Event`, `types::LogResult`, `types::SettledRunResult`,
+//! `types::InfrastructureError`, and `types::Cancellation` without shadow structs or
+//! translation glue.
 
+use super::discovery::{discover_scan_source, discovery_relevant_path};
 use super::executor::ScanRunExecutor;
 use super::intake::{CrashLogScanIntake, CrashLogScanOptions, ScanReadyAnalysis};
 use super::types::{
-    Cancellation, Configuration, CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource,
-    CrashLogScanRejectedInput, CrashLogScanSetupCheck, CrashLogScanSetupContext,
-    CrashLogScanSetupPathUpdate, CrashLogScanSetupResult, Event, InfrastructureError,
-    InfrastructureErrorStage, InstalledYamlDataRunData, LocalIgnoreRecoveryDecision,
-    LogDisposition, LogEvent, LogResult, Observer, ObserverDeliveryFailure, ObserverFailurePolicy,
-    Request, ResumeError, RunStatus, SettledRunResult, StandardUnsolvedLogsIntent,
-    project_local_ignore_reset_conflict, project_local_ignore_reset_error,
+    Cancellation, Configuration, CrashLogScanDiscoveryResult, CrashLogScanSetupCheck,
+    CrashLogScanSetupContext, CrashLogScanSetupPathUpdate, CrashLogScanSetupResult, Event,
+    InfrastructureError, InfrastructureErrorStage, InstalledYamlDataRunData,
+    LocalIgnoreRecoveryDecision, LogDisposition, LogEvent, LogResult, Observer,
+    ObserverDeliveryFailure, ObserverFailurePolicy, Request, ResumeError, RunStatus,
+    SettledRunResult, StandardUnsolvedLogsIntent, project_local_ignore_reset_conflict,
+    project_local_ignore_reset_error,
 };
 use crate::error::{Result, ScanLogError};
-use crate::log_collection::{LogCollector, resolve_targeted_inputs_excluding_simplified_logs};
-use crate::simplified_logs::{is_inside_simplified_logs, simplified_logs_directory};
+use crate::simplified_logs::simplified_logs_directory;
 use crate::{ConfigIssue, ScanProgressPhase};
 #[cfg(test)]
 use classic_config_core::{
@@ -30,7 +31,6 @@ use classic_config_core::{
     LocalIgnoreResetOutcome, load_installed_version_registry_or_embedded, load_installed_yaml_data,
 };
 use classic_database_core::FormIdValueLookup;
-use classic_scangame_core::resolve_xse_folder_for_scan_with_registry;
 use classic_scangame_core::{
     GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult, check_fcx_config_issues,
 };
@@ -634,14 +634,6 @@ fn load_installed_yaml_data_for_run(
     load_installed_yaml_data_with_env(request, yaml_cache_env(cache_root))
 }
 
-/// Returns the most useful path for a failure while discovering the requested source.
-fn discovery_relevant_path(request: &Request) -> Option<PathBuf> {
-    match request {
-        Request::Standard(standard) => Some(standard.source.base_directory.clone()),
-        Request::Targeted(targeted) => targeted.source.inputs.first().cloned(),
-    }
-}
-
 /// Classifies failures after intake at the exact execution boundary that produced them.
 fn execution_error(error: ScanLogError, database_path: Option<PathBuf>) -> InfrastructureError {
     let (stage, path) = match &error {
@@ -655,7 +647,6 @@ fn execution_error(error: ScanLogError, database_path: Option<PathBuf>) -> Infra
         ScanLogError::Internal(_) => (InfrastructureErrorStage::InternalInvariant, None),
         ScanLogError::IoError(_)
         | ScanLogError::FileIOError(_)
-        | ScanLogError::LogCollectionError(_)
         | ScanLogError::ConfigError(_)
         | ScanLogError::AnalysisError(_)
         | ScanLogError::ReportError(_) => (InfrastructureErrorStage::Initialization, None),
@@ -1090,98 +1081,6 @@ fn resolve_batch_concurrency(total_logs: usize, max_concurrent: Option<usize>) -
             } else {
                 num_cpus.max(4)
             }
-        }
-    }
-}
-
-/// Discovers the complete accepted Crash Log set, returning `None` when
-/// cancellation wins before the discovery result is committed.
-async fn discover_scan_source(
-    request: &Request,
-    version_registry: &VersionRegistry,
-    cancellation: &Cancellation,
-) -> Result<Option<CrashLogScanDiscoveryResult>> {
-    match request {
-        Request::Standard(standard) => {
-            let configuration = &standard.configuration;
-            let source = &standard.source;
-            let xse_folder = resolve_xse_folder_for_scan_with_registry(
-                &configuration.installation_root,
-                configuration.game.as_str(),
-                &configuration.game_version,
-                source.configured_documents_root.as_deref(),
-                version_registry,
-            );
-            // Simplified Logs holds `-simple` copies whose names still match `crash-*.log`.
-            // Scanning that folder would analyze each copy as a new Crash Log and
-            // simplify it again, so a Custom Scan Folder there is skipped (audit S7).
-            let custom_scan_directory = source.custom_scan_directory.clone().filter(|directory| {
-                let inside = is_inside_simplified_logs(&configuration.installation_root, directory);
-                if inside {
-                    tracing::warn!(
-                        "Skipping Custom Scan Folder {}: it is inside Simplified Logs",
-                        directory.display()
-                    );
-                }
-                !inside
-            });
-            let collector = LogCollector::new(
-                source.base_directory.clone(),
-                xse_folder,
-                custom_scan_directory.clone(),
-            );
-            let Some(logs) = collector
-                .collect_all_with_cancellation(Some(cancellation.flag()))
-                .await?
-            else {
-                return Ok(None);
-            };
-            if cancellation.is_cancelled() {
-                return Ok(None);
-            }
-
-            let mut searched_locations = vec![
-                source.base_directory.clone(),
-                source.base_directory.join("Crash Logs"),
-            ];
-            if let Some(custom) = custom_scan_directory {
-                searched_locations.push(custom);
-            }
-            if let Some(docs) = &source.configured_documents_root {
-                searched_locations.push(docs.clone());
-            }
-
-            Ok(Some(CrashLogScanDiscoveryResult {
-                source: CrashLogScanDiscoverySource::Standard,
-                accepted_logs: logs,
-                rejected_inputs: Vec::new(),
-                searched_locations,
-            }))
-        }
-        Request::Targeted(targeted) => {
-            let Some(resolution) = resolve_targeted_inputs_excluding_simplified_logs(
-                targeted.source.inputs.clone(),
-                &targeted.configuration.installation_root,
-                Some(cancellation.flag()),
-            )
-            .await
-            else {
-                return Ok(None);
-            };
-            if cancellation.is_cancelled() {
-                return Ok(None);
-            }
-
-            Ok(Some(CrashLogScanDiscoveryResult {
-                source: CrashLogScanDiscoverySource::Targeted,
-                accepted_logs: resolution.logs,
-                rejected_inputs: resolution
-                    .rejected
-                    .into_iter()
-                    .map(CrashLogScanRejectedInput::from)
-                    .collect(),
-                searched_locations: targeted.source.inputs.clone(),
-            }))
         }
     }
 }

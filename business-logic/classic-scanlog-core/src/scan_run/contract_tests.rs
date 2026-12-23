@@ -3471,6 +3471,74 @@ fn targeted_inputs_inside_simplified_logs_are_rejected() {
     );
 }
 
+/// Verifies a Targeted directory scan containing Simplified Logs skips `-simple` copies
+/// while still accepting genuine Crash Logs.
+#[test]
+fn targeted_directory_scan_skips_simplified_logs_copies() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+    let real_log = write_fixture_log_at(&root.join("Crash Logs"), "crash-real.log");
+    write_fixture_log_at(&root.join("Simplified Logs"), "crash-real-simple.log");
+    let mut configuration = final_run_configuration();
+    configuration.installation_root = root.to_path_buf();
+    let request = contract::Request::targeted(
+        configuration,
+        TargetedCrashLogScanSource {
+            inputs: vec![root.to_path_buf()],
+        },
+    );
+
+    let result = run_to_completion(request);
+
+    let discovery = result
+        .discovery
+        .as_ref()
+        .expect("completed discovery must be retained");
+    assert_eq!(discovery.accepted_logs, vec![real_log]);
+    assert!(discovery.rejected_inputs.is_empty());
+    assert_eq!(result.total, 1);
+}
+
+/// Verifies a real filesystem failure during Standard discovery reports
+/// `InfrastructureErrorStage::Discovery` with the pinned `"File I/O error: "` prefix.
+#[test]
+fn standard_discovery_filesystem_failure_preserves_file_io_error_prefix() {
+    let temp = tempdir().expect("tempdir should succeed");
+    let root = temp.path();
+    write_minimal_yaml_tree(root, &root.join("CLASSIC Data"));
+    let blocking_file = root.join("base-is-a-file");
+    std::fs::write(&blocking_file, "blocking").expect("blocking fixture file should be written");
+    let mut configuration = final_run_configuration();
+    configuration.installation_root = root.to_path_buf();
+    let request = contract::Request::standard(
+        configuration,
+        StandardCrashLogScanSource {
+            base_directory: blocking_file.clone(),
+            custom_scan_directory: None,
+            configured_documents_root: Some(root.join("DocsRoot")),
+        },
+        StandardUnsolvedLogsIntent::LeaveInPlace,
+    );
+
+    let error = get_runtime()
+        .block_on(contract::execute(
+            request,
+            &contract::Cancellation::new(),
+            None,
+            contract::ObserverFailurePolicy::ContinueRun,
+        ))
+        .expect_err("file base directory must fail at discovery stage");
+
+    assert_eq!(error.stage, contract::InfrastructureErrorStage::Discovery);
+    assert_eq!(error.path, Some(blocking_file));
+    assert!(
+        error.message.starts_with("File I/O error: "),
+        "discovery error must preserve the 'File I/O error: ' prefix, got: {}",
+        error.message
+    );
+}
+
 /// Verifies overlapping Standard runs atomically claim distinct collision destinations.
 #[test]
 fn overlapping_standard_runs_never_clobber_same_name_unsolved_logs() {

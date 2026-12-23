@@ -26,7 +26,7 @@ const SIMPLIFIED_LOG_SUFFIX: &str = "-simple";
 ///
 /// The path is derived only; nothing is created or checked on disk.
 #[must_use]
-pub fn simplified_logs_directory(installation_root: &Path) -> PathBuf {
+pub(crate) fn simplified_logs_directory(installation_root: &Path) -> PathBuf {
     installation_root.join(SIMPLIFIED_LOGS_DIRECTORY_NAME)
 }
 
@@ -78,7 +78,7 @@ pub(crate) fn is_inside_child_dir(installation_root: &Path, child: &str, path: &
 /// Both paths are canonicalized before comparison. A folder or path that does not
 /// exist returns `false`: a missing folder holds no copies that could be scanned.
 #[must_use]
-pub fn is_inside_simplified_logs(installation_root: &Path, path: &Path) -> bool {
+pub(crate) fn is_inside_simplified_logs(installation_root: &Path, path: &Path) -> bool {
     is_inside_child_dir(installation_root, SIMPLIFIED_LOGS_DIRECTORY_NAME, path)
 }
 

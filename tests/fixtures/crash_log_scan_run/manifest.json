@@ -780,7 +780,8 @@
         "path": "business-logic/classic-scanlog-core/src/log_collection.rs",
         "symbols": [
           "new_for_scan"
-        ]
+        ],
+        "optional": true
       },
       {
         "path": "business-logic/classic-file-io-core/src/lib.rs",

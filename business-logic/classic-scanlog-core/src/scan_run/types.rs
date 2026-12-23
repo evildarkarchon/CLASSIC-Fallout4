@@ -6,7 +6,6 @@
 //! `contract` consume these types directly without shadow structs or
 //! translation glue.
 
-use crate::log_collection::RejectedInput;
 use classic_config_core::{
     InspectedYamlDataFile, InstalledYamlDataSnapshot, LocalIgnoreRecoveryPlan,
     LocalIgnoreResetConflict, LocalIgnoreResetError, LocalIgnoreResetResult,
@@ -249,15 +248,6 @@ pub struct CrashLogScanRejectedInput {
     pub path: PathBuf,
     /// Human-readable rejection reason.
     pub reason: String,
-}
-
-impl From<RejectedInput> for CrashLogScanRejectedInput {
-    fn from(value: RejectedInput) -> Self {
-        Self {
-            path: value.path,
-            reason: value.reason,
-        }
-    }
 }
 
 /// Structured setup validation data attached to a Crash Log Scan Run Result.
@@ -614,11 +604,6 @@ impl Cancellation {
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
         self.requested.load(Ordering::Acquire)
-    }
-
-    /// Exposes the underlying atomic flag for crate-internal discovery helpers.
-    pub(super) fn flag(&self) -> &AtomicBool {
-        &self.requested
     }
 }
 

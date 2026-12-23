@@ -3,10 +3,9 @@
 //! This crate provides:
 //! - Focused Semantic Analyzers for crashgen settings, crash suspects, mod guidance,
 //!   plugin evidence, FormID findings, and named-record findings
-//! - Standard Crash Log collection and Targeted input resolution
 //! - Custom-scan folder policy (restricted-path rejection and validation)
-//! - Rust-owned Crash Log Scan Run execution (`scan_run::contract`)
-//! - Simplified Logs copy placement and scan-input exclusion
+//! - Rust-owned Crash Log Scan Run execution (`scan_run::contract`), including
+//!   Standard and Targeted Crash Log discovery and Simplified Logs handling
 //! - Autoscan Report discovery and live Papyrus Monitor telemetry
 //!
 //! Pure Rust business logic only; the C++ bridge is a separate adapter crate.
@@ -32,7 +31,6 @@ pub mod crashgen_settings_analyzer;
 pub mod custom_scan;
 pub(crate) mod error;
 pub mod formid_finding_analyzer;
-pub mod log_collection;
 pub mod mod_guidance_analyzer;
 pub mod named_record_finding_analyzer;
 pub mod papyrus;
@@ -40,7 +38,7 @@ pub mod plugin_evidence_analyzer;
 pub(crate) mod report;
 pub mod report_discovery;
 pub mod scan_run;
-pub mod simplified_logs;
+pub(crate) mod simplified_logs;
 pub(crate) mod version;
 
 // Re-export key types for convenience
@@ -60,12 +58,6 @@ pub use custom_scan::{CustomScanFolderError, validate_custom_scan_folder};
 pub use formid_finding_analyzer::{
     FormIDFinding, FormIDFindingAnalysisInput, FormIDFindingAnalysisResult, FormIDFindingAnalyzer,
     FormIDPlugin, FormIDValueLookupStatus,
-};
-// Standard collection and Targeted input resolution moved here from
-// classic-file-io-core (#254); file I/O keeps no reverse re-export.
-pub use log_collection::{
-    CRASH_AUTOSCAN_PATTERN, CRASH_LOG_PATTERN, LogCollectionError, LogCollector, RejectedInput,
-    TargetedResolution, resolve_targeted_inputs,
 };
 pub use mod_guidance_analyzer::{
     ImportantModGuidance, ModConflictGuidance, ModGuidanceAnalysisInput, ModGuidanceAnalysisResult,
@@ -95,4 +87,3 @@ pub use scan_run::{
     GameSetupRequiredAction, ScanProgressPhase, StandardCrashLogScanSource,
     StandardUnsolvedLogsIntent, TargetedCrashLogScanSource,
 };
-pub use simplified_logs::{is_inside_simplified_logs, simplified_logs_directory};
