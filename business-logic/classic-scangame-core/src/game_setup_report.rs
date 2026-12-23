@@ -1,19 +1,19 @@
 //! Game Setup Report Markdown assembly and Durable Publication writing.
 //!
 //! Kept in a separate module from `game_setup_intake.rs` so Game Setup Intake
-//! remains strictly read-only (`tests/game_setup_intake_read_only.rs`).
+//! remains strictly read-only (`tests/integration/game_setup_intake_read_only.rs`).
 
-use crate::game_setup_intake::{GameSetupIntakeResult, GameSetupIntakeStatus};
+use crate::game_setup_intake::GameSetupIntakeResult;
 use chrono::{DateTime, Local};
 use classic_durable_publication::{Durability, LockPolicy, PublicationError};
 use std::path::{Path, PathBuf};
 
 /// Folder name under an **Installation Root** where **Game Setup Reports** are written.
-pub const GAME_SETUP_REPORTS_DIR_NAME: &str = "Game Setup Reports";
+const GAME_SETUP_REPORTS_DIR_NAME: &str = "Game Setup Reports";
 
 /// Derives `<installation_root>/Game Setup Reports` without touching the filesystem.
 #[must_use]
-pub fn game_setup_reports_dir(installation_root: &Path) -> PathBuf {
+fn game_setup_reports_dir(installation_root: &Path) -> PathBuf {
     installation_root.join(GAME_SETUP_REPORTS_DIR_NAME)
 }
 
@@ -53,44 +53,25 @@ pub enum GameSetupReportError {
         #[source]
         source: Box<PublicationError>,
     },
-}
-
-impl GameSetupIntakeResult {
-    /// Returns whether this Game Setup Intake result requires user attention.
-    ///
-    /// Evaluates to `true` when any check failed or fatal error occurred (`has_errors()`),
-    /// when `status != GameSetupIntakeStatus::Ready`, or when any required user action is
-    /// present (`!actions.is_empty()`).
-    #[must_use]
-    pub fn requires_attention(&self) -> bool {
-        requires_attention(self)
-    }
-}
-
-/// Returns whether a Game Setup Intake result requires user attention.
-///
-/// Evaluates to `true` when `result.has_errors() || result.status != GameSetupIntakeStatus::Ready || !result.actions.is_empty()`.
-#[must_use]
-pub fn requires_attention(result: &GameSetupIntakeResult) -> bool {
-    result.has_errors()
-        || result.status != GameSetupIntakeStatus::Ready
-        || !result.actions.is_empty()
+    /// The blocking Game Setup scan-and-report worker task panicked.
+    #[error("Game Setup scan task panicked: {0}")]
+    TaskPanicked(String),
 }
 
 /// Formats the canonical hyphenated Game Setup Report filename:
 /// `GameFiles-YYYY-MM-DD-HH-MM-SS.md`.
 #[must_use]
-pub fn game_setup_report_filename(timestamp: DateTime<Local>) -> String {
+fn game_setup_report_filename(timestamp: DateTime<Local>) -> String {
     format!("GameFiles-{}.md", timestamp.format("%Y-%m-%d-%H-%M-%S"))
 }
 
 /// Assembles the `# Game Files Scan Report` Markdown document for `result`.
 #[must_use]
-pub fn assemble_game_setup_report_markdown(
+fn assemble_game_setup_report_markdown(
     result: &GameSetupIntakeResult,
     timestamp: DateTime<Local>,
 ) -> String {
-    let status_label = if requires_attention(result) {
+    let status_label = if result.requires_attention() {
         "Issues Found"
     } else {
         "All Clear"
@@ -122,7 +103,7 @@ pub fn assemble_game_setup_report_markdown(
 ///
 /// Returns [`GameSetupReportError`] if `Game Setup Reports` cannot be created or
 /// Durable Publication fails.
-pub fn write_game_setup_report_sync(
+pub(crate) fn write_game_setup_report_sync(
     installation_root: &Path,
     result: &GameSetupIntakeResult,
 ) -> Result<WrittenGameSetupReport, GameSetupReportError> {
@@ -137,7 +118,7 @@ pub fn write_game_setup_report_sync(
 ///
 /// Returns [`GameSetupReportError`] if `Game Setup Reports` cannot be created or
 /// Durable Publication fails.
-pub fn write_game_setup_report_at_sync(
+fn write_game_setup_report_at_sync(
     installation_root: &Path,
     result: &GameSetupIntakeResult,
     timestamp: DateTime<Local>,
@@ -172,45 +153,9 @@ pub fn write_game_setup_report_at_sync(
         path,
         filename,
         content,
-        requires_attention: requires_attention(result),
+        requires_attention: result.requires_attention(),
         total_checks: result.total_checks(),
     })
-}
-
-/// Assembles and writes a Game Setup Report into `<installation_root>/Game Setup Reports`
-/// using the current local time via Durable Publication.
-///
-/// # Errors
-///
-/// Returns [`GameSetupReportError`] if the `Game Setup Reports` folder cannot be created
-/// or Durable Publication fails.
-pub async fn write_game_setup_report(
-    installation_root: &Path,
-    result: &GameSetupIntakeResult,
-) -> Result<WrittenGameSetupReport, GameSetupReportError> {
-    write_game_setup_report_at(installation_root, result, Local::now()).await
-}
-
-/// Assembles and writes a Game Setup Report into `<installation_root>/Game Setup Reports`
-/// using an explicit `timestamp` via Durable Publication.
-///
-/// # Errors
-///
-/// Returns [`GameSetupReportError`] if the `Game Setup Reports` folder cannot be created
-/// or Durable Publication fails.
-pub async fn write_game_setup_report_at(
-    installation_root: &Path,
-    result: &GameSetupIntakeResult,
-    timestamp: DateTime<Local>,
-) -> Result<WrittenGameSetupReport, GameSetupReportError> {
-    let root = installation_root.to_path_buf();
-    let result = result.clone();
-    tokio::task::spawn_blocking(move || write_game_setup_report_at_sync(&root, &result, timestamp))
-        .await
-        .map_err(|err| GameSetupReportError::CreateDirectory {
-            path: game_setup_reports_dir(installation_root),
-            source: std::io::Error::other(format!("Game Setup Report write task panicked: {err}")),
-        })?
 }
 
 #[cfg(test)]

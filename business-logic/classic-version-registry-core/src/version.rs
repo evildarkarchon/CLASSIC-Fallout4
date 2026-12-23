@@ -16,7 +16,7 @@ use crate::VersionRegistryError;
 /// A 4-component game version (major.minor.patch.build).
 ///
 /// Represents game versions like "1.10.163.0" used by Bethesda games.
-/// Supports parsing, comparison, and semantic distance calculations.
+/// Supports parsing, formatting, and ordering comparisons.
 ///
 /// # Examples
 ///
@@ -217,33 +217,10 @@ impl GameVersion {
     /// - Patch difference: × 1
     /// - Build differences are not included (too fine-grained)
     ///
-    /// This is used by the version matcher to find the nearest known version.
-    ///
-    /// # Arguments
-    ///
-    /// * `other` - The other version to compare against
-    ///
-    /// # Returns
-    ///
-    /// The semantic distance as a u64.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use classic_version_registry_core::GameVersion;
-    ///
-    /// let v1 = GameVersion::parse("1.10.163.0").unwrap();
-    /// let v2 = GameVersion::parse("1.10.500.0").unwrap();
-    /// let v3 = GameVersion::parse("2.0.0.0").unwrap();
-    ///
-    /// // Same major version, patch difference
-    /// assert_eq!(v1.semantic_distance(&v2), 337);
-    ///
-    /// // Different major version - much larger distance
-    /// assert!(v1.semantic_distance(&v3) > 1_000_000);
-    /// ```
+    /// Used internally by `VersionRegistry` to find the nearest known version
+    /// when evaluating Crashgen version floors for unrecognized patches.
     #[must_use]
-    pub fn semantic_distance(&self, other: &Self) -> u64 {
+    pub(crate) fn semantic_distance(&self, other: &Self) -> u64 {
         let major_diff = (self.major as i64 - other.major as i64).unsigned_abs();
         let minor_diff = (self.minor as i64 - other.minor as i64).unsigned_abs();
         let patch_diff = (self.patch as i64 - other.patch as i64).unsigned_abs();
@@ -253,18 +230,10 @@ impl GameVersion {
 
     /// Check if this version has the same major version as another.
     ///
-    /// Used by the version matcher to ensure nearest matches are
-    /// within the same major version.
-    ///
-    /// # Arguments
-    ///
-    /// * `other` - The other version to compare
-    ///
-    /// # Returns
-    ///
-    /// `true` if both versions have the same major component.
+    /// Used internally by `VersionRegistry` to constrain nearest-version
+    /// Crashgen fallbacks to the same major version.
     #[must_use]
-    pub fn same_major(&self, other: &Self) -> bool {
+    pub(crate) fn same_major(&self, other: &Self) -> bool {
         self.major == other.major
     }
 }

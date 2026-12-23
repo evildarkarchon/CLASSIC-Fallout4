@@ -1,7 +1,7 @@
 use super::*;
 use crate::game_setup_intake::{
-    GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupRequiredAction,
-    GameSetupResolvedPaths, GameSetupVersionFacts,
+    GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupIntakeStatus,
+    GameSetupRequiredAction, GameSetupResolvedPaths, GameSetupVersionFacts,
 };
 use chrono::TimeZone;
 use classic_shared_core::GameId;
@@ -51,7 +51,6 @@ fn requires_attention_triggers_on_errors_non_ready_status_or_required_actions() 
         Vec::new(),
         Vec::new(),
     );
-    assert!(!requires_attention(&clean));
     assert!(!clean.requires_attention());
 
     let with_failed_check = sample_result(
@@ -64,7 +63,7 @@ fn requires_attention_triggers_on_errors_non_ready_status_or_required_actions() 
         Vec::new(),
         Vec::new(),
     );
-    assert!(requires_attention(&with_failed_check));
+    assert!(with_failed_check.requires_attention());
 
     let with_fatal_error = sample_result(
         GameSetupIntakeStatus::Ready,
@@ -72,7 +71,7 @@ fn requires_attention_triggers_on_errors_non_ready_status_or_required_actions() 
         Vec::new(),
         vec!["Internal failure".to_string()],
     );
-    assert!(requires_attention(&with_fatal_error));
+    assert!(with_fatal_error.requires_attention());
 
     let action_required_status = sample_result(
         GameSetupIntakeStatus::ActionRequired,
@@ -80,7 +79,7 @@ fn requires_attention_triggers_on_errors_non_ready_status_or_required_actions() 
         Vec::new(),
         Vec::new(),
     );
-    assert!(requires_attention(&action_required_status));
+    assert!(action_required_status.requires_attention());
 
     let with_action = sample_result(
         GameSetupIntakeStatus::Ready,
@@ -88,7 +87,7 @@ fn requires_attention_triggers_on_errors_non_ready_status_or_required_actions() 
         vec![GameSetupRequiredAction::ChooseGamePath],
         Vec::new(),
     );
-    assert!(requires_attention(&with_action));
+    assert!(with_action.requires_attention());
 }
 
 #[test]
@@ -149,8 +148,7 @@ fn write_game_setup_report_creates_game_setup_reports_dir_and_writes_markdown_vi
         Vec::new(),
     );
 
-    let written = classic_shared_core::get_runtime()
-        .block_on(write_game_setup_report_at(root.path(), &result, ts))
+    let written = write_game_setup_report_at_sync(root.path(), &result, ts)
         .expect("report write should succeed");
 
     let expected_path = root

@@ -12,10 +12,9 @@ use classic_shared_core::GameId;
 use classic_shared_core::yaml::YamlOperations;
 
 use crate::crashgen::{CrashgenVersion, CrashgenVersionStatus};
-use crate::matching::{MatchResult, VersionMatcher};
 use crate::models::{
-    AddressLibraryConfig, CompatibleRange, CrashgenConfig, LogLevel, UnknownVersionHandling,
-    UnknownVersionStrategy, VersionInfo, XseConfig,
+    AddressLibraryConfig, CompatibleRange, CrashgenConfig, VersionInfo, XseConfig,
+    normalize_registry_key,
 };
 use crate::{GameVersion, VersionRegistryError};
 
@@ -26,11 +25,29 @@ const EMBEDDED_CLASSIC_MAIN_YAML: &str =
 /// [`VersionRegistry::embedded_arc`].
 static EMBEDDED_VERSION_REGISTRY: OnceLock<Arc<VersionRegistry>> = OnceLock::new();
 
+/// Confidence level for strict executable matching via [`VersionRegistry::match_executable`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ExecutableMatchConfidence {
+    /// Matched by exact executable version or SHA-256 executable hash.
+    Exact,
+    /// Matched by a version entry's `compatible_range`.
+    Range,
+}
+
+/// Borrowed strict executable match returned by [`VersionRegistry::match_executable`].
+#[derive(Debug, Clone, Copy)]
+pub struct ExecutableMatch<'a> {
+    /// Matched registry version entry.
+    pub version_info: &'a VersionInfo,
+    /// Confidence level of the strict match.
+    pub confidence: ExecutableMatchConfidence,
+}
+
 /// Borrowed inputs for evaluating a detected Crashgen version header against a
 /// [`VersionRegistry`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CrashgenVersionQuery<'a> {
-    /// Game or root name (normalized via [`VersionRegistry::normalize_game_key`]).
+    /// Game or root name (e.g., `"Fallout4"` or `"Fallout4VR"`, normalized internally).
     pub game: &'a str,
     /// Whether VR mode is active (in addition to any VR signal in `game`).
     pub is_vr: bool,
@@ -64,10 +81,8 @@ pub struct CrashgenVersionQuery<'a> {
 pub struct VersionRegistry {
     /// Version info indexed by ID.
     versions: HashMap<String, VersionInfo>,
-    /// Version info indexed by version string.
-    by_version: HashMap<String, VersionInfo>,
-    /// Configuration for handling unknown versions.
-    unknown_handling: UnknownVersionHandling,
+    /// Default version IDs per game key parsed from `unknown_version_handling.defaults`.
+    default_versions: HashMap<String, String>,
 }
 
 impl VersionRegistry {
@@ -111,8 +126,9 @@ impl VersionRegistry {
     ///   valid `min`/`max` bounds satisfying `min <= max`;
     /// - any present `crashgen_versions` must be a sequence of non-empty strings or mappings with
     ///   a non-empty `version` string;
-    /// - any present `unknown_version_handling` must be a mapping (omitting it falls back to
-    ///   [`VersionRegistry::embedded`]'s handling).
+    /// - any present `unknown_version_handling` must be a mapping (its `defaults` map is
+    ///   parsed while legacy keys such as `strategy` and `log_level` are silently tolerated;
+    ///   omitting the section falls back to [`VersionRegistry::embedded`]'s defaults).
     ///
     /// `xse.runtime_versions` remains lenient/additive, and unknown extra keys are ignored for
     /// forward compatibility.
@@ -155,7 +171,6 @@ impl VersionRegistry {
         }
 
         let mut versions = HashMap::new();
-        let mut by_version = HashMap::new();
 
         for (index, v_yaml) in versions_array.iter().enumerate() {
             let version_info = Self::parse_version_yaml(v_yaml, index)?;
@@ -165,20 +180,19 @@ impl VersionRegistry {
                     version_info.id
                 )));
             }
-            by_version.insert(version_info.version_string(), version_info.clone());
             versions.insert(version_info.id.clone(), version_info);
         }
 
-        let unknown_handling =
+        let default_versions =
             if let Some(handling_yaml) = yaml_map_get(registry_map, "unknown_version_handling") {
                 if !matches!(handling_yaml, yaml_rust2::Yaml::Hash(_)) {
                     return Err(VersionRegistryError::InvalidConfig(
                         "Version_Registry.unknown_version_handling must be a mapping".to_string(),
                     ));
                 }
-                Self::parse_unknown_handling_yaml(handling_yaml)
+                YamlOperations::new().get_hashmap_value(handling_yaml, "defaults")
             } else if use_embedded_unknown_fallback {
-                Self::embedded().unknown_handling.clone()
+                Self::embedded().default_versions.clone()
             } else {
                 return Err(VersionRegistryError::InvalidConfig(
                     "Version_Registry.unknown_version_handling is missing".to_string(),
@@ -187,8 +201,7 @@ impl VersionRegistry {
 
         Ok(Some(Self {
             versions,
-            by_version,
-            unknown_handling,
+            default_versions,
         }))
     }
 
@@ -230,15 +243,13 @@ impl VersionRegistry {
         // Parse address library config
         let address_library = yaml_ops
             .get_setting(yaml, "address_library")
-            .map(|al_yaml| {
-                AddressLibraryConfig::new(
-                    yaml_ops.get_string_value(&al_yaml, "filename", ""),
-                    yaml_ops
-                        .get_string_value(&al_yaml, "format", "bin")
-                        .parse()
-                        .unwrap_or_default(),
-                    yaml_ops.get_string_value(&al_yaml, "nexus_url", ""),
-                )
+            .map(|al_yaml| AddressLibraryConfig {
+                filename: yaml_ops.get_string_value(&al_yaml, "filename", ""),
+                format: yaml_ops
+                    .get_string_value(&al_yaml, "format", "bin")
+                    .parse()
+                    .unwrap_or_default(),
+                nexus_url: yaml_ops.get_string_value(&al_yaml, "nexus_url", ""),
             });
 
         // Parse XSE config
@@ -275,14 +286,15 @@ impl VersionRegistry {
                 })
                 .collect();
 
-            XseConfig::with_script_hashes(
+            XseConfig {
                 acronym,
                 full_name,
                 compatible_version,
+                runtime_versions: Vec::new(),
                 loader,
                 file_count,
                 script_hashes,
-            )
+            }
             .with_runtime_versions(runtime_versions)
         });
 
@@ -424,7 +436,16 @@ impl VersionRegistry {
                         "crashgen_versions[{index}] on version entry '{version_id}' must be a non-empty string"
                     )));
                 }
-                Ok(CrashgenConfig::from_version_string(trimmed.to_string()))
+                Ok(CrashgenConfig {
+                    version: trimmed.to_string(),
+                    name: String::new(),
+                    acronym: String::new(),
+                    dll_file: String::new(),
+                    description: String::new(),
+                    download_url: String::new(),
+                    compatible_range: None,
+                    exact_match: false,
+                })
             }
             yaml_rust2::Yaml::Hash(item_map) => {
                 let version = yaml_map_get(item_map, "version")
@@ -473,27 +494,7 @@ impl VersionRegistry {
         }
     }
 
-    /// Parse unknown version handling from YAML.
-    fn parse_unknown_handling_yaml(yaml: &yaml_rust2::Yaml) -> UnknownVersionHandling {
-        let yaml_ops = YamlOperations::new();
-
-        let strategy: UnknownVersionStrategy = yaml_ops
-            .get_string_value(yaml, "strategy", "nearest_match")
-            .parse()
-            .unwrap_or_default();
-
-        let log_level: LogLevel = yaml_ops
-            .get_string_value(yaml, "log_level", "warning")
-            .parse()
-            .unwrap_or_default();
-
-        // Parse defaults hashmap
-        let defaults_map = yaml_ops.get_hashmap_value(yaml, "defaults");
-
-        UnknownVersionHandling::new(strategy, defaults_map, log_level)
-    }
-
-    // === Public Lookup API ===
+    // === Public Lookup & Game Setup Matching API ===
 
     /// Get version info by ID.
     ///
@@ -509,184 +510,185 @@ impl VersionRegistry {
         self.versions.get(id)
     }
 
-    /// Get version info by exact version match.
+    /// Return `true` when this registry contains at least one version entry for `game_id`.
     ///
-    /// # Arguments
-    ///
-    /// * `version` - The exact game version to look up
-    ///
-    /// # Returns
-    ///
-    /// The `VersionInfo` for the specified version, or `None` if not found.
+    /// Evaluates every [`GameId`] dynamically against loaded entries, partitioning
+    /// Fallout 4 and Fallout 4 VR rows and honoring configured default-version mappings
+    /// when they resolve to an entry present in this registry.
     #[must_use]
-    pub fn get_by_version(&self, version: &GameVersion) -> Option<&VersionInfo> {
-        self.by_version.get(&version.to_string())
+    pub fn has_versions_for_game(&self, game_id: GameId) -> bool {
+        self.versions
+            .values()
+            .any(|info| self.info_matches_game_id(info, game_id))
     }
 
-    /// Get version info by short name.
-    ///
-    /// # Arguments
-    ///
-    /// * `short_name` - The short name (e.g., "OG", "NG", "VR")
-    ///
-    /// # Returns
-    ///
-    /// The `VersionInfo` for the specified short name, or `None` if not found.
-    #[must_use]
-    pub fn get_by_short_name(&self, short_name: &str) -> Option<&VersionInfo> {
-        self.versions.values().find(|v| v.short_name == short_name)
+    fn info_matches_game_id(&self, info: &VersionInfo, game_id: GameId) -> bool {
+        self.default_versions
+            .get(game_id.as_str())
+            .map(String::as_str)
+            == Some(info.id.as_str())
+            || info.game_id() == Some(game_id)
     }
 
-    // === Public Filtering API ===
+    fn candidates_for_game(&self, game_id: GameId) -> Vec<&VersionInfo> {
+        let mut candidates: Vec<&VersionInfo> = self
+            .versions
+            .values()
+            .filter(|info| self.info_matches_game_id(info, game_id))
+            .collect();
+        sort_versions_by_priority(&mut candidates);
+        candidates
+    }
 
-    /// Get all registered versions.
+    /// Strictly match a game executable against entries for `game_id`.
     ///
-    /// Returns versions sorted by priority (descending).
+    /// Precedence:
+    /// 1. Exact PE version (`detected_version == info.version`) -> [`ExecutableMatchConfidence::Exact`]
+    /// 2. `compatible_range` containment (`info.compatible_range.contains(detected_version)`) -> [`ExecutableMatchConfidence::Range`]
+    /// 3. Case-insensitive SHA-256 `exe_hash` match -> [`ExecutableMatchConfidence::Exact`]
+    ///
+    /// Never performs heuristic `Nearest` or `Default` fallback, so unrecognized executables
+    /// return `None` and allow Game Setup Intake to prompt the user.
     #[must_use]
-    pub fn get_all(&self) -> Vec<&VersionInfo> {
+    pub fn match_executable(
+        &self,
+        game_id: GameId,
+        detected_version: Option<&GameVersion>,
+        exe_hash: Option<&str>,
+    ) -> Option<ExecutableMatch<'_>> {
+        let candidates = self.candidates_for_game(game_id);
+        if candidates.is_empty() {
+            return None;
+        }
+
+        if let Some(detected) = detected_version {
+            if let Some(version_info) = find_exact_version_match(&candidates, detected) {
+                return Some(ExecutableMatch {
+                    version_info,
+                    confidence: ExecutableMatchConfidence::Exact,
+                });
+            }
+
+            if let Some(version_info) = find_compatible_range_match(&candidates, detected) {
+                return Some(ExecutableMatch {
+                    version_info,
+                    confidence: ExecutableMatchConfidence::Range,
+                });
+            }
+        }
+
+        if let Some(hash) = exe_hash.map(str::trim).filter(|h| !h.is_empty())
+            && let Some(version_info) = candidates.iter().copied().find(|v| {
+                v.exe_hash
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|expected| {
+                        !expected.is_empty() && expected.eq_ignore_ascii_case(hash)
+                    })
+            })
+        {
+            return Some(ExecutableMatch {
+                version_info,
+                confidence: ExecutableMatchConfidence::Exact,
+            });
+        }
+
+        None
+    }
+
+    /// Return deduplicated, non-empty Address Library filenames across `game_id`'s
+    /// shared game family (including both flat and VR entries).
+    ///
+    /// Spanning the shared family allows Game Setup Intake to detect cross-edition
+    /// Address Library mix-ups (for example, a Fallout 4 `.bin` file installed under
+    /// Fallout 4 VR, or a Fallout 4 VR `.csv` file installed under flat Fallout 4).
+    #[must_use]
+    pub fn address_library_files(&self, game_id: GameId) -> Vec<&str> {
+        let family = family_game_ids(game_id);
+        let mut files = Vec::new();
+        for info in self.get_all() {
+            if !family
+                .iter()
+                .any(|&family_id| self.info_matches_game_id(info, family_id))
+            {
+                continue;
+            }
+            if let Some(filename) = info
+                .address_library
+                .as_ref()
+                .map(|al| al.filename.trim())
+                .filter(|name| !name.is_empty())
+                && !files.contains(&filename)
+            {
+                files.push(filename);
+            }
+        }
+        files
+    }
+
+    // === Internal Filtering & Matching Helpers ===
+
+    /// Get all registered versions sorted by priority (descending), breaking ties by ID.
+    fn get_all(&self) -> Vec<&VersionInfo> {
         let mut versions: Vec<_> = self.versions.values().collect();
-        versions.sort_by_key(|version| std::cmp::Reverse(version.priority));
+        sort_versions_by_priority(&mut versions);
         versions
     }
 
-    /// Get all versions for a specific game.
-    ///
-    /// # Arguments
-    ///
-    /// * `game` - Game identifier (e.g., "Fallout4")
-    /// * `is_vr` - Optional VR filter. If `None`, returns all versions for the game.
-    ///
-    /// # Returns
-    ///
-    /// List of matching versions, sorted by priority (descending).
-    #[must_use]
-    pub fn get_all_for_game(&self, game: &str, is_vr: Option<bool>) -> Vec<&VersionInfo> {
+    /// Get all versions for a specific canonical game key, sorted by priority (descending).
+    fn get_all_for_game(&self, game: &str, is_vr: Option<bool>) -> Vec<&VersionInfo> {
         let mut versions: Vec<_> = self
             .versions
             .values()
             .filter(|v| v.game == game && is_vr.is_none_or(|vr| v.is_vr == vr))
             .collect();
-        versions.sort_by_key(|version| std::cmp::Reverse(version.priority));
+        sort_versions_by_priority(&mut versions);
         versions
     }
 
-    // === Public Matching API ===
-
-    /// Match a detected version to the registry.
-    ///
-    /// Uses intelligent matching with fallback:
-    /// 1. Exact match
-    /// 2. Compatible range match
-    /// 3. Nearest match (same major version)
-    /// 4. Default fallback
-    ///
-    /// # Arguments
-    ///
-    /// * `detected` - The detected game version
-    /// * `game` - Game identifier
-    /// * `is_vr` - Whether VR mode is active
-    ///
-    /// # Returns
-    ///
-    /// A `MatchResult` with the matched version and confidence level.
-    #[must_use]
-    pub fn match_version(&self, detected: &GameVersion, game: &str, is_vr: bool) -> MatchResult {
-        let matcher = VersionMatcher::new(self);
-        matcher.match_version(detected, game, is_vr)
-    }
-
-    // === Crashgen API ===
-
-    /// Get all crash generator configurations for a version ID.
-    ///
-    /// # Arguments
-    ///
-    /// * `id` - The version ID (e.g., "FO4_OG", "FO4_NG")
-    ///
-    /// # Returns
-    ///
-    /// A vector of references to `CrashgenConfig` objects, or an empty vector if
-    /// the version ID is not found.
-    ///
-    /// # Example
-    ///
-    /// ```rust
-    /// use classic_version_registry_core::VersionRegistry;
-    ///
-    /// let registry = VersionRegistry::embedded();
-    /// let configs = registry.get_crashgen_versions("FO4_OG");
-    /// assert!(!configs.is_empty());
-    /// ```
-    #[must_use]
-    pub fn get_crashgen_versions(&self, id: &str) -> Vec<&CrashgenConfig> {
-        self.versions
-            .get(id)
-            .map(|v| v.crashgen_versions.iter().collect())
-            .unwrap_or_default()
-    }
-
-    /// Get floor-eligible crash generator versions as simple version strings for a version ID.
-    ///
-    /// # Arguments
-    ///
-    /// * `id` - The version ID (e.g., "FO4_OG", "FO4_NG")
-    ///
-    /// # Returns
-    ///
-    /// A vector of non-exact-match version strings, or an empty vector if the version ID is not
-    /// found.
-    ///
-    /// # Example
-    ///
-    /// ```rust
-    /// use classic_version_registry_core::VersionRegistry;
-    ///
-    /// let registry = VersionRegistry::embedded();
-    /// let versions = registry.get_crashgen_version_strings("FO4_OG");
-    /// assert!(!versions.is_empty());
-    /// ```
-    #[must_use]
-    pub fn get_crashgen_version_strings(&self, id: &str) -> Vec<&str> {
-        self.versions
-            .get(id)
-            .map(|v| v.get_crashgen_version_strings())
-            .unwrap_or_default()
-    }
-
-    /// Get a specific crash generator configuration by version ID and crashgen version.
-    ///
-    /// # Arguments
-    ///
-    /// * `id` - The version ID (e.g., "FO4_OG", "FO4_NG")
-    /// * `crashgen_version` - The crash generator version string (e.g., "1.28.6")
-    ///
-    /// # Returns
-    ///
-    /// The `CrashgenConfig` with the matching version, or `None` if not found.
-    ///
-    /// # Example
-    ///
-    /// ```rust
-    /// use classic_version_registry_core::VersionRegistry;
-    ///
-    /// let registry = VersionRegistry::embedded();
-    /// assert!(registry.get_crashgen_for_version("FO4_OG", "1.28.6").is_some());
-    /// ```
-    #[must_use]
-    pub fn get_crashgen_for_version(
+    /// 4-tier fallback matching (`Exact -> Range -> Nearest -> Default`) used exclusively by
+    /// [`Self::check_crashgen_version`] so newly patched games still evaluate Crashgen floors.
+    fn match_version_for_crashgen(
         &self,
-        id: &str,
-        crashgen_version: &str,
-    ) -> Option<&CrashgenConfig> {
-        self.versions
-            .get(id)
-            .and_then(|v| v.get_crashgen_for_version(crashgen_version))
-    }
+        detected: &GameVersion,
+        game: &str,
+        is_vr: bool,
+    ) -> Option<&VersionInfo> {
+        let (canonical_game, game_is_vr) = Self::normalize_game_key(game);
+        let effective_is_vr = is_vr || game_is_vr;
+        let candidates = self.get_all_for_game(canonical_game, Some(effective_is_vr));
+        if candidates.is_empty() {
+            return None;
+        }
 
-    /// Get the unknown version handling configuration.
-    #[must_use]
-    pub fn unknown_version_handling(&self) -> &UnknownVersionHandling {
-        &self.unknown_handling
+        // Tier 1: Exact version match
+        if let Some(exact) = find_exact_version_match(&candidates, detected) {
+            return Some(exact);
+        }
+
+        // Tier 2: Compatible range match
+        if let Some(in_range) = find_compatible_range_match(&candidates, detected) {
+            return Some(in_range);
+        }
+
+        // Tier 3: Nearest match within the same major version (ties broken by higher priority)
+        if let Some(nearest) = candidates
+            .iter()
+            .copied()
+            .filter(|v| v.version.same_major(detected))
+            .min_by(|a, b| {
+                detected
+                    .semantic_distance(&a.version)
+                    .cmp(&detected.semantic_distance(&b.version))
+                    .then_with(|| b.priority.cmp(&a.priority))
+                    .then_with(|| a.id.cmp(&b.id))
+            })
+        {
+            return Some(nearest);
+        }
+
+        // Tier 4: Default fallback (highest-priority entry for the game and VR mode)
+        candidates.first().copied()
     }
 
     // === Canonical Normalization & High-Level Resolution API ===
@@ -695,28 +697,13 @@ impl VersionRegistry {
     ///
     /// Maps `"Fallout4VR"` / `"Fallout 4 VR"` to `("Fallout4", true)`, `"Fallout4"` /
     /// `"Fallout 4"` to `("Fallout4", false)`, and trims any other identifier with `is_vr = false`.
-    #[must_use]
-    pub fn normalize_game_key(game: &str) -> (&str, bool) {
+    fn normalize_game_key(game: &str) -> (&str, bool) {
         let trimmed = game.trim();
         let normalized = normalize_registry_key(trimmed);
         match normalized.as_str() {
             "fallout4vr" => ("Fallout4", true),
             "fallout4" => ("Fallout4", false),
             _ => (trimmed, false),
-        }
-    }
-
-    /// Normalize a [`GameId`] into `(canonical_game_key, is_vr)`.
-    ///
-    /// Maps [`GameId::Fallout4VR`] to `("Fallout4", true)` so VR shares the Fallout 4
-    /// registry namespace with VR mode enabled.
-    #[must_use]
-    pub const fn normalize_game_id(game_id: GameId) -> (&'static str, bool) {
-        match game_id {
-            GameId::Fallout4 => ("Fallout4", false),
-            GameId::Fallout4VR => ("Fallout4", true),
-            GameId::Skyrim => ("Skyrim", false),
-            GameId::Starfield => ("Starfield", false),
         }
     }
 
@@ -819,7 +806,7 @@ impl VersionRegistry {
         }
 
         for key in &default_keys {
-            if let Some(default_id) = self.unknown_version_handling().get_default(key)
+            if let Some(default_id) = self.default_versions.get(key)
                 && let Some(info) = self.get_by_id(default_id)
                 && info.is_vr == target_is_vr
                 && main_root_matches_registry_info(canonical_game, root_trimmed, info)
@@ -879,9 +866,11 @@ impl VersionRegistry {
     /// Evaluate a detected Crashgen version header against the matched game version's floors
     /// and `exact_match` exceptions.
     ///
-    /// Normalizes `query.game` via [`Self::normalize_game_key`] so `"Fallout4VR"` matches VR
-    /// entries even if `query.is_vr` is `false`. Returns `(parsed_version, NoSupportedVersion)`
-    /// when `query.detected_game_version` is `None` or matches no registry entry.
+    /// Normalizes `query.game` so `"Fallout4VR"` matches VR entries even if `query.is_vr` is
+    /// `false`, and uses a 4-tier fallback (`Exact -> Range -> Nearest -> Default`) so newly
+    /// patched games still evaluate Crashgen floors cleanly. Returns `(parsed_version,
+    /// NoSupportedVersion)` when `query.detected_game_version` is `None` or matches no registry
+    /// entry.
     #[must_use]
     pub fn check_crashgen_version(
         &self,
@@ -892,14 +881,7 @@ impl VersionRegistry {
             return (current, CrashgenVersionStatus::NoSupportedVersion);
         };
 
-        let (canonical_game, game_is_vr) = Self::normalize_game_key(query.game);
-        let match_result = self.match_version(
-            detected_game_version,
-            canonical_game,
-            query.is_vr || game_is_vr,
-        );
-
-        match match_result.version_info.as_ref() {
+        match self.match_version_for_crashgen(detected_game_version, query.game, query.is_vr) {
             Some(version_info) => version_info.check_crashgen_version(
                 query.crashgen_version,
                 query.crashgen_name,
@@ -910,12 +892,34 @@ impl VersionRegistry {
     }
 }
 
-fn normalize_registry_key(value: &str) -> String {
-    value
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|ch| ch.to_ascii_lowercase())
-        .collect()
+fn sort_versions_by_priority(versions: &mut [&VersionInfo]) {
+    versions.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.id.cmp(&b.id)));
+}
+
+fn find_exact_version_match<'a>(
+    candidates: &[&'a VersionInfo],
+    detected: &GameVersion,
+) -> Option<&'a VersionInfo> {
+    candidates.iter().copied().find(|v| &v.version == detected)
+}
+
+fn find_compatible_range_match<'a>(
+    candidates: &[&'a VersionInfo],
+    detected: &GameVersion,
+) -> Option<&'a VersionInfo> {
+    candidates.iter().copied().find(|v| {
+        v.compatible_range
+            .as_ref()
+            .is_some_and(|range| range.contains(detected))
+    })
+}
+
+fn family_game_ids(game_id: GameId) -> &'static [GameId] {
+    match game_id {
+        GameId::Fallout4 | GameId::Fallout4VR => &[GameId::Fallout4, GameId::Fallout4VR],
+        GameId::Skyrim => &[GameId::Skyrim],
+        GameId::Starfield => &[GameId::Starfield],
+    }
 }
 
 fn selected_short_name(selected_game_version: &str) -> Option<&'static str> {

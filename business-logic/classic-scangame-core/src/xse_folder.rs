@@ -1,55 +1,29 @@
 //! XSE Folder and XSE log resolution from an installation's recorded Game
-//! Local facts and Installed YAML Data Version Registry.
+//! Local facts and a caller-supplied Version Registry.
 //!
 //! Reads **Game Local Facts** directly from `classic-config-core` and derives
-//! the XSE Folder and XSE log path against the active **Version Registry**
-//! without an intermediate translation struct. Setup, Crash Log collection
+//! the XSE Folder and XSE log path against the caller's explicit
+//! [`VersionRegistry`] without an intermediate translation struct or hidden
+//! Installed YAML Data reloads. Setup, Crash Log collection
 //! (`classic-scanlog-core`), and Crash Log Scan Launch all resolve through here.
 
 use crate::path_discovery::DocsPathFinder;
 use crate::xse::{XseLogError, xse_folder_name};
-use classic_config_core::{
-    GameLocalFacts, load_installed_version_registry_or_embedded, read_game_local_facts,
-};
+use classic_config_core::{GameLocalFacts, read_game_local_facts};
 use classic_version_registry_core::{VersionInfo, VersionRegistry};
 use std::path::{Path, PathBuf};
 
-/// Resolve the XSE Folder for `game` from the installation at `installation_root`.
+/// Resolve the XSE Folder for `game` from the installation at `installation_root`
+/// using an explicit [`VersionRegistry`].
 ///
-/// Reads **Game Local Facts** from `<installation_root>/CLASSIC Data` and loads
-/// the installation's **Version Registry** from Installed YAML Data (falling
-/// back fail-soft to compile-time embedded defaults when no usable Main YAML
-/// Data exists on disk).
+/// Reads **Game Local Facts** from `<installation_root>/CLASSIC Data` and never
+/// reloads Installed YAML Data on its own.
 ///
 /// Precedence is the explicit `Game_Info.Docs_Folder_XSE`, then the folder
 /// derived from `Game_Info.Root_Folder_Docs`, then the folder derived from
 /// `configured_docs_root`, then platform documents discovery. Fail-soft: a
 /// missing, malformed, or blank Game Local document only drops its facts, and
 /// `None` means "no XSE Folder" rather than an error.
-#[must_use]
-pub fn resolve_xse_folder_for_scan(
-    installation_root: impl AsRef<Path>,
-    game: &str,
-    selected_game_version: &str,
-    configured_docs_root: Option<&Path>,
-) -> Option<PathBuf> {
-    let installation_root = installation_root.as_ref();
-    let version_registry = load_installed_version_registry_or_embedded(installation_root);
-    resolve_xse_folder_for_scan_with_registry(
-        installation_root,
-        game,
-        selected_game_version,
-        configured_docs_root,
-        &version_registry,
-    )
-}
-
-/// Resolve the XSE Folder for `game` from the installation at `installation_root`
-/// using an already-loaded [`VersionRegistry`].
-///
-/// Derives `<installation_root>/CLASSIC Data` internally for **Game Local Facts**
-/// and avoids re-reading Installed YAML Data when the caller already holds a
-/// snapshot or preloaded registry.
 #[must_use]
 pub fn resolve_xse_folder_for_scan_with_registry(
     installation_root: impl AsRef<Path>,
@@ -70,46 +44,14 @@ pub fn resolve_xse_folder_for_scan_with_registry(
 }
 
 /// Locate the XSE log for `game` and `selected_game_version` from the
-/// installation at `installation_root`.
+/// installation at `installation_root` using an explicit [`VersionRegistry`].
 ///
-/// Reads **Game Local Facts** from `<installation_root>/CLASSIC Data` and loads
-/// the installation's **Version Registry** from Installed YAML Data (falling
-/// back fail-soft to compile-time embedded defaults when no usable Main YAML
-/// Data exists on disk).
-///
-/// The log is looked for only in the XSE Folder [`resolve_xse_folder_for_scan`]
+/// Reads **Game Local Facts** from `<installation_root>/CLASSIC Data` and looks
+/// for the log only in the XSE Folder [`resolve_xse_folder_for_scan_with_registry`]
 /// selects, under the selected version's Version Registry XSE log name, so
 /// Fallout 4 VR gets its own `f4sevr.log`. Returns `Ok(None)` when no folder
 /// resolves or the folder or log is missing; the Game Local document read stays
 /// fail-soft.
-///
-/// # Errors
-///
-/// Returns [`XseLogError::Inspect`] when the candidate log cannot be inspected
-/// for a reason other than absence.
-pub fn resolve_xse_log_for_scan(
-    installation_root: impl AsRef<Path>,
-    game: &str,
-    selected_game_version: &str,
-    configured_docs_root: Option<&Path>,
-) -> Result<Option<PathBuf>, XseLogError> {
-    let installation_root = installation_root.as_ref();
-    let version_registry = load_installed_version_registry_or_embedded(installation_root);
-    resolve_xse_log_for_scan_with_registry(
-        installation_root,
-        game,
-        selected_game_version,
-        configured_docs_root,
-        &version_registry,
-    )
-}
-
-/// Locate the XSE log for `game` and `selected_game_version` from the
-/// installation at `installation_root` using an already-loaded [`VersionRegistry`].
-///
-/// Derives `<installation_root>/CLASSIC Data` internally for **Game Local Facts**
-/// and avoids re-reading Installed YAML Data when the caller already holds a
-/// snapshot or preloaded registry.
 ///
 /// # Errors
 ///

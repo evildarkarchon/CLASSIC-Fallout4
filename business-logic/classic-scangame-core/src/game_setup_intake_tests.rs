@@ -40,19 +40,6 @@ fn normalizes_game_setup_version_selection_aliases() {
 }
 
 #[test]
-fn game_setup_path_detection_treats_blank_values_as_missing() {
-    assert_eq!(game_setup_needs_path_detection(None, None), (true, true));
-    assert_eq!(
-        game_setup_needs_path_detection(Some("C:/Games/Fallout4"), Some("")),
-        (false, true)
-    );
-    assert_eq!(
-        game_setup_needs_path_detection(Some("C:/Games/Fallout4"), Some("C:/Docs")),
-        (false, false)
-    );
-}
-
-#[test]
 fn docs_relative_path_uses_proton_safe_separator() {
     assert_eq!(docs_relative_path("Fallout4"), "My Games/Fallout4");
     assert_eq!(docs_relative_path("Fallout4VR"), "My Games/Fallout4VR");
@@ -228,66 +215,454 @@ fn discovered_path_update_requires_caller_conversion_before_settings_preview() {
     );
 }
 
-#[test]
-fn registry_auto_candidates_keep_fallout4_non_vr() {
-    let candidates = registry_auto_candidates(VersionRegistry::embedded(), GameId::Fallout4);
+fn registry_from_yaml(yaml: &str) -> Arc<VersionRegistry> {
+    let parsed = classic_shared_core::yaml::YamlOperations::new()
+        .parse_yaml(yaml)
+        .expect("parse custom registry");
+    Arc::new(
+        VersionRegistry::from_parsed_yaml(&parsed)
+            .expect("valid custom registry")
+            .expect("registry present"),
+    )
+}
 
-    assert!(
-        candidates.iter().any(|info| info.id == "FO4_OG"),
-        "expected classic Fallout 4 candidates"
+#[test]
+fn auto_detection_partitions_fallout4_and_vr_and_sets_match_confidence() {
+    // Fallout 4 PE exact match -> "exact"; AE range match -> "range"; VR exe under Fallout4 -> no match.
+    let (_temp, game_root, docs_root) = setup_roots();
+    write_valid_docs_inis(&docs_root);
+
+    fs::write(
+        game_root.join("Fallout4.exe"),
+        versioned_pe_bytes((1, 10, 163, 0)),
+    )
+    .expect("og exe");
+    let og_result = GameSetupIntake::new(GameId::Fallout4, "auto")
+        .with_game_root(&game_root)
+        .with_docs_root(&docs_root)
+        .run();
+    assert_eq!(og_result.status, GameSetupIntakeStatus::Ready);
+    assert_eq!(og_result.version.registry_id.as_deref(), Some("FO4_OG"));
+    assert_eq!(
+        og_result.version.detected_exe_version.as_deref(),
+        Some("1.10.163.0")
+    );
+    assert_eq!(og_result.version.match_confidence.as_deref(), Some("exact"));
+
+    fs::write(
+        game_root.join("Fallout4.exe"),
+        versioned_pe_bytes((1, 11, 191, 0)),
+    )
+    .expect("ae range exe");
+    let ae_result = GameSetupIntake::new(GameId::Fallout4, "auto")
+        .with_game_root(&game_root)
+        .with_docs_root(&docs_root)
+        .run();
+    assert_eq!(ae_result.status, GameSetupIntakeStatus::Ready);
+    assert_eq!(ae_result.version.registry_id.as_deref(), Some("FO4_AE"));
+    assert_eq!(ae_result.version.match_confidence.as_deref(), Some("range"));
+
+    // VR PE version in Fallout4.exe must NOT match FO4_VR when managed game is Fallout4.
+    fs::write(
+        game_root.join("Fallout4.exe"),
+        versioned_pe_bytes((1, 2, 72, 0)),
+    )
+    .expect("vr version inside flat exe");
+    let cross_flat = GameSetupIntake::new(GameId::Fallout4, "auto")
+        .with_game_root(&game_root)
+        .with_docs_root(&docs_root)
+        .run();
+    assert_eq!(cross_flat.status, GameSetupIntakeStatus::ActionRequired);
+    assert_eq!(cross_flat.version.registry_id, None);
+    assert_eq!(
+        cross_flat.version.match_confidence.as_deref(),
+        Some("unknown")
     );
     assert!(
-        candidates.iter().all(|info| info.id != "FO4_VR"),
-        "Fallout 4 auto detection must not include the VR registry entry"
+        cross_flat
+            .actions
+            .contains(&GameSetupRequiredAction::ChooseGameVersion)
+    );
+
+    // Flat OG PE version in Fallout4VR.exe must NOT match FO4_OG when managed game is Fallout4VR.
+    let vr_temp = TempDir::new().expect("vr temp");
+    let vr_game = vr_temp.path().join("Fallout4VR");
+    let vr_docs = vr_temp.path().join("Docs");
+    fs::create_dir_all(&vr_game).expect("vr game");
+    fs::create_dir_all(&vr_docs).expect("vr docs");
+    fs::write(
+        vr_game.join("Fallout4VR.exe"),
+        versioned_pe_bytes((1, 10, 163, 0)),
+    )
+    .expect("og version inside vr exe");
+    let cross_vr = GameSetupIntake::new(GameId::Fallout4VR, "auto")
+        .with_game_root(&vr_game)
+        .with_docs_root(&vr_docs)
+        .run();
+    assert_eq!(cross_vr.status, GameSetupIntakeStatus::ActionRequired);
+    assert_eq!(cross_vr.version.registry_id, None);
+    assert_eq!(
+        cross_vr.version.match_confidence.as_deref(),
+        Some("unknown")
+    );
+    assert!(
+        cross_vr
+            .actions
+            .contains(&GameSetupRequiredAction::ChooseGameVersion)
     );
 }
 
 #[test]
-fn registry_auto_candidates_prefer_fallout4vr_registry_identity() {
-    let candidates = registry_auto_candidates(VersionRegistry::embedded(), GameId::Fallout4VR);
-
-    assert_eq!(registry_game_names(GameId::Fallout4VR)[0], "Fallout4VR");
-    assert!(
-        candidates.iter().any(|info| info.id == "FO4_VR"),
-        "expected the Fallout 4 VR registry entry"
-    );
-    assert!(
-        candidates.iter().all(|info| info.id == "FO4_VR"),
-        "Fallout 4 VR auto detection should only consider VR registry metadata"
-    );
-}
-
-#[test]
-fn executable_hash_matching_uses_registry_candidates() {
+fn executable_hash_matching_recovers_from_unreadable_and_unrecognized_pe_versions() {
     let temp = TempDir::new().expect("temp dir");
-    let exe_path = temp.path().join("Fallout4VR.exe");
-    fs::write(&exe_path, b"registered by hash").expect("fake exe");
-    let exe_hash = classic_file_io_core::FileHasher::hash_file(&exe_path).expect("hash fake exe");
-    let candidate = VersionInfo {
-        id: "FO4_VR".to_string(),
-        game: "Fallout4VR".to_string(),
-        is_vr: true,
-        version: RegistryGameVersion::new(1, 2, 72, 0),
-        display_name: "Fallout 4 VR".to_string(),
-        short_name: "VR".to_string(),
-        description: "Virtual Reality version".to_string(),
-        docs_name: "Fallout4VR".to_string(),
-        steam_id: 611660,
-        address_library: None,
-        xse: None,
-        compatible_range: None,
-        priority: 100,
-        deprecated: false,
-        exe_hash: Some(exe_hash),
-        crashgen_versions: Vec::new(),
+    let game_root = temp.path().join("Fallout4VR");
+    let docs_root = temp.path().join("Docs");
+    fs::create_dir_all(&game_root).expect("game root");
+    fs::create_dir_all(&docs_root).expect("docs root");
+
+    // Case 1: non-PE file matched strictly by SHA-256 hash.
+    let exe_path = game_root.join("Fallout4VR.exe");
+    fs::write(&exe_path, b"registered by hash").expect("fake vr exe");
+    let non_pe_hash = FileHasher::hash_file(&exe_path).expect("hash non-PE exe");
+    let non_pe_registry = registry_from_yaml(&format!(
+        r#"Version_Registry:
+  versions:
+    - id: FO4_VR
+      game: Fallout4VR
+      is_vr: true
+      version: "1.2.72.0"
+      display_name: "Fallout 4 VR"
+      short_name: VR
+      docs_name: Fallout4VR
+      steam_id: 611660
+      exe_hash: "{}"
+"#,
+        non_pe_hash.to_ascii_uppercase()
+    ));
+
+    let non_pe_result = GameSetupIntake::new(GameId::Fallout4VR, "auto")
+        .with_game_root(&game_root)
+        .with_docs_root(&docs_root)
+        .with_version_registry(non_pe_registry)
+        .run();
+    assert_eq!(non_pe_result.status, GameSetupIntakeStatus::Ready);
+    assert_eq!(non_pe_result.version.registry_id.as_deref(), Some("FO4_VR"));
+    assert_eq!(non_pe_result.version.detected_exe_version, None);
+    assert_eq!(
+        non_pe_result.version.match_confidence.as_deref(),
+        Some("exact")
+    );
+
+    // Case 2: valid PE with unrecognized version falls back to SHA-256 hash while preserving detected_exe_version.
+    fs::write(&exe_path, versioned_pe_bytes((9, 9, 9, 0))).expect("unrecognized pe exe");
+    let pe_hash = FileHasher::hash_file(&exe_path).expect("hash unrecognized pe exe");
+    let pe_hash_registry = registry_from_yaml(&format!(
+        r#"Version_Registry:
+  versions:
+    - id: FO4_VR
+      game: Fallout4VR
+      is_vr: true
+      version: "1.2.72.0"
+      display_name: "Fallout 4 VR"
+      short_name: VR
+      docs_name: Fallout4VR
+      steam_id: 611660
+      exe_hash: "{pe_hash}"
+"#
+    ));
+
+    let pe_hash_result = GameSetupIntake::new(GameId::Fallout4VR, "auto")
+        .with_game_root(&game_root)
+        .with_docs_root(&docs_root)
+        .with_version_registry(pe_hash_registry)
+        .run();
+    assert_eq!(pe_hash_result.status, GameSetupIntakeStatus::Ready);
+    assert_eq!(
+        pe_hash_result.version.registry_id.as_deref(),
+        Some("FO4_VR")
+    );
+    assert_eq!(
+        pe_hash_result.version.detected_exe_version.as_deref(),
+        Some("9.9.9.0")
+    );
+    assert_eq!(
+        pe_hash_result.version.match_confidence.as_deref(),
+        Some("exact")
+    );
+    let hash_check = pe_hash_result
+        .checks
+        .iter()
+        .find(|check| check.kind == GameSetupCheckKind::ExecutableHash)
+        .expect("executable hash check");
+    assert_eq!(hash_check.state, GameSetupCheckState::Passed);
+}
+
+#[test]
+fn custom_registry_enables_skyrim_game_setup_intake_dynamically() {
+    let temp = TempDir::new().expect("temp dir");
+    let game_root = temp.path().join("SkyrimSE");
+    let docs_root = temp.path().join("Docs");
+    fs::create_dir_all(&game_root).expect("game root");
+    fs::create_dir_all(&docs_root).expect("docs root");
+
+    let exe_path = game_root.join("SkyrimSE.exe");
+    fs::write(&exe_path, versioned_pe_bytes((1, 6, 1170, 0))).expect("skyrim exe");
+    let exe_hash = FileHasher::hash_file(&exe_path).expect("hash skyrim exe");
+    let registry = registry_from_yaml(&format!(
+        r#"Version_Registry:
+  versions:
+    - id: SKYRIM_AE
+      game: Skyrim
+      version: "1.6.1170.0"
+      display_name: "Skyrim Special Edition AE"
+      short_name: AE
+      docs_name: "SkyrimSE"
+      exe_hash: "{exe_hash}"
+"#
+    ));
+
+    let result = GameSetupIntake::new(GameId::Skyrim, "auto")
+        .with_game_root(&game_root)
+        .with_docs_root(&docs_root)
+        .with_version_registry(registry)
+        .run();
+
+    assert_eq!(result.status, GameSetupIntakeStatus::Ready);
+    assert_eq!(result.version.registry_id.as_deref(), Some("SKYRIM_AE"));
+    assert_eq!(result.version.match_confidence.as_deref(), Some("exact"));
+    let registry_check = result
+        .checks
+        .iter()
+        .find(|check| check.kind == GameSetupCheckKind::RegistryMetadata)
+        .expect("registry metadata check");
+    assert_eq!(registry_check.state, GameSetupCheckState::Passed);
+}
+
+#[test]
+fn cross_edition_wrong_address_library_files_are_reported_for_flat_and_vr() {
+    // Flat Fallout 4 OG with VR's version-1-2-72-0.csv installed instead of version-1-10-163-0.bin.
+    let (_temp, flat_game, flat_docs) = setup_roots();
+    let flat_plugins = flat_game.join("Data").join("F4SE").join("Plugins");
+    fs::create_dir_all(&flat_plugins).expect("flat plugins");
+    fs::write(flat_plugins.join("version-1-2-72-0.csv"), b"vr addrlib").expect("vr addrlib");
+
+    let flat_result = GameSetupIntake::new(GameId::Fallout4, "Original")
+        .with_game_root(&flat_game)
+        .with_docs_root(&flat_docs)
+        .run();
+    let flat_check = flat_result
+        .checks
+        .iter()
+        .find(|check| check.kind == GameSetupCheckKind::AddressLibrary)
+        .expect("flat address library check");
+    assert_eq!(flat_check.state, GameSetupCheckState::Failed);
+    assert!(
+        flat_check
+            .details
+            .iter()
+            .any(|detail| detail == "found known different file: version-1-2-72-0.csv"),
+        "expected VR CSV file in wrong-file details, got {:?}",
+        flat_check.details
+    );
+
+    // Fallout 4 VR with flat OG's version-1-10-163-0.bin installed instead of version-1-2-72-0.csv.
+    let vr_temp = TempDir::new().expect("vr temp");
+    let vr_game = vr_temp.path().join("Fallout4VR");
+    let vr_docs = vr_temp.path().join("Docs");
+    let vr_plugins = vr_game.join("Data").join("F4SE").join("Plugins");
+    fs::create_dir_all(&vr_plugins).expect("vr plugins");
+    fs::create_dir_all(&vr_docs).expect("vr docs");
+    fs::write(vr_game.join("Fallout4VR.exe"), b"fake vr exe").expect("vr exe");
+    fs::write(vr_plugins.join("version-1-10-163-0.bin"), b"og addrlib").expect("og addrlib");
+
+    let vr_result = GameSetupIntake::new(GameId::Fallout4VR, "VR")
+        .with_game_root(&vr_game)
+        .with_docs_root(&vr_docs)
+        .run();
+    let vr_check = vr_result
+        .checks
+        .iter()
+        .find(|check| check.kind == GameSetupCheckKind::AddressLibrary)
+        .expect("vr address library check");
+    assert_eq!(vr_check.state, GameSetupCheckState::Failed);
+    assert!(
+        vr_check
+            .details
+            .iter()
+            .any(|detail| detail == "found known different file: version-1-10-163-0.bin"),
+        "expected flat OG BIN file in wrong-file details, got {:?}",
+        vr_check.details
+    );
+}
+
+#[test]
+fn single_pass_executable_probing_hashes_lazily_and_reuses_matching_path_probe() {
+    let temp = TempDir::new().expect("temp dir");
+    let exe_path = temp.path().join("Fallout4.exe");
+    let embedded = VersionRegistry::embedded();
+
+    // 1. PE exact match skips hashing during auto-detection (lazy).
+    fs::write(&exe_path, versioned_pe_bytes((1, 10, 163, 0))).expect("og exe");
+    let mut exact_facts = GameSetupVersionFacts::default();
+    let (exact_info, exact_probe) =
+        detect_registry_info_from_exe(&exe_path, GameId::Fallout4, embedded, &mut exact_facts);
+    assert_eq!(exact_info.as_ref().map(|v| v.id.as_str()), Some("FO4_OG"));
+    assert_eq!(exact_facts.match_confidence.as_deref(), Some("exact"));
+    assert!(exact_probe.pe_version.is_ok());
+    assert!(
+        exact_probe.exe_hash.is_none(),
+        "PE hit must not hash executable during auto-detection"
+    );
+
+    // 2. PE miss falls through to hashing and retains both probe results for reuse.
+    fs::write(&exe_path, versioned_pe_bytes((9, 9, 9, 0))).expect("unknown pe exe");
+    let mut miss_facts = GameSetupVersionFacts::default();
+    let (miss_info, miss_probe) =
+        detect_registry_info_from_exe(&exe_path, GameId::Fallout4, embedded, &mut miss_facts);
+    assert!(miss_info.is_none());
+    assert_eq!(miss_facts.match_confidence.as_deref(), Some("unknown"));
+    assert!(miss_probe.pe_version.is_ok());
+    assert!(
+        miss_probe.exe_hash.is_some(),
+        "PE miss must retain the computed hash for executable checks"
+    );
+
+    // 3. run_executable_checks reuses cached probe when probed.path == game_exe_path without
+    //    re-reading disk, and re-probes disk when probed.path != game_exe_path.
+    let disk_non_pe = temp.path().join("DiskNonPe.exe");
+    fs::write(&disk_non_pe, b"not a real pe").expect("non-pe on disk");
+    let og_info = embedded.get_by_id("FO4_OG").expect("FO4_OG");
+    let expected_og_hash = og_info.exe_hash.clone().expect("FO4_OG hash");
+
+    let paths = GameSetupResolvedPaths {
+        game_root: Some(temp.path().to_path_buf()),
+        docs_root: None,
+        game_exe_path: Some(disk_non_pe.clone()),
+        plugins_path: None,
     };
-    let mut facts = GameSetupVersionFacts::default();
 
-    let matched =
-        detect_registry_info_from_exe(&exe_path, &[candidate], &mut facts).expect("hash match");
+    let matching_probe = ProbedExecutable {
+        path: disk_non_pe.clone(),
+        pe_version: Ok(RegistryGameVersion::new(1, 10, 163, 0)),
+        exe_hash: Some(Ok(expected_og_hash.clone())),
+    };
+    let mut reused_checks = Vec::new();
+    let reused_runtime = run_executable_checks(
+        &paths,
+        Some(og_info),
+        Some(matching_probe),
+        &mut reused_checks,
+    );
+    assert_eq!(
+        reused_runtime,
+        Some(RegistryGameVersion::new(1, 10, 163, 0))
+    );
+    assert_eq!(
+        reused_checks
+            .iter()
+            .find(|c| c.kind == GameSetupCheckKind::ExecutableVersion)
+            .expect("version check")
+            .state,
+        GameSetupCheckState::Passed
+    );
+    assert_eq!(
+        reused_checks
+            .iter()
+            .find(|c| c.kind == GameSetupCheckKind::ExecutableHash)
+            .expect("hash check")
+            .state,
+        GameSetupCheckState::Passed
+    );
 
-    assert_eq!(matched.id, "FO4_VR");
-    assert_eq!(facts.match_confidence.as_deref(), Some("exact"));
+    let mismatched_probe = ProbedExecutable {
+        path: temp.path().join("Other.exe"),
+        pe_version: Ok(RegistryGameVersion::new(1, 10, 163, 0)),
+        exe_hash: Some(Ok(expected_og_hash)),
+    };
+    let mut reprobed_checks = Vec::new();
+    let reprobed_runtime = run_executable_checks(
+        &paths,
+        Some(og_info),
+        Some(mismatched_probe),
+        &mut reprobed_checks,
+    );
+    assert_eq!(reprobed_runtime, None);
+    assert_eq!(
+        reprobed_checks
+            .iter()
+            .find(|c| c.kind == GameSetupCheckKind::ExecutableVersion)
+            .expect("version check")
+            .state,
+        GameSetupCheckState::Warning
+    );
+    assert_eq!(
+        reprobed_checks
+            .iter()
+            .find(|c| c.kind == GameSetupCheckKind::ExecutableHash)
+            .expect("hash check")
+            .state,
+        GameSetupCheckState::Failed
+    );
+}
+
+#[test]
+fn auto_detection_reprobes_when_matched_entry_resolves_to_different_executable_path() {
+    let temp = TempDir::new().expect("temp dir");
+    let game_root = temp.path().join("Fallout4");
+    let docs_root = temp.path().join("Docs");
+    fs::create_dir_all(&game_root).expect("game root");
+    fs::create_dir_all(&docs_root).expect("docs root");
+
+    // Default entry uses Fallout4.exe (auto_detection_exe_path), but Fallout4.exe has version
+    // 1.10.163.0 which matches FO4_ALT whose docs_name points to Fallout4Alt.exe (game_exe_path).
+    let fallback_exe = game_root.join("Fallout4.exe");
+    let alt_exe = game_root.join("Fallout4Alt.exe");
+    fs::write(&fallback_exe, versioned_pe_bytes((1, 10, 163, 0))).expect("fallback exe");
+    fs::write(&alt_exe, versioned_pe_bytes((9, 9, 9, 0))).expect("alt exe");
+
+    let custom = registry_from_yaml(
+        r#"Version_Registry:
+  versions:
+    - id: FO4_DEFAULT
+      game: Fallout4
+      version: "1.11.221.0"
+      display_name: "Default"
+      short_name: AE
+      docs_name: Fallout4
+      priority: 300
+    - id: FO4_ALT
+      game: Fallout4
+      version: "1.10.163.0"
+      display_name: "Alt Exe"
+      short_name: ALT
+      docs_name: Fallout4Alt
+      priority: 100
+  unknown_version_handling:
+    defaults:
+      Fallout4: FO4_DEFAULT
+"#,
+    );
+
+    let result = GameSetupIntake::new(GameId::Fallout4, "auto")
+        .with_game_root(&game_root)
+        .with_docs_root(&docs_root)
+        .with_version_registry(custom)
+        .run();
+
+    assert_eq!(result.version.registry_id.as_deref(), Some("FO4_ALT"));
+    assert_eq!(result.paths.game_exe_path, Some(alt_exe));
+    // ExecutableVersion check must reflect Fallout4Alt.exe (9.9.9.0 -> Failed), NOT Fallout4.exe's 1.10.163.0!
+    let exe_check = result
+        .checks
+        .iter()
+        .find(|check| check.kind == GameSetupCheckKind::ExecutableVersion)
+        .expect("executable version check");
+    assert_eq!(exe_check.state, GameSetupCheckState::Failed);
+    assert!(
+        exe_check.message.contains("9.9.9.0"),
+        "expected re-probed alt exe version 9.9.9.0, got: {}",
+        exe_check.message
+    );
 }
 
 #[test]
@@ -1167,4 +1542,37 @@ fn with_version_registry_auto_fallback_exe_path_matches_custom_default_when_vers
         .find(|check| check.kind == GameSetupCheckKind::ExecutableVersion)
         .expect("executable version check");
     assert_eq!(unreadable_exe_check.state, GameSetupCheckState::Warning);
+}
+
+#[test]
+fn fatal_error_constructor_normalizes_version_and_prerenders_report() {
+    let result = GameSetupIntakeResult::fatal_error(
+        GameId::Fallout4VR,
+        "ng",
+        "unexpected worker failure".to_string(),
+    );
+
+    assert_eq!(result.status, GameSetupIntakeStatus::FatalError);
+    assert_eq!(result.game_id, GameId::Fallout4VR);
+    assert_eq!(result.paths, GameSetupResolvedPaths::default());
+    assert!(result.path_updates.is_empty());
+    assert_eq!(
+        result.version,
+        GameSetupVersionFacts {
+            requested: "ng".to_string(),
+            selected: "NextGen".to_string(),
+            ..GameSetupVersionFacts::default()
+        }
+    );
+    assert!(result.checks.is_empty());
+    assert!(result.actions.is_empty());
+    assert_eq!(result.fatal_errors, vec!["unexpected worker failure"]);
+    assert!(result.has_errors());
+    assert!(result.requires_attention());
+    assert_eq!(result.rendered_report, result.render_report());
+    assert!(
+        result
+            .rendered_report
+            .contains("Game Setup Intake: Fallout4VR (fatal_error)")
+    );
 }

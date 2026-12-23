@@ -4622,15 +4622,16 @@ fn run_single_targeted_log(
 }
 
 fn addictol_version_newer_than_ae_registry_floor() -> String {
-    let match_result = classic_version_registry_core::VersionRegistry::embedded().match_version(
-        &classic_version_registry_core::GameVersion::new(1, 11, 191, 0),
-        "Fallout4",
-        false,
-    );
-    let version_info = match_result
-        .version_info
-        .as_ref()
-        .expect("Fallout 4 AE registry entry should exist");
+    let version_info = classic_version_registry_core::VersionRegistry::embedded()
+        .match_executable(
+            classic_shared_core::GameId::Fallout4,
+            Some(&classic_version_registry_core::GameVersion::new(
+                1, 11, 191, 0,
+            )),
+            None,
+        )
+        .expect("Fallout 4 AE registry entry should exist")
+        .version_info;
     let floor = version_info
         .crashgen_versions
         .iter()

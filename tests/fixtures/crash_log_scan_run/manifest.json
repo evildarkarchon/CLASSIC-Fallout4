@@ -646,10 +646,98 @@
         "optional": true
       },
       {
+        "path": "business-logic/classic-scangame-core/src/lib.rs",
+        "symbols": [
+          "pub mod game_setup_intake",
+          "pub mod game_setup_report",
+          "pub mod game_setup_workflow",
+          "pub mod ini",
+          "pub mod texture_compliance",
+          "pub mod xse_folder",
+          "VERSION",
+          "game_setup_needs_path_detection",
+          "normalize_game_setup_version_selection",
+          "run_game_setup_scan_and_write_report_for_installation",
+          "GAME_SETUP_REPORTS_DIR_NAME",
+          "game_setup_reports_dir",
+          "game_setup_report_filename",
+          "assemble_game_setup_report_markdown",
+          "write_game_setup_report",
+          "write_game_setup_report_at",
+          "write_game_setup_report_sync",
+          "write_game_setup_report_at_sync",
+          "requires_attention",
+          "Ba2Inspection",
+          "Ba2TextureEntry",
+          "TextureComplianceFinding",
+          "TextureComplianceIssueKind",
+          "TextureComplianceReport",
+          "TextureDimensions",
+          "TextureHeaderError",
+          "TextureSource",
+          "read_ba2_dx10_entries",
+          "read_ba2_dx10_entries_from_reader",
+          "read_dds_dimensions",
+          "read_dds_dimensions_from_bytes",
+          "scan_game_textures",
+          "resolve_xse_folder_for_scan",
+          "resolve_xse_log_for_scan"
+        ]
+      },
+      {
+        "path": "business-logic/classic-scangame-core/src/game_setup_intake.rs",
+        "symbols": [
+          "game_setup_needs_path_detection",
+          "pub fn normalize_game_setup_version_selection"
+        ]
+      },
+      {
+        "path": "business-logic/classic-scangame-core/src/game_setup_workflow.rs",
+        "symbols": [
+          "run_game_setup_scan_and_write_report_for_installation"
+        ]
+      },
+      {
+        "path": "business-logic/classic-scangame-core/src/game_setup_report.rs",
+        "symbols": [
+          "pub const GAME_SETUP_REPORTS_DIR_NAME",
+          "pub fn game_setup_reports_dir",
+          "pub fn game_setup_report_filename",
+          "pub fn assemble_game_setup_report_markdown",
+          "write_game_setup_report",
+          "write_game_setup_report_at",
+          "pub fn write_game_setup_report_sync",
+          "pub fn write_game_setup_report_at_sync",
+          "pub fn requires_attention"
+        ]
+      },
+      {
+        "path": "business-logic/classic-scangame-core/src/texture_compliance.rs",
+        "symbols": [
+          "pub struct TextureDimensions",
+          "pub enum TextureHeaderError",
+          "pub struct Ba2TextureEntry",
+          "pub enum Ba2Inspection",
+          "pub enum TextureSource",
+          "pub enum TextureComplianceIssueKind",
+          "pub struct TextureComplianceFinding",
+          "pub struct TextureComplianceReport",
+          "pub fn scan_game_textures",
+          "pub fn read_dds_dimensions_from_bytes",
+          "pub fn read_dds_dimensions",
+          "pub fn read_ba2_dx10_entries_from_reader",
+          "pub fn read_ba2_dx10_entries",
+          "pub mod test_support"
+        ]
+      },
+      {
         "path": "business-logic/classic-scangame-core/src/xse_folder.rs",
         "symbols": [
           "XseGameLocalFacts",
-          "xse_game_local_facts"
+          "xse_game_local_facts",
+          "resolve_xse_folder_for_scan",
+          "resolve_xse_log_for_scan",
+          "load_installed_version_registry_or_embedded"
         ]
       },
       {
@@ -811,14 +899,82 @@
           "get_default_unknown_handling",
           "Fallout4Version",
           "fallout4_version",
-          "mod defaults"
+          "mod defaults",
+          "mod matching",
+          "VersionMatcher",
+          "MatchResult",
+          "MatchConfidence",
+          "match_version",
+          "UnknownVersionHandling",
+          "UnknownVersionStrategy",
+          "LogLevel",
+          "unknown_version_handling",
+          "pub type Result"
+        ]
+      },
+      {
+        "path": "business-logic/classic-version-registry-core/src/matching.rs",
+        "symbols": [
+          "VersionMatcher",
+          "MatchResult",
+          "MatchConfidence"
+        ],
+        "optional": true
+      },
+      {
+        "path": "business-logic/classic-version-registry-core/src/error.rs",
+        "symbols": [
+          "NotFound",
+          "YamlError"
+        ]
+      },
+      {
+        "path": "business-logic/classic-version-registry-core/src/models.rs",
+        "symbols": [
+          "UnknownVersionHandling",
+          "UnknownVersionStrategy",
+          "LogLevel",
+          "pub const fn extension",
+          "pub fn extension",
+          "pub const fn new",
+          "pub fn new",
+          "pub fn with_script_hashes",
+          "pub fn with_runtime_versions",
+          "pub fn from_strings",
+          "pub fn with_range",
+          "pub fn from_version_string",
+          "version_string",
+          "get_crashgen_version_strings",
+          "get_crashgen_for_version",
+          "get_compatible_crashgens",
+          "pub fn infer_crashgen_name",
+          "pub fn crashgen_configs_for_name",
+          "pub fn partition_crashgen_versions"
+        ]
+      },
+      {
+        "path": "business-logic/classic-version-registry-core/src/version.rs",
+        "symbols": [
+          "pub fn semantic_distance",
+          "pub fn same_major"
         ]
       },
       {
         "path": "business-logic/classic-version-registry-core/src/registry.rs",
         "symbols": [
           "get_version_registry",
-          "try_load_from_yaml"
+          "try_load_from_yaml",
+          "match_version",
+          "pub fn unknown_version_handling",
+          "get_by_version",
+          "get_by_short_name",
+          "pub fn get_all",
+          "pub fn get_all_for_game",
+          "get_crashgen_versions",
+          "get_crashgen_version_strings",
+          "get_crashgen_for_version",
+          "pub fn normalize_game_key",
+          "normalize_game_id"
         ]
       },
       {

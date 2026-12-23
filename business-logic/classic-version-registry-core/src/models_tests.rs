@@ -38,80 +38,28 @@ fn compatible_range_rejects_inverted_bounds() {
     assert!(matches!(err, crate::VersionRegistryError::InvalidConfig(_)));
 }
 
-#[test]
-fn test_unknown_version_strategy() {
-    assert_eq!(
-        "nearest_match".parse::<UnknownVersionStrategy>().unwrap(),
-        UnknownVersionStrategy::NearestMatch
-    );
-    assert_eq!(
-        "strict".parse::<UnknownVersionStrategy>().unwrap(),
-        UnknownVersionStrategy::Strict
-    );
-    assert_eq!(
-        "default_only".parse::<UnknownVersionStrategy>().unwrap(),
-        UnknownVersionStrategy::DefaultOnly
-    );
-}
-
-#[test]
-fn test_crashgen_config_new() {
-    let config = CrashgenConfig::new(
-        "1.28.6",
-        "Buffout 4",
-        "BO4",
-        "buffout4.dll",
-        "Legacy version for OG",
-        "https://www.nexusmods.com/fallout4/mods/47359",
-    );
-
-    assert_eq!(config.version, "1.28.6");
-    assert_eq!(config.name, "Buffout 4");
-    assert_eq!(config.acronym, "BO4");
-    assert_eq!(config.dll_file, "buffout4.dll");
-    assert_eq!(config.description, "Legacy version for OG");
-    assert_eq!(
-        config.download_url,
-        "https://www.nexusmods.com/fallout4/mods/47359"
-    );
-    assert!(config.compatible_range.is_none());
-}
-
-#[test]
-fn test_crashgen_config_from_version_string() {
-    let config = CrashgenConfig::from_version_string("1.37.0");
-
-    assert_eq!(config.version, "1.37.0");
-    assert!(config.name.is_empty());
-    assert!(config.acronym.is_empty());
-    assert!(config.dll_file.is_empty());
-    assert!(config.description.is_empty());
-    assert!(config.download_url.is_empty());
-    assert!(config.compatible_range.is_none());
-}
-
-#[test]
-fn test_crashgen_config_with_range() {
-    let range = CompatibleRange::from_strings("1.10.163.0", "1.10.163.999").unwrap();
-    let config = CrashgenConfig::with_range(
-        "1.28.6",
-        "Buffout 4",
-        "BO4",
-        "buffout4.dll",
-        "Legacy version for OG",
-        "https://www.nexusmods.com/fallout4/mods/47359",
-        range,
-    );
-
-    assert_eq!(config.version, "1.28.6");
-    assert_eq!(config.acronym, "BO4");
-    assert_eq!(config.dll_file, "buffout4.dll");
-    assert!(config.compatible_range.is_some());
+fn make_crashgen_config(
+    version: &str,
+    name: &str,
+    acronym: &str,
+    compatible_range: Option<CompatibleRange>,
+    exact_match: bool,
+) -> CrashgenConfig {
+    CrashgenConfig {
+        version: version.to_string(),
+        name: name.to_string(),
+        acronym: acronym.to_string(),
+        dll_file: "buffout4.dll".to_string(),
+        description: String::new(),
+        download_url: String::new(),
+        compatible_range,
+        exact_match,
+    }
 }
 
 #[test]
 fn test_crashgen_config_is_compatible_with_no_range() {
-    let config = CrashgenConfig::from_version_string("1.37.0");
+    let config = make_crashgen_config("1.37.0", "", "", None, false);
 
     // Without a range, all versions are compatible
     assert!(config.is_compatible_with(&GameVersion::parse("1.10.163.0").unwrap()));
@@ -122,15 +70,7 @@ fn test_crashgen_config_is_compatible_with_no_range() {
 #[test]
 fn test_crashgen_config_is_compatible_with_range() {
     let range = CompatibleRange::from_strings("1.10.163.0", "1.10.163.999").unwrap();
-    let config = CrashgenConfig::with_range(
-        "1.28.6",
-        "Buffout 4",
-        "BO4",
-        "buffout4.dll",
-        "Legacy version for OG",
-        "https://www.nexusmods.com/fallout4/mods/47359",
-        range,
-    );
+    let config = make_crashgen_config("1.28.6", "Buffout 4", "BO4", Some(range), false);
 
     // Within range
     assert!(config.is_compatible_with(&GameVersion::parse("1.10.163.0").unwrap()));
@@ -142,21 +82,10 @@ fn test_crashgen_config_is_compatible_with_range() {
     assert!(!config.is_compatible_with(&GameVersion::parse("1.10.162.0").unwrap()));
 }
 
-// === VersionInfo crashgen helper method tests ===
+// === VersionInfo crashgen evaluation tests ===
 
 fn create_test_version_info_with_crashgens() -> VersionInfo {
     let og_range = CompatibleRange::from_strings("1.10.163.0", "1.10.163.999").unwrap();
-
-    let mut legacy_buffout = CrashgenConfig::with_range(
-        "1.28.6",
-        "Buffout 4",
-        "BO4",
-        "buffout4.dll",
-        "Legacy version for OG",
-        "https://www.nexusmods.com/fallout4/mods/47359",
-        og_range,
-    );
-    legacy_buffout.exact_match = true;
 
     VersionInfo {
         id: "TEST_VERSION".to_string(),
@@ -175,176 +104,31 @@ fn create_test_version_info_with_crashgens() -> VersionInfo {
         deprecated: false,
         exe_hash: None,
         crashgen_versions: vec![
-            legacy_buffout,
-            CrashgenConfig::new(
-                "1.37.0",
-                "Buffout 4", // Name matches what appears in log output
-                "BO4 NG",
-                "buffout4.dll",
-                "Buffout 4 NG",
-                "https://www.nexusmods.com/fallout4/mods/64880",
-            ),
+            make_crashgen_config("1.28.6", "Buffout 4", "BO4", Some(og_range), true),
+            make_crashgen_config("1.37.0", "Buffout 4", "BO4 NG", None, false),
         ],
     }
 }
 
-#[test]
-fn test_version_info_get_crashgen_version_strings() {
-    let version_info = create_test_version_info_with_crashgens();
-
-    let version_strings = version_info.get_crashgen_version_strings();
-
-    assert_eq!(version_strings, vec!["1.37.0"]);
-}
-
-#[test]
-fn test_version_info_get_crashgen_version_strings_empty() {
-    let mut version_info = create_test_version_info_with_crashgens();
-    version_info.crashgen_versions = vec![];
-
-    let version_strings = version_info.get_crashgen_version_strings();
-
-    assert!(version_strings.is_empty());
-}
-
-#[test]
-fn test_version_info_get_crashgen_for_version_found() {
-    let version_info = create_test_version_info_with_crashgens();
-
-    // Find first crashgen
-    let config = version_info.get_crashgen_for_version("1.28.6");
-    assert!(config.is_some());
-    let config = config.unwrap();
-    assert_eq!(config.version, "1.28.6");
-    assert_eq!(config.name, "Buffout 4");
-    assert!(config.compatible_range.is_some());
-
-    // Find second crashgen
-    let config = version_info.get_crashgen_for_version("1.37.0");
-    assert!(config.is_some());
-    let config = config.unwrap();
-    assert_eq!(config.version, "1.37.0");
-    assert_eq!(config.name, "Buffout 4"); // Name matches log output
-    assert!(config.compatible_range.is_none());
-}
-
-#[test]
-fn test_version_info_get_crashgen_for_version_not_found() {
-    let version_info = create_test_version_info_with_crashgens();
-
-    let config = version_info.get_crashgen_for_version("9.99.99");
-    assert!(config.is_none());
-}
-
-#[test]
-fn test_version_info_get_compatible_crashgens_with_own_version() {
-    let version_info = create_test_version_info_with_crashgens();
-
-    // Use the version_info's own version (1.10.163.0)
-    // Both crashgens should be compatible:
-    // - Buffout 4 (1.28.6) has range 1.10.163.0 - 1.10.163.999, which includes 1.10.163.0
-    // - Buffout 4 NG (1.37.0) has no range, so it's compatible with all versions
-    let compatible = version_info.get_compatible_crashgens(None);
-
-    assert_eq!(compatible.len(), 2);
-    assert_eq!(compatible[0].version, "1.28.6");
-    assert_eq!(compatible[1].version, "1.37.0");
-}
-
-#[test]
-fn test_version_info_get_compatible_crashgens_with_og_version() {
-    let version_info = create_test_version_info_with_crashgens();
-
-    // Use OG version 1.10.163.0 - both crashgens should be compatible
-    let og_version = GameVersion::parse("1.10.163.0").unwrap();
-    let compatible = version_info.get_compatible_crashgens(Some(&og_version));
-
-    assert_eq!(compatible.len(), 2);
-}
-
-#[test]
-fn test_version_info_get_compatible_crashgens_with_ng_version() {
-    let version_info = create_test_version_info_with_crashgens();
-
-    // Use NG version 1.10.984.0 - only Buffout 4 NG should be compatible
-    // (Buffout 4 1.28.6 has a range that excludes this version)
-    let ng_version = GameVersion::parse("1.10.984.0").unwrap();
-    let compatible = version_info.get_compatible_crashgens(Some(&ng_version));
-
-    assert_eq!(compatible.len(), 1);
-    assert_eq!(compatible[0].version, "1.37.0");
-    assert_eq!(compatible[0].name, "Buffout 4"); // Name matches log output
-}
-
-#[test]
-fn test_version_info_get_compatible_crashgens_with_future_version() {
-    let version_info = create_test_version_info_with_crashgens();
-
-    // Use a future version outside the OG range - only Buffout 4 NG should be compatible
-    let future_version = GameVersion::parse("1.11.200.0").unwrap();
-    let compatible = version_info.get_compatible_crashgens(Some(&future_version));
-
-    assert_eq!(compatible.len(), 1);
-    assert_eq!(compatible[0].version, "1.37.0");
-}
-
-#[test]
-fn test_version_info_get_compatible_crashgens_empty() {
-    let mut version_info = create_test_version_info_with_crashgens();
-    version_info.crashgen_versions = vec![];
-
-    let compatible = version_info.get_compatible_crashgens(None);
-
-    assert!(compatible.is_empty());
-}
-
-#[test]
-fn test_version_info_crashgen_with_all_restricted_ranges() {
-    // Test when all crashgens have ranges and none match the version
-    let range1 = CompatibleRange::from_strings("1.10.100.0", "1.10.150.0").unwrap();
-    let range2 = CompatibleRange::from_strings("1.10.200.0", "1.10.250.0").unwrap();
-
-    let version_info = VersionInfo {
-        id: "TEST_VERSION".to_string(),
-        game: "Fallout4".to_string(),
-        is_vr: false,
-        version: GameVersion::new(1, 10, 163, 0), // Outside both ranges
-        display_name: "Test Version".to_string(),
-        short_name: "TEST".to_string(),
-        description: "Test version".to_string(),
-        docs_name: "Fallout4".to_string(),
-        steam_id: 377160,
-        address_library: None,
-        xse: None,
-        compatible_range: None,
-        priority: 100,
-        deprecated: false,
-        exe_hash: None,
-        crashgen_versions: vec![
-            CrashgenConfig::with_range("1.0.0", "Config 1", "", "", "", "", range1),
-            CrashgenConfig::with_range("2.0.0", "Config 2", "", "", "", "", range2),
-        ],
-    };
-
-    // Version 1.10.163.0 is outside both ranges
-    let compatible = version_info.get_compatible_crashgens(None);
-    assert!(compatible.is_empty());
-
-    // Version 1.10.120.0 is inside range1
-    let in_range1 = GameVersion::parse("1.10.120.0").unwrap();
-    let compatible = version_info.get_compatible_crashgens(Some(&in_range1));
-    assert_eq!(compatible.len(), 1);
-    assert_eq!(compatible[0].version, "1.0.0");
-
-    // Version 1.10.220.0 is inside range2
-    let in_range2 = GameVersion::parse("1.10.220.0").unwrap();
-    let compatible = version_info.get_compatible_crashgens(Some(&in_range2));
-    assert_eq!(compatible.len(), 1);
-    assert_eq!(compatible[0].version, "2.0.0");
+fn make_xse_config(
+    acronym: &str,
+    compatible_version: &str,
+    loader: &str,
+    file_count: u32,
+) -> XseConfig {
+    XseConfig {
+        acronym: acronym.to_string(),
+        full_name: acronym.to_string(),
+        compatible_version: compatible_version.to_string(),
+        runtime_versions: Vec::new(),
+        loader: loader.to_string(),
+        file_count,
+        script_hashes: Vec::new(),
+    }
 }
 
 fn ae_style_xse_config() -> XseConfig {
-    XseConfig::new("F4SE", "F4SE", "0.7.8", "f4se_loader.exe", 29).with_runtime_versions(vec![
+    make_xse_config("F4SE", "0.7.8", "f4se_loader.exe", 29).with_runtime_versions(vec![
         // Deliberately out of order: the builder sorts by runtime.
         (GameVersion::parse("1.11.240").unwrap(), "0.7.9".to_string()),
         (GameVersion::parse("1.11.221").unwrap(), "0.7.8".to_string()),
@@ -389,7 +173,7 @@ fn xse_expected_version_falls_back_to_compatible_version() {
     );
 
     // Single-runtime entries list no runtimes and always use compatible_version.
-    let og = XseConfig::new("F4SE", "F4SE", "0.6.23", "f4se_loader.exe", 29);
+    let og = make_xse_config("F4SE", "0.6.23", "f4se_loader.exe", 29);
     let runtime = GameVersion::parse("1.10.163.0").unwrap();
     assert_eq!(og.expected_version_for(Some(&runtime)), Some("0.6.23"));
     assert_eq!(og.expected_version_for(None), Some("0.6.23"));
@@ -398,13 +182,8 @@ fn xse_expected_version_falls_back_to_compatible_version() {
 #[test]
 fn version_info_infers_filters_and_partitions_mixed_crashgens() {
     let mut info = create_test_version_info_with_crashgens();
-    info.crashgen_versions.push(CrashgenConfig::new(
-        "1.7.0",
-        "Addictol",
-        "Addictol",
-        "addictol.dll",
-        "Addictol Crash Logger",
-        "https://www.nexusmods.com/fallout4/mods/84214",
+    info.crashgen_versions.push(make_crashgen_config(
+        "1.7.0", "Addictol", "Addictol", None, false,
     ));
 
     // Inference matches display name or acronym case-insensitively.
@@ -470,4 +249,75 @@ fn version_info_executable_name_derives_trimmed_docs_name_or_none() {
 
     info.docs_name = "   ".to_string();
     assert_eq!(info.executable_name(), None);
+}
+
+#[test]
+fn version_info_game_id_resolves_vr_and_non_vr_identities() {
+    use classic_shared_core::GameId;
+
+    let make_info = |id: &str, game: &str, is_vr: bool, docs_name: &str| VersionInfo {
+        id: id.to_string(),
+        game: game.to_string(),
+        is_vr,
+        version: GameVersion::new(1, 0, 0, 0),
+        display_name: String::new(),
+        short_name: String::new(),
+        description: String::new(),
+        docs_name: docs_name.to_string(),
+        steam_id: 0,
+        address_library: None,
+        xse: None,
+        compatible_range: None,
+        priority: 100,
+        deprecated: false,
+        exe_hash: None,
+        crashgen_versions: Vec::new(),
+    };
+
+    // Standard flat Fallout 4 entries (with or without spacing)
+    assert_eq!(
+        make_info("FO4_OG", "Fallout4", false, "Fallout4").game_id(),
+        Some(GameId::Fallout4)
+    );
+    assert_eq!(
+        make_info("FO4_SPACED", "Fallout 4", false, "Fallout4").game_id(),
+        Some(GameId::Fallout4)
+    );
+
+    // Fallout 4 VR identified by explicit game name, is_vr flag, docs_name, or FO4_VR id
+    assert_eq!(
+        make_info("FO4_VR", "Fallout4", true, "Fallout4VR").game_id(),
+        Some(GameId::Fallout4VR)
+    );
+    assert_eq!(
+        make_info("FO4_VR_BY_GAME", "Fallout4VR", false, "Fallout4").game_id(),
+        Some(GameId::Fallout4VR)
+    );
+    assert_eq!(
+        make_info("FO4_VR_BY_SPACED_GAME", "Fallout 4 VR", false, "").game_id(),
+        Some(GameId::Fallout4VR)
+    );
+    assert_eq!(
+        make_info("FO4_VR_BY_DOCS", "Fallout4", false, "Fallout4VR").game_id(),
+        Some(GameId::Fallout4VR)
+    );
+    assert_eq!(
+        make_info("FO4_VR", "Fallout4", false, "").game_id(),
+        Some(GameId::Fallout4VR)
+    );
+
+    // Other supported GameId variants and unknown/blank values
+    assert_eq!(
+        make_info("SKYRIM_SE", "Skyrim", false, "Skyrim Special Edition").game_id(),
+        Some(GameId::Skyrim)
+    );
+    assert_eq!(
+        make_info("SF_1", "Starfield", false, "Starfield").game_id(),
+        Some(GameId::Starfield)
+    );
+    assert_eq!(
+        make_info("UNK", "Oblivion", false, "Oblivion").game_id(),
+        None
+    );
+    assert_eq!(make_info("BLANK", "   ", false, "").game_id(), None);
 }

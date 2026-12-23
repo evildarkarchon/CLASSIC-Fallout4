@@ -25,28 +25,6 @@ fn version_entry<'a>(registry: &'a VersionRegistry, id: &str) -> &'a VersionInfo
         .unwrap_or_else(|| panic!("{id} should exist"))
 }
 
-fn crashgen_signature(configs: &[CrashgenConfig]) -> Vec<(&str, &str, &str, bool)> {
-    configs
-        .iter()
-        .map(|config| {
-            (
-                config.version.as_str(),
-                config.name.as_str(),
-                config.acronym.as_str(),
-                config.exact_match,
-            )
-        })
-        .collect()
-}
-
-fn floor_crashgen_versions(info: &VersionInfo) -> Vec<&str> {
-    info.crashgen_versions
-        .iter()
-        .filter(|config| !config.exact_match)
-        .map(|config| config.version.as_str())
-        .collect()
-}
-
 fn find_crashgen<'a>(
     info: &'a VersionInfo,
     description: &str,
@@ -156,67 +134,25 @@ fn test_embedded_yaml_metadata_fields_are_populated() {
     );
 
     let og_info = version_entry(registry, "FO4_OG");
-    let og_legacy_version = find_crashgen(og_info, "OG legacy crashgen", |config| {
+    let og_legacy = find_crashgen(og_info, "OG legacy crashgen", |config| {
         config.acronym == "BO4"
-    })
-    .version
-    .as_str();
-    let og_legacy = registry
-        .get_crashgen_for_version("FO4_OG", og_legacy_version)
-        .expect("OG legacy crashgen");
+    });
     assert_eq!(og_legacy.acronym.as_str(), "BO4");
     assert_eq!(og_legacy.dll_file.as_str(), "buffout4.dll");
 
     let vr_info = version_entry(registry, "FO4_VR");
-    let vr_crashgen_version =
-        find_crashgen(vr_info, "VR crashgen", |config| config.acronym == "BO4 NG")
-            .version
-            .as_str();
-    let vr_crashgen = registry
-        .get_crashgen_for_version("FO4_VR", vr_crashgen_version)
-        .expect("VR crashgen");
+    let vr_crashgen = find_crashgen(vr_info, "VR crashgen", |config| config.acronym == "BO4 NG");
     assert_eq!(vr_crashgen.acronym.as_str(), "BO4 NG");
     assert_eq!(vr_crashgen.dll_file.as_str(), "buffout4.dll");
 }
 
 #[test]
-fn test_get_by_version() {
+fn test_internal_filtering_sorts_by_priority_and_filters_vr() {
     let registry = create_test_registry();
 
-    let og = registry.get_by_version(&GameVersion::new(1, 10, 163, 0));
-    assert!(og.is_some());
-    assert_eq!(og.unwrap().id, "FO4_OG");
-
-    let ng = registry.get_by_version(&GameVersion::new(1, 10, 984, 0));
-    assert!(ng.is_some());
-    assert_eq!(ng.unwrap().id, "FO4_NG");
-}
-
-#[test]
-fn test_get_by_short_name() {
-    let registry = create_test_registry();
-
-    let og = registry.get_by_short_name("OG");
-    assert!(og.is_some());
-    assert_eq!(og.unwrap().id, "FO4_OG");
-
-    let missing = registry.get_by_short_name("MISSING");
-    assert!(missing.is_none());
-}
-
-#[test]
-fn test_get_all() {
-    let registry = create_test_registry();
     let all = registry.get_all();
-
     assert_eq!(all.len(), 4); // OG, NG, AE, VR
-    // Should be sorted by priority (AE has highest priority at 300)
     assert_eq!(all[0].id, "FO4_AE");
-}
-
-#[test]
-fn test_get_all_for_game() {
-    let registry = create_test_registry();
 
     let non_vr = registry.get_all_for_game("Fallout4", Some(false));
     assert_eq!(non_vr.len(), 3); // OG, NG, AE
@@ -225,108 +161,8 @@ fn test_get_all_for_game() {
     assert_eq!(vr.len(), 1);
     assert!(vr[0].is_vr);
 
-    let all = registry.get_all_for_game("Fallout4", None);
-    assert_eq!(all.len(), 4); // OG, NG, AE, VR
-}
-
-#[test]
-fn test_match_version_exact() {
-    let registry = create_test_registry();
-
-    let result = registry.match_version(&GameVersion::new(1, 10, 163, 0), "Fallout4", false);
-
-    assert!(result.is_exact());
-    assert!(!result.should_warn());
-    assert_eq!(result.version_info.as_ref().unwrap().id, "FO4_OG");
-}
-
-#[test]
-fn test_get_crashgen_versions() {
-    let registry = create_test_registry();
-
-    for id in ["FO4_OG", "FO4_NG", "FO4_AE", "FO4_VR"] {
-        let info = version_entry(registry, id);
-        let expected = crashgen_signature(&info.crashgen_versions);
-        let actual = registry
-            .get_crashgen_versions(id)
-            .iter()
-            .map(|config| {
-                (
-                    config.version.as_str(),
-                    config.name.as_str(),
-                    config.acronym.as_str(),
-                    config.exact_match,
-                )
-            })
-            .collect::<Vec<_>>();
-
-        assert_eq!(actual, expected, "{id} crashgen configs changed");
-    }
-
-    let ae_configs = registry.get_crashgen_versions("FO4_AE");
-    assert!(ae_configs.iter().any(|config| config.name == "Buffout 4"));
-    assert!(ae_configs.iter().any(|config| config.name == "Addictol"));
-
-    let vr_configs = registry.get_crashgen_versions("FO4_VR");
-    assert!(vr_configs.iter().any(|config| config.name == "Buffout 4"));
-
-    // Missing version returns empty vector
-    let missing = registry.get_crashgen_versions("FO4_MISSING");
-    assert!(missing.is_empty());
-}
-
-#[test]
-fn test_get_crashgen_version_strings() {
-    let registry = create_test_registry();
-
-    for id in ["FO4_OG", "FO4_NG", "FO4_AE", "FO4_VR"] {
-        let info = version_entry(registry, id);
-        let expected = floor_crashgen_versions(info);
-        let actual = registry.get_crashgen_version_strings(id);
-        assert_eq!(actual, expected, "{id} floor crashgen versions changed");
-    }
-
-    let missing = registry.get_crashgen_version_strings("FO4_MISSING");
-    assert!(missing.is_empty());
-}
-
-#[test]
-fn test_get_crashgen_for_version() {
-    let registry = create_test_registry();
-    let og = version_entry(registry, "FO4_OG");
-
-    // Find existing crashgens by the versions loaded from the YAML registry.
-    for expected in og
-        .crashgen_versions
-        .iter()
-        .filter(|config| config.name == "Buffout 4")
-    {
-        let actual = registry
-            .get_crashgen_for_version("FO4_OG", expected.version.as_str())
-            .expect("OG Buffout crashgen should exist");
-        assert_eq!(actual.name, expected.name); // Name matches log output
-        assert_eq!(actual.acronym, expected.acronym);
-    }
-
-    // Missing crashgen version returns None
-    let absent_version = format!("missing-{}", og.crashgen_versions.len());
-    assert!(
-        og.crashgen_versions
-            .iter()
-            .all(|config| config.version != absent_version)
-    );
-    let missing_version = registry.get_crashgen_for_version("FO4_OG", &absent_version);
-    assert!(missing_version.is_none());
-
-    // Missing version ID returns None
-    let known_version = og
-        .crashgen_versions
-        .first()
-        .expect("OG should have crashgen versions")
-        .version
-        .as_str();
-    let missing_id = registry.get_crashgen_for_version("FO4_MISSING", known_version);
-    assert!(missing_id.is_none());
+    let all_fo4 = registry.get_all_for_game("Fallout4", None);
+    assert_eq!(all_fo4.len(), 4);
 }
 
 // === YAML Parsing Tests for Crashgen ===
@@ -613,14 +449,19 @@ fn test_og_legacy_buffout_exact_match_flag() {
     let ng = find_crashgen(og, "OG NG Buffout", |config| config.acronym == "BO4 NG");
     assert!(!ng.exact_match);
 
-    let floor_versions = registry.get_crashgen_version_strings("FO4_OG");
-    for config in &og.crashgen_versions {
-        if config.exact_match {
-            assert!(!floor_versions.contains(&config.version.as_str()));
-        } else {
-            assert!(floor_versions.contains(&config.version.as_str()));
-        }
-    }
+    // Exact-match exception (1.28.6) is valid while 1.30.0 (between exception and floor) is outdated.
+    assert_eq!(
+        og.check_crashgen_version("Buffout 4 v1.28.6", None, None).1,
+        CrashgenVersionStatus::Valid
+    );
+    assert_eq!(
+        og.check_crashgen_version("Buffout 4 v1.30.0", None, None).1,
+        CrashgenVersionStatus::Outdated
+    );
+    assert_eq!(
+        og.check_crashgen_version("Buffout 4 v1.38.1", None, None).1,
+        CrashgenVersionStatus::Valid
+    );
 }
 
 #[test]
@@ -648,39 +489,78 @@ CLASSIC_Info:
 }
 
 #[test]
-fn from_parsed_yaml_falls_back_to_embedded_unknown_handling_and_ignores_extra_keys() {
-    let registry = registry_from_yaml(
+fn from_parsed_yaml_falls_back_to_embedded_defaults_and_tolerates_legacy_keys() {
+    // Omitted unknown_version_handling falls back to embedded defaults (Fallout4 -> FO4_AE),
+    // which wins over FO4_OG's higher priority when resolving ("Fallout4", "auto").
+    let omitted = registry_from_yaml(
         r#"
 Version_Registry:
   schema_version: "2.0"
   future_top_level_key: true
   versions:
-    - id: FO4_CUSTOM
+    - id: FO4_OG
       game: Fallout4
       is_vr: false
-      version: "1.12.0.0"
-      short_name: CUSTOM
+      version: "1.10.163.0"
+      short_name: OG
       docs_name: Fallout4
+      priority: 500
       future_entry_key: "ignored"
       crashgen_versions:
         - version: "2.0.0"
           name: "Addictol"
           future_crashgen_key: 42
+    - id: FO4_AE
+      game: Fallout4
+      is_vr: false
+      version: "1.11.221.0"
+      short_name: AE
+      docs_name: Fallout4
+      priority: 100
 "#,
     );
 
-    assert_eq!(version_entry(&registry, "FO4_CUSTOM").short_name, "CUSTOM");
     assert_eq!(
-        registry.unknown_version_handling().strategy,
-        VersionRegistry::embedded()
-            .unknown_version_handling()
-            .strategy
+        omitted
+            .resolve_version_info("Fallout4", "auto")
+            .map(|info| info.id.as_str()),
+        Some("FO4_AE")
     );
+
+    // Present unknown_version_handling silently tolerates legacy strategy/log_level keys
+    // while applying explicit defaults.
+    let with_legacy_keys = registry_from_yaml(
+        r#"
+Version_Registry:
+  versions:
+    - id: FO4_OG
+      game: Fallout4
+      is_vr: false
+      version: "1.10.163.0"
+      short_name: OG
+      docs_name: Fallout4
+      priority: 100
+    - id: FO4_AE
+      game: Fallout4
+      is_vr: false
+      version: "1.11.221.0"
+      short_name: AE
+      docs_name: Fallout4
+      priority: 300
+  unknown_version_handling:
+    strategy: strict
+    log_level: error
+    future_unknown_handling_key: "ignored"
+    defaults:
+      Fallout4: FO4_OG
+"#,
+    );
+
     assert_eq!(
-        registry.unknown_version_handling().defaults,
-        VersionRegistry::embedded()
-            .unknown_version_handling()
-            .defaults
+        with_legacy_keys
+            .resolve_version_info("Fallout4", "auto")
+            .map(|info| info.id.as_str()),
+        Some("FO4_OG")
     );
 }
 
@@ -757,6 +637,14 @@ fn from_parsed_yaml_strictly_rejects_malformed_sections_and_entries() {
         (
             "non-mapping unknown_version_handling",
             "Version_Registry:\n  versions:\n    - id: FO4_OK\n      version: '1.10.163.0'\n  unknown_version_handling: 'nearest_match'\n",
+        ),
+        (
+            "sequence unknown_version_handling",
+            "Version_Registry:\n  versions:\n    - id: FO4_OK\n      version: '1.10.163.0'\n  unknown_version_handling: []\n",
+        ),
+        (
+            "null unknown_version_handling",
+            "Version_Registry:\n  versions:\n    - id: FO4_OK\n      version: '1.10.163.0'\n  unknown_version_handling:\n",
         ),
     ];
 
@@ -860,9 +748,7 @@ Version_Registry:
 }
 
 #[test]
-fn normalizes_canonical_game_keys_and_game_ids() {
-    use classic_shared_core::GameId;
-
+fn normalizes_canonical_game_keys() {
     assert_eq!(
         VersionRegistry::normalize_game_key("Fallout4"),
         ("Fallout4", false)
@@ -882,23 +768,6 @@ fn normalizes_canonical_game_keys_and_game_ids() {
     assert_eq!(
         VersionRegistry::normalize_game_key(" Skyrim "),
         ("Skyrim", false)
-    );
-
-    assert_eq!(
-        VersionRegistry::normalize_game_id(GameId::Fallout4),
-        ("Fallout4", false)
-    );
-    assert_eq!(
-        VersionRegistry::normalize_game_id(GameId::Fallout4VR),
-        ("Fallout4", true)
-    );
-    assert_eq!(
-        VersionRegistry::normalize_game_id(GameId::Skyrim),
-        ("Skyrim", false)
-    );
-    assert_eq!(
-        VersionRegistry::normalize_game_id(GameId::Starfield),
-        ("Starfield", false)
     );
 }
 
@@ -1319,5 +1188,561 @@ Version_Registry:
             })
             .1,
         CrashgenVersionStatus::Valid
+    );
+}
+
+#[test]
+fn has_versions_for_game_evaluates_all_game_ids_vr_partitioning_and_defaults() {
+    let embedded = VersionRegistry::embedded();
+    assert!(embedded.has_versions_for_game(GameId::Fallout4));
+    assert!(embedded.has_versions_for_game(GameId::Fallout4VR));
+    assert!(!embedded.has_versions_for_game(GameId::Skyrim));
+    assert!(!embedded.has_versions_for_game(GameId::Starfield));
+
+    // Only non-VR Fallout 4 entries: omitted unknown_version_handling falls back to embedded
+    // defaults (which reference FO4_VR), but absent FO4_VR must NOT falsely claim Fallout4VR.
+    let flat_only = registry_from_yaml(
+        r#"
+Version_Registry:
+  versions:
+    - id: FO4_OG
+      game: Fallout4
+      is_vr: false
+      version: "1.10.163.0"
+      docs_name: Fallout4
+"#,
+    );
+    assert!(flat_only.has_versions_for_game(GameId::Fallout4));
+    assert!(!flat_only.has_versions_for_game(GameId::Fallout4VR));
+    assert!(!flat_only.has_versions_for_game(GameId::Skyrim));
+    assert!(!flat_only.has_versions_for_game(GameId::Starfield));
+
+    // Custom YAML defining Skyrim and Starfield dynamically enables those GameId variants.
+    let skyrim_starfield = registry_from_yaml(
+        r#"
+Version_Registry:
+  versions:
+    - id: SKYRIM_AE
+      game: Skyrim
+      version: "1.6.1170.0"
+      docs_name: "Skyrim Special Edition"
+    - id: SF_LATEST
+      game: Starfield
+      version: "1.14.70.0"
+      docs_name: Starfield
+"#,
+    );
+    assert!(!skyrim_starfield.has_versions_for_game(GameId::Fallout4));
+    assert!(!skyrim_starfield.has_versions_for_game(GameId::Fallout4VR));
+    assert!(skyrim_starfield.has_versions_for_game(GameId::Skyrim));
+    assert!(skyrim_starfield.has_versions_for_game(GameId::Starfield));
+
+    // Defaults mapping an existing entry enables that GameId, while a dangling default does not.
+    let via_default = registry_from_yaml(
+        r#"
+Version_Registry:
+  versions:
+    - id: CUSTOM_VR_ROW
+      game: Fallout4
+      is_vr: false
+      version: "1.2.72.0"
+      docs_name: CustomDocs
+  unknown_version_handling:
+    defaults:
+      Fallout4VR: CUSTOM_VR_ROW
+      Starfield: MISSING_ROW
+"#,
+    );
+    assert!(via_default.has_versions_for_game(GameId::Fallout4VR));
+    assert!(!via_default.has_versions_for_game(GameId::Starfield));
+}
+
+#[test]
+fn match_executable_applies_strict_pe_range_and_hash_matching_with_vr_partitioning() {
+    let embedded = VersionRegistry::embedded();
+
+    // Exact PE version matches for Fallout 4 and Fallout 4 VR
+    let og = embedded
+        .match_executable(
+            GameId::Fallout4,
+            Some(&GameVersion::new(1, 10, 163, 0)),
+            None,
+        )
+        .expect("FO4_OG exact match");
+    assert_eq!(og.version_info.id, "FO4_OG");
+    assert_eq!(og.confidence, ExecutableMatchConfidence::Exact);
+
+    let ng = embedded
+        .match_executable(
+            GameId::Fallout4,
+            Some(&GameVersion::new(1, 10, 984, 0)),
+            None,
+        )
+        .expect("FO4_NG exact match");
+    assert_eq!(ng.version_info.id, "FO4_NG");
+    assert_eq!(ng.confidence, ExecutableMatchConfidence::Exact);
+
+    let vr = embedded
+        .match_executable(
+            GameId::Fallout4VR,
+            Some(&GameVersion::new(1, 2, 72, 0)),
+            None,
+        )
+        .expect("FO4_VR exact match");
+    assert_eq!(vr.version_info.id, "FO4_VR");
+    assert_eq!(vr.confidence, ExecutableMatchConfidence::Exact);
+
+    // Compatible range PE matches
+    let ae_range = embedded
+        .match_executable(
+            GameId::Fallout4,
+            Some(&GameVersion::new(1, 11, 191, 0)),
+            None,
+        )
+        .expect("FO4_AE range match");
+    assert_eq!(ae_range.version_info.id, "FO4_AE");
+    assert_eq!(ae_range.confidence, ExecutableMatchConfidence::Range);
+
+    let og_range = embedded
+        .match_executable(
+            GameId::Fallout4,
+            Some(&GameVersion::new(1, 10, 163, 500)),
+            None,
+        )
+        .expect("FO4_OG range match");
+    assert_eq!(og_range.version_info.id, "FO4_OG");
+    assert_eq!(og_range.confidence, ExecutableMatchConfidence::Range);
+
+    // Strict refusal: never falls back to Nearest or Default
+    assert!(
+        embedded
+            .match_executable(
+                GameId::Fallout4,
+                Some(&GameVersion::new(1, 10, 500, 0)),
+                None,
+            )
+            .is_none()
+    );
+    assert!(
+        embedded
+            .match_executable(GameId::Fallout4, Some(&GameVersion::new(2, 0, 0, 0)), None)
+            .is_none()
+    );
+
+    // Strict Fallout 4 vs Fallout 4 VR partitioning
+    assert!(
+        embedded
+            .match_executable(GameId::Fallout4, Some(&GameVersion::new(1, 2, 72, 0)), None)
+            .is_none()
+    );
+    assert!(
+        embedded
+            .match_executable(
+                GameId::Fallout4VR,
+                Some(&GameVersion::new(1, 10, 163, 0)),
+                None,
+            )
+            .is_none()
+    );
+
+    // Case-insensitive SHA-256 hash match when PE is absent AND as fallback after PE miss
+    let og_hash_upper = embedded
+        .get_by_id("FO4_OG")
+        .and_then(|info| info.exe_hash.as_deref())
+        .expect("FO4_OG exe_hash")
+        .to_ascii_uppercase();
+    let hash_only = embedded
+        .match_executable(GameId::Fallout4, None, Some(&og_hash_upper))
+        .expect("hash-only match");
+    assert_eq!(hash_only.version_info.id, "FO4_OG");
+    assert_eq!(hash_only.confidence, ExecutableMatchConfidence::Exact);
+
+    let hash_after_pe_miss = embedded
+        .match_executable(
+            GameId::Fallout4,
+            Some(&GameVersion::new(9, 9, 9, 0)),
+            Some(&og_hash_upper),
+        )
+        .expect("hash fallback after unrecognized PE version");
+    assert_eq!(hash_after_pe_miss.version_info.id, "FO4_OG");
+    assert_eq!(
+        hash_after_pe_miss.confidence,
+        ExecutableMatchConfidence::Exact
+    );
+
+    // VR game_id must not match flat Fallout 4 exe_hash
+    assert!(
+        embedded
+            .match_executable(GameId::Fallout4VR, None, Some(&og_hash_upper))
+            .is_none()
+    );
+
+    // Blank hash or missing inputs return None
+    assert!(
+        embedded
+            .match_executable(GameId::Fallout4, None, Some("   "))
+            .is_none()
+    );
+    assert!(
+        embedded
+            .match_executable(GameId::Fallout4, None, None)
+            .is_none()
+    );
+}
+
+#[test]
+fn match_executable_supports_custom_skyrim_starfield_and_priority_ordering() {
+    let custom = registry_from_yaml(
+        r#"
+Version_Registry:
+  versions:
+    - id: SKYRIM_LOW
+      game: Skyrim
+      version: "1.6.640.0"
+      compatible_range:
+        min: "1.6.0.0"
+        max: "1.6.9999.0"
+      priority: 100
+      exe_hash: "aaaa1111"
+    - id: SKYRIM_HIGH
+      game: Skyrim
+      version: "1.6.1170.0"
+      compatible_range:
+        min: "1.6.1000.0"
+        max: "1.6.9999.0"
+      priority: 300
+      exe_hash: "bbbb2222"
+    - id: SF_MAIN
+      game: Starfield
+      version: "1.14.70.0"
+      compatible_range:
+        min: "1.14.0.0"
+        max: "1.14.999.0"
+      priority: 200
+      exe_hash: "cccc3333"
+"#,
+    );
+
+    // Overlapping compatible_range picks higher-priority Skyrim entry
+    let skyrim_range = custom
+        .match_executable(GameId::Skyrim, Some(&GameVersion::new(1, 6, 1200, 0)), None)
+        .expect("Skyrim range match");
+    assert_eq!(skyrim_range.version_info.id, "SKYRIM_HIGH");
+    assert_eq!(skyrim_range.confidence, ExecutableMatchConfidence::Range);
+
+    // Exact match wins over higher-priority entry's overlapping range
+    let skyrim_exact = custom
+        .match_executable(GameId::Skyrim, Some(&GameVersion::new(1, 6, 640, 0)), None)
+        .expect("Skyrim exact match");
+    assert_eq!(skyrim_exact.version_info.id, "SKYRIM_LOW");
+    assert_eq!(skyrim_exact.confidence, ExecutableMatchConfidence::Exact);
+
+    // Starfield hash fallback after unrecognized PE version
+    let sf_hash = custom
+        .match_executable(
+            GameId::Starfield,
+            Some(&GameVersion::new(9, 0, 0, 0)),
+            Some("CCCC3333"),
+        )
+        .expect("Starfield hash match");
+    assert_eq!(sf_hash.version_info.id, "SF_MAIN");
+    assert_eq!(sf_hash.confidence, ExecutableMatchConfidence::Exact);
+}
+
+#[test]
+fn address_library_files_spans_shared_family_deduplicates_and_skips_blank_names() {
+    let embedded = VersionRegistry::embedded();
+    let fo4_files = embedded.address_library_files(GameId::Fallout4);
+    let fo4_vr_files = embedded.address_library_files(GameId::Fallout4VR);
+
+    assert_eq!(fo4_files, fo4_vr_files);
+    assert_eq!(
+        fo4_files,
+        vec![
+            "version-1-11-191-0.bin",
+            "version-1-10-984-0.bin",
+            "version-1-10-163-0.bin",
+            "version-1-2-72-0.csv",
+        ]
+    );
+    assert!(embedded.address_library_files(GameId::Skyrim).is_empty());
+    assert!(embedded.address_library_files(GameId::Starfield).is_empty());
+
+    // Custom YAML: deduplicates repeated filenames, ignores blank filenames, spans explicit
+    // `game: Fallout4VR` rows across the Fallout4 family, and isolates Skyrim.
+    let custom = registry_from_yaml(
+        r#"
+Version_Registry:
+  versions:
+    - id: FO4_A
+      game: Fallout4
+      version: "1.10.163.0"
+      priority: 300
+      address_library:
+        filename: "version-shared.bin"
+        format: "bin"
+    - id: FO4_B
+      game: Fallout4
+      version: "1.10.984.0"
+      priority: 200
+      address_library:
+        filename: "version-shared.bin"
+        format: "bin"
+    - id: FO4_BLANK
+      game: Fallout4
+      version: "1.11.0.0"
+      priority: 150
+      address_library:
+        filename: "   "
+        format: "bin"
+    - id: FO4_VR_CUSTOM
+      game: Fallout4VR
+      is_vr: true
+      version: "1.2.72.0"
+      priority: 100
+      address_library:
+        filename: "version-vr.csv"
+        format: "csv"
+    - id: SKYRIM_AE
+      game: Skyrim
+      version: "1.6.1170.0"
+      priority: 100
+      address_library:
+        filename: "versionlib-1-6-1170-0.bin"
+        format: "bin"
+"#,
+    );
+
+    assert_eq!(
+        custom.address_library_files(GameId::Fallout4),
+        vec!["version-shared.bin", "version-vr.csv"]
+    );
+    assert_eq!(
+        custom.address_library_files(GameId::Fallout4VR),
+        vec!["version-shared.bin", "version-vr.csv"]
+    );
+    assert_eq!(
+        custom.address_library_files(GameId::Skyrim),
+        vec!["versionlib-1-6-1170-0.bin"]
+    );
+    assert!(custom.address_library_files(GameId::Starfield).is_empty());
+}
+
+#[test]
+fn check_crashgen_version_four_tier_fallback_covers_exact_range_nearest_vr_and_default() {
+    let embedded = VersionRegistry::embedded();
+    let eval = |registry: &VersionRegistry,
+                game: &str,
+                is_vr: bool,
+                detected: GameVersion,
+                crashgen_version: &str| {
+        registry
+            .check_crashgen_version(&CrashgenVersionQuery {
+                game,
+                is_vr,
+                detected_game_version: Some(&detected),
+                crashgen_version,
+                crashgen_name: None,
+                fallback_crashgen_name: None,
+            })
+            .1
+    };
+
+    // Tier 1 (Exact): OG (1.10.163.0), NG (1.10.984.0), VR (1.2.72.0 via is_vr or Fallout4VR)
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4",
+            false,
+            GameVersion::new(1, 10, 163, 0),
+            "Buffout 4 v1.28.6"
+        ),
+        CrashgenVersionStatus::Valid
+    );
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4",
+            false,
+            GameVersion::new(1, 10, 984, 0),
+            "Buffout 4 v1.28.6"
+        ),
+        CrashgenVersionStatus::Outdated
+    );
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4",
+            false,
+            GameVersion::new(1, 10, 984, 0),
+            "Buffout 4 v1.38.1"
+        ),
+        CrashgenVersionStatus::Valid
+    );
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4",
+            true,
+            GameVersion::new(1, 2, 72, 0),
+            "Buffout 4 v1.28.6"
+        ),
+        CrashgenVersionStatus::Outdated
+    );
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4VR",
+            false,
+            GameVersion::new(1, 2, 72, 0),
+            "Buffout 4 v1.38.1"
+        ),
+        CrashgenVersionStatus::Valid
+    );
+
+    // Tier 2 (Range): 1.11.500.0 falls inside FO4_AE's compatible_range (Buffout floor 1.7.1)
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4",
+            false,
+            GameVersion::new(1, 11, 500, 0),
+            "Buffout 4 v1.7.1"
+        ),
+        CrashgenVersionStatus::Valid
+    );
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4",
+            false,
+            GameVersion::new(1, 11, 500, 0),
+            "Buffout 4 v1.7.0"
+        ),
+        CrashgenVersionStatus::Outdated
+    );
+
+    // Tier 3 (Nearest same-major):
+    // 1.10.500.0 is closer to FO4_OG (dist 337) than FO4_NG (dist 484) -> OG exception 1.28.6 is Valid.
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4",
+            false,
+            GameVersion::new(1, 10, 500, 0),
+            "Buffout 4 v1.28.6"
+        ),
+        CrashgenVersionStatus::Valid
+    );
+    // 1.10.800.0 is closer to FO4_NG (dist 184) than FO4_OG (dist 637) -> NG has no 1.28.6 exception.
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4",
+            false,
+            GameVersion::new(1, 10, 800, 0),
+            "Buffout 4 v1.28.6"
+        ),
+        CrashgenVersionStatus::Outdated
+    );
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4",
+            false,
+            GameVersion::new(1, 10, 800, 0),
+            "Buffout 4 v1.38.1"
+        ),
+        CrashgenVersionStatus::Valid
+    );
+
+    // Tier 3 tie-break: equidistant same-major candidates prefer higher priority.
+    let equidistant = registry_from_yaml(
+        r#"
+Version_Registry:
+  versions:
+    - id: FO4_LOWER
+      game: Fallout4
+      is_vr: false
+      version: "1.10.100.0"
+      priority: 100
+      crashgen_versions:
+        - version: "1.5.0"
+          name: "Buffout 4"
+    - id: FO4_HIGHER
+      game: Fallout4
+      is_vr: false
+      version: "1.10.300.0"
+      priority: 200
+      crashgen_versions:
+        - version: "2.0.0"
+          name: "Buffout 4"
+"#,
+    );
+    // 1.10.200.0 is distance 100 from both; FO4_HIGHER (floor 2.0.0) must win.
+    assert_eq!(
+        eval(
+            &equidistant,
+            "Fallout4",
+            false,
+            GameVersion::new(1, 10, 200, 0),
+            "Buffout 4 v1.6.0"
+        ),
+        CrashgenVersionStatus::Outdated
+    );
+    assert_eq!(
+        eval(
+            &equidistant,
+            "Fallout4",
+            false,
+            GameVersion::new(1, 10, 200, 0),
+            "Buffout 4 v2.0.0"
+        ),
+        CrashgenVersionStatus::Valid
+    );
+
+    // VR mode isolation: OG version 1.10.163.0 with is_vr = true must fall back to FO4_VR, never FO4_OG.
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4",
+            true,
+            GameVersion::new(1, 10, 163, 0),
+            "Buffout 4 v1.28.6"
+        ),
+        CrashgenVersionStatus::Outdated
+    );
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4",
+            true,
+            GameVersion::new(1, 10, 163, 0),
+            "Buffout 4 v1.38.1"
+        ),
+        CrashgenVersionStatus::Valid
+    );
+
+    // Tier 4 (Default): major-version mismatch 2.0.0.0 falls back to highest-priority entry (FO4_AE,
+    // whose Buffout floor is 1.7.1, whereas OG/NG require 1.38.1).
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4",
+            false,
+            GameVersion::new(2, 0, 0, 0),
+            "Buffout 4 v1.7.1"
+        ),
+        CrashgenVersionStatus::Valid
+    );
+    assert_eq!(
+        eval(
+            embedded,
+            "Fallout4",
+            false,
+            GameVersion::new(2, 0, 0, 0),
+            "Buffout 4 v1.7.0"
+        ),
+        CrashgenVersionStatus::Outdated
     );
 }

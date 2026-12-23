@@ -119,7 +119,7 @@ Config-owned selection and immutable loading of Installed YAML Data.
 - `InstalledVersionRegistry` / `InstalledVersionRegistryError` - Main-only selected `Arc<VersionRegistry>` snapshot, provenance, and diagnostics ([ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md))
 - `load_installed_version_registry()` - synchronous Installation Root-anchored Main-only **Version Registry** loader
 - `load_installed_version_registry_with_env()` - deterministic Rust test/tooling seam for cache-environment injection
-- `load_installed_version_registry_or_embedded()` - fail-soft helper that loads via `load_installed_version_registry()` and logs a warning before falling back to `VersionRegistry::embedded_arc()` when no usable Main YAML Data exists on disk; shared by Game Setup Intake, Scan Launch, XSE Folder resolution, and Scan Run discovery/setup
+- `load_installed_version_registry_or_embedded()` - fail-soft helper that loads via `load_installed_version_registry()` and logs a warning before falling back to `VersionRegistry::embedded_arc()` when no usable Main YAML Data exists on disk; shared by the Game Setup workflow, Scan Launch, and Scan Run discovery/setup (which then pass `&VersionRegistry` explicitly to XSE Folder/log resolution under [ADR-0034](../adr/0034-deepen-version-registry-matching-and-narrow-scangame-core.md))
 - `load_installed_version_registry_with_env_or_embedded()` - deterministic Rust test/tooling seam for fail-soft cache-environment injection
 
 ### Vocabulary Tokens and Display Labels
@@ -211,7 +211,7 @@ The Game Local document (`CLASSIC Data/CLASSIC {game} Local.yaml`) records per-i
 
 Each value is trimmed; an absent, non-string, or blank value is `None`. The reader is fail-soft: a missing, unreadable, or malformed document returns `GameLocalFacts::default()`, because these facts only refine path discovery. It reads the file directly with `std::fs::read_to_string` and parses it in memory via stateless `YamlOperations::new().parse_yaml(...)` (no process-global YAML file cache under [ADR-0028](../adr/0028-slim-stateless-classic-shared-core.md)). `GameLocalFacts::from_yaml(&Yaml)` extracts the same facts from an already-loaded document.
 
-`GameLocalFacts` carries no YAML and no policy, so crates that must not depend on config consume its plain paths. The XSE Folder resolver takes them as `classic_xse_core::XseGameLocalFacts` through `resolve_xse_folder_from_game_local_facts`; [`classic_scangame_core::resolve_xse_folder_for_scan`](classic-scangame-core.md#4-xse-folder-resolution-xse_folder) is the composing caller: it reads the facts here and copies `docs_folder_xse` and `root_folder_docs` across (#252). There is no XSE-to-config Cargo edge, and XSE no longer reads Local.yaml itself.
+`GameLocalFacts` carries no YAML and no policy, so callers consume its plain paths directly. [`classic_scangame_core::resolve_xse_folder_for_scan_with_registry`](classic-scangame-core.md#5-xse-folder-resolution) and `resolve_xse_log_for_scan_with_registry` read the facts here and combine `docs_folder_xse` and `root_folder_docs` with the caller's explicit `&VersionRegistry` ([ADR-0027](../adr/0027-collapse-game-path-xse-and-custom-scan-seams.md), [ADR-0034](../adr/0034-deepen-version-registry-matching-and-narrow-scangame-core.md)).
 
 **Game Local Facts** are strictly read-only optional overrides under [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md): `persist_game_local_paths` and CXX `classic::config::save_local_yaml_paths` were retired so **User Settings** is the sole persisted path store.
 
@@ -405,7 +405,7 @@ Aliasing rather than redeclaring does widen what this type offers by the shared 
 - An empty `installation_root` or failure across every allowed candidate returns `InstalledVersionRegistryError::NoUsableSource { diagnostics }`.
 - `InstalledVersionRegistry` exposes `registry() -> &Arc<VersionRegistry>`, `into_registry(self) -> Arc<VersionRegistry>`, `provenance() -> InstalledYamlDataProvenance`, and `diagnostics() -> &[InstalledYamlDataDiagnostic]`.
 
-`load_installed_version_registry_or_embedded(installation_root: &Path) -> Arc<VersionRegistry>` (and its environment-injectable test twin `load_installed_version_registry_with_env_or_embedded`) wrap this selector with shared fail-soft fallback to `VersionRegistry::embedded_arc()` (logging a warning on fallback). Consumed by `classic-scangame-core` (`game_setup_workflow`, `xse_folder`), `classic-scan-launch`, and `classic-scanlog-core` (discovery and FCX Mode setup).
+`load_installed_version_registry_or_embedded(installation_root: &Path) -> Arc<VersionRegistry>` (and its environment-injectable test twin `load_installed_version_registry_with_env_or_embedded`) wrap this selector with shared fail-soft fallback to `VersionRegistry::embedded_arc()` (logging a warning on fallback). Consumed by `classic-scangame-core` (Game Setup workflow), `classic-scan-launch`, and `classic-scanlog-core` (discovery and FCX Mode setup); XSE Folder/log resolution takes an explicit `&VersionRegistry` under [ADR-0034](../adr/0034-deepen-version-registry-matching-and-narrow-scangame-core.md).
 
 ## `YamlDataCore`
 

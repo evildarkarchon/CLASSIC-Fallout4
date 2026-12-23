@@ -13,7 +13,7 @@ crate-type = ["rlib"] # Pure Rust library ONLY
 [features]
 default = []
 # Test-only helpers for other crates' tests (enable from [dev-dependencies] only).
-# Exposes `texture_compliance::test_support` for synthetic DDS and BA2 DX10 fixtures.
+# Exposes `test_support` for synthetic DDS and BA2 DX10 fixtures.
 test-support = []
 
 [dependencies]

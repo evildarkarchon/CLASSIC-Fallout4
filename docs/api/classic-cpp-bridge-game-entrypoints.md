@@ -35,7 +35,7 @@ Exposes the four Game Setup workflow operations `classic-gui` calls:
 - `classic::path::resolve_fallout4_exe_name` (`src/path.rs` deleted, ADR-0027) -> replaced by `classic::scangame::normalize_accepted_game_setup_paths` (removing `classic-gui/src/core/gamepathutils.h` and fixing multi-game Settings save)
 - `classic::path::check_restricted_path` (`src/path.rs` deleted, ADR-0027) -> replaced by `classic::scanner::validate_custom_scan_folder`
 - `classic::scangame::run_game_setup_intake_from_user_settings` -> replaced by `classic::scangame::run_game_setup_intake` and `classic::scangame::run_game_setup_scan_and_write_report`
-- `classic::xse::XseType`, `classic::xse::xse_get_loader_name`, `classic::xse::resolve_xse_log_for_scan` (`src/xse.rs` deleted) -> internalized inside `classic-scangame-core::game_setup_workflow`
+- `classic::xse::XseType`, `classic::xse::xse_get_loader_name`, `classic::xse::resolve_xse_log_for_scan` (`src/xse.rs` deleted) -> internalized inside `classic-scangame-core`'s Game Setup workflow
 - `classic::files::write_file_string` -> retired once `classic-gui` switched to `run_game_setup_scan_and_write_report`
 - `classic::config::save_local_yaml_paths` -> retired once **Game Local Facts** became strictly read-only
 

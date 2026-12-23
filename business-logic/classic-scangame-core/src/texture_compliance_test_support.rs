@@ -118,8 +118,9 @@ pub fn build_ba2_dx10(
 }
 
 /// Builds a synthetic non-texture BA2 header (`GNRL` or `GNMF`).
+#[cfg(test)]
 #[must_use]
-pub fn build_ba2_non_texture(version: u32, kind: &[u8; 4]) -> Vec<u8> {
+pub(crate) fn build_ba2_non_texture(version: u32, kind: &[u8; 4]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(b"BTDX");
     out.extend_from_slice(&version.to_le_bytes());

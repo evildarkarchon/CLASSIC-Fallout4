@@ -12,7 +12,7 @@
 use classic_scangame_core::{
     GameSetupIntakeResult, game_setup_xse_loader_name,
     normalize_accepted_game_setup_paths as core_normalize_accepted_game_setup_paths,
-    requires_attention, run_game_setup_intake_for_installation,
+    run_game_setup_intake_for_installation,
     run_game_setup_scan_and_write_report_for_installation_sync,
     validate_game_setup_paths as core_validate_game_setup_paths,
 };
@@ -40,7 +40,7 @@ fn run_game_setup_intake(installation_root: &str) -> ffi::GameSetupIntakeDto {
 fn run_game_setup_scan_and_write_report(installation_root: &str) -> ffi::GameSetupScanReportDto {
     let outcome =
         run_game_setup_scan_and_write_report_for_installation_sync(Path::new(installation_root));
-    let attention = requires_attention(&outcome.intake);
+    let attention = outcome.intake.requires_attention();
     let total_checks = outcome.intake.total_checks() as u32;
     let rendered_report = outcome.intake.rendered_report;
 
@@ -131,7 +131,7 @@ fn normalize_accepted_game_setup_paths(
 /// Converts a core intake result into the CXX DTO without changing proposal order.
 fn game_setup_result_to_dto(result: GameSetupIntakeResult) -> ffi::GameSetupIntakeDto {
     let has_errors = result.has_errors();
-    let attention = requires_attention(&result);
+    let attention = result.requires_attention();
     let total_checks = result.total_checks() as u32;
     let failed_checks = result.failed_checks() as u32;
     let xse_loader_name = game_setup_xse_loader_name(result.game_id).to_string();

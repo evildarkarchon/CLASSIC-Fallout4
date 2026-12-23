@@ -32,17 +32,17 @@ const BA2_CHUNK_SENTINEL: u32 = 0xBAAD_F00D;
 
 /// Observed pixel dimensions of a texture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextureDimensions {
+struct TextureDimensions {
     /// Width in pixels.
-    pub width: u32,
+    width: u32,
     /// Height in pixels.
-    pub height: u32,
+    height: u32,
 }
 
 impl TextureDimensions {
     /// Creates a new [`TextureDimensions`] value.
     #[must_use]
-    pub const fn new(width: u32, height: u32) -> Self {
+    const fn new(width: u32, height: u32) -> Self {
         Self { width, height }
     }
 
@@ -50,7 +50,7 @@ impl TextureDimensions {
     ///
     /// Textures are not required to be square.
     #[must_use]
-    pub const fn is_compliant(self) -> bool {
+    const fn is_compliant(self) -> bool {
         self.width > 0
             && self.height > 0
             && self.width.is_multiple_of(4)
@@ -66,7 +66,7 @@ impl fmt::Display for TextureDimensions {
 
 /// Errors encountered while reading a `.dds` or `.ba2` texture header.
 #[derive(Debug, thiserror::Error)]
-pub enum TextureHeaderError {
+enum TextureHeaderError {
     /// Underlying filesystem I/O failure.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
@@ -115,17 +115,17 @@ pub enum TextureHeaderError {
 
 /// One texture entry decoded from a BA2 `DX10` archive header.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ba2TextureEntry {
+struct Ba2TextureEntry {
     /// Entry path from the archive string table (forward-slash normalized), or a
     /// deterministic fallback identifier when the archive omits a string table.
-    pub name: String,
+    name: String,
     /// Observed width and height from the entry's `DX10` header.
-    pub dimensions: TextureDimensions,
+    dimensions: TextureDimensions,
 }
 
 /// Outcome of inspecting a `.ba2` archive header.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Ba2Inspection {
+enum Ba2Inspection {
     /// Non-texture archive (`GNRL` or `GNMF`); skipped without error.
     NonTextureArchive {
         /// FourCC archive kind (`"GNRL"` or `"GNMF"`).
@@ -142,7 +142,7 @@ pub enum Ba2Inspection {
 
 /// Location of a texture, archive, or directory that produced a compliance finding.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum TextureSource {
+enum TextureSource {
     /// Loose `.dds` file under the game installation's `Data/Textures` tree.
     UnpackedDds {
         /// Path relative to the game root (forward-slash normalized).
@@ -169,7 +169,7 @@ pub enum TextureSource {
 
 /// Specific compliance or header-parsing failure for one texture or archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TextureComplianceIssueKind {
+enum TextureComplianceIssueKind {
     /// At least one dimension is non-zero, but width and/or height is not a multiple of 4.
     NotMultipleOfFour {
         /// Observed non-compliant dimensions.
@@ -194,18 +194,18 @@ pub enum TextureComplianceIssueKind {
 
 /// One non-compliant texture or corrupt/unreadable texture header.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextureComplianceFinding {
+struct TextureComplianceFinding {
     /// Source location of the texture or archive.
-    pub source: TextureSource,
+    source: TextureSource,
     /// Compliance or header error detail.
-    pub kind: TextureComplianceIssueKind,
+    kind: TextureComplianceIssueKind,
 }
 
 impl TextureComplianceFinding {
     /// Formats this finding as one concise report line naming the texture/archive
     /// path and observed `WxH` dimensions or header error.
     #[must_use]
-    pub fn format_report_line(&self) -> String {
+    fn format_report_line(&self) -> String {
         let source_label = match &self.source {
             TextureSource::UnpackedDds { relative_path } => {
                 format!("Unpacked DDS: {relative_path}")
@@ -240,31 +240,31 @@ impl TextureComplianceFinding {
 /// Aggregate result of scanning a local game installation for texture dimension
 /// compliance across unpacked `.dds` files and `DX10` `.ba2` archives.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TextureComplianceReport {
+pub(crate) struct TextureComplianceReport {
     /// Number of unpacked `.dds` files inspected under `Data/Textures`.
-    pub unpacked_scanned: usize,
+    unpacked_scanned: usize,
     /// Number of `DX10` (or corrupt/unreadable) `.ba2` archives inspected under `Data`.
-    pub ba2_archives_scanned: usize,
+    ba2_archives_scanned: usize,
     /// Number of non-texture `.ba2` archives (`GNRL`/`GNMF`) skipped under `Data`.
-    pub ba2_non_texture_skipped: usize,
+    ba2_non_texture_skipped: usize,
     /// Total `DX10` texture entries inspected across scanned `.ba2` archives.
-    pub ba2_entries_scanned: usize,
+    ba2_entries_scanned: usize,
     /// Every non-compliant unpacked texture, BA2 entry, and corrupt/unreadable header,
     /// sorted deterministically by source.
-    pub findings: Vec<TextureComplianceFinding>,
+    findings: Vec<TextureComplianceFinding>,
 }
 
 impl TextureComplianceReport {
     /// Returns `true` when at least one non-compliant texture or corrupt/unreadable
     /// header was detected.
     #[must_use]
-    pub fn has_findings(&self) -> bool {
+    fn has_findings(&self) -> bool {
         !self.findings.is_empty()
     }
 
     /// Returns the count of findings originating from unpacked `.dds` files.
     #[must_use]
-    pub fn unpacked_finding_count(&self) -> usize {
+    fn unpacked_finding_count(&self) -> usize {
         self.findings
             .iter()
             .filter(|finding| matches!(finding.source, TextureSource::UnpackedDds { .. }))
@@ -273,7 +273,7 @@ impl TextureComplianceReport {
 
     /// Returns the count of findings originating from `.ba2` archives or entries.
     #[must_use]
-    pub fn ba2_finding_count(&self) -> usize {
+    fn ba2_finding_count(&self) -> usize {
         self.findings
             .iter()
             .filter(|finding| {
@@ -289,7 +289,7 @@ impl TextureComplianceReport {
     /// non-compliant unpacked texture, BA2 `DX10` entry, and corrupt/unreadable
     /// header without truncating detail lines.
     #[must_use]
-    pub fn to_game_setup_check(&self) -> GameSetupCheck {
+    pub(crate) fn to_game_setup_check(&self) -> GameSetupCheck {
         let unpacked_summary = plural(
             self.unpacked_scanned,
             "unpacked DDS file",
@@ -372,7 +372,7 @@ fn plural(count: usize, singular: &str, plural: &str) -> String {
 /// followed so symlink-based mod deployments (such as Vortex or Proton setups)
 /// are scanned while symlink cycles are surfaced as read errors.
 #[must_use]
-pub fn scan_game_textures(game_root: &Path) -> TextureComplianceReport {
+pub(crate) fn scan_game_textures(game_root: &Path) -> TextureComplianceReport {
     let mut report = TextureComplianceReport::default();
     let data_dirs = match find_child_dirs_case_insensitive(game_root, "data") {
         Ok(dirs) => dirs,
@@ -397,6 +397,15 @@ pub fn scan_game_textures(game_root: &Path) -> TextureComplianceReport {
     }
 
     report.findings.sort_by(|a, b| a.source.cmp(&b.source));
+    log::debug!(
+        "Scanned texture compliance under {}: {} unpacked DDS, {} BA2 DX10 archives ({} entries, {} non-texture skipped), {} findings",
+        game_root.display(),
+        report.unpacked_scanned,
+        report.ba2_archives_scanned,
+        report.ba2_entries_scanned,
+        report.ba2_non_texture_skipped,
+        report.findings.len(),
+    );
     report
 }
 
@@ -455,10 +464,15 @@ fn scan_data_dir(
     for archive_path in ba2_paths {
         let archive_rel = relative_display_path(game_root, &archive_path);
         match read_ba2_dx10_entries(&archive_path) {
-            Ok(Ba2Inspection::NonTextureArchive { .. }) => {
+            Ok(Ba2Inspection::NonTextureArchive { kind }) => {
+                log::trace!("Skipping non-texture BA2 archive ({kind}): {archive_rel}");
                 report.ba2_non_texture_skipped += 1;
             }
-            Ok(Ba2Inspection::Dx10Textures { entries, .. }) => {
+            Ok(Ba2Inspection::Dx10Textures { version, entries }) => {
+                log::trace!(
+                    "Scanned BA2 DX10 v{version} archive ({} entries): {archive_rel}",
+                    entries.len(),
+                );
                 report.ba2_archives_scanned += 1;
                 report.ba2_entries_scanned += entries.len();
                 for entry in entries {
@@ -614,9 +628,7 @@ fn relative_display_path(game_root: &Path, path: &Path) -> String {
 ///
 /// Returns [`TextureHeaderError`] when the buffer is truncated or its DDS
 /// signature / header sizes are invalid.
-pub fn read_dds_dimensions_from_bytes(
-    bytes: &[u8],
-) -> Result<TextureDimensions, TextureHeaderError> {
+fn read_dds_dimensions_from_bytes(bytes: &[u8]) -> Result<TextureDimensions, TextureHeaderError> {
     if bytes.len() < DDS_MIN_HEADER_LEN {
         return Err(TextureHeaderError::TruncatedDdsHeader {
             actual: bytes.len(),
@@ -662,7 +674,7 @@ pub fn read_dds_dimensions_from_bytes(
 ///
 /// Returns [`TextureHeaderError`] on I/O failure or invalid/truncated DDS
 /// headers.
-pub fn read_dds_dimensions(path: &Path) -> Result<TextureDimensions, TextureHeaderError> {
+fn read_dds_dimensions(path: &Path) -> Result<TextureDimensions, TextureHeaderError> {
     let mut file = File::open(path)?;
     let mut buf = [0u8; DDS_DX10_MIN_HEADER_LEN];
     let mut read_total = 0usize;
@@ -683,7 +695,7 @@ pub fn read_dds_dimensions(path: &Path) -> Result<TextureDimensions, TextureHead
 ///
 /// Returns [`TextureHeaderError`] on I/O failure or corrupt/unsupported BA2
 /// headers.
-pub fn read_ba2_dx10_entries_from_reader<R: Read + Seek>(
+fn read_ba2_dx10_entries_from_reader<R: Read + Seek>(
     reader: &mut R,
 ) -> Result<Ba2Inspection, TextureHeaderError> {
     let file_len = reader.seek(SeekFrom::End(0))?;
@@ -843,7 +855,7 @@ pub fn read_ba2_dx10_entries_from_reader<R: Read + Seek>(
 ///
 /// Returns [`TextureHeaderError`] on I/O failure or corrupt/unsupported BA2
 /// headers.
-pub fn read_ba2_dx10_entries(path: &Path) -> Result<Ba2Inspection, TextureHeaderError> {
+fn read_ba2_dx10_entries(path: &Path) -> Result<Ba2Inspection, TextureHeaderError> {
     let file = File::open(path)?;
     let mut reader = BufReader::new(file);
     read_ba2_dx10_entries_from_reader(&mut reader)
@@ -888,10 +900,6 @@ fn read_u64_le(bytes: &[u8], offset: usize) -> u64 {
         bytes[offset + 7],
     ])
 }
-
-#[cfg(any(test, feature = "test-support"))]
-#[path = "texture_compliance_test_support.rs"]
-pub mod test_support;
 
 #[cfg(test)]
 #[path = "texture_compliance_tests.rs"]

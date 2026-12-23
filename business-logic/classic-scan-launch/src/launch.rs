@@ -100,7 +100,7 @@ impl CrashLogScanLaunchRequest {
 /// - When FCX Mode is on, by saved setting or by override, the request carries its Crash
 ///   Log Scan Setup Context for either intent: the saved game and documents folders (none
 ///   when the scanned game differs from the managed game), the game executable, and the
-///   XSE log located through [`classic_scangame_core::resolve_xse_log_for_scan`]. Missing
+///   XSE log located through [`classic_scangame_core::resolve_xse_log_for_scan_with_registry`]. Missing
 ///   folders are not an error; FCX setup validation reports them.
 ///
 /// # Errors
