@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "cli_args.h"
+#include "classic_cxx_bridge/settings.h"
 
 #include <string>
 #include <vector>
@@ -209,6 +210,100 @@ TEST_CASE("CliArgs scan-path still works without positional inputs", "[cli_args]
     REQUIRE(args.input_paths.empty());
 }
 
-// NOTE: Mixed --scan-path + positional inputs causes std::exit(1)
-// inside parse_args, so we cannot test it with Catch2 in-process.
-// That scenario is validated by the PowerShell integration test.
+// NOTE: parse_args exits the process on --help or invalid arguments;
+// try_parse_args exercises the exact same CLI11 parser in-process so every
+// core-sourced limit, option, and path check is verified directly.
+
+TEST_CASE("CliArgs sources limits, game version tokens, and path absoluteness from classic::settings",
+          "[cli_args][bridge]") {
+    const auto metadata = classic::settings::user_settings_validation_metadata();
+
+    SECTION("--help advertises core max-concurrent limit and every core game-version token plus AE") {
+        ArgvBuilder ab({"classic-cli", "--help"});
+        const CliParseResult result = try_parse_args(ab.argc(), ab.argv());
+
+        REQUIRE_FALSE(result.ok);
+        REQUIRE(result.exit_code == 0);
+        REQUIRE(result.stdout_text.find(std::to_string(metadata.max_concurrent_scans_max)) != std::string::npos);
+        for (const auto& option : metadata.game_version_options) {
+            REQUIRE(result.stdout_text.find(std::string(option.token)) != std::string::npos);
+        }
+        REQUIRE(result.stdout_text.find("AE") != std::string::npos);
+    }
+
+    SECTION("--max-concurrent accepts core bounds and rejects above core max") {
+        const std::string max_text = std::to_string(metadata.max_concurrent_scans_max);
+        ArgvBuilder at_max({"classic-cli", "--max-concurrent", max_text});
+        const CliParseResult accepted = try_parse_args(at_max.argc(), at_max.argv());
+        REQUIRE(accepted.ok);
+        REQUIRE(accepted.args.max_concurrent == metadata.max_concurrent_scans_max);
+        REQUIRE(accepted.args.max_concurrent_was_explicit);
+
+        const std::string over_max_text = std::to_string(metadata.max_concurrent_scans_max + 1u);
+        ArgvBuilder over_max({"classic-cli", "--max-concurrent", over_max_text});
+        const CliParseResult rejected = try_parse_args(over_max.argc(), over_max.argv());
+        REQUIRE_FALSE(rejected.ok);
+        REQUIRE(rejected.exit_code != 0);
+    }
+
+    SECTION("--game-version accepts every core token plus AE shorthand without C++ rewriting") {
+        for (const auto& option : metadata.game_version_options) {
+            const std::string token(option.token);
+            ArgvBuilder ab({"classic-cli", "--game-version", token});
+            const CliParseResult result = try_parse_args(ab.argc(), ab.argv());
+            REQUIRE(result.ok);
+            REQUIRE(result.args.game_version == token);
+            REQUIRE(result.args.game_version_was_explicit);
+        }
+
+        ArgvBuilder ae({"classic-cli", "--game-version", "AE"});
+        const CliParseResult ae_result = try_parse_args(ae.argc(), ae.argv());
+        REQUIRE(ae_result.ok);
+        REQUIRE(ae_result.args.game_version == "AE");
+        REQUIRE(ae_result.args.game_version_was_explicit);
+
+        ArgvBuilder invalid({"classic-cli", "--game-version", "FutureVersion"});
+        const CliParseResult rejected = try_parse_args(invalid.argc(), invalid.argv());
+        REQUIRE_FALSE(rejected.ok);
+        REQUIRE(rejected.exit_code != 0);
+    }
+
+    SECTION("--unsolved-logs-destination delegates absoluteness to core cross-platform rule") {
+        for (const std::string& valid_path : {
+                 std::string("C:/CLASSIC/Unsolved"),
+                 std::string("D:\\CLASSIC\\Unsolved"),
+                 std::string("\\\\server\\share\\Unsolved"),
+                 std::string("/home/deck/.local/share/Steam/steamapps/compatdata/377160/pfx/drive_c/Unsolved"),
+             }) {
+            ArgvBuilder ab({"classic-cli", "--unsolved-logs-destination", valid_path});
+            const CliParseResult result = try_parse_args(ab.argc(), ab.argv());
+            REQUIRE(result.ok);
+            REQUIRE(result.args.unsolved_logs_destination == valid_path);
+        }
+
+        for (const std::string& invalid_path : {
+                 std::string("relative/unsolved"),
+                 std::string("C:relative/unsolved"),
+                 std::string("\\rooted\\without\\drive"),
+                 std::string("   "),
+             }) {
+            ArgvBuilder ab({"classic-cli", "--unsolved-logs-destination", invalid_path});
+            const CliParseResult result = try_parse_args(ab.argc(), ab.argv());
+            REQUIRE_FALSE(result.ok);
+            REQUIRE(result.exit_code != 0);
+        }
+    }
+
+    SECTION("mutually exclusive flags are rejected cleanly") {
+        ArgvBuilder mixed_scan({"classic-cli", "--scan-path", "D:/custom", "C:/logs/crash.log"});
+        const CliParseResult scan_conflict = try_parse_args(mixed_scan.argc(), mixed_scan.argv());
+        REQUIRE_FALSE(scan_conflict.ok);
+        REQUIRE(scan_conflict.exit_code == 1);
+
+        ArgvBuilder mixed_dest({"classic-cli", "--unsolved-logs-destination", "D:/Unsolved",
+                                "--reset-unsolved-logs-destination"});
+        const CliParseResult dest_conflict = try_parse_args(mixed_dest.argc(), mixed_dest.argv());
+        REQUIRE_FALSE(dest_conflict.ok);
+        REQUIRE(dest_conflict.exit_code == 1);
+    }
+}

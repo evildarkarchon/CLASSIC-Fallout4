@@ -236,10 +236,12 @@ void SettingsDialog::setupUi()
     mainLayout->setContentsMargins(16, 16, 16, 16);
     mainLayout->setSpacing(12);
 
+    const auto metadata = classic::gui::GuiUserSettings::validationMetadata();
+
     // Tab widget
     auto* tabs = new QTabWidget();
-    setupGeneralTab(tabs);
-    setupScanningTab(tabs);
+    setupGeneralTab(tabs, metadata);
+    setupScanningTab(tabs, metadata);
     setupPathsTab(tabs);
     setupUpdatesTab(tabs);
     mainLayout->addWidget(tabs);
@@ -274,7 +276,8 @@ void SettingsDialog::setupUi()
     }
 }
 
-void SettingsDialog::setupGeneralTab(QTabWidget* tabs)
+void SettingsDialog::setupGeneralTab(QTabWidget* tabs,
+                                     const classic::gui::GuiUserSettingsValidationMetadata& metadata)
 {
     auto* tab = new QWidget();
     auto* layout = new QFormLayout(tab);
@@ -283,13 +286,16 @@ void SettingsDialog::setupGeneralTab(QTabWidget* tabs)
 
     m_comboGameVersion = new QComboBox();
     m_comboGameVersion->setObjectName(QStringLiteral("settings.gameVersion"));
-    m_comboGameVersion->addItems({QStringLiteral("Auto"), QStringLiteral("Original"), QStringLiteral("NextGen"),
-                                  QStringLiteral("AnniversaryEdition"), QStringLiteral("VR")});
+    for (const auto& option : metadata.gameVersionOptions) {
+        m_comboGameVersion->addItem(option.label, option.token);
+    }
     layout->addRow(QStringLiteral("Game Version:"), m_comboGameVersion);
 
     m_comboUpdateSource = new QComboBox();
     m_comboUpdateSource->setObjectName(QStringLiteral("settings.updateSource"));
-    m_comboUpdateSource->addItems({QStringLiteral("GitHub"), QStringLiteral("Both")});
+    for (const auto& option : metadata.updateSourceOptions) {
+        m_comboUpdateSource->addItem(option.label, option.token);
+    }
     layout->addRow(QStringLiteral("Update Source:"), m_comboUpdateSource);
 
     // Keep startup update behavior in General so it's easy to find.
@@ -300,7 +306,8 @@ void SettingsDialog::setupGeneralTab(QTabWidget* tabs)
     tabs->addTab(tab, QStringLiteral("General"));
 }
 
-void SettingsDialog::setupScanningTab(QTabWidget* tabs)
+void SettingsDialog::setupScanningTab(QTabWidget* tabs,
+                                      const classic::gui::GuiUserSettingsValidationMetadata& metadata)
 {
     auto* tab = new QWidget();
     auto* layout = new QVBoxLayout(tab);
@@ -365,7 +372,7 @@ void SettingsDialog::setupScanningTab(QTabWidget* tabs)
         auto* label = new QLabel(QStringLiteral("Max Concurrent Scans (0 = auto):"));
         m_spinMaxConcurrentScans = new QSpinBox();
         m_spinMaxConcurrentScans->setObjectName(QStringLiteral("settings.maxConcurrentScans"));
-        m_spinMaxConcurrentScans->setRange(0, 32);
+        m_spinMaxConcurrentScans->setRange(0, metadata.maxConcurrentScansMax);
         m_spinMaxConcurrentScans->setValue(0);
         m_spinMaxConcurrentScans->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
         row->addWidget(label);
@@ -561,17 +568,8 @@ void SettingsDialog::loadSettings()
 
 void SettingsDialog::applySettingsToWidgets(const classic::gui::GuiUserSettingsSnapshot& settings)
 {
-    const QString& gv = settings.scan.gameVersion;
-    if (gv == QStringLiteral("Original"))
-        m_comboGameVersion->setCurrentIndex(1);
-    else if (gv == QStringLiteral("NextGen"))
-        m_comboGameVersion->setCurrentIndex(2);
-    else if (gv == QStringLiteral("AnniversaryEdition") || gv == QStringLiteral("AE"))
-        m_comboGameVersion->setCurrentIndex(3);
-    else if (gv == QStringLiteral("VR"))
-        m_comboGameVersion->setCurrentIndex(4);
-    else
-        m_comboGameVersion->setCurrentIndex(0); // Auto
+    const int versionIndex = m_comboGameVersion->findData(settings.scan.gameVersion);
+    m_comboGameVersion->setCurrentIndex(versionIndex >= 0 ? versionIndex : 0);
 
     m_chkFcxMode->setChecked(settings.scan.fcxMode);
     m_chkSimplifyLogs->setChecked(settings.scan.simplifyLogs);
@@ -593,7 +591,8 @@ void SettingsDialog::applySettingsToWidgets(const classic::gui::GuiUserSettingsS
     }
 
     m_chkUpdateCheck->setChecked(settings.update.updateCheck);
-    m_comboUpdateSource->setCurrentText(settings.update.updateSource);
+    const int updateSourceIndex = m_comboUpdateSource->findData(settings.update.updateSource);
+    m_comboUpdateSource->setCurrentIndex(updateSourceIndex >= 0 ? updateSourceIndex : 0);
 }
 
 bool SettingsDialog::saveSettings()
@@ -603,19 +602,18 @@ bool SettingsDialog::saveSettings()
 
     const QString rawUnsolvedDestination =
         m_editUnsolvedLogsDestination ? m_editUnsolvedLogsDestination->text().trimmed() : QString();
-    const QString unsolvedDestination =
-        rawUnsolvedDestination.isEmpty() ? QString() : QDir::cleanPath(rawUnsolvedDestination);
-    if (!unsolvedDestination.isEmpty() && !QDir::isAbsolutePath(unsolvedDestination)) {
+    if (!rawUnsolvedDestination.isEmpty() &&
+        !classic::gui::GuiUserSettings::isAbsoluteUserPath(rawUnsolvedDestination)) {
         QMessageBox::warning(this, QStringLiteral("Settings Error"),
                              QStringLiteral("Unsolved Logs Destination must be an absolute path."));
         return false;
     }
+    const QString unsolvedDestination =
+        rawUnsolvedDestination.isEmpty() ? QString() : QDir::cleanPath(rawUnsolvedDestination);
 
     try {
-        static const char* gameVersionStrings[] = {"auto", "Original", "NextGen", "AnniversaryEdition", "VR"};
-        const int versionIndex = m_comboGameVersion->currentIndex();
-        const QString selectedGameVersion =
-            versionIndex >= 0 && versionIndex <= 4 ? QString::fromLatin1(gameVersionStrings[versionIndex]) : QString{};
+        const QString selectedGameVersion = m_comboGameVersion->currentData().toString();
+        const QString selectedUpdateSource = m_comboUpdateSource->currentData().toString();
         const QString rawGameText = m_editGameFolder ? m_editGameFolder->text().trimmed() : QString();
         const QString gameText = rawGameText.isEmpty() ? QString() : QDir::cleanPath(rawGameText);
         const QString rawExePath = m_settingsSnapshot.gameSetup.gameExecutable.value_or(QString{}).trimmed();
@@ -639,7 +637,9 @@ bool SettingsDialog::saveSettings()
 
         classic::gui::GuiUserSettingsChanges changes;
         changes.updateCheck = m_chkUpdateCheck->isChecked();
-        changes.updateSource = m_comboUpdateSource->currentText();
+        if (!selectedUpdateSource.isEmpty()) {
+            changes.updateSource = selectedUpdateSource;
+        }
         changes.autoSwitchAfterScan = m_chkAutoSwitchAfterScan->isChecked();
         if (!selectedGameVersion.isEmpty()) {
             changes.gameVersion = selectedGameVersion;

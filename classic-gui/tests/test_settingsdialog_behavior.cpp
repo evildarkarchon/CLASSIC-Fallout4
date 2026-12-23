@@ -136,6 +136,12 @@ private slots:
     void rollback_requires_a_fresh_update_check_before_apply();
     /// Verifies that YAML check/apply and app-update handlers render core Display Content verbatim.
     void update_handlers_render_display_content_and_respect_recheck();
+    /// Verifies combo boxes and concurrency range come from core metadata with canonical item data.
+    void controls_populate_from_core_validation_metadata_with_token_item_data();
+    /// Verifies Unsolved Logs Destination accepts Unix/Proton paths on Windows via core path rules.
+    void ok_accepts_unix_proton_unsolved_logs_destination_on_windows();
+    /// Verifies legacy AE in YAML is normalized by core and SettingsDialog retains no dead AE branch.
+    void legacy_ae_yaml_opens_as_anniversary_edition_without_gui_ae_alias();
 };
 
 void SettingsDialogBehaviorTests::cancel_discards_widget_changes_without_writing()
@@ -517,6 +523,85 @@ void SettingsDialogBehaviorTests::update_handlers_render_display_content_and_res
     QVERIFY(QMetaObject::invokeMethod(&dialog, "onAppUpdateCheckFinished", Qt::DirectConnection,
                                       Q_ARG(AppUpdateDisplayResult, appUpdate)));
     QVERIFY(checkNow->isEnabled());
+}
+
+void SettingsDialogBehaviorTests::controls_populate_from_core_validation_metadata_with_token_item_data()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    writeSettings(root.path(), dialogSettings());
+    SettingsDialog dialog(root.path(), nullptr);
+
+    const auto metadata = classic::gui::GuiUserSettings::validationMetadata();
+    auto* version = dialog.findChild<QComboBox*>(QStringLiteral("settings.gameVersion"));
+    auto* updateSource = dialog.findChild<QComboBox*>(QStringLiteral("settings.updateSource"));
+    auto* concurrency = dialog.findChild<QSpinBox*>(QStringLiteral("settings.maxConcurrentScans"));
+    QVERIFY(version);
+    QVERIFY(updateSource);
+    QVERIFY(concurrency);
+
+    QCOMPARE(concurrency->minimum(), 0);
+    QCOMPARE(concurrency->maximum(), metadata.maxConcurrentScansMax);
+
+    QCOMPARE(version->count(), static_cast<int>(metadata.gameVersionOptions.size()));
+    for (int i = 0; i < version->count(); ++i) {
+        const auto& expected = metadata.gameVersionOptions[static_cast<std::size_t>(i)];
+        QCOMPARE(version->itemText(i), expected.label);
+        QCOMPARE(version->itemData(i).toString(), expected.token);
+    }
+
+    QCOMPARE(updateSource->count(), static_cast<int>(metadata.updateSourceOptions.size()));
+    for (int i = 0; i < updateSource->count(); ++i) {
+        const auto& expected = metadata.updateSourceOptions[static_cast<std::size_t>(i)];
+        QCOMPARE(updateSource->itemText(i), expected.label);
+        QCOMPARE(updateSource->itemData(i).toString(), expected.token);
+    }
+}
+
+void SettingsDialogBehaviorTests::ok_accepts_unix_proton_unsolved_logs_destination_on_windows()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    writeSettings(root.path(), dialogSettings());
+    SettingsDialog dialog(root.path(), nullptr);
+    auto* destination = dialog.findChild<QLineEdit*>(QStringLiteral("settings.unsolvedLogsDestination"));
+    auto* ok = dialog.findChild<QPushButton*>(QStringLiteral("settings.okButton"));
+    QVERIFY(destination);
+    QVERIFY(ok);
+
+    const QString protonPath =
+        QStringLiteral("/home/deck/.local/share/Steam/steamapps/compatdata/377160/pfx/drive_c/Unsolved");
+    destination->setText(protonPath);
+
+    QTest::mouseClick(ok, Qt::LeftButton);
+
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Accepted));
+    const auto reopened = classic::gui::GuiUserSettings::open(root.path());
+    QVERIFY(reopened.scan.unsolvedLogsDestination.has_value());
+    QCOMPARE(reopened.scan.unsolvedLogsDestination.value(), protonPath);
+}
+
+void SettingsDialogBehaviorTests::legacy_ae_yaml_opens_as_anniversary_edition_without_gui_ae_alias()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QByteArray aeSettings = dialogSettings();
+    aeSettings.replace("Game Version: Original", "Game Version: AE");
+    writeSettings(root.path(), aeSettings);
+
+    SettingsDialog dialog(root.path(), nullptr);
+    auto* version = dialog.findChild<QComboBox*>(QStringLiteral("settings.gameVersion"));
+    auto* ok = dialog.findChild<QPushButton*>(QStringLiteral("settings.okButton"));
+    QVERIFY(version);
+    QVERIFY(ok);
+
+    // Rust core normalizes legacy AE on open, so the combo selects AnniversaryEdition by canonical token.
+    QCOMPARE(version->currentData().toString(), QStringLiteral("AnniversaryEdition"));
+    QCOMPARE(version->currentText(), QStringLiteral("AnniversaryEdition"));
+
+    QTest::mouseClick(ok, Qt::LeftButton);
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Accepted));
+    QCOMPARE(classic::gui::GuiUserSettings::open(root.path()).scan.gameVersion, QStringLiteral("AnniversaryEdition"));
 }
 
 #include "test_suite_registry.h"

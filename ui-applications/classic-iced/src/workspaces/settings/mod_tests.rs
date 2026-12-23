@@ -55,12 +55,12 @@ fn field_edit_funnel_maintains_invariants_clears_status_and_derives_dirty() {
     );
     assert!(!ws.is_dirty());
 
-    // MaxConcurrentScans clamps to MAX_CONCURRENT_SCANS_LIMIT.
+    // MaxConcurrentScans clamps to MAX_CONCURRENT_SCANS_MAX.
     let _ = ws.reduce(
         Message::Edit(FieldEdit::MaxConcurrentScans(999)),
         ctx(&temp, &settings),
     );
-    assert_eq!(ws.draft.max_concurrent_scans, MAX_CONCURRENT_SCANS_LIMIT);
+    assert_eq!(ws.draft.max_concurrent_scans, MAX_CONCURRENT_SCANS_MAX);
 
     // Inline validation runs automatically on UnsolvedLogsDestination & CustomScanFolder edits.
     let _ = ws.reduce(
@@ -471,4 +471,39 @@ fn section_navigation_and_open_degraded_details_signal_work() {
             ActiveModal::DegradedSettingsDiagnostics
         )]
     );
+}
+
+#[test]
+fn unsolved_logs_destination_inline_validation_accepts_unix_proton_windows_and_unc_paths() {
+    let (temp, settings) = bootstrapped_settings();
+    let mut ws = SettingsWorkspace::from_settings(&settings);
+
+    for accepted in [
+        "/home/deck/.local/share/Steam/steamapps/compatdata/377160/pfx/drive_c/Unsolved",
+        "C:/CLASSIC/Unsolved",
+        r"D:\CLASSIC\Unsolved",
+        r"\\fileserver\classic\Unsolved",
+        "//fileserver/classic/Unsolved",
+    ] {
+        let _ = ws.reduce(
+            Message::Edit(FieldEdit::UnsolvedLogsDestination(accepted.to_string())),
+            ctx(&temp, &settings),
+        );
+        assert!(
+            ws.unsolved_logs_destination_error.is_none(),
+            "expected {accepted:?} to pass inline Unsolved Logs Destination validation, got {:?}",
+            ws.unsolved_logs_destination_error
+        );
+    }
+
+    for rejected in ["relative/unsolved", "./unsolved", "C:relative", r"\rooted"] {
+        let _ = ws.reduce(
+            Message::Edit(FieldEdit::UnsolvedLogsDestination(rejected.to_string())),
+            ctx(&temp, &settings),
+        );
+        assert!(
+            ws.unsolved_logs_destination_error.is_some(),
+            "expected {rejected:?} to fail inline Unsolved Logs Destination validation"
+        );
+    }
 }

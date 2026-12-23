@@ -355,6 +355,21 @@ impl UpdateSource {
     }
 }
 
+impl Vocabulary for UpdateSource {
+    const VARIANTS: &'static [Self] = &[Self::GitHub, Self::Both];
+
+    fn as_str(self) -> &'static str {
+        Self::as_str(self)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::GitHub => "GitHub",
+            Self::Both => "Both",
+        }
+    }
+}
+
 /// Update-related User Settings consumed by update-check policy and compatibility adapters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UpdatePreferences {
