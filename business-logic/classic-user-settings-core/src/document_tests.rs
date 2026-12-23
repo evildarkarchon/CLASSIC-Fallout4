@@ -33,6 +33,28 @@ fn preference_origin_satisfies_the_vocabulary_contract() {
     assert_vocabulary_conformance::<PreferenceOrigin>();
 }
 
+#[test]
+fn update_source_satisfies_the_vocabulary_contract() {
+    assert_vocabulary_conformance::<UpdateSource>();
+}
+
+#[test]
+fn update_source_variants_tokens_and_labels_are_canonical() {
+    assert_eq!(
+        UpdateSource::VARIANTS,
+        &[UpdateSource::GitHub, UpdateSource::Both]
+    );
+    assert_eq!(UpdateSource::GitHub.as_str(), "GitHub");
+    assert_eq!(UpdateSource::Both.as_str(), "Both");
+    assert_eq!(Vocabulary::as_str(UpdateSource::GitHub), "GitHub");
+    assert_eq!(Vocabulary::as_str(UpdateSource::Both), "Both");
+    assert_eq!(UpdateSource::GitHub.label(), "GitHub");
+    assert_eq!(UpdateSource::Both.label(), "Both");
+    for &variant in UpdateSource::VARIANTS {
+        assert_eq!(from_token::<UpdateSource>(variant.as_str()), Some(variant));
+    }
+}
+
 // ── Frozen token spellings ──────────────────────────────────────────
 //
 // The one place in the workspace where these literals are legitimate: this is

@@ -49,8 +49,8 @@ protected:
 private:
     bool canCloseDialog();
     void setupUi();
-    void setupGeneralTab(QTabWidget* tabs);
-    void setupScanningTab(QTabWidget* tabs);
+    void setupGeneralTab(QTabWidget* tabs, const classic::gui::GuiUserSettingsValidationMetadata& metadata);
+    void setupScanningTab(QTabWidget* tabs, const classic::gui::GuiUserSettingsValidationMetadata& metadata);
     void setupPathsTab(QTabWidget* tabs);
     void setupUpdatesTab(QTabWidget* tabs);
     /// Loads one revision-cohesive typed snapshot and applies it to every User Settings widget.

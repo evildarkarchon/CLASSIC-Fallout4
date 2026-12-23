@@ -30,7 +30,9 @@ pub use document::{
     SettingsSource, SourceLocation, UpdatePreferences, UpdateSource, UserSettings,
 };
 pub use frontend_state::{
-    FrontendPreferences, FrontendState, GuiWindowGeometry, IcedRememberedState, IcedWindowSize,
+    FrontendPreferences, FrontendState, GuiWindowGeometry, ICED_RESULTS_LIST_WIDTH_PERCENT_MAX,
+    ICED_RESULTS_LIST_WIDTH_PERCENT_MIN, ICED_RESULTS_ZOOM_PERCENT_MAX,
+    ICED_RESULTS_ZOOM_PERCENT_MIN, IcedRememberedState, IcedWindowSize, TUI_ACTIVE_TAB_MAX,
     TuiRememberedState, WindowGeometry,
 };
 pub use game_setup_settings::GameSetupSettings;
@@ -48,7 +50,8 @@ pub use migration_persistence::{
     UserSettingsMigrationApplyOutcome, UserSettingsMigrationError, UserSettingsMigrationReceipt,
     UserSettingsMigrationRestoreOutcome,
 };
-pub use scan_settings::{CrashLogScanSettings, GameVersionSelection};
+pub use preference::is_absolute_user_path;
+pub use scan_settings::{CrashLogScanSettings, GameVersionSelection, MAX_CONCURRENT_SCANS_MAX};
 pub use startup_log::{StartupLogEntry, StartupLogLevel};
 pub use update::{
     AcceptedUserSettingsUpdate, FrontendStateTransition, GuiWindow, IcedMainWindowTransition,

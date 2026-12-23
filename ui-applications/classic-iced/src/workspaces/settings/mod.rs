@@ -15,7 +15,10 @@ pub mod workflow;
 use std::path::{Path, PathBuf};
 
 use classic_scanlog_core::custom_scan::validate_custom_scan_folder;
-use classic_user_settings_core::{CommitEligibility, Revision, UserSettings, UserSettingsUpdate};
+use classic_user_settings_core::{
+    CommitEligibility, MAX_CONCURRENT_SCANS_MAX, Revision, UserSettings, UserSettingsUpdate,
+    is_absolute_user_path,
+};
 use iced::{Task, window};
 
 use crate::shell::modals::{ActiveModal, PendingSettingsLeave};
@@ -23,10 +26,7 @@ use crate::shell::signal::{SettingsSection, SettingsUpdateSource, ShellSignal};
 use crate::shell::state::{Workspace, is_missing_settings_fallback};
 use crate::shell::workflow::{UserSettingsCommitOutcome, format_update_diagnostic};
 
-pub use draft::{
-    FieldEdit, GAME_VERSION_OPTIONS, MAX_CONCURRENT_SCANS_LIMIT, SettingsDraft, SettingsFilePicker,
-    SettingsFolderPicker, UPDATE_SOURCE_OPTIONS, game_version_label,
-};
+pub use draft::{FieldEdit, SettingsDraft, SettingsFilePicker, SettingsFolderPicker};
 
 /// Optimistic-concurrency conflict recorded when `AcceptedUserSettingsUpdate::commit` returns
 /// `UserSettingsCommitOutcome::Conflict`.
@@ -443,7 +443,7 @@ impl SettingsWorkspace {
             self.unsolved_logs_destination_error = None;
             return true;
         }
-        if !Path::new(trimmed).is_absolute() {
+        if !is_absolute_user_path(trimmed) {
             self.unsolved_logs_destination_error =
                 Some("Unsolved Logs Destination must be an absolute path.".to_string());
             return false;
@@ -515,7 +515,7 @@ impl SettingsWorkspace {
                 self.draft.auto_switch_after_scan = enabled;
             }
             FieldEdit::MaxConcurrentScans(value) => {
-                self.draft.max_concurrent_scans = value.min(MAX_CONCURRENT_SCANS_LIMIT);
+                self.draft.max_concurrent_scans = value.min(MAX_CONCURRENT_SCANS_MAX);
             }
             FieldEdit::GameRoot(value) => {
                 self.draft.game_root = value;

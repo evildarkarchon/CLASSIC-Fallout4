@@ -63,6 +63,8 @@ private slots:
     /// Verifies MainWindow retires QTextDocumentFragment::fromHtml / scanRunStatusLine and
     /// ScanWorker consumes Rust's pre-projected status_line and headline while preserving rich-text errors.
     void gui_consumes_pre_projected_status_line_and_headline_without_html_stripping();
+    /// Verifies SettingsDialog sources limits, options, and path absoluteness from core without dead AE aliases.
+    void settings_dialog_sources_limits_options_and_path_absoluteness_from_core();
 };
 
 void ScanSettingsWiringTests::mainwindow_sources_initial_policy_from_rust_defaults()
@@ -1008,6 +1010,26 @@ void ScanSettingsWiringTests::gui_consumes_pre_projected_status_line_and_headlin
              "scanrunpresentation.cpp must delete local C++ plain-text lines flattener");
     QVERIFY2(presentationSource.contains(QStringLiteral("renderScanRunDisplayLineAsRichText")),
              "scanrunpresentation.cpp must preserve rich-text segment rendering");
+}
+
+void ScanSettingsWiringTests::settings_dialog_sources_limits_options_and_path_absoluteness_from_core()
+{
+    const QString sourcePath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/app/settingsdialog.cpp");
+    QFile file(sourcePath);
+    QVERIFY2(file.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(sourcePath)));
+    const QString source = QString::fromUtf8(file.readAll());
+
+    QVERIFY2(source.contains(QStringLiteral("GuiUserSettings::validationMetadata()")),
+             "SettingsDialog must populate options and spinbox limits from GuiUserSettings::validationMetadata()");
+    QVERIFY2(source.contains(QStringLiteral("GuiUserSettings::isAbsoluteUserPath(")),
+             "SettingsDialog must validate Unsolved Logs Destination via GuiUserSettings::isAbsoluteUserPath()");
+    QVERIFY2(!source.contains(QStringLiteral("QDir::isAbsolutePath(")),
+             "SettingsDialog must not use OS-native QDir::isAbsolutePath() on Unsolved Logs Destination");
+    QVERIFY2(!source.contains(QStringLiteral("gameVersionStrings")),
+             "SettingsDialog must not keep a hardcoded gameVersionStrings table");
+    QVERIFY2(!source.contains(QStringLiteral("\"AE\"")),
+             "SettingsDialog must not keep the dead AE read alias");
 }
 
 #include "test_suite_registry.h"

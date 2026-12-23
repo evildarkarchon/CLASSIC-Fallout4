@@ -6,35 +6,8 @@ use std::path::{Path, PathBuf};
 use classic_scangame_core::normalize_accepted_game_setup_paths;
 use classic_shared_core::GameId;
 use classic_user_settings_core::{
-    GameVersionSelection, UpdateSource, UserSettings, UserSettingsUpdate,
+    GameVersionSelection, MAX_CONCURRENT_SCANS_MAX, UpdateSource, UserSettings, UserSettingsUpdate,
 };
-
-/// Maximum supported concurrency value accepted by `UserSettingsUpdate::with_max_concurrent_scans`.
-pub const MAX_CONCURRENT_SCANS_LIMIT: u32 = 32;
-
-/// Ordered selectable game-version choices exposed in `Settings → General`.
-pub const GAME_VERSION_OPTIONS: [GameVersionSelection; 5] = [
-    GameVersionSelection::Auto,
-    GameVersionSelection::Original,
-    GameVersionSelection::NextGen,
-    GameVersionSelection::AnniversaryEdition,
-    GameVersionSelection::Vr,
-];
-
-/// Ordered selectable update-source choices exposed in `Settings → General`.
-pub const UPDATE_SOURCE_OPTIONS: [UpdateSource; 2] = [UpdateSource::GitHub, UpdateSource::Both];
-
-/// Human-facing label for a [`GameVersionSelection`] option.
-#[must_use]
-pub const fn game_version_label(selection: GameVersionSelection) -> &'static str {
-    match selection {
-        GameVersionSelection::Auto => "Auto",
-        GameVersionSelection::Original => "Original",
-        GameVersionSelection::NextGen => "NextGen",
-        GameVersionSelection::AnniversaryEdition => "AnniversaryEdition",
-        GameVersionSelection::Vr => "VR",
-    }
-}
 
 /// Identifies a Settings folder-picker field executed locally through `shell::desktop`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -221,7 +194,7 @@ impl SettingsDraft {
                 .unwrap_or_default()
                 .to_string(),
             auto_switch_after_scan: prefs.auto_switch_after_scan(),
-            max_concurrent_scans: scan.max_concurrent_scans().min(MAX_CONCURRENT_SCANS_LIMIT),
+            max_concurrent_scans: scan.max_concurrent_scans().min(MAX_CONCURRENT_SCANS_MAX),
             game_root: setup.game_root().unwrap_or_default().to_string(),
             game_executable: setup.game_executable().unwrap_or_default().to_string(),
             documents_root: setup.documents_root().unwrap_or_default().to_string(),
@@ -278,7 +251,7 @@ impl SettingsDraft {
             .with_unsolved_logs_destination(trimmed_non_empty(&self.unsolved_logs_destination))
             .with_auto_switch_after_scan(self.auto_switch_after_scan)
             .with_max_concurrent_scans(i64::from(
-                self.max_concurrent_scans.min(MAX_CONCURRENT_SCANS_LIMIT),
+                self.max_concurrent_scans.min(MAX_CONCURRENT_SCANS_MAX),
             ))
             .with_game_root(accepted.game_root)
             .with_game_executable(accepted.game_executable)

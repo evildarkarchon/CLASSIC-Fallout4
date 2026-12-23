@@ -8,14 +8,20 @@ use crate::default_settings::{
     RESULTS_TAB_MAXIMIZED, RESULTS_TAB_WIDTH, SettingMetadata, TUI_ACTIVE_TAB,
     TUI_RESULTS_PANEL_WIDTH, TUI_SORT_ASCENDING,
 };
-
-pub(crate) const ICED_RESULTS_ZOOM_PERCENT_MIN: u16 = 80;
-pub(crate) const ICED_RESULTS_ZOOM_PERCENT_MAX: u16 = 200;
-pub(crate) const ICED_RESULTS_LIST_WIDTH_PERCENT_MIN: u8 = 20;
-pub(crate) const ICED_RESULTS_LIST_WIDTH_PERCENT_MAX: u8 = 60;
 use crate::document::{Diagnostic, PreferenceOrigin};
 use crate::preference::Preference;
 use classic_shared_core::yaml::Yaml;
+
+/// Minimum persisted Results Markdown zoom percentage for `UI.iced.results_zoom_percent`.
+pub const ICED_RESULTS_ZOOM_PERCENT_MIN: u16 = 80;
+/// Maximum persisted Results Markdown zoom percentage for `UI.iced.results_zoom_percent`.
+pub const ICED_RESULTS_ZOOM_PERCENT_MAX: u16 = 200;
+/// Minimum persisted Results list-pane width percentage for `UI.iced.results_list_width_percent`.
+pub const ICED_RESULTS_LIST_WIDTH_PERCENT_MIN: u8 = 20;
+/// Maximum persisted Results list-pane width percentage for `UI.iced.results_list_width_percent`.
+pub const ICED_RESULTS_LIST_WIDTH_PERCENT_MAX: u8 = 60;
+/// Maximum persisted zero-based active tab ordinal for `UI.tui.active_tab`.
+pub const TUI_ACTIVE_TAB_MAX: u8 = 3;
 
 /// Cohesive, widget-independent User Settings state remembered by frontends.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -505,7 +511,7 @@ impl TuiRememberedState {
             active_tab: bounded_u8_preference(
                 group.child(TUI_ACTIVE_TAB.label()),
                 TUI_ACTIVE_TAB.default().as_integer() as u8,
-                3,
+                TUI_ACTIVE_TAB_MAX,
                 missing_origin,
                 "invalid_type_tui_active_tab",
                 "invalid_range_tui_active_tab",

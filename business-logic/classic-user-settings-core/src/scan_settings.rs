@@ -10,7 +10,14 @@ use crate::preference::{
 };
 use classic_shared_core::GameId;
 use classic_shared_core::yaml::Yaml;
+use classic_vocabulary::{Vocabulary, from_token};
 use std::collections::BTreeMap;
+
+/// Maximum persisted concurrency value accepted for `CLASSIC_Settings.Max Concurrent Scans`.
+///
+/// Zero selects adaptive CPU-based concurrency; positive values cap concurrent Crash Log Scans
+/// up to this upper bound.
+pub const MAX_CONCURRENT_SCANS_MAX: u32 = 32;
 
 /// Saved game-version selection used while preparing a Crash Log Scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +36,7 @@ pub enum GameVersionSelection {
 
 impl GameVersionSelection {
     /// Returns the canonical User Settings scalar for this selection.
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
             Self::Original => "Original",
@@ -50,20 +57,37 @@ impl GameVersionSelection {
 
     /// Parses only canonical persisted values for accepted update previews.
     pub(crate) fn parse_canonical(value: &str) -> Option<Self> {
-        match value {
-            "auto" => Some(Self::Auto),
-            "Original" => Some(Self::Original),
-            "NextGen" => Some(Self::NextGen),
-            "AnniversaryEdition" => Some(Self::AnniversaryEdition),
-            "VR" => Some(Self::Vr),
-            _ => None,
-        }
+        from_token::<Self>(value)
     }
 
     /// Converts the registry's canonical scalar into the typed published default.
     pub(crate) fn published_default() -> Self {
         Self::parse_canonical(GAME_VERSION.default().as_str())
             .expect("Rust-owned Game Version default must remain canonical")
+    }
+}
+
+impl Vocabulary for GameVersionSelection {
+    const VARIANTS: &'static [Self] = &[
+        Self::Auto,
+        Self::Original,
+        Self::NextGen,
+        Self::AnniversaryEdition,
+        Self::Vr,
+    ];
+
+    fn as_str(self) -> &'static str {
+        Self::as_str(self)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Original => "Original",
+            Self::NextGen => "NextGen",
+            Self::AnniversaryEdition => "AnniversaryEdition",
+            Self::Vr => "VR",
+        }
     }
 }
 
@@ -515,13 +539,15 @@ fn game_version_preference(
 /// Projects the bounded Crash Log Scan concurrency setting.
 fn concurrency_preference(node: &Yaml, diagnostics: &mut Vec<Diagnostic>) -> Preference<u32> {
     match node {
-        Yaml::Integer(value) if (0..=32).contains(value) => {
+        Yaml::Integer(value) if (0..=i64::from(MAX_CONCURRENT_SCANS_MAX)).contains(value) => {
             Preference::new(*value as u32, PreferenceOrigin::Document)
         }
         Yaml::Integer(_) => {
             diagnostics.push(Diagnostic::new(
                 "invalid_range_max_concurrent_scans",
-                "CLASSIC_Settings.Max Concurrent Scans must be between 0 and 32",
+                format!(
+                    "CLASSIC_Settings.Max Concurrent Scans must be between 0 and {MAX_CONCURRENT_SCANS_MAX}"
+                ),
             ));
             Preference::new(
                 MAX_CONCURRENT_SCANS.default().as_integer() as u32,
@@ -615,3 +641,6 @@ pub(crate) fn valid_formid_databases(databases: &BTreeMap<String, Vec<String>>) 
         .iter()
         .all(|(game, paths)| !game.is_empty() && paths.iter().all(|path| !path.is_empty()))
 }
+
+#[rustfmt::skip]
+#[cfg(test)] #[path = "scan_settings_tests.rs"] mod tests;

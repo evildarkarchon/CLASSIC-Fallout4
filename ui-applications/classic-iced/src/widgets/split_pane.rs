@@ -4,6 +4,9 @@
 //! cursor over the divider handle, and emits `on_resize(percent)` only when the clamped integer
 //! percentage changes while dragging (never writing to disk during drags).
 
+use classic_user_settings_core::{
+    ICED_RESULTS_LIST_WIDTH_PERCENT_MAX, ICED_RESULTS_LIST_WIDTH_PERCENT_MIN,
+};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
 use iced::advanced::renderer::{self, Quad};
@@ -15,10 +18,6 @@ use iced::{Background, Border, Element, Event, Length, Point, Rectangle, Shadow,
 
 use crate::theme::palette;
 
-/// Minimum left-pane width percentage enforced by the split pane and `UI.iced`.
-pub const MIN_SPLIT_WIDTH_PERCENT: u8 = 20;
-/// Maximum left-pane width percentage enforced by the split pane and `UI.iced`.
-pub const MAX_SPLIT_WIDTH_PERCENT: u8 = 60;
 /// Default left-pane width percentage.
 pub const DEFAULT_SPLIT_WIDTH_PERCENT: u8 = 30;
 /// Interactive hit-target width of the vertical divider handle (logical pixels).
@@ -26,13 +25,13 @@ pub const DIVIDER_HANDLE_WIDTH: f32 = 8.0;
 /// Visual hairline thickness rendered inside the divider handle (logical pixels).
 const DIVIDER_LINE_WIDTH: f32 = 2.0;
 
-/// Clamps a split width percentage to the valid `20..=60%` range.
+/// Clamps a split width percentage to `UI.iced.results_list_width_percent` core bounds.
 #[must_use]
 pub const fn clamp_split_percent(percent: u8) -> u8 {
-    if percent < MIN_SPLIT_WIDTH_PERCENT {
-        MIN_SPLIT_WIDTH_PERCENT
-    } else if percent > MAX_SPLIT_WIDTH_PERCENT {
-        MAX_SPLIT_WIDTH_PERCENT
+    if percent < ICED_RESULTS_LIST_WIDTH_PERCENT_MIN {
+        ICED_RESULTS_LIST_WIDTH_PERCENT_MIN
+    } else if percent > ICED_RESULTS_LIST_WIDTH_PERCENT_MAX {
+        ICED_RESULTS_LIST_WIDTH_PERCENT_MAX
     } else {
         percent
     }

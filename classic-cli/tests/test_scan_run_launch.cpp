@@ -442,10 +442,14 @@ TEST_CASE("CLI launch normalizes AE version alias and treats explicit managed ga
     const auto settings_path = root.path() / "CLASSIC Settings.yaml";
     const auto before = read_bytes(settings_path);
 
-    SECTION("AE version alias normalizes to AnniversaryEdition") {
-        CliArgs args{};
-        args.game_version = "AE";
-        args.game_version_was_explicit = true;
+    SECTION("AE version alias parsed from CLI args normalizes to AnniversaryEdition in Rust") {
+        char arg0[] = "classic-cli";
+        char arg1[] = "--game-version";
+        char arg2[] = "AE";
+        char* argv[] = {arg0, arg1, arg2};
+        const CliArgs args = parse_args(3, argv);
+        REQUIRE(args.game_version == "AE");
+        REQUIRE(args.game_version_was_explicit);
 
         const auto view = launch_view(args, root.path());
 

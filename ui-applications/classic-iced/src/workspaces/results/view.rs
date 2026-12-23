@@ -4,6 +4,7 @@
 //! explicit `Inter` typography, bold headings, and hover `Copy` buttons on fenced code blocks.
 
 use classic_scanlog_core::report_discovery::CatalogEntry;
+use classic_user_settings_core::{ICED_RESULTS_ZOOM_PERCENT_MAX, ICED_RESULTS_ZOOM_PERCENT_MIN};
 use iced::widget::{
     Column, Id, Space, button, column, container, hover, markdown, rich_text, row, rule,
     scrollable, text, text_input,
@@ -15,8 +16,8 @@ use crate::theme::{self, palette};
 use crate::widgets::split_pane::split_pane;
 
 use super::{
-    DEFAULT_RESULTS_ZOOM_PERCENT, MAX_RESULTS_ZOOM_PERCENT, MIN_RESULTS_ZOOM_PERCENT, Message,
-    ReportViewerState, ResultsWorkspace, clamp_zoom_percent, report_timestamp_display,
+    DEFAULT_RESULTS_ZOOM_PERCENT, Message, ReportViewerState, ResultsWorkspace, clamp_zoom_percent,
+    report_timestamp_display,
 };
 
 /// Stable widget ID for the Results search filter input (focused by `Ctrl+F`).
@@ -450,14 +451,14 @@ fn view_report_viewer_pane<'a>(
     let mut zoom_out_btn = button(text("-").font(theme::MONOSPACE).size(12))
         .padding([4, 9])
         .style(theme::pill_button);
-    if zoom > MIN_RESULTS_ZOOM_PERCENT {
+    if zoom > ICED_RESULTS_ZOOM_PERCENT_MIN {
         zoom_out_btn = zoom_out_btn.on_press(Message::ZoomOut);
     }
 
     let mut zoom_in_btn = button(text("+").font(theme::MONOSPACE).size(12))
         .padding([4, 9])
         .style(theme::pill_button);
-    if zoom < MAX_RESULTS_ZOOM_PERCENT {
+    if zoom < ICED_RESULTS_ZOOM_PERCENT_MAX {
         zoom_in_btn = zoom_in_btn.on_press(Message::ZoomIn);
     }
 
