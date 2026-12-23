@@ -34,8 +34,8 @@ pub use explicit_yaml_data::{
 };
 
 pub use game_local::{GameLocalFacts, game_local_yaml_path, read_game_local_facts};
-// The one Installation Root search shared by every frontend (#275).
-pub use installation_root::locate_installation_root;
+// The one Installation Root search and missing-root error shared by every frontend (#275, #499).
+pub use installation_root::{InstallationRootNotFound, locate_installation_root};
 pub use installed_yaml_data::{
     InspectedYamlDataFile, InstalledHelpPopupMain, InstalledHelpPopupMainError,
     InstalledVersionRegistry, InstalledVersionRegistryError, InstalledYamlDataDiagnostic,

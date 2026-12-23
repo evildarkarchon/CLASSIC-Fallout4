@@ -7,8 +7,9 @@
 //! back by the core. Ordinary [`UserSettings::open`] calls and commits still never migrate.
 
 use crate::{
-    CommitEligibility, MigrationDiagnostic, MigrationPlanningOutcome, Revision, UserSettings,
-    UserSettingsMigrationApplyOutcome, UserSettingsMigrationError, UserSettingsMigrationReceipt,
+    CommitEligibility, MigrationDiagnostic, MigrationPlanningOutcome, Revision, StartupLogEntry,
+    UserSettings, UserSettingsMigrationApplyOutcome, UserSettingsMigrationError,
+    UserSettingsMigrationReceipt,
 };
 use std::path::Path;
 
@@ -33,6 +34,53 @@ pub enum AutomaticMigrationOutcome {
     },
     /// Backup, publication, or verification failed; the core rolled back any publication.
     Failed(UserSettingsMigrationError),
+}
+
+impl AutomaticMigrationOutcome {
+    /// Projects structured log entries describing this Silent Startup Migration outcome.
+    ///
+    /// - `NotRequired` emits no entries.
+    /// - `Applied` emits one `Info` entry.
+    /// - `Unavailable` emits one `Warning` per `[code]: message` diagnostic, or a fallback
+    ///   `Warning` if no diagnostics were recorded.
+    /// - `Conflict` and `Failed` each emit one `Warning` entry.
+    #[must_use]
+    pub fn startup_log_entries(&self) -> Vec<StartupLogEntry> {
+        match self {
+            Self::NotRequired => Vec::new(),
+            Self::Applied(_) => vec![StartupLogEntry::info(
+                "Silent Startup Migration migrated User Settings to canonical layout",
+            )],
+            Self::Unavailable(diagnostics) if diagnostics.is_empty() => {
+                vec![StartupLogEntry::warning(
+                    "User Settings migration unavailable; continuing read-only",
+                )]
+            }
+            Self::Unavailable(diagnostics) => diagnostics
+                .iter()
+                .map(|diagnostic| {
+                    StartupLogEntry::warning(format!(
+                        "User Settings migration unavailable [{}]: {}",
+                        diagnostic.code(),
+                        diagnostic.message()
+                    ))
+                })
+                .collect(),
+            Self::Conflict {
+                expected_revision,
+                actual_revision,
+            } => vec![StartupLogEntry::warning(format!(
+                "User Settings migration conflict (expected {}, found {}); migration will be retried on the next start",
+                expected_revision.token(),
+                actual_revision.token()
+            ))],
+            Self::Failed(error) => vec![StartupLogEntry::warning(format!(
+                "User Settings migration failed [{}]: {}",
+                error.code(),
+                error.message()
+            ))],
+        }
+    }
 }
 
 /// Applies the required User Settings migration at `classic_root`, if there is one.
@@ -81,3 +129,7 @@ pub(crate) fn migrate_opened_if_required(
         Err(error) => AutomaticMigrationOutcome::Failed(error),
     }
 }
+
+#[cfg(test)]
+#[path = "automatic_migration_tests.rs"]
+mod tests;
