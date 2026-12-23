@@ -943,6 +943,17 @@
           "Logger"
         ],
         "optional": true
+      },
+      {
+        "path": "business-logic/classic-database-core/src/pool_sqlx.rs",
+        "symbols": [
+          "DatabasePool",
+          "PoolRegistry",
+          "PoolStats",
+          "QueryCache",
+          "CacheEntry"
+        ],
+        "optional": true
       }
     ],
     "cxx": [

@@ -44,7 +44,7 @@ For old-to-new workspace translations, see the [Workspace Migration Matrix](work
 - [`docs/api/formid-settings-boundary.md`](api/formid-settings-boundary.md) — current split between config serialization and scan-time FormID DB path loading
 - [`docs/api/classic-file-io-core.md`](api/classic-file-io-core.md) — shared file I/O, directory walking, hashing, and log helpers
 - [`docs/api/classic-resource-core.md`](api/classic-resource-core.md) — lightweight resource classification, enumeration, and per-file validation helpers, plus game-target DDS rules and the version-labelled backup
-- [`docs/api/classic-database-core.md`](api/classic-database-core.md) — async SQLite/FormID lookup pool and helpers
+- [`docs/api/classic-database-core.md`](api/classic-database-core.md) — strict `FormIdValueLookup` facade over the immutable, run-scoped async `SqliteEngine` ([ADR-0015](adr/0015-formid-value-lookup-owns-database-pool.md), [ADR-0032](adr/0032-deepen-formid-value-lookup-sqlite-engine.md))
 - [`docs/api/formid-sqlite-conventions.md`](api/formid-sqlite-conventions.md) — current FormID fixture/schema/path conventions from source and tests
 - [`docs/api/classic-scangame-core.md`](api/classic-scangame-core.md) — game-installation, archive, loose-file, and setup validation workflows
 - [`docs/api/classic-cpp-bridge-game-entrypoints.md`](api/classic-cpp-bridge-game-entrypoints.md) — active C++ bridge entry points for path, XSE, and scangame workflows

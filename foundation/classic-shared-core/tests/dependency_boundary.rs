@@ -108,7 +108,7 @@ fn database_core_has_no_normal_dependency_on_shared_core() {
     let names = normal_dependency_names(&read_manifest(&manifest_path));
 
     // Vacuity guard: prove the real `[dependencies]` table was parsed.
-    for required in ["sqlx", "tokio"] {
+    for required in ["sqlx", "futures"] {
         assert!(
             names.iter().any(|name| name == required),
             "expected `{required}` in classic-database-core [dependencies]; found {names:?}"

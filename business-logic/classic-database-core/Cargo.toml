@@ -14,17 +14,10 @@ crate-type = ["rlib"] # Pure Rust library only
 # Database (sqlx for true async support)
 sqlx = {workspace = true}
 
-# Async runtime
+# Async combinators
 futures = {workspace = true}
-tokio = {workspace = true, features = ["full"]}
-
-# Caching and concurrency
-dashmap = {workspace = true}
-num_cpus = {workspace = true}
-parking_lot = {workspace = true}
 
 # Error handling
-anyhow = {workspace = true}
 thiserror = {workspace = true}
 
 # Logging
@@ -34,6 +27,7 @@ log = {workspace = true}
 classic-shared-core = {path = "../../foundation/classic-shared-core"}
 criterion = {version = "0.8.2", features = ["html_reports"]}
 tempfile = {workspace = true}
+tokio = {workspace = true}
 
 [[bench]]
 harness = false
@@ -45,3 +39,6 @@ missing_docs = "warn" # Encourage documentation
 rust_2024_compatibility = "warn"
 unsafe_code = "deny" # We don't use unsafe in CLASSIC
 unused = "deny"
+
+[lints.cargo]
+unused_dependencies = "deny"

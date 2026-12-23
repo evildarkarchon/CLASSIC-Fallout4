@@ -1,17 +1,17 @@
 //! CLASSIC Database Core - Pure Rust FormID Value Lookup facade
 //!
-//! This crate exposes the strict [`FormIdValueLookup`] facade over internal
-//! async SQLite connection pools for CLASSIC business-logic consumers.
+//! This crate exposes the strict [`FormIdValueLookup`] facade over an internal
+//! run-scoped async SQLite engine for CLASSIC business-logic consumers.
 //!
 //! ## Features
 //! - Strict `FormIdValueLookup` facade (`Disabled`, `Missing`, `Found`, and typed errors)
 //! - TRUE ASYNC SQLite connection pooling with sqlx (read-only, shared-runtime compatible)
-//! - TTL-based bounded query caching with proactive cleanup
-//! - Stable-shape `UNION ALL` batch query optimization
-//! - Multi-database lookup with upfront table validation and cached table presence
+//! - Run-scoped bounded FIFO caching for hits and negative misses
+//! - Pre-chunk deduplicated 5-bucket `UNION ALL` batch query optimization
+//! - Deterministic caller-order multi-database lookup with open-time table probing
 
 mod formid_value_lookup;
-mod pool_sqlx;
+mod sqlite_engine;
 
 pub use formid_value_lookup::{
     FormIdValueLookup, FormIdValueLookupEntry, FormIdValueLookupError,
