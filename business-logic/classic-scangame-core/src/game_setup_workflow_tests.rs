@@ -736,3 +736,430 @@ fn normalize_accepted_game_setup_paths_normalizes_fallout4vr_auto_and_explicit_s
         Some(game_dir.join("Fallout4.exe").to_string_lossy().as_ref())
     );
 }
+
+fn safe_scangame_tempdir() -> TempDir {
+    // Keep directories outside %TEMP% (which lives under restricted AppData on Windows).
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("target")
+        .join("tmp-scangame-tests");
+    std::fs::create_dir_all(&base).unwrap();
+    tempfile::tempdir_in(&base).unwrap()
+}
+
+fn empty_intake_result(game_id: GameId) -> GameSetupIntakeResult {
+    GameSetupIntakeResult {
+        status: GameSetupIntakeStatus::Ready,
+        game_id,
+        paths: GameSetupResolvedPaths::default(),
+        path_updates: Vec::new(),
+        version: GameSetupVersionFacts::default(),
+        checks: Vec::new(),
+        actions: Vec::new(),
+        fatal_errors: Vec::new(),
+        rendered_report: String::new(),
+    }
+}
+
+#[test]
+fn plan_first_run_game_setup_intake_returns_none_when_settings_not_commit_eligible() {
+    use crate::game_setup_intake::{GameSetupPathUpdate, GameSetupPathUpdateKind};
+    use classic_user_settings_core::CommitEligibility;
+
+    let temp = safe_scangame_tempdir();
+    let game_dir = temp.path().join("Fallout4");
+    let docs_dir = temp.path().join("Docs");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    std::fs::create_dir_all(&docs_dir).unwrap();
+
+    let mut intake = empty_intake_result(GameId::Fallout4);
+    intake.path_updates.push(GameSetupPathUpdate::new(
+        GameSetupPathUpdateKind::GameRoot,
+        game_dir.clone(),
+    ));
+    intake.path_updates.push(GameSetupPathUpdate::new(
+        GameSetupPathUpdateKind::DocsRoot,
+        docs_dir.clone(),
+    ));
+
+    // BlockedUntrusted: malformed YAML cannot be committed.
+    let malformed_root = safe_scangame_tempdir();
+    std::fs::write(
+        malformed_root.path().join("CLASSIC Settings.yaml"),
+        "CLASSIC_Settings: [\n",
+    )
+    .unwrap();
+    let blocked_settings = UserSettings::open(malformed_root.path());
+    assert_eq!(
+        blocked_settings.commit_eligibility(),
+        CommitEligibility::BlockedUntrusted
+    );
+    assert_eq!(
+        plan_first_run_game_setup_intake(&intake, &blocked_settings),
+        None
+    );
+
+    // RequiresMigration: unversioned legacy document must migrate before any commit.
+    let legacy_root = safe_scangame_tempdir();
+    std::fs::write(
+        legacy_root.path().join("CLASSIC Settings.yaml"),
+        "CLASSIC_Settings:\n  Managed Game: Fallout4\n",
+    )
+    .unwrap();
+    let legacy_settings = UserSettings::open(legacy_root.path());
+    assert_eq!(
+        legacy_settings.commit_eligibility(),
+        CommitEligibility::RequiresMigration
+    );
+    assert_eq!(
+        plan_first_run_game_setup_intake(&intake, &legacy_settings),
+        None
+    );
+}
+
+#[test]
+fn plan_first_run_game_setup_intake_enforces_trigger_matrix() {
+    use crate::game_setup_intake::{
+        GameSetupPathUpdate, GameSetupPathUpdateKind, GameSetupRequiredAction,
+    };
+    use classic_user_settings_core::CommitEligibility;
+
+    let temp = safe_scangame_tempdir();
+    let game_dir = temp.path().join("Fallout4");
+    let docs_dir = temp.path().join("My Games").join("Fallout4");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    std::fs::create_dir_all(&docs_dir).unwrap();
+
+    let valid_root = safe_scangame_tempdir();
+    std::fs::write(
+        valid_root.path().join("CLASSIC Settings.yaml"),
+        format!(
+            concat!(
+                "schema_version: \"1.0\"\n",
+                "CLASSIC_Settings:\n",
+                "  Managed Game: Fallout4\n",
+                "  Game Folder Path: '{}'\n",
+                "  Documents Folder Path: '{}'\n",
+            ),
+            game_dir.display(),
+            docs_dir.display(),
+        ),
+    )
+    .unwrap();
+    let valid_settings = UserSettings::open(valid_root.path());
+    assert_eq!(
+        valid_settings.commit_eligibility(),
+        CommitEligibility::Eligible
+    );
+
+    // Valid saved dirs + empty updates + empty actions -> None.
+    let quiet = empty_intake_result(GameId::Fallout4);
+    assert_eq!(
+        plan_first_run_game_setup_intake(&quiet, &valid_settings),
+        None
+    );
+
+    // ChooseGameVersion alone does not open the folder intake prompt.
+    let mut version_only = empty_intake_result(GameId::Fallout4);
+    version_only
+        .actions
+        .push(GameSetupRequiredAction::ChooseGameVersion);
+    assert_eq!(
+        plan_first_run_game_setup_intake(&version_only, &valid_settings),
+        None
+    );
+
+    // Non-empty path_updates triggers prompt even when saved dirs exist.
+    let mut with_update = empty_intake_result(GameId::Fallout4);
+    with_update.path_updates.push(GameSetupPathUpdate::new(
+        GameSetupPathUpdateKind::GameRoot,
+        game_dir.clone(),
+    ));
+    assert!(plan_first_run_game_setup_intake(&with_update, &valid_settings).is_some());
+
+    // ChooseGamePath triggers prompt.
+    let mut choose_game = empty_intake_result(GameId::Fallout4);
+    choose_game
+        .actions
+        .push(GameSetupRequiredAction::ChooseGamePath);
+    assert!(plan_first_run_game_setup_intake(&choose_game, &valid_settings).is_some());
+
+    // ChooseDocumentsPath triggers prompt.
+    let mut choose_docs = empty_intake_result(GameId::Fallout4);
+    choose_docs
+        .actions
+        .push(GameSetupRequiredAction::ChooseDocumentsPath);
+    assert!(plan_first_run_game_setup_intake(&choose_docs, &valid_settings).is_some());
+
+    // Empty saved game_root triggers prompt even with no updates or actions.
+    let missing_game_root = safe_scangame_tempdir();
+    std::fs::write(
+        missing_game_root.path().join("CLASSIC Settings.yaml"),
+        format!(
+            concat!(
+                "schema_version: \"1.0\"\n",
+                "CLASSIC_Settings:\n",
+                "  Managed Game: Fallout4\n",
+                "  Documents Folder Path: '{}'\n",
+            ),
+            docs_dir.display(),
+        ),
+    )
+    .unwrap();
+    let missing_game_settings = UserSettings::open(missing_game_root.path());
+    assert!(plan_first_run_game_setup_intake(&quiet, &missing_game_settings).is_some());
+
+    // Non-existent saved documents_root triggers prompt even with no updates or actions.
+    let nonexistent_docs_root = safe_scangame_tempdir();
+    std::fs::write(
+        nonexistent_docs_root.path().join("CLASSIC Settings.yaml"),
+        format!(
+            concat!(
+                "schema_version: \"1.0\"\n",
+                "CLASSIC_Settings:\n",
+                "  Managed Game: Fallout4\n",
+                "  Game Folder Path: '{}'\n",
+                "  Documents Folder Path: '{}'\n",
+            ),
+            game_dir.display(),
+            temp.path().join("DoesNotExistDocs").display(),
+        ),
+    )
+    .unwrap();
+    let nonexistent_docs_settings = UserSettings::open(nonexistent_docs_root.path());
+    let plan = plan_first_run_game_setup_intake(&quiet, &nonexistent_docs_settings)
+        .expect("non-existent saved documents_root must trigger prompt");
+    assert_eq!(
+        plan.initial_validation.docs_root_error,
+        Some(GameSetupPathFieldError::NotDirectory)
+    );
+    assert!(!plan.initial_validation.is_valid());
+}
+
+#[test]
+fn plan_first_run_game_setup_intake_applies_prefill_priority_metadata_validation_and_saved_exe() {
+    use crate::game_setup_intake::{GameSetupPathUpdate, GameSetupPathUpdateKind};
+
+    let temp = safe_scangame_tempdir();
+    let proposed_game = temp.path().join("ProposedVR");
+    let resolved_game = temp.path().join("ResolvedVR");
+    let saved_game = temp.path().join("SavedVR");
+    let resolved_docs = temp.path().join("ResolvedDocs");
+    let saved_docs = temp.path().join("SavedDocs");
+    let saved_exe = proposed_game.join("CustomVR.exe");
+    let intake_exe = resolved_game.join("Fallout4VR.exe");
+
+    for dir in [
+        &proposed_game,
+        &resolved_game,
+        &saved_game,
+        &resolved_docs,
+        &saved_docs,
+    ] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(proposed_game.join("f4sevr_loader.exe"), b"stub").unwrap();
+    std::fs::write(&saved_exe, b"custom exe").unwrap();
+
+    let settings_root = safe_scangame_tempdir();
+    std::fs::write(
+        settings_root.path().join("CLASSIC Settings.yaml"),
+        format!(
+            concat!(
+                "schema_version: \"1.0\"\n",
+                "CLASSIC_Settings:\n",
+                "  Managed Game: Fallout4VR\n",
+                "  Game Folder Path: '{}'\n",
+                "  Game EXE Path: '{}'\n",
+                "  Documents Folder Path: '{}'\n",
+            ),
+            saved_game.display(),
+            saved_exe.display(),
+            saved_docs.display(),
+        ),
+    )
+    .unwrap();
+    let settings = UserSettings::open(settings_root.path());
+
+    // Game root has proposed + resolved + saved -> proposed wins, game_root_proposed = true.
+    // Docs root has resolved + saved (no proposal) -> resolved wins, docs_root_proposed = false.
+    let mut intake = empty_intake_result(GameId::Fallout4VR);
+    intake.paths.game_root = Some(resolved_game.clone());
+    intake.paths.docs_root = Some(resolved_docs.clone());
+    intake.paths.game_exe_path = Some(intake_exe);
+    intake.path_updates.push(GameSetupPathUpdate::new(
+        GameSetupPathUpdateKind::GameRoot,
+        proposed_game.clone(),
+    ));
+
+    let plan = plan_first_run_game_setup_intake(&intake, &settings)
+        .expect("prompt should open for proposed game_root");
+    assert_eq!(plan.game_id, GameId::Fallout4VR);
+    assert_eq!(plan.game_display_name, "Fallout 4 VR");
+    assert_eq!(plan.expected_xse_name, "F4SEVR");
+    assert_eq!(plan.expected_xse_loader, "f4sevr_loader.exe");
+    assert_eq!(plan.game_root_input, proposed_game.to_string_lossy());
+    assert!(plan.game_root_proposed);
+    assert_eq!(plan.docs_root_input, resolved_docs.to_string_lossy());
+    assert!(!plan.docs_root_proposed);
+    assert_eq!(
+        plan.existing_game_executable.as_deref(),
+        Some(saved_exe.to_string_lossy().as_ref()),
+        "existing_game_executable must carry saved User Settings override, not intake exe"
+    );
+    assert!(plan.initial_validation.is_valid());
+    assert!(plan.initial_validation.xse_loader_found);
+    assert_eq!(plan.initial_validation.xse_loader_name, "f4sevr_loader.exe");
+
+    // When neither proposed nor resolved exists for docs, falls back to saved docs_root.
+    intake.paths.docs_root = None;
+    let fallback_plan = plan_first_run_game_setup_intake(&intake, &settings)
+        .expect("prompt should still open for proposed game_root");
+    assert_eq!(fallback_plan.docs_root_input, saved_docs.to_string_lossy());
+    assert!(!fallback_plan.docs_root_proposed);
+}
+
+#[test]
+fn plan_first_run_game_setup_intake_for_installation_short_circuits_non_eligible_without_probing() {
+    // Malformed YAML -> BlockedUntrusted -> None, zero writes, and no intake probing.
+    let malformed_root = safe_scangame_tempdir();
+    let malformed_path = malformed_root.path().join("CLASSIC Settings.yaml");
+    let malformed_bytes = b"CLASSIC_Settings: [\n";
+    std::fs::write(&malformed_path, malformed_bytes).unwrap();
+    assert_eq!(
+        plan_first_run_game_setup_intake_for_installation(malformed_root.path()),
+        None
+    );
+    assert_eq!(std::fs::read(&malformed_path).unwrap(), malformed_bytes);
+
+    let malformed_settings = UserSettings::open(malformed_root.path());
+    assert_eq!(
+        plan_first_run_game_setup_intake_with(
+            malformed_root.path(),
+            &malformed_settings,
+            |_, _| panic!("intake probing must not run for BlockedUntrusted settings"),
+        ),
+        None
+    );
+
+    // Unversioned legacy YAML -> RequiresMigration -> None, zero writes, and no intake probing.
+    let legacy_root = safe_scangame_tempdir();
+    let legacy_path = legacy_root.path().join("CLASSIC Settings.yaml");
+    let legacy_bytes = b"CLASSIC_Settings:\n  Managed Game: Fallout4\n";
+    std::fs::write(&legacy_path, legacy_bytes).unwrap();
+    assert_eq!(
+        plan_first_run_game_setup_intake_for_installation(legacy_root.path()),
+        None
+    );
+    assert_eq!(std::fs::read(&legacy_path).unwrap(), legacy_bytes);
+
+    let legacy_settings = UserSettings::open(legacy_root.path());
+    assert_eq!(
+        plan_first_run_game_setup_intake_with(legacy_root.path(), &legacy_settings, |_, _| panic!(
+            "intake probing must not run for RequiresMigration settings"
+        ),),
+        None
+    );
+}
+
+#[test]
+fn plan_first_run_game_setup_intake_for_installation_plans_single_pass_and_stays_read_only() {
+    use classic_user_settings_core::Revision;
+
+    // 1. Complete explicit Starfield fixture -> no prompt needed, read-only.
+    let complete_root = safe_scangame_tempdir();
+    let game_dir = complete_root.path().join("Game");
+    let docs_dir = complete_root.path().join("Docs");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    std::fs::create_dir_all(&docs_dir).unwrap();
+    let exe_path = game_dir.join("Starfield.exe");
+    std::fs::write(&exe_path, b"stub").unwrap();
+    let complete_yaml = format!(
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "CLASSIC_Settings:\n",
+            "  Managed Game: Starfield\n",
+            "  Game Version: Original\n",
+            "  Game Folder Path: '{}'\n",
+            "  Game EXE Path: '{}'\n",
+            "  Documents Folder Path: '{}'\n",
+        ),
+        game_dir.display(),
+        exe_path.display(),
+        docs_dir.display(),
+    );
+    let complete_settings_path = complete_root.path().join("CLASSIC Settings.yaml");
+    std::fs::write(&complete_settings_path, &complete_yaml).unwrap();
+
+    assert_eq!(
+        plan_first_run_game_setup_intake_for_installation(complete_root.path()),
+        None
+    );
+    assert_eq!(
+        std::fs::read_to_string(&complete_settings_path).unwrap(),
+        complete_yaml
+    );
+
+    // 2. Omitted Game Folder Path with saved Game EXE Path -> proposes Game Folder, keeps saved exe,
+    //    carries base_revision and selected_game_version, and never writes to disk.
+    let proposal_root = safe_scangame_tempdir();
+    let prop_game = proposal_root.path().join("Game");
+    let prop_docs = proposal_root.path().join("Docs");
+    std::fs::create_dir_all(&prop_game).unwrap();
+    std::fs::create_dir_all(&prop_docs).unwrap();
+    let prop_exe = prop_game.join("Starfield.exe");
+    std::fs::write(&prop_exe, b"stub").unwrap();
+    std::fs::write(prop_game.join("sfse_loader.exe"), b"stub").unwrap();
+    let proposal_yaml = format!(
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "CLASSIC_Settings:\n",
+            "  Managed Game: Starfield\n",
+            "  Game Version: Original\n",
+            "  Game EXE Path: '{}'\n",
+            "  Documents Folder Path: '{}'\n",
+        ),
+        prop_exe.display(),
+        prop_docs.display(),
+    );
+    let proposal_settings_path = proposal_root.path().join("CLASSIC Settings.yaml");
+    std::fs::write(&proposal_settings_path, &proposal_yaml).unwrap();
+    let expected_revision = UserSettings::open(proposal_root.path()).revision().clone();
+
+    let planned = plan_first_run_game_setup_intake_for_installation(proposal_root.path())
+        .expect("omitted game_root must produce a first-run plan");
+    assert_eq!(planned.base_revision, expected_revision);
+    assert_eq!(planned.selected_game_version, "Original");
+    assert_eq!(planned.plan.game_id, GameId::Starfield);
+    assert_eq!(planned.plan.game_display_name, "Starfield");
+    assert_eq!(planned.plan.expected_xse_name, "SFSE");
+    assert_eq!(planned.plan.expected_xse_loader, "sfse_loader.exe");
+    assert_eq!(planned.plan.game_root_input, prop_game.to_string_lossy());
+    assert!(planned.plan.game_root_proposed);
+    assert_eq!(planned.plan.docs_root_input, prop_docs.to_string_lossy());
+    assert!(!planned.plan.docs_root_proposed);
+    assert_eq!(
+        planned.plan.existing_game_executable.as_deref(),
+        Some(prop_exe.to_string_lossy().as_ref())
+    );
+    assert!(planned.plan.initial_validation.is_valid());
+    assert!(planned.plan.initial_validation.xse_loader_found);
+    assert_eq!(
+        std::fs::read_to_string(&proposal_settings_path).unwrap(),
+        proposal_yaml,
+        "first-run intake planning must remain strictly read-only"
+    );
+
+    // 3. Missing User Settings -> Eligible with Revision::Missing, strictly read-only (no file created).
+    let fresh_root = safe_scangame_tempdir();
+    let fresh_settings_path = fresh_root.path().join("CLASSIC Settings.yaml");
+    assert!(!fresh_settings_path.exists());
+    let fresh_plan = plan_first_run_game_setup_intake_for_installation(fresh_root.path())
+        .expect("fresh installation root with missing saved paths must produce a plan");
+    assert_eq!(fresh_plan.base_revision, Revision::Missing);
+    assert!(
+        !fresh_settings_path.exists(),
+        "planning over a missing settings file must never create CLASSIC Settings.yaml"
+    );
+}

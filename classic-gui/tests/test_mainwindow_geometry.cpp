@@ -196,10 +196,10 @@ void MainWindowGeometryTests::first_run_path_detection_treats_invalid_directorie
              qPrintable(QStringLiteral("Unable to read %1").arg(sourcePath)));
 
     const QString sourceText = QString::fromUtf8(sourceFile.readAll());
-    QVERIFY2(sourceText.contains(QStringLiteral("QDir(gamePath).exists()")),
-             "First-run path detection should treat non-existing game directories as unresolved");
-    QVERIFY2(sourceText.contains(QStringLiteral("QDir(docsPath).exists()")),
-             "First-run path detection should treat non-existing docs directories as unresolved");
+    QVERIFY2(sourceText.contains(QStringLiteral("classic::scangame::plan_first_run_game_setup_intake(")),
+             "First-run path detection should delegate eligibility, trigger rules, and directory checks to Rust core");
+    QVERIFY2(!sourceText.contains(QStringLiteral("scangame::run_game_setup_intake(")),
+             "First-run path detection must not call retired classic::scangame::run_game_setup_intake");
 }
 
 void MainWindowGeometryTests::first_run_bootstraps_and_updates_local_yaml()
@@ -228,24 +228,37 @@ void MainWindowGeometryTests::first_run_bootstraps_and_updates_local_yaml()
     const QString firstRunBody = extractFunctionBody(QStringLiteral("checkFirstRunPaths()"));
     QVERIFY2(!firstRunBody.isEmpty(), "Could not locate MainWindow::checkFirstRunPaths()");
 
-    const qsizetype intakeRun = firstRunBody.indexOf(QStringLiteral("run_game_setup_intake("));
+    const qsizetype intakePlan = firstRunBody.indexOf(QStringLiteral("plan_first_run_game_setup_intake("));
+    const qsizetype unifiedDialog = firstRunBody.indexOf(QStringLiteral("GameSetupIntakeDialog dialog"));
     const qsizetype normalizePaths = firstRunBody.indexOf(QStringLiteral("normalize_accepted_game_setup_paths("));
     const qsizetype acceptedCommit = firstRunBody.indexOf(QStringLiteral("GuiUserSettings::commit"));
 
-    QVERIFY2(intakeRun >= 0 && normalizePaths > intakeRun && acceptedCommit >= 0,
-             "First-run setup should run unified Rust intake, normalize accepted paths, and commit User Settings");
+    QVERIFY2(intakePlan >= 0 && unifiedDialog > intakePlan && normalizePaths > unifiedDialog &&
+                 acceptedCommit > normalizePaths,
+             "First-run setup should plan in Rust, open one unified intake dialog, normalize accepted paths, and commit");
     QVERIFY2(!firstRunBody.contains(QStringLiteral("saveLocalYamlPaths")),
              "First-run setup must not write Local.yaml");
+    QVERIFY2(!firstRunBody.contains(QStringLiteral("QMessageBox::question")),
+             "First-run setup must not show the retired Step 1 confirmation QMessageBox");
+    QVERIFY2(!firstRunBody.contains(QStringLiteral("QStringLiteral(\"game_root\")")),
+             "First-run setup must not format raw game_root Vocabulary Tokens");
+    QVERIFY2(!firstRunBody.contains(QStringLiteral("QStringLiteral(\"docs_root\")")),
+             "First-run setup must not format raw docs_root Vocabulary Tokens");
+    QVERIFY2(firstRunBody.contains(QStringLiteral("plan.existing_game_executable")),
+             "Accepted setup paths should normalize against saved plan.existing_game_executable");
     QVERIFY2(firstRunBody.contains(QStringLiteral("changes.iniFolder")),
              "Accepted setup paths should keep iniFolder synchronized with documentsRoot");
-    QVERIFY2(firstRunBody.contains(QStringLiteral("if (choice != QMessageBox::Yes)")),
-             "Rejecting detected paths should return before User Settings is written");
-    QVERIFY2(firstRunBody.contains(QStringLiteral("if (!commitChanges(changes))")),
-             "Accepted detected and manual paths should enter one final atomic commit");
+    QVERIFY2(firstRunBody.contains(QStringLiteral("if (dialog.exec() != QDialog::Accepted)")),
+             "Skipping or cancelling the unified dialog should return before User Settings is written");
     QVERIFY2(firstRunBody.contains(QStringLiteral("m_guiSettings = classic::gui::GuiUserSettings::open(m_dataRoot)")),
              "A successful startup-path commit should refresh the same-session GUI snapshot");
     QVERIFY2(!firstRunBody.contains(QStringLiteral("CLASSIC_Settings.")),
              "First-run setup should not interpret raw User Settings keys");
+
+    const QString initControllersBody = extractFunctionBody(QStringLiteral("initializeControllers()"));
+    QVERIFY2(!initControllersBody.isEmpty(), "Could not locate MainWindow::initializeControllers()");
+    QVERIFY2(initControllersBody.contains(QStringLiteral("m_guiSettings.gameSetup.gameRoot")),
+             "initializeControllers should seed BackupController with saved gameRoot from startup settings");
 }
 
 void MainWindowGeometryTests::manual_path_dialog_validates_before_accepting()
@@ -257,13 +270,14 @@ void MainWindowGeometryTests::manual_path_dialog_validates_before_accepting()
 
     const QString sourceText = QString::fromUtf8(sourceFile.readAll());
     QVERIFY2(sourceText.contains(QStringLiteral("validateAndAccept")),
-             "ManualPathDialog should route OK through validation before accepting");
+             "GameSetupIntakeDialog should route Save through validation before accepting");
     QVERIFY2(sourceText.contains(QStringLiteral("classic::scangame::validate_game_setup_paths")),
-             "ManualPathDialog should validate both game and documents paths through Rust");
+             "GameSetupIntakeDialog should validate both game and documents paths live through Rust");
     QVERIFY2(!sourceText.contains(QStringLiteral("classic::xse::")),
-             "ManualPathDialog must not hardcode F4SE via the retired classic::xse bridge");
-    QVERIFY2(sourceText.contains(QStringLiteral("QMessageBox::warning")),
-             "ManualPathDialog should show validation feedback when path checks fail");
+             "GameSetupIntakeDialog must not hardcode F4SE via the retired classic::xse bridge");
+    QVERIFY2(sourceText.contains(QStringLiteral("m_lblGameError")) &&
+                 sourceText.contains(QStringLiteral("m_lblDocsError")),
+             "GameSetupIntakeDialog should display inline validation feedback for both folders");
 }
 
 #include "test_suite_registry.h"
