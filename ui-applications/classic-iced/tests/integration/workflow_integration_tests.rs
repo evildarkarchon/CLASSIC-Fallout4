@@ -6,8 +6,8 @@
 //!   mutating malformed Local Ignore YAML, plus single-use `.take()` guard,
 //! - Malformed Local Ignore pause -> `ProceedWithoutIgnore` and `ResetToDefault` settlements,
 //! - Pre-cancelled pause auto-settling with `None` without opening the modal,
-//! - Core-backed `GameSetupIntake::run` + `write_game_setup_report` writing
-//!   `<Installation Root>/Crash Logs/GameFiles-*-AUTOSCAN.md`.
+//! - Core-backed `run_game_setup_scan_and_write_report` writing
+//!   `<Installation Root>/Game Setup Reports/GameFiles-*.md`.
 
 use std::path::{Path, PathBuf};
 

@@ -3,15 +3,15 @@
 //! Exposes the five consumer-driven `classic::update` entry points consumed by
 //! `classic-cli` and `classic-gui`:
 //!
-//! - **App Update Notification** — [`ffi::check_app_updates`]
-//! - **YAML Data Update Channel** — [`ffi::check_yaml_data_updates`],
-//!   [`ffi::apply_yaml_data_updates`], [`ffi::rollback_yaml_data_updates`], and
-//!   [`ffi::yaml_data_rollback_confirmation`]
+//! - **App Update Notification** — `check_app_updates`
+//! - **YAML Data Update Channel** — `check_yaml_data_updates`,
+//!   `apply_yaml_data_updates`, `rollback_yaml_data_updates`, and
+//!   `yaml_data_rollback_confirmation`
 //!
 //! Every DTO projects frozen **Vocabulary Tokens** (`classic_vocabulary::Vocabulary::as_str`)
 //! and core-owned **Display Content** verbatim without bridge-authored prose or
 //! numeric tag discriminators. Async core operations execute on the single shared
-//! Tokio runtime via [`crate::runtime_support::block_on`]; synchronous rollback
+//! Tokio runtime via `crate::runtime_support::block_on`; synchronous rollback
 //! and confirmation calls execute directly without touching the runtime.
 
 use crate::runtime_support::block_on;

@@ -92,7 +92,7 @@ not pause or the pending recovery was already taken.
 
 **Pattern:** `rust::Error` exceptions for hard failures, empty-string sentinels for fail-soft returns.
 
-**Example 1 -- empty-string sentinel:** `locate_installation_root()` in [`cpp-bindings/classic-cpp-bridge/src/config.rs`](../../cpp-bindings/classic-cpp-bridge/src/config.rs) returns `""` when no candidate holds `CLASSIC Data`, and `resolve_xse_log_for_scan()` in [`cpp-bindings/classic-cpp-bridge/src/xse.rs`](../../cpp-bindings/classic-cpp-bridge/src/xse.rs) returns `""` when no XSE log exists, because Qt callers check `.isEmpty()` rather than catching exceptions.
+**Example 1 -- empty-string sentinel:** `locate_installation_root()` in [`cpp-bindings/classic-cpp-bridge/src/config.rs`](../../cpp-bindings/classic-cpp-bridge/src/config.rs) returns `""` when no candidate holds `CLASSIC Data`, because Qt callers check `.isEmpty()` rather than catching exceptions.
 
 **Example 2 -- launch-input `rust::Error`:** `scan_run_launch_standard(...)` and `scan_run_launch_targeted(...)` in [`cpp-bindings/classic-cpp-bridge/src/scanner.rs`](../../cpp-bindings/classic-cpp-bridge/src/scanner.rs) return CXX `Result` errors when caller inputs cannot be represented (for example, blank paths or an out-of-range game discriminant). Once construction succeeds, launch refusals use `ScanRunLaunchErrorDto` and complete-run infrastructure failures use the typed execution envelope above.
 
