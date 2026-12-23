@@ -2,7 +2,7 @@
 //!
 //! Files smaller than 1 MB are read directly into memory; files at or above 1 MB
 //! use `memmap2::MmapOptions::map_copy_read_only()` internally as a conservative
-//! copy-on-write snapshot view. Both paths share [`crate::encoding::decode_text_bytes`]
+//! copy-on-write snapshot view. Both paths share `crate::encoding::decode_text_bytes`
 //! so UTF-8 BOM stripping and Windows-1252 fallback behave identically regardless
 //! of file size.
 

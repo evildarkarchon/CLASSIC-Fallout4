@@ -152,3 +152,9 @@ Setup action:
 Setup message:
 Proposed {} path:
 Proposed %1 path:
+
+# Retired Game Setup Report completion prose (ADR-0035; now owned by
+# `classic-scangame-core::GameSetupScanDisplayContent`).
+Game files scan completed:
+Game Files scan finished (
+Game Files scan complete (

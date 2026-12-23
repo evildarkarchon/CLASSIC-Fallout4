@@ -97,8 +97,8 @@ dispositions are `Succeeded`, `Failed`, `Unsolved`, and `CancelledBeforeStart`.
 `Unsolved` (a log with no stack trace) is not a failure; the terminal result
 counts it in `unsolved`, apart from `failed`.
 
-`display_lines` and `progress_percent` are the two fields the tag does not select:
-every event kind populates both inline on the observer callback before the event
+`display_lines`, `status_line`, and `progress_percent` are the three fields the tag does not
+select: every event kind populates all three inline on the observer callback before the event
 crosses the bridge.
 
 - `progress_percent` (`f64`, in `0.0..=100.0`) is computed inline by a
@@ -110,9 +110,17 @@ crosses the bridge.
   FFI. Frontends read `event.progress_percent` directly rather than duplicating
   phase-weight tables in C++.
 - `display_lines` carries what this event *says*, in Rust's words, already
-  rendered inline before the event crossed the bridge — there is no later
-  opportunity, because the C++ observer receives a projected copy and never
-  holds the Rust event.
+  rendered inline before the event crossed the bridge (each `ScanRunDisplayLine`
+  carrying both typed `segments` and pre-projected `plain_text`) — there is no
+  later opportunity, because the C++ observer receives a projected copy and
+  never holds the Rust event.
+- `status_line` (`String`) carries the compact single-row status projection
+  computed inline via `classic_scan_presentation::format_event_status(&display_lines)`
+  (filename-shortened paths falling back to the full path when no filename
+  exists, multi-line events joined with `" - "`, and leading sentence-casing;
+  [ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md)),
+  which `classic-gui` displays directly on its `QProgressBar` without flattening
+  in C++.
 
 A single event can produce more than one line. A `DiscoveryCompleted` that
 refused some of its targeted inputs states the refusal count separately in
@@ -233,11 +241,11 @@ The native CLI executes and settles under `CancelRun`
 envelope's `observer_delivery_failure_display_lines` when
 `has_observer_delivery_failure` is true. The Qt GUI's stateless
 `GuiScanRunObserver` forwards `event.progress_percent` (cast to `float` at Qt's
-signal boundary) alongside Rust-owned discovery totals, effective concurrency,
-and completed/total counts; renders the same
-`observer_delivery_failure_display_lines` as rich text; and renders
+signal boundary) and pre-projected `event.status_line` alongside Rust-owned
+discovery totals, effective concurrency, and completed/total counts; renders
+the same `observer_delivery_failure_display_lines` as rich text; and renders
 `DiscoveryCompleted`'s `rejection_display_lines` as rich text with clickable
-`file:` anchors while keeping its live status bar compact from `display_lines`.
+`file:` anchors while keeping its live status bar compact from `event.status_line`.
 
 See:
 

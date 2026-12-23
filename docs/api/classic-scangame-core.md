@@ -2,7 +2,7 @@
 
 Contributor-facing guide to [`business-logic/classic-scangame-core`](../../business-logic/classic-scangame-core).
 
-Reference: [`AGENTS.md`](../../AGENTS.md), [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md), [ADR-0027](../adr/0027-collapse-game-path-xse-and-custom-scan-seams.md), [ADR-0034](../adr/0034-deepen-version-registry-matching-and-narrow-scangame-core.md).
+Reference: [`AGENTS.md`](../../AGENTS.md), [ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md), [ADR-0027](../adr/0027-collapse-game-path-xse-and-custom-scan-seams.md), [ADR-0034](../adr/0034-deepen-version-registry-matching-and-narrow-scangame-core.md), [ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md).
 
 ---
 
@@ -11,8 +11,8 @@ Reference: [`AGENTS.md`](../../AGENTS.md), [ADR-0020](../adr/0020-deepen-game-se
 `classic-scangame-core` is the pure-Rust business-logic owner of:
 
 - **Game Setup Intake**: read-only path detection, deepened **Version Registry** delegation (`has_versions_for_game`, `match_executable`, `address_library_files`, `VersionInfo::game_id`), single-pass executable probing (lazy SHA-256 hashing on PE version miss and PE/hash reuse across auto-detection and executable checks), documents/XSE/Address Library checks, required actions, and consent-gated `GameSetupPathUpdate` proposals
-- **Game Setup Workflow**: unified orchestration for interactive frontends (`classic-gui` via `classic-cpp-bridge`, `classic-iced`, `classic-tui`) combining settings-backed intake, explicit-registry **XSE Folder** log resolution, internal unpacked DDS and BA2 `DX10` texture dimension compliance during `SCAN GAME FILES`, single blocking-pool hop canonical **Game Setup Report** publishing (with a pure in-memory `TaskPanicked` fallback on `JoinError`), active-game XSE loader metadata, manual Game/Documents path validation (including restricted-location checks on both folders), and caller-consented accepted-path **User Settings Update** assembly (`game_executable` normalization + `ini_folder` sync)
-- **Game Setup Report**: internal `# Game Files Scan Report` Markdown assembly and synchronous **Durable Publication** persistence (`<Installation Root>/Game Setup Reports/GameFiles-YYYY-MM-DD-HH-MM-SS.md`, separated from **Autoscan Reports** per [ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md)), exposing only `WrittenGameSetupReport`, `GameSetupReportError`, and `GameSetupIntakeResult::requires_attention(&self)`
+- **Game Setup Workflow & First-Run Intake Planning**: unified orchestration for interactive frontends (`classic-gui` via `classic-cpp-bridge`, `classic-iced`, `classic-tui`) combining settings-backed intake, unified first-run prompt planning (`plan_first_run_game_setup_intake` and single-pass `plan_first_run_game_setup_intake_for_installation` guarded by `CommitEligibility::Eligible`), explicit-registry **XSE Folder** log resolution, internal unpacked DDS and BA2 `DX10` texture dimension compliance during `SCAN GAME FILES`, single blocking-pool hop canonical **Game Setup Report** publishing (with a pure in-memory `TaskPanicked` fallback on `JoinError`), active-game XSE loader metadata, manual Game/Documents path validation (including restricted-location checks on both folders), and caller-consented accepted-path **User Settings Update** assembly (`game_executable` normalization + `ini_folder` sync)
+- **Game Setup Report & Completion Display Content**: internal `# Game Files Scan Report` Markdown assembly and synchronous **Durable Publication** persistence (`<Installation Root>/Game Setup Reports/GameFiles-YYYY-MM-DD-HH-MM-SS.md`, separated from **Autoscan Reports** per [ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md)), exposing `WrittenGameSetupReport`, `GameSetupReportError`, `GameSetupIntakeResult::requires_attention(&self)`, and core-owned completion Display Content (`GameSetupScanOutcome::display_content(&self) -> GameSetupScanDisplayContent`, `GameSetupDisplaySeverity`) per [ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md)
 - **Texture Dimension Compliance**: crate-internal cross-platform pure-Rust header readers for unpacked `.dds` textures and Bethesda BA2 `DX10` archives (versions 1, 2, 3, 7, and 8; zero C++ / `directxtex` / `ba2` dependencies), validating that every texture's width and height are non-zero multiples of 4 without requiring square textures, with synthetic fixture builders gated at crate root under `#[cfg(feature = "test-support")] pub mod test_support`
 - **XSE Folder & Log Resolution**: explicit-registry **XSE Folder** and XSE log resolution directly from read-only **Game Local Facts** (`classic-config-core`) and a caller-supplied `&VersionRegistry`, with absorbed internal XSE metadata and game/documents path discovery (`classic-xse-core` and `classic-path-core` retired under [ADR-0027](../adr/0027-collapse-game-path-xse-and-custom-scan-seams.md); implicit-loading twins retired under [ADR-0034](../adr/0034-deepen-version-registry-matching-and-narrow-scangame-core.md))
 - **FCX Mode Configuration Checks** (`check_fcx_config_issues`, `ConfigIssue`, `IssueSeverity`, `FcxConfigError`): one fallible entry point hiding private `config_cache` and `mod_ini` internals
@@ -48,11 +48,14 @@ Vocabulary enums (all implementing `classic_vocabulary::Vocabulary`):
 - `GameSetupCheckState` (`passed`, `failed`, `warning`, `skipped`, `unsupported`, `action_required`)
 - `GameSetupRequiredAction` (`choose_game_path`, `choose_documents_path`, `choose_game_version`)
 - `GameSetupPathUpdateKind` (`game_root`, `docs_root`)
+- `GameSetupDisplaySeverity` (`info`, `notice`, `warning`, `failure`, `success`, with `display_label()`)
 
-### 2. Unified Game Setup Workflow
+### 2. Unified Game Setup Workflow & First-Run Intake Planning
 
-Interactive frontends call the crate-root workflow surface instead of re-assembling settings open, XSE log lookup, report writing, loader naming, restricted-path validation, and accepted-path `UserSettingsUpdate` construction:
+Interactive frontends call the crate-root workflow surface instead of re-assembling settings open, first-run prompt planning, XSE log lookup, report writing, loader naming, restricted-path validation, and accepted-path `UserSettingsUpdate` construction:
 
+- `plan_first_run_game_setup_intake(result: &GameSetupIntakeResult, settings: &UserSettings) -> Option<GameSetupIntakePromptPlan>`
+- `plan_first_run_game_setup_intake_for_installation(installation_root: &Path) -> Option<PlannedFirstRunGameSetupIntake>`
 - `run_game_setup_intake_from_settings(installation_root, &GameSetupSettings) -> GameSetupIntakeResult`
 - `run_game_setup_intake_for_installation(installation_root) -> GameSetupIntakeResult`
 - `run_game_setup_scan_and_write_report(installation_root, GameSetupSettings) -> GameSetupScanOutcome` (async)
@@ -63,9 +66,11 @@ Interactive frontends call the crate-root workflow surface instead of re-assembl
 - `validate_game_setup_paths(game: GameId, game_root: Option<&str>, docs_root: Option<&str>) -> GameSetupPathsValidation`
 - `normalize_accepted_game_setup_paths(game, selected_version, game_root, docs_root, existing_game_executable) -> AcceptedGameSetupPaths`
 - `build_accepted_game_setup_paths_update(game, selected_version, game_root, docs_root, existing_game_executable) -> UserSettingsUpdate`
-- Supporting types: `GameSetupScanOutcome`, `GameSetupPathsValidation`, `GameSetupPathFieldError`, `AcceptedGameSetupPaths`
+- Supporting types: `GameSetupScanOutcome`, `GameSetupIntakePromptPlan`, `PlannedFirstRunGameSetupIntake`, `GameSetupPathsValidation`, `GameSetupPathFieldError`, `AcceptedGameSetupPaths`
 
 Key contracts:
+
+- **Unified first-run prompt planning (ADR-0035)**: `plan_first_run_game_setup_intake` returns `None` whenever `settings.commit_eligibility() != CommitEligibility::Eligible` (covering both `BlockedUntrusted` and unmigrated `RequiresMigration`), or when both saved folders exist as directories and intake produced neither `path_updates` nor `ChooseGamePath` / `ChooseDocumentsPath` actions. Otherwise it pre-fills both folders in `proposed -> resolved -> saved` priority, records `game_root_proposed` / `docs_root_proposed`, runs initial `validate_game_setup_paths`, and carries saved `settings.game_setup_settings().game_executable()` for accepted-path normalization. `plan_first_run_game_setup_intake_for_installation` opens **User Settings** read-only once, short-circuits immediately before running intake probing whenever settings are not commit-eligible, and returns `PlannedFirstRunGameSetupIntake { base_revision, selected_game_version, plan }`. Both `classic-iced` and `classic-gui` (via `classic::scangame::plan_first_run_game_setup_intake`) drive one unified intake modal/dialog from this plan, enabling Save only when both folders pass `validate_game_setup_paths` and keeping Skip/Cancel non-destructive.
 
 - **Installed Version Registry anchoring (ADR-0023)**: `run_game_setup_intake_from_settings` (and every workflow entry point that delegates to it) loads the Installation Root's **Version Registry** via `classic_config_core::load_installed_version_registry_or_embedded(installation_root)` (falling back fail-soft to `VersionRegistry::embedded_arc()` when no usable Main YAML Data exists on disk) and threads it into `GameSetupIntake::with_version_registry(...)` and `resolve_xse_log_for_scan_with_registry(...)`, so **YAML Data Update Channel** updates to `xse.runtime_versions`, `exe_hash`, `address_library`, and XSE metadata take effect immediately without rebuilding. Stateless helpers without an Installation Root (`normalize_accepted_game_setup_paths`, `build_accepted_game_setup_paths_update`) resolve executable names explicitly through `VersionRegistry::embedded().resolve_executable_name(...)`.
 - **Single blocking-pool hop and zero-I/O panic fallback (ADR-0034)**: `run_game_setup_scan_and_write_report` runs settings-backed intake, internal texture dimension compliance scanning, and synchronous **Durable Publication** inside **one** `tokio::task::spawn_blocking` task without cloning `GameSetupIntakeResult`. If the blocking worker task panics (`JoinError`), it constructs a pure in-memory `GameSetupIntakeStatus::FatalError` result for `settings.managed_game()` with zero async-thread disk I/O and returns `report: Err(GameSetupReportError::TaskPanicked(...))`.
@@ -82,13 +87,22 @@ Pure-Rust, cross-platform header inspection for unpacked `.dds` textures (`<game
 - All 13 production types and functions are crate-internal (`pub(crate)` / private) under [ADR-0034](../adr/0034-deepen-version-registry-matching-and-narrow-scangame-core.md), with checked-in fixture tests colocated in `src/texture_compliance_tests.rs`.
 - Optional Cargo feature `test-support` (for `[dev-dependencies]` only) exposes crate-root `classic_scangame_core::test_support` (`SyntheticBa2Entry`, `build_dds_header`, `build_ba2_dx10`) for downstream test suites (`classic-cpp-bridge`, `classic-tui`, `classic-iced`).
 
-### 4. Game Setup Report Persistence
+### 4. Game Setup Report Persistence & Completion Display Content
 
 Public crate-root surface:
 
 - `WrittenGameSetupReport` (`path`, `filename`, `content`, `requires_attention`, `total_checks`)
 - `GameSetupReportError` (`CreateDirectory`, `WriteReport`, `TaskPanicked`)
 - `GameSetupIntakeResult::requires_attention(&self) -> bool` (inherent method on `GameSetupIntakeResult`)
+- `GameSetupDisplaySeverity` (`Info`, `Notice`, `Warning`, `Failure`, `Success`; implements `Vocabulary` and exposes `display_label()`)
+- `GameSetupScanDisplayContent` and `GameSetupScanOutcome::display_content(&self) -> GameSetupScanDisplayContent` ([ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md))
+
+`GameSetupScanOutcome::display_content(&self)` mirrors [ADR-0018](../adr/0018-deepened-first-party-update-channels.md)'s domain-owned structured **Display Content** pattern (preserving `classic-scan-presentation`'s locked [ADR-0033](../adr/0033-constructable-scan-presentation-metadata-records.md) dependency set):
+
+- Preserves `outcome.intake` diagnostics and `report_body` (`intake.rendered_report`) even when **Durable Publication** fails (`report_written: false`, `write_error: Some(...)`), while the saved `.md` file retains its `# Game Files Scan Report` Markdown header.
+- Reports exact 6-state **Game Setup Check** counts (`total_checks`, `passed_checks`, `warning_checks`, `failed_checks` strictly matching `GameSetupCheckState::Failed`, `action_required_checks`, `skipped_checks`, `unsupported_checks`).
+- Singularizes `"1 check"` vs `"N checks"` and `"1 warning"` vs `"N warnings"`, never claims `"passed"` when non-passing states exist, and emits `GameSetupDisplaySeverity::Failure` with `"Game Setup scan failed: <fatal error>"` on `GameSetupIntakeStatus::FatalError` (including `TaskPanicked`).
+- Emits ordered `detail_lines` (status label, check breakdown summing to `total_checks` with non-zero `action required`/`skipped`/`unsupported`, and `Saved to: <path>` or `Could not save report: <err>`) consumed across `classic-iced` (`ActiveModal::GameSetupSummary`), `classic-tui` (`Overlay::GameSetupReport` + `scan_status`), and `classic-gui` (via `classic::scangame::GameSetupScanReportDto`).
 
 Report directory derivation (`<Installation Root>/Game Setup Reports`), canonical hyphenated filename formatting (`GameFiles-YYYY-MM-DD-HH-MM-SS.md`, excluded from the **Autoscan Report Catalog** per [ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md)), `# Game Files Scan Report` Markdown assembly, and synchronous **Durable Publication** (`classic_durable_publication::publish(..., &LockPolicy::none())`, logging a warning on `Durability::Unknown` and consuming `into_durability()`) are crate-internal under [ADR-0034](../adr/0034-deepen-version-registry-matching-and-narrow-scangame-core.md).
 
@@ -128,5 +142,5 @@ Locked out in `tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExpor
 
 - [`classic-scanlog-core`](classic-scanlog-core.md): calls `GameSetupIntake`, `resolve_xse_folder_for_scan_with_registry`, and `check_fcx_config_issues` during **FCX Mode** Crash Log Scan Runs
 - [`classic-scan-launch`](classic-scan-launch.md): calls `resolve_xse_log_for_scan_with_registry` and `normalize_game_executable_path` when building `CrashLogScanSetupContext`
-- [`classic-cpp-bridge`](classic-cpp-bridge-game-entrypoints.md): exposes `run_game_setup_intake`, `run_game_setup_scan_and_write_report`, `validate_game_setup_paths`, and `normalize_accepted_game_setup_paths` under `classic::scangame` for `classic-gui` (and uses `classic_scangame_core::test_support` in dev-only tests)
-- `classic-iced` and `classic-tui`: call the crate-root workflow functions directly (and use `classic_scangame_core::test_support` in dev-only tests)
+- [`classic-cpp-bridge`](classic-cpp-bridge-game-entrypoints.md): exposes `plan_first_run_game_setup_intake`, `run_game_setup_scan_and_write_report`, `validate_game_setup_paths`, and `normalize_accepted_game_setup_paths` under `classic::scangame` for `classic-gui` (retiring `run_game_setup_intake`, `GameSetupIntakeDto`, and `GameSetupPathUpdateDto` under [ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md), and using `classic_scangame_core::test_support` in dev-only tests)
+- `classic-iced` and `classic-tui`: call the crate-root workflow, planner (`classic-iced`), and `display_content()` functions directly (and use `classic_scangame_core::test_support` in dev-only tests)

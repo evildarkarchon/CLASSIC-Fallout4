@@ -2,13 +2,13 @@
 //! owner, `business-logic/classic-user-settings-core`.
 //!
 //! The gate reads production `.rs`, `.cpp`, `.h` and `.hpp` files under the
-//! surviving source roots ([`SOURCE_ROOTS`]). It skips test, build and
-//! dependency directories ([`EXCLUDED_DIRS`], plus directories named
+//! surviving source roots (`SOURCE_ROOTS`). It skips test, build and
+//! dependency directories (`EXCLUDED_DIRS`, plus directories named
 //! `install*` or `build-*`) and `*_tests.rs` sibling test modules. `xtask/`
 //! is not a source root, so this gate never audits its own patterns.
 //!
 //! Comments are blanked before matching (C++ through
-//! [`crate::cpp_source::blank_comments`], Rust through a small local lexer),
+//! `crate::cpp_source::blank_comments`, Rust through a small local lexer),
 //! but string literals are kept: the banned patterns include string keys
 //! such as `"CLASSIC_Settings"`. Rules:
 //!

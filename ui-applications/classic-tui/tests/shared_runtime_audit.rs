@@ -401,6 +401,16 @@ fn the_shared_deny_list_is_readable_and_not_empty() {
         phrases.contains(&"FCX setup:".to_string()),
         "the shared deny-list no longer carries the consolidated FCX setup header phrase"
     );
+    for retired_game_setup in [
+        "Game files scan completed:",
+        "Game Files scan finished (",
+        "Game Files scan complete (",
+    ] {
+        assert!(
+            phrases.contains(&retired_game_setup.to_string()),
+            "the shared deny-list no longer carries retired Game Setup completion phrase {retired_game_setup:?}"
+        );
+    }
     // No constraint on an entry's shape is asserted any more, and that is deliberate. An earlier
     // version required each entry to contain a space, because the detector searched comment-stripped
     // *code* and a bare word could match an identifier. That constraint was load-bearing only
@@ -920,6 +930,30 @@ fn local_setup(status: &str, kind: &str, path: &str) -> Vec<String> {
     assert!(contains(&setup_drift, b"FCX setup:"));
     assert!(contains(&setup_drift, b"Setup check ["));
     assert!(contains(&setup_drift, b"Proposed {} path:"));
+
+    let game_setup_completion_drift = string_literals(
+        r#"
+fn completion_banner(n: usize) -> Vec<String> {
+    vec![
+        format!("Game files scan completed: {n} checks"),
+        format!("Game Files scan finished ({n} checks)"),
+        format!("Game Files scan complete ({n} checks)"),
+    ]
+}
+"#,
+    );
+    assert!(contains(
+        &game_setup_completion_drift,
+        b"Game files scan completed:"
+    ));
+    assert!(contains(
+        &game_setup_completion_drift,
+        b"Game Files scan finished ("
+    ));
+    assert!(contains(
+        &game_setup_completion_drift,
+        b"Game Files scan complete ("
+    ));
 }
 
 #[test]

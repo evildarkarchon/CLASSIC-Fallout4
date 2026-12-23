@@ -570,6 +570,9 @@ TEST_CASE("The shared deny-list is readable and not empty", "[display-label][aud
     CHECK(phrases.size() >= 10);
     CHECK(std::find(phrases.begin(), phrases.end(), "Crash Log Scan Run failed during") != phrases.end());
     CHECK(std::find(phrases.begin(), phrases.end(), "FCX setup:") != phrases.end());
+    CHECK(std::find(phrases.begin(), phrases.end(), "Game files scan completed:") != phrases.end());
+    CHECK(std::find(phrases.begin(), phrases.end(), "Game Files scan finished (") != phrases.end());
+    CHECK(std::find(phrases.begin(), phrases.end(), "Game Files scan complete (") != phrases.end());
 
     // No constraint on an entry's shape is asserted any more, and that is
     // deliberate. An earlier version required each entry to contain a space,
@@ -600,6 +603,14 @@ TEST_CASE("The phrase detector catches the drift it exists for", "[display-label
         CHECK(setup_drift.find("FCX setup:") != std::string::npos);
         CHECK(setup_drift.find("Proposed {} path:") != std::string::npos);
         CHECK(setup_drift.find("Required action:") != std::string::npos);
+
+        const std::string game_setup_drift = string_literals(
+            "const auto a = \"Game files scan completed: 2 checks\";\n"
+            "const auto b = \"Game Files scan finished (2 checks)\";\n"
+            "const auto c = \"Game Files scan complete (2 checks)\";\n");
+        CHECK(game_setup_drift.find("Game files scan completed:") != std::string::npos);
+        CHECK(game_setup_drift.find("Game Files scan finished (") != std::string::npos);
+        CHECK(game_setup_drift.find("Game Files scan complete (") != std::string::npos);
     }
 
     SECTION("a comment describing the drift is documentation, not the drift") {

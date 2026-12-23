@@ -18,10 +18,10 @@ use crate::{Outcome, RepoRoot};
 /// `cargo xtask yaml-data smoke-pages` arguments.
 #[derive(Debug, Clone, clap::Args)]
 pub struct Args {
-    /// The "<owner>" segment of the repo. Required unless --base-url is provided.
+    /// The `<owner>` segment of the repo. Required unless --base-url is provided.
     #[arg(long, required_unless_present = "base_url")]
     pub owner: Option<String>,
-    /// The "<repo>" segment (no owner prefix). Required unless --base-url is provided.
+    /// The `<repo>` segment (no owner prefix). Required unless --base-url is provided.
     #[arg(long, required_unless_present = "base_url")]
     pub repo: Option<String>,
     /// Require the response bytes to equal the bytes at this path (SHA-256 compared).

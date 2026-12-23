@@ -515,6 +515,16 @@ fn the_shared_deny_list_is_readable_and_not_empty() {
     );
     assert!(phrases.contains(&"Crash Log Scan Run failed during".to_string()));
     assert!(phrases.contains(&"FCX setup:".to_string()));
+    for retired_game_setup in [
+        "Game files scan completed:",
+        "Game Files scan finished (",
+        "Game Files scan complete (",
+    ] {
+        assert!(
+            phrases.contains(&retired_game_setup.to_string()),
+            "the shared deny-list no longer carries retired Game Setup completion phrase {retired_game_setup:?}"
+        );
+    }
 }
 
 #[test]
@@ -591,6 +601,15 @@ fn is_terminal(disposition: LogDisposition) -> bool {
 
     let phrase_drift = string_literals("let msg = \"Crash Log Scan Run failed during setup\";\n");
     assert!(contains(&phrase_drift, b"Crash Log Scan Run failed during"));
+
+    let game_setup_drift = string_literals(
+        "let a = \"Game files scan completed: 2 checks\";\n\
+         let b = \"Game Files scan finished (2 checks)\";\n\
+         let c = \"Game Files scan complete (2 checks)\";\n",
+    );
+    assert!(contains(&game_setup_drift, b"Game files scan completed:"));
+    assert!(contains(&game_setup_drift, b"Game Files scan finished ("));
+    assert!(contains(&game_setup_drift, b"Game Files scan complete ("));
 
     let commented = string_literals("// Crash Log Scan Run failed during\nlet x = 1;\n");
     assert!(!contains(&commented, b"Crash Log Scan Run failed during"));

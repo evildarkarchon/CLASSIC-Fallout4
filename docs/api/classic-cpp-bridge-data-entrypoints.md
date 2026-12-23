@@ -15,8 +15,8 @@ Reference: [`AGENTS.md`](../../AGENTS.md).
 
 | Namespace | Bridge source | Responsibility |
 |---|---|---|
-| `classic::settings` | `src/settings.rs` | typed User Settings snapshots, single-pass interactive startup, silent migration, unified post-consent and current-document commits, and frontend geometry transitions |
-| `classic::config` | `src/config.rs` | Installation Root discovery, Game Local YAML path persistence, and Installed YAML Data Help popup loading |
+| `classic::settings` | `src/settings.rs` | typed User Settings snapshots, single-pass interactive startup & silent migration (with core-owned `log_entries`), validation limits/options metadata & cross-platform absolute-path checking, unified post-consent and current-document commits, and frontend geometry transitions |
+| `classic::config` | `src/config.rs` | Installation Root discovery, canonical missing-root formatting (`format_installation_root_not_found`), and Installed YAML Data Help popup loading |
 | `classic::files` | `src/files.rs` | stateless game-target backup (`create_game_backup`, `restore_game_backup`, `remove_game_backup`, `prepare_open_backups_dir`; [ADR-0026](../adr/0026-deepen-stateless-game-target-backups.md)), stateful **Autoscan Report Catalog** (`CxxReportCatalog`), and encoding-aware report reading (delegating to `classic_scanlog_core::report_discovery`, [ADR-0025](../adr/0025-autoscan-report-catalog-and-game-setup-report-separation.md)) |
 | `classic::links` | `src/links.rs` | curated Fallout 4 article projection (`curated_articles`) and total safe-link classification (`classify_safe_link`) delegating to `classic_web_core` ([ADR-0029](../adr/0029-collapse-web-and-message-core-seams.md); `classic::web` stays retired under ADR-0018) |
 | `classic::markdown` | `src/markdown.rs` | Qt dark-theme HTML rendering via `pulldown-cmark` (delegating report Markdown normalization to `classic_scan_presentation::normalize_report_content`) |
@@ -61,9 +61,17 @@ Rust-owned snapshots and commit outcomes into DTOs. The important workflows are:
     `window_geometry` of `WindowGeometryDto { tab, maximized, width, height }`)
 - run single-pass interactive User Settings startup (`user_settings_prepare_interactive_startup`,
   returning `InteractiveStartupSettingsDto { migration_status, migration_diagnostics,
-  bootstrap_status, bootstrap_diagnostics, snapshot }`) for `classic-gui`, or silent startup
-  migration alone (`user_settings_migrate_if_required`, returning
-  `UserSettingsAutomaticMigrationDto { status, diagnostics }`) for non-interactive `classic-cli`
+  bootstrap_status, bootstrap_diagnostics, log_entries, snapshot }`) for `classic-gui`, or silent
+  startup migration alone (`user_settings_migrate_if_required`, returning
+  `UserSettingsAutomaticMigrationDto { status, diagnostics, log_entries }`) for non-interactive
+  `classic-cli`, where `log_entries` is a `Vec<UserSettingsStartupLogEntryDto>` (`{ level, message }`
+  with frozen `StartupLogLevel` tokens `"info"` / `"warning"`; [ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md))
+- query core-owned validation limits, ordered `Vocabulary` option lists, and cross-platform
+  absolute-path validation (`user_settings_validation_metadata() -> UserSettingsValidationMetadataDto`
+  carrying `max_concurrent_scans_max` and `game_version_options` / `update_source_options` of
+  `UserSettingsOptionDto { token, label }`, plus `user_settings_is_absolute_path(path) -> bool`;
+  [ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md)) for
+  `classic-gui`'s `SettingsDialog` and `classic-cli`'s CLI11 parser (`classic-cli-bridge-lib`)
 - validate and commit a revision-anchored post-consent update
   (`user_settings_commit_update`, where `"missing"` authorizes bootstrap-with-update)
   or a one-shot non-interactive CLI flag write (`user_settings_commit_current`), both sharing
@@ -121,17 +129,23 @@ returns an executable request plus a read-only view of what it decided.
 
 ## `classic::config`
 
-The namespace exposes the two configuration entry points the native frontends
+The namespace exposes the three configuration entry points the native frontends
 call (consumer-driven bridge, ADR-0013,
-[ADR-0017](../adr/0017-single-installed-yaml-data-selector.md), and
-[ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md)):
+[ADR-0017](../adr/0017-single-installed-yaml-data-selector.md),
+[ADR-0020](../adr/0020-deepen-game-setup-and-fcx-config-checks.md), and
+[ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md)):
 
 - `locate_installation_root(executable_dir, working_dir) -> String` runs
   config's one shared
   [Installation Root search](classic-config-core.md#installation-root-location).
   An empty input means that input is unavailable; an empty result means no
-  Installation Root was found, and the caller owns its "CLASSIC Data not found"
-  message. The CLI and GUI both call it at startup.
+  Installation Root was found. The CLI and GUI both call it at startup.
+- `format_installation_root_not_found(app_name, executable_dir, working_dir) -> String`
+  delegates to `classic_config_core::InstallationRootNotFound::format_for_app`,
+  rendering the canonical "CLASSIC Data not found" message naming both search
+  starts (with empty inputs formatted as `(unavailable)`). `classic-cli` calls
+  it when `locate_installation_root` returns empty (`classic-gui` keeps its
+  non-fatal startup).
 - `load_help_popup_main(installation_root) -> Result<String>` delegates to
   `classic_config_core::load_installed_help_popup_main`, selecting
   `CLASSIC Main.yaml` with the same `Updated -> absent-only read-only Previous
@@ -507,18 +521,22 @@ with an empty string or zero.
 
 ### Display Content on the envelope
 
-The envelope also carries `display_lines`: what the run *says*, in Rust's words,
-for whichever payload the presence flags select. `scan_run_contract_execute`
-and `scan_run_pending_recovery_settle` both return this same envelope type, so
-one field covers the initial run, a settled run, and an abandoned run alike, and
-it is populated for a result, an infrastructure error, and a resume error
-equally. An abandoned run is an ordinary
+The envelope also carries `display_lines` and pre-projected `headline`: what the
+run *says*, in Rust's words, for whichever payload the presence flags select.
+`headline` is pre-projected by `classic_scan_presentation::format_headline`
+(compact single-row leading line with filename-shortened paths and leading
+sentence-casing, empty when no payload is present;
+[ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md)),
+so `classic-gui` displays it directly on its `QProgressBar` without stripping
+HTML markup. `scan_run_contract_execute` and `scan_run_pending_recovery_settle`
+both return this same envelope type, so one field pair covers the initial run, a
+settled run, and an abandoned run alike, and it is populated for a result, an
+infrastructure error, and a resume error equally. An abandoned run is an ordinary
 cancelled one, so it describes itself here like any other; a frontend never has
 to write the cancellation sentence. When `has_observer_delivery_failure` is
 true, `observer_delivery_failure_display_lines` carries the Rust-rendered
 warning matched to the caller's `ScanRunObserverFailurePolicy` (empty otherwise).
-A moved-from envelope leaves it empty, as it
-does every other field.
+A moved-from envelope leaves it empty, as it does every other field.
 
 Beside `display_lines`, the envelope carries `setup_display_lines`: FCX Mode
 setup Display Content rendered by `classic_scan_presentation::render_setup_result`
@@ -551,9 +569,12 @@ fields beside it stay the machine-facing contract — including
 stable error code is identity rather than prose.
 
 Each `ScanRunDisplayLine` carries a `ScanRunDisplaySeverity` — `Info`, `Notice`,
-`Warning`, `Failure`, or `Success` — and an ordered list of segments. Rust names
-no colour, no text attribute, and no widget; a frontend maps severity onto its
-own styling, or onto nothing.
+`Warning`, `Failure`, or `Success` — an ordered list of typed `segments`, and
+Rust's pre-projected full plain text `plain_text`
+(`classic_scan_presentation::DisplayLine::plain_text`, untruncated paths, exact
+casing, empty segment payloads skipped). Rust names no colour, no text
+attribute, and no widget; a frontend maps severity onto its own styling, or onto
+nothing.
 
 CXX cannot express a payload-carrying Rust enum, so each `ScanRunDisplaySegment`
 crosses flattened as a `ScanRunDisplaySegmentKind` tag plus three payload fields,
@@ -571,13 +592,14 @@ with the fields the kind does not use left empty:
 The taxonomy is fixed at six kinds for its first version, because each addition
 touches this DTO and every frontend renderer.
 
-A consuming frontend concatenates a line's segments in order and never reorders
-within a line. It may reorder, group, or omit whole lines. It must not re-label
-anything already carried in a `Label` segment, and must not re-decide a `Count`'s
-noun — print `count`, then `text`.
+A rich-text consuming frontend (`classic-gui`) concatenates a line's `segments`
+in order and never reorders within a line; a plain-text consumer (`classic-cli`)
+reads `line.plain_text` directly without re-flattening segments in C++. Any
+frontend may reorder, group, or omit whole lines, must not re-label anything
+already carried in a `Label` segment, and must not re-decide a `Count`'s noun —
+print `count`, then `text`.
 
-`classic-cli` consumes these today. See
-[`classic-scan-presentation.md`](classic-scan-presentation.md) for the Rust
+See [`classic-scan-presentation.md`](classic-scan-presentation.md) for the Rust
 owner of this content.
 
 ### The Local Ignore recovery prompt on the envelope
@@ -605,7 +627,9 @@ exported on the C++ bridge under the consumer-driven bridge rule because no C++ 
 Each `ScanRunRecoveryDecisionDescription` carries the
 `ScanRunLocalIgnoreRecoveryDecision` to hand back to
 `scan_run_pending_recovery_settle`, its Display Label, a `description` flattened
-exactly as any other segment list, and `available`.
+exactly as any other segment list, pre-projected `description_plain`
+(`classic_scan_presentation::format_segments_plain`, consumed directly by
+`classic-cli`), and `available`.
 
 **A frontend must not offer a decision whose `available` is false.** The fact
 travels on the decision rather than beside the prompt precisely so honouring it

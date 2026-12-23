@@ -50,7 +50,7 @@ Neither form is derived from the other. A mechanical transform turns `field_tran
 
 ### From [`classic-user-settings-core`](classic-user-settings-core.md)
 
-None of these five is rendered by a frontend, so no Display Label of theirs crosses the CXX bridge seam.
+The first five are document-state enums whose Display Labels do not cross the CXX bridge seam; `GameVersionSelection`, `UpdateSource`, and `StartupLogLevel` joined under [ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md) so selectable settings options and startup log levels are single-sourced in Rust and projected onto `classic::settings`.
 
 | Enum | Notes |
 | --- | --- |
@@ -59,6 +59,9 @@ None of these five is rendered by a frontend, so no Display Label of theirs cros
 | `DocumentClassification` | Three multi-word tokens (`newer_compatible`, `future_major`, `legacy_flat`). |
 | `CommitEligibility` | Two multi-word tokens (`requires_migration`, `blocked_untrusted`). |
 | `PreferenceOrigin` | Projected at more call sites than any other adopter, since every typed preference carries one. |
+| `GameVersionSelection` | Five variants (`auto`, `Original`, `NextGen`, `AnniversaryEdition`, `VR`; labels `Auto`, `Original`, `NextGen`, `AnniversaryEdition`, `VR`) projected via `classic::settings::user_settings_validation_metadata()`. |
+| `UpdateSource` | Two variants (`GitHub`, `Both`; labels `GitHub`, `Both`) projected via `classic::settings::user_settings_validation_metadata()`. |
+| `StartupLogLevel` | Two variants (`info`, `warning`; labels `Info`, `Warning`) projected onto `UserSettingsStartupLogEntryDto.level`. |
 
 `DocumentClassification` and `SourceLocation` are reachable exhaustively through public constructors, while `CommitEligibility` and `PreferenceOrigin` only exist inside an opened `UserSettings`; their exhaustive tests check the pure projection rule directly.
 
@@ -121,7 +124,7 @@ Three more the run crate owns outright, adopted so that scan-run presentation ha
 
 ### From [`classic-scangame-core`](classic-scangame-core.md)
 
-Six enums covering Game Setup Intake and FCX configuration issues, adopted so setup diagnostics and `CrashLogScanSetupResult` carry typed vocabulary values rather than raw strings. Every existing `as_str()` Vocabulary Token stays strictly frozen and byte-identical; `GameSetupIntakeStatus`, `GameSetupCheckState`, `GameSetupCheckKind`, and `GameSetupRequiredAction` replaced their inherent `as_str` methods with `Vocabulary::as_str`.
+Seven enums covering Game Setup Intake, **Game Setup Report** completion Display Content, and FCX configuration issues, adopted so setup diagnostics, completion summaries, and `CrashLogScanSetupResult` carry typed vocabulary values rather than raw strings. Every existing `as_str()` Vocabulary Token stays strictly frozen and byte-identical; `GameSetupIntakeStatus`, `GameSetupCheckState`, `GameSetupCheckKind`, and `GameSetupRequiredAction` replaced their inherent `as_str` methods with `Vocabulary::as_str`.
 
 | Enum | Notes |
 | --- | --- |
@@ -129,7 +132,8 @@ Six enums covering Game Setup Intake and FCX configuration issues, adopted so se
 | `GameSetupCheckState` | Six variants (`passed`, `failed`, `warning`, `skipped`, `unsupported`, `action_required`). Display Labels match the single-word tokens and expand `action_required` to `action required`. |
 | `GameSetupCheckKind` | Thirteen variants (`game_path` through `texture_dimensions`). Glossary-capitalized Display Labels preserve domain terms that cannot be derived mechanically: `Version Registry metadata`, `XSE loader`, `XSE version`, `XSE loader version`, `Address Library`, and `XSE script hashes`, alongside `texture dimensions`. |
 | `GameSetupRequiredAction` | Three variants (`choose_game_path`, `choose_documents_path`, `choose_game_version`). Display Labels: `choose game path`, `choose documents path`, `choose game version`. |
-| `GameSetupPathUpdateKind` | Two variants (`GameRoot` -> `game_root` / `game folder`, `DocsRoot` -> `docs_root` / `documents folder`). Replaces raw string path update kinds on `GameSetupPathUpdate` (re-exported directly on `CrashLogScanSetupResult` under [ADR-0031](../adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md)), while `classic::scangame` continues to project `.as_str()` byte-identically. |
+| `GameSetupPathUpdateKind` | Two variants (`GameRoot` -> `game_root` / `game folder`, `DocsRoot` -> `docs_root` / `documents folder`). Replaces raw string path update kinds on `GameSetupPathUpdate` (re-exported directly on `CrashLogScanSetupResult` under [ADR-0031](../adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md)). |
+| `GameSetupDisplaySeverity` | Five neutral severity hints (`info`, `notice`, `warning`, `failure`, `success`; labels `Info`, `Notice`, `Warning`, `Failure`, `Success`; exposes `display_label()`) carried on `GameSetupScanDisplayContent` and projected onto `classic::scangame::GameSetupScanReportDto::severity` ([ADR-0035](../adr/0035-centralize-display-projection-game-setup-and-settings-rules.md)). |
 | `IssueSeverity` | Three variants (`error`, `warning`, `info`). Display Labels equal their tokens (`error`, `warning`, `info`), matching ordinary lowercase prose for configuration issues; scan-run `ConfigIssue::severity` now carries this enum directly. |
 
 ### From [`classic-update-core`](classic-update-core.md)
