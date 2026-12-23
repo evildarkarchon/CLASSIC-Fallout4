@@ -154,6 +154,18 @@ void ScanSettingsWiringTests::game_files_worker_marks_required_actions_as_attent
              "GameFilesWorker should forward Rust-owned requires_attention without re-deriving it in C++");
     QVERIFY2(sourceText.contains(QStringLiteral("result.report_written")),
              "GameFilesWorker should forward Durable Publication report-write status to the GUI");
+    QVERIFY2(sourceText.contains(QStringLiteral("result.headline")) &&
+                 sourceText.contains(QStringLiteral("result.detail_lines")) &&
+                 sourceText.contains(QStringLiteral("result.report_body")),
+             "GameFilesWorker should project core-owned GameSetupScanDisplayContent fields");
+
+    const QString mainWindowPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../src/app/mainwindow.cpp");
+    QFile mainWindowFile(mainWindowPath);
+    QVERIFY2(mainWindowFile.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(QStringLiteral("Unable to read %1").arg(mainWindowPath)));
+    const QString mainWindowSource = QString::fromUtf8(mainWindowFile.readAll());
+    QVERIFY2(!mainWindowSource.contains(QStringLiteral("Game files scan completed:")),
+             "MainWindow must consume core-owned GameSetupScanDisplayContent headline instead of composing local completion prose");
 }
 
 void ScanSettingsWiringTests::game_files_worker_catches_non_standard_exceptions()

@@ -1426,73 +1426,77 @@ void MainWindow::onShowSettings()
 
 // ── Game Files Scan slots ──────────────────────────────────────────
 
-void MainWindow::onGameFilesScanFinished(const QString& output, bool requiresAttention, uint32_t totalChecks,
-                                         bool reportWritten, const QString& reportPath, const QString& reportFilename,
-                                         const QString& writeError)
+std::unique_ptr<QDialog> MainWindow::createGameSetupReportDialog(const GameSetupScanDisplayResult& result,
+                                                                 QWidget* parent)
+{
+    auto dialog = std::make_unique<QDialog>(parent);
+    dialog->setWindowTitle(QStringLiteral("Game Setup Report"));
+    dialog->resize(760, 560);
+
+    auto* layout = new QVBoxLayout(dialog.get());
+
+    QStringList headerLines;
+    if (!result.headline.isEmpty()) {
+        headerLines.push_back(result.headline);
+    }
+    headerLines.append(result.detailLines);
+    auto* headerLabel = new QLabel(headerLines.join(QLatin1Char('\n')), dialog.get());
+    headerLabel->setObjectName(QStringLiteral("gameSetupHeaderLabel"));
+    headerLabel->setWordWrap(true);
+    headerLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(headerLabel);
+
+    auto* reportView = new QPlainTextEdit(dialog.get());
+    reportView->setObjectName(QStringLiteral("gameSetupReportView"));
+    reportView->setReadOnly(true);
+    reportView->setPlainText(
+        result.reportBody.isEmpty() ? QStringLiteral("No report content available.") : result.reportBody);
+    layout->addWidget(reportView, 1);
+
+    auto* buttonRow = new QHBoxLayout();
+    buttonRow->addStretch();
+
+    if (result.reportWritten && !result.reportPath.isEmpty()) {
+        const QString reportPath = result.reportPath;
+        auto* btnOpenFolder = new QPushButton(QStringLiteral("Open Folder"), dialog.get());
+        btnOpenFolder->setObjectName(QStringLiteral("btnGameSetupOpenFolder"));
+        connect(btnOpenFolder, &QPushButton::clicked, dialog.get(), [reportPath]() {
+            const QFileInfo info(reportPath);
+            QDesktopServices::openUrl(QUrl::fromLocalFile(info.absolutePath()));
+        });
+        buttonRow->addWidget(btnOpenFolder);
+
+        auto* btnOpenReport = new QPushButton(QStringLiteral("Open Report"), dialog.get());
+        btnOpenReport->setObjectName(QStringLiteral("btnGameSetupOpenReport"));
+        connect(btnOpenReport, &QPushButton::clicked, dialog.get(), [reportPath]() {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(reportPath));
+        });
+        buttonRow->addWidget(btnOpenReport);
+    }
+
+    auto* btnClose = new QPushButton(QStringLiteral("Close"), dialog.get());
+    btnClose->setObjectName(QStringLiteral("btnGameSetupClose"));
+    btnClose->setDefault(true);
+    connect(btnClose, &QPushButton::clicked, dialog.get(), &QDialog::accept);
+    buttonRow->addWidget(btnClose);
+
+    layout->addLayout(buttonRow);
+    return dialog;
+}
+
+void MainWindow::onGameFilesScanFinished(const GameSetupScanDisplayResult& result)
 {
     m_btnScanGameFiles->setEnabled(true);
     m_btnScanGameFiles->setText(QStringLiteral("SCAN GAME FILES"));
     m_progressBar->setRange(0, 100);
     m_progressBar->setValue(0);
 
-    QString statusMsg = QStringLiteral("Game files scan completed: %1 checks").arg(totalChecks);
-    if (requiresAttention) {
-        statusMsg += QStringLiteral(" (issues found)");
-    }
-    if (reportWritten && !reportFilename.isEmpty()) {
-        statusMsg += QStringLiteral(" - %1").arg(reportFilename);
-    }
-    setStatusMessage(statusMsg);
+    setStatusMessage(result.headline);
 
     // Game Setup Reports are displayed directly in their own completion dialog rather than
     // routed into the Crash Log Autoscan Report Results tab (ADR-0025).
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Game Setup Report"));
-    dialog.resize(760, 560);
-
-    auto* layout = new QVBoxLayout(&dialog);
-
-    QString headerText = statusMsg;
-    if (reportWritten && !reportPath.isEmpty()) {
-        headerText += QStringLiteral("\nSaved to: %1").arg(QDir::toNativeSeparators(reportPath));
-    } else if (!writeError.isEmpty()) {
-        headerText += QStringLiteral("\nCould not save report: %1").arg(writeError);
-    }
-    auto* headerLabel = new QLabel(headerText, &dialog);
-    headerLabel->setWordWrap(true);
-    headerLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(headerLabel);
-
-    auto* reportView = new QPlainTextEdit(&dialog);
-    reportView->setReadOnly(true);
-    reportView->setPlainText(output.isEmpty() ? QStringLiteral("No report content available.") : output);
-    layout->addWidget(reportView, 1);
-
-    auto* buttonRow = new QHBoxLayout();
-    buttonRow->addStretch();
-
-    if (reportWritten && !reportPath.isEmpty()) {
-        auto* btnOpenFolder = new QPushButton(QStringLiteral("Open Folder"), &dialog);
-        connect(btnOpenFolder, &QPushButton::clicked, &dialog, [reportPath]() {
-            const QFileInfo info(reportPath);
-            QDesktopServices::openUrl(QUrl::fromLocalFile(info.absolutePath()));
-        });
-        buttonRow->addWidget(btnOpenFolder);
-
-        auto* btnOpenReport = new QPushButton(QStringLiteral("Open Report"), &dialog);
-        connect(btnOpenReport, &QPushButton::clicked, &dialog, [reportPath]() {
-            QDesktopServices::openUrl(QUrl::fromLocalFile(reportPath));
-        });
-        buttonRow->addWidget(btnOpenReport);
-    }
-
-    auto* btnClose = new QPushButton(QStringLiteral("Close"), &dialog);
-    btnClose->setDefault(true);
-    connect(btnClose, &QPushButton::clicked, &dialog, &QDialog::accept);
-    buttonRow->addWidget(btnClose);
-
-    layout->addLayout(buttonRow);
-    dialog.exec();
+    auto dialog = createGameSetupReportDialog(result, this);
+    dialog->exec();
 }
 
 void MainWindow::onGameFilesScanError(const QString& message)

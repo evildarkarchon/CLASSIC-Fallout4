@@ -217,7 +217,7 @@ impl App {
             Overlay::PapyrusMonitor => ("Papyrus Monitor", self.papyrus_monitor_overlay_text()),
             Overlay::GameSetupReport => (
                 "Game Setup Report",
-                self.game_setup_report_overlay_text().into(),
+                self.game_setup_report_overlay_text(),
             ),
             Overlay::ConfirmRemoveBackup(backup_type) => {
                 let text = format!(
@@ -259,14 +259,37 @@ impl App {
         frame.render_widget(paragraph, overlay_area);
     }
 
-    fn game_setup_report_overlay_text(&self) -> String {
+    fn game_setup_report_overlay_text(&self) -> Text<'static> {
         match &self.game_setup_report_overlay {
-            Some(report) => format!(
-                "Saved to: {}\n\n{}\n\nUp/Down/PgUp/PgDn: Scroll  •  Esc/Enter: Close",
-                report.path.display(),
-                report.content.trim_end()
-            ),
-            None => "No Game Setup Report available.\n\nPress Esc to close".to_string(),
+            Some(display) => {
+                let mut lines = Vec::new();
+                lines.push(
+                    Line::from(display.headline.clone()).style(
+                        Style::default()
+                            .fg(theme::game_setup_severity_color(display.severity))
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                );
+                for detail in &display.detail_lines {
+                    lines.push(Line::from(detail.clone()));
+                }
+                lines.push(Line::from(""));
+                let body = display.report_body.trim_end();
+                if body.is_empty() {
+                    lines.push(Line::from("No report content available."));
+                } else {
+                    for body_line in body.lines() {
+                        lines.push(Line::from(body_line.to_string()));
+                    }
+                }
+                lines.push(Line::from(""));
+                lines.push(
+                    Line::from("Up/Down/PgUp/PgDn: Scroll  •  Esc/Enter: Close")
+                        .style(Style::default().fg(theme::TEXT_MUTED)),
+                );
+                Text::from(lines)
+            }
+            None => Text::from("No Game Setup Report available.\n\nPress Esc to close"),
         }
     }
 

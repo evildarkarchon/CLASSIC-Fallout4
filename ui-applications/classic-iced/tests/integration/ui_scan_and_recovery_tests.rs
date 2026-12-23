@@ -20,8 +20,9 @@ use classic_scan_presentation::{
     DisplayLine, DisplaySegment, DisplaySeverity, RecoveryDecisionDescription, RecoveryPrompt,
 };
 use classic_scangame_core::{
-    GameSetupIntakeResult, GameSetupIntakeStatus, GameSetupPathUpdate, GameSetupPathUpdateKind,
-    GameSetupResolvedPaths, GameSetupVersionFacts,
+    GameSetupDisplaySeverity, GameSetupIntakeResult, GameSetupIntakeStatus, GameSetupPathUpdate,
+    GameSetupPathUpdateKind, GameSetupResolvedPaths, GameSetupScanDisplayContent,
+    GameSetupVersionFacts,
 };
 use classic_scanlog_core::scan_run::contract::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRunStatus, Event,
@@ -426,4 +427,163 @@ fn unified_game_setup_intake_modal_renders_proposals_xse_hint_and_emits_atomic_s
             docs_root: docs_dir.display().to_string(),
         }]
     );
+}
+
+#[test]
+fn game_setup_summary_modal_renders_saved_and_write_failure_display_content() {
+    let (_temp, mut app) = new_bootstrapped_app();
+    let report_path =
+        PathBuf::from(r"C:\CLASSIC\Game Setup Reports\GameFiles-2026-04-15-09-30-45.md");
+    let saved_display = GameSetupScanDisplayContent {
+        severity: GameSetupDisplaySeverity::Success,
+        status: GameSetupIntakeStatus::Ready,
+        status_label: "ready",
+        requires_attention: false,
+        total_checks: 3,
+        passed_checks: 2,
+        warning_checks: 1,
+        failed_checks: 0,
+        action_required_checks: 0,
+        skipped_checks: 0,
+        unsupported_checks: 0,
+        headline: "Game Setup scan completed: 3 checks — GameFiles-2026-04-15-09-30-45.md"
+            .to_string(),
+        detail_lines: vec![
+            "Status: ready".to_string(),
+            "Checks: 3 total (2 passed, 1 warning, 0 failed)".to_string(),
+            format!("Saved to: {}", report_path.display()),
+        ],
+        report_written: true,
+        report_path: Some(report_path.clone()),
+        report_filename: Some("GameFiles-2026-04-15-09-30-45.md".to_string()),
+        write_error: None,
+        report_body: "Game Setup Intake: Fallout4 (ready)\n[passed] game_path: ok\n".to_string(),
+    };
+
+    app.reduce(Message::Scan(scan::Message::GameFilesScanFinished(
+        saved_display.clone(),
+    )));
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::GameSetupSummary(_))
+    ));
+    assert_eq!(app.shell.bottom_status_text, saved_display.headline);
+
+    let copy_effects = interact_and_reduce(&mut app, |sim| {
+        assert!(sim.find("Game Setup Report").is_ok());
+        assert!(sim.find(saved_display.headline.as_str()).is_ok());
+        assert!(sim.find("Status: ready").is_ok());
+        assert!(
+            sim.find("Checks: 3 total (2 passed, 1 warning, 0 failed)")
+                .is_ok()
+        );
+        assert!(sim.find(report_path.display().to_string()).is_ok());
+        assert!(sim.find("Game Setup Intake: Fallout4 (ready)").is_ok());
+        assert!(sim.find("Copy Summary").is_ok());
+        assert!(sim.find("Open Folder").is_ok());
+        assert!(sim.find("Open Report").is_ok());
+        assert!(sim.find("Copy Path").is_ok());
+        sim.click("Copy Summary")
+            .expect("Copy Summary must be clickable");
+    });
+    assert!(copy_effects.iter().any(|e| matches!(
+        e,
+        Effect::WriteClipboard { label, text, .. }
+            if label == "Summary"
+                && text.contains(&saved_display.headline)
+                && text.contains("[passed] game_path: ok")
+    )));
+
+    let copy_path_effects = interact_and_reduce(&mut app, |sim| {
+        sim.click("Copy Path")
+            .expect("Copy Path must be clickable when report was written");
+    });
+    assert!(copy_path_effects.iter().any(|e| matches!(
+        e,
+        Effect::WriteClipboard { label, text, .. }
+            if label == "Path" && text == &report_path.display().to_string()
+    )));
+
+    let open_path_link_effects = interact_and_reduce(&mut app, |sim| {
+        sim.click(report_path.display().to_string())
+            .expect("Clickable report path link must open report");
+    });
+    assert_eq!(
+        open_path_link_effects,
+        vec![Effect::OpenPath(report_path.clone())]
+    );
+
+    let open_folder_effects = interact_and_reduce(&mut app, |sim| {
+        sim.click("Open Folder")
+            .expect("Open Folder must be clickable when report was written");
+    });
+    assert_eq!(
+        open_folder_effects,
+        vec![Effect::RevealPath(report_path.clone())]
+    );
+
+    let open_report_effects = interact_and_reduce(&mut app, |sim| {
+        sim.click("Open Report")
+            .expect("Open Report must be clickable when report was written");
+    });
+    assert_eq!(
+        open_report_effects,
+        vec![Effect::OpenPath(report_path.clone())]
+    );
+
+    // Dismissing leaves "View Game Setup Report" pill available without touching ScanSummaryData.
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("Close").expect("Close must be clickable");
+    });
+    assert!(app.active_modal.is_none());
+    assert!(app.scan.latest_scan_summary().is_none());
+    interact_and_reduce(&mut app, |sim| {
+        sim.click("View Game Setup Report")
+            .expect("View Game Setup Report pill must reopen GameSetupSummary");
+    });
+    assert!(matches!(
+        app.active_modal,
+        Some(ActiveModal::GameSetupSummary(_))
+    ));
+
+    // Write-failure outcome still renders detail_lines, write_error notice, and report_body,
+    // while omitting Open Folder / Open Report / Copy Path actions.
+    let failed_write_display = GameSetupScanDisplayContent {
+        severity: GameSetupDisplaySeverity::Warning,
+        status: GameSetupIntakeStatus::Ready,
+        status_label: "ready",
+        requires_attention: false,
+        total_checks: 1,
+        passed_checks: 1,
+        warning_checks: 0,
+        failed_checks: 0,
+        action_required_checks: 0,
+        skipped_checks: 0,
+        unsupported_checks: 0,
+        headline: "Game Setup scan completed: 1 check — report not saved".to_string(),
+        detail_lines: vec![
+            "Status: ready".to_string(),
+            "Checks: 1 total (1 passed, 0 warnings, 0 failed)".to_string(),
+            "Could not save report: disk is read-only".to_string(),
+        ],
+        report_written: false,
+        report_path: None,
+        report_filename: None,
+        write_error: Some("disk is read-only".to_string()),
+        report_body: "Game Setup Intake: Fallout4 (ready)\n[passed] game_path: preserved\n"
+            .to_string(),
+    };
+    app.reduce(Message::Scan(scan::Message::GameFilesScanFinished(
+        failed_write_display.clone(),
+    )));
+    {
+        let mut sim = build_simulator(&app);
+        assert!(sim.find(failed_write_display.headline.as_str()).is_ok());
+        assert!(sim.find("Could not save report: disk is read-only").is_ok());
+        assert!(sim.find("[passed] game_path: preserved").is_ok());
+        assert!(sim.find("Copy Summary").is_ok());
+        assert!(sim.find("Open Folder").is_err());
+        assert!(sim.find("Open Report").is_err());
+        assert!(sim.find("Copy Path").is_err());
+    }
 }

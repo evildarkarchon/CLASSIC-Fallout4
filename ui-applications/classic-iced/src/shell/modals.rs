@@ -9,7 +9,8 @@ use classic_resource_core::BackupType;
 use classic_scan_presentation::{DisplayLine, RecoveryPrompt};
 use classic_scangame_core::{
     GameSetupIntakeResult, GameSetupPathUpdateKind, GameSetupRequiredAction,
-    game_setup_xse_loader_name, game_setup_xse_name, validate_game_setup_paths,
+    GameSetupScanDisplayContent, game_setup_xse_loader_name, game_setup_xse_name,
+    validate_game_setup_paths,
 };
 use classic_shared_core::GameId;
 use classic_update_core::YamlDataUpdateApproval;
@@ -22,8 +23,8 @@ use crate::shell::state::Workspace;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModalTier {
     /// Informational modal (`Help`, `About`, `Degraded Settings Diagnostics`, `Scan Summary`,
-    /// `Backups Folder Unavailable`): dismissible via both `Escape` and clicking the dimmed
-    /// backdrop.
+    /// `Game Setup Summary`, `Backups Folder Unavailable`): dismissible via both `Escape` and
+    /// clicking the dimmed backdrop.
     Informational,
     /// Decision / confirmation modal (`Local Ignore Recovery`, `Game Setup Intake`,
     /// `Dirty Settings Guard`, `Cancel Scan & Exit`, destructive confirmations): backdrop click
@@ -40,8 +41,8 @@ pub enum HelpModalContent {
     Error(String),
 }
 
-/// Retained terminal scan summary rendered both in the `Scan Summary` modal and via the bottom
-/// bar's clickable `View Scan Summary` pill.
+/// Retained terminal **Crash Log Scan Run** summary rendered both in the `Scan Summary` modal
+/// and via the bottom bar's clickable `View Scan Summary` pill.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanSummaryData {
     pub title: String,
@@ -50,9 +51,6 @@ pub struct ScanSummaryData {
     /// True when **Autoscan Reports** were produced and can be opened in the `Results` workspace.
     pub has_reports: bool,
     pub report_paths: Vec<PathBuf>,
-    /// Optional standalone report file (such as a **Game Setup Report**) opened directly rather
-    /// than routed to the `Results` workspace.
-    pub open_file_path: Option<PathBuf>,
 }
 
 /// Deferred navigation or window-close target held while the `Dirty Settings Guard` Decision
@@ -241,6 +239,7 @@ pub enum ActiveModal {
     DegradedSettingsDiagnostics,
     BackupsFolderUnavailable,
     ScanSummary(ScanSummaryData),
+    GameSetupSummary(GameSetupScanDisplayContent),
     LocalIgnoreRecovery(LocalIgnoreRecoveryModalData),
     GameSetupIntake(GameSetupIntakeModalState),
     DirtySettingsGuard {
@@ -264,7 +263,8 @@ impl ActiveModal {
             | Self::About
             | Self::DegradedSettingsDiagnostics
             | Self::BackupsFolderUnavailable
-            | Self::ScanSummary(_) => ModalTier::Informational,
+            | Self::ScanSummary(_)
+            | Self::GameSetupSummary(_) => ModalTier::Informational,
             Self::LocalIgnoreRecovery(_)
             | Self::GameSetupIntake(_)
             | Self::DirtySettingsGuard { .. }

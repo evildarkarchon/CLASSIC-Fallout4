@@ -10,7 +10,9 @@ use classic_scan_launch::{
 use classic_scan_presentation::{
     DisplaySeverity, PendingRecoveryWithPrompt, ScanProgressTracker, take_pending_recovery,
 };
-use classic_scangame_core::{WrittenGameSetupReport, run_game_setup_scan_and_write_report};
+use classic_scangame_core::{
+    GameSetupDisplaySeverity, GameSetupScanDisplayContent, run_game_setup_scan_and_write_report,
+};
 use classic_scanlog_core::scan_run::contract::{
     self as scan_run_contract, Cancellation, Event as ScanRunEvent, InfrastructureError,
     LocalIgnoreRecoveryDecision, ObserverDeliveryFailure, ObserverFailurePolicy, ResumeError,
@@ -332,7 +334,7 @@ pub enum AsyncMessage {
     BackupComplete(String),
     BackupError(String),
     HelpPopupLoaded(Option<String>),
-    GameFilesScanFinished(Result<WrittenGameSetupReport, String>),
+    GameFilesScanFinished(Box<GameSetupScanDisplayContent>),
     /// Live lifecycle/telemetry event emitted by the active Papyrus Monitor polling task.
     ///
     /// Tagged with `session_id` so stale events queued from a just-closed session are ignored.
@@ -382,8 +384,9 @@ pub struct App {
     pub help_scroll: u16,
     /// Cached `CLASSIC_Interface.help_popup_main` text loaded from Installed YAML Data.
     pub help_popup_main: Option<String>,
-    /// Most recent written **Game Setup Report** displayed in `Overlay::GameSetupReport`.
-    pub game_setup_report_overlay: Option<WrittenGameSetupReport>,
+    /// Most recent **Game Setup Report** completion Display Content displayed in
+    /// `Overlay::GameSetupReport` (preserved even when report persistence fails).
+    pub game_setup_report_overlay: Option<GameSetupScanDisplayContent>,
     /// Scroll offset for `Overlay::GameSetupReport`.
     pub game_setup_report_scroll: u16,
     /// Scroll offset for the recovery overlay, so long diagnostics stay reachable on any terminal.
@@ -686,37 +689,25 @@ impl App {
                     self.help_popup_main = text;
                 }
             }
-            AsyncMessage::GameFilesScanFinished(outcome) => {
+            AsyncMessage::GameFilesScanFinished(display) => {
                 self.scan_in_progress = false;
-                match outcome {
-                    Ok(written) => {
-                        self.reset_scan_progress(100.0);
-                        self.scan_status = if written.requires_attention {
-                            format!(
-                                "Game files scan completed: {} checks (issues found) — {}",
-                                written.total_checks, written.filename
-                            )
-                        } else {
-                            format!(
-                                "Game files scan completed: {} checks — {}",
-                                written.total_checks, written.filename
-                            )
-                        };
-                        self.status_clear_at =
-                            Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
-                        // Game Setup Reports are displayed in their dedicated overlay rather than
-                        // routed into the Autoscan Report Catalog / Results tab (ADR-0025).
-                        self.game_setup_report_overlay = Some(written);
-                        self.game_setup_report_scroll = 0;
-                        self.active_overlay = Some(Overlay::GameSetupReport);
-                    }
-                    Err(error) => {
-                        self.reset_scan_progress(0.0);
-                        self.scan_status = format!("Game files scan failed: {error}");
-                        self.status_clear_at =
-                            Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
-                    }
-                }
+                let progress = if display.severity == GameSetupDisplaySeverity::Failure {
+                    0.0
+                } else {
+                    100.0
+                };
+                self.reset_scan_progress(progress);
+                self.set_scan_status(
+                    display.headline.clone(),
+                    game_setup_to_display_severity(display.severity),
+                );
+                self.status_clear_at =
+                    Some(Instant::now() + Duration::from_secs(STATUS_CLEAR_SECONDS));
+                // Game Setup Reports are displayed in their dedicated overlay rather than
+                // routed into the Autoscan Report Catalog / Results tab (ADR-0025).
+                self.game_setup_report_overlay = Some(*display);
+                self.game_setup_report_scroll = 0;
+                self.active_overlay = Some(Overlay::GameSetupReport);
             }
             AsyncMessage::PapyrusPollEvent { session_id, event } => {
                 self.apply_papyrus_poll_event(session_id, event);
@@ -1174,8 +1165,9 @@ impl App {
         });
     }
 
-    /// Runs Game Setup Intake and writes its canonical `GameFiles-*-AUTOSCAN.md` report into
-    /// `<Installation Root>/Crash Logs` on the shared Rust runtime.
+    /// Runs Game Setup Intake, texture compliance scanning, and writes the canonical
+    /// `GameFiles-YYYY-MM-DD-HH-MM-SS.md` report into `<Installation Root>/Game Setup Reports`
+    /// on the shared Rust runtime.
     pub fn start_game_files_scan(&mut self) {
         if self.scan_in_progress {
             self.scan_status = "A scan is already in progress".to_string();
@@ -1198,12 +1190,11 @@ impl App {
 
         let tx = self.async_tx.clone();
         get_runtime().spawn(async move {
-            let outcome = run_game_setup_scan_and_write_report(&classic_root, game_setup)
+            let display = run_game_setup_scan_and_write_report(&classic_root, game_setup)
                 .await
-                .report
-                .map_err(|error| error.to_string());
+                .display_content();
 
-            let _ = tx.send(AsyncMessage::GameFilesScanFinished(outcome));
+            let _ = tx.send(AsyncMessage::GameFilesScanFinished(Box::new(display)));
         });
     }
 
@@ -1407,7 +1398,7 @@ impl App {
         self.scan_status = status;
     }
 
-    /// Returns the severity core gave the status row, if a Crash Log Scan Run is what wrote it.
+    /// Returns the severity core gave the status row, if a scan outcome is what wrote it.
     ///
     /// `None` once anything else has written `scan_status`, which is the whole point of storing the
     /// text alongside: an unrelated message inherits no colour from the run before it.
@@ -1536,6 +1527,18 @@ fn format_update_diagnostics(
         || "User Settings update was rejected".to_string(),
         |diagnostic| format!("User Settings update rejected: {}", diagnostic.message()),
     )
+}
+
+/// Maps `classic-scangame-core`'s [`GameSetupDisplaySeverity`] onto `DisplaySeverity`
+/// so the shared status row highlights Game Setup completion outcomes consistently.
+const fn game_setup_to_display_severity(severity: GameSetupDisplaySeverity) -> DisplaySeverity {
+    match severity {
+        GameSetupDisplaySeverity::Info => DisplaySeverity::Info,
+        GameSetupDisplaySeverity::Notice => DisplaySeverity::Notice,
+        GameSetupDisplaySeverity::Warning => DisplaySeverity::Warning,
+        GameSetupDisplaySeverity::Failure => DisplaySeverity::Failure,
+        GameSetupDisplaySeverity::Success => DisplaySeverity::Success,
+    }
 }
 
 #[cfg(test)]

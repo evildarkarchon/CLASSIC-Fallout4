@@ -1,4 +1,5 @@
 use classic_scan_presentation::DisplaySeverity;
+use classic_scangame_core::GameSetupDisplaySeverity;
 use ratatui::style::Color;
 
 pub const BG_PRIMARY: Color = Color::Rgb(30, 30, 30);
@@ -40,5 +41,16 @@ pub const fn severity_color(severity: DisplaySeverity) -> Color {
         DisplaySeverity::Warning => WARNING,
         DisplaySeverity::Failure => ERROR,
         DisplaySeverity::Success => SUCCESS_TEXT,
+    }
+}
+
+/// Maps `classic-scangame-core`'s [`GameSetupDisplaySeverity`] onto this frontend's palette.
+pub const fn game_setup_severity_color(severity: GameSetupDisplaySeverity) -> Color {
+    match severity {
+        GameSetupDisplaySeverity::Info => TEXT_PRIMARY,
+        GameSetupDisplaySeverity::Notice => NOTICE,
+        GameSetupDisplaySeverity::Warning => WARNING,
+        GameSetupDisplaySeverity::Failure => ERROR,
+        GameSetupDisplaySeverity::Success => SUCCESS_TEXT,
     }
 }

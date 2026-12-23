@@ -1,11 +1,12 @@
 #pragma once
 
+#include "workers/gamefilesworker.h"
+
 #include <QObject>
 #include <QString>
 
 class SignalHub;
 class ThreadManager;
-class GameFilesWorker;
 
 /// Controller that orchestrates Game Setup Intake and canonical Game Setup Report publishing.
 ///
@@ -27,13 +28,11 @@ public:
 signals:
     void scanStarted();
     void scanProgress(float percent, const QString& status);
-    void scanFinished(const QString& output, bool requiresAttention, uint32_t totalChecks, bool reportWritten,
-                      const QString& reportPath, const QString& reportFilename, const QString& writeError);
+    void scanFinished(const GameSetupScanDisplayResult& result);
     void scanError(const QString& message);
 
 private slots:
-    void onWorkerFinished(const QString& output, bool requiresAttention, uint32_t totalChecks, bool reportWritten,
-                          const QString& reportPath, const QString& reportFilename, const QString& writeError);
+    void onWorkerFinished(const GameSetupScanDisplayResult& result);
     void onWorkerError(const QString& message);
 
 private:

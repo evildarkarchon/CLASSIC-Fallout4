@@ -2,8 +2,11 @@
 
 #include "core/guiusersettings.h"
 #include "widgets/adaptiveprogressbar.h"
+#include "workers/gamefilesworker.h"
 #include "workers/scanrunpresentation.h"
 #include <cstdint>
+#include <memory>
+#include <QDialog>
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QLineEdit>
@@ -44,6 +47,10 @@ public:
     void setStatusMessage(const QString& message);
     /// Overrides the Papyrus Monitor worker poll cadence (used by GUI tests for fast polling).
     void setPapyrusPollIntervalMs(int intervalMs);
+    /// Builds the Game Setup Report completion dialog from core-owned Display Content
+    /// without running a modal event loop (used by `onGameFilesScanFinished` and Qt tests).
+    static std::unique_ptr<QDialog> createGameSetupReportDialog(const GameSetupScanDisplayResult& result,
+                                                                QWidget* parent = nullptr);
 
 private:
     void setupUi();
@@ -123,9 +130,7 @@ private slots:
     /// Retains the worker-owned run snapshot after the worker thread terminates.
     void onScanInstalledYamlDataResolved(const classic::gui::ScanRunInstalledYamlDataPresentation& installedYamlData);
     void onShowSettings();
-    void onGameFilesScanFinished(const QString& output, bool requiresAttention, uint32_t totalChecks,
-                                 bool reportWritten, const QString& reportPath, const QString& reportFilename,
-                                 const QString& writeError);
+    void onGameFilesScanFinished(const GameSetupScanDisplayResult& result);
     void onGameFilesScanError(const QString& message);
     void onBackupCompleted(const QString& message);
     void onBackupError(const QString& error);

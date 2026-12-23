@@ -2,8 +2,9 @@ use std::path::PathBuf;
 
 use classic_scan_presentation::render_local_ignore_recovery;
 use classic_scangame_core::{
-    GameSetupIntakeResult, GameSetupIntakeStatus, GameSetupPathUpdate, GameSetupPathUpdateKind,
-    GameSetupResolvedPaths, GameSetupVersionFacts,
+    GameSetupDisplaySeverity, GameSetupIntakeResult, GameSetupIntakeStatus, GameSetupPathUpdate,
+    GameSetupPathUpdateKind, GameSetupResolvedPaths, GameSetupScanDisplayContent,
+    GameSetupVersionFacts,
 };
 use classic_shared_core::GameId;
 use classic_user_settings_core::prepare_interactive_startup;
@@ -25,7 +26,29 @@ fn informational_modals_dismiss_on_backdrop_and_decision_modals_do_not() {
         lines: Vec::new(),
         has_reports: false,
         report_paths: Vec::new(),
-        open_file_path: None,
+    });
+    let game_setup_summary = ActiveModal::GameSetupSummary(GameSetupScanDisplayContent {
+        severity: GameSetupDisplaySeverity::Success,
+        status: GameSetupIntakeStatus::Ready,
+        status_label: "ready",
+        requires_attention: false,
+        total_checks: 1,
+        passed_checks: 1,
+        warning_checks: 0,
+        failed_checks: 0,
+        action_required_checks: 0,
+        skipped_checks: 0,
+        unsupported_checks: 0,
+        headline: "Game Setup scan completed: 1 check — GameFiles-2026-04-15-09-30-45.md"
+            .to_string(),
+        detail_lines: vec!["Status: ready".to_string()],
+        report_written: true,
+        report_path: Some(PathBuf::from(
+            r"C:\CLASSIC\Game Setup Reports\GameFiles-2026-04-15-09-30-45.md",
+        )),
+        report_filename: Some("GameFiles-2026-04-15-09-30-45.md".to_string()),
+        write_error: None,
+        report_body: "Game Setup Intake: Fallout4 (ready)\n".to_string(),
     });
     let recovery = ActiveModal::LocalIgnoreRecovery(LocalIgnoreRecoveryModalData {
         prompt: render_local_ignore_recovery(None, Some(2)),
@@ -56,6 +79,9 @@ fn informational_modals_dismiss_on_backdrop_and_decision_modals_do_not() {
 
     assert_eq!(summary.tier(), ModalTier::Informational);
     assert!(summary.dismisses_on_backdrop());
+
+    assert_eq!(game_setup_summary.tier(), ModalTier::Informational);
+    assert!(game_setup_summary.dismisses_on_backdrop());
 
     assert_eq!(recovery.tier(), ModalTier::Decision);
     assert!(!recovery.dismisses_on_backdrop());

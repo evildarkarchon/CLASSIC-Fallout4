@@ -440,6 +440,21 @@ fn run_game_setup_scan_and_write_report_panic_returns_in_memory_fatal_error_with
             .contains("Game Setup Intake: Fallout4VR (fatal_error)")
     );
 
+    let display = outcome.display_content();
+    assert_eq!(display.severity, crate::GameSetupDisplaySeverity::Failure);
+    assert_eq!(display.status, GameSetupIntakeStatus::FatalError);
+    assert_eq!(display.status_label, "fatal error");
+    assert!(
+        display
+            .headline
+            .starts_with("Game Setup scan failed: Game Setup scan task panicked:"),
+        "unexpected panic display headline: {}",
+        display.headline
+    );
+    assert!(display.headline.contains("simulated worker panic"));
+    assert_eq!(display.report_body, outcome.intake.rendered_report);
+    assert!(!display.report_written);
+
     let err = outcome
         .report
         .expect_err("panicked worker must return Err(GameSetupReportError::TaskPanicked)");
