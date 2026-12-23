@@ -980,3 +980,44 @@ TEST_CASE("CXX user_settings_prepare_interactive_startup runs migration before b
         REQUIRE(std::string(outcome.snapshot.revision) == "missing");
     }
 }
+
+// ── user-settings.validation ────────────────────────────────────────────────
+
+TEST_CASE("CXX user_settings_validation_metadata and user_settings_is_absolute_path expose core rules",
+          "[bridge][user-settings][validation]") {
+    const auto metadata = settings::user_settings_validation_metadata();
+    REQUIRE(metadata.max_concurrent_scans_max == 32u);
+
+    std::vector<std::pair<std::string, std::string>> game_versions;
+    for (const auto& option : metadata.game_version_options) {
+        game_versions.emplace_back(std::string(option.token), std::string(option.label));
+    }
+    REQUIRE(game_versions == std::vector<std::pair<std::string, std::string>>{
+                                 {"auto", "Auto"},
+                                 {"Original", "Original"},
+                                 {"NextGen", "NextGen"},
+                                 {"AnniversaryEdition", "AnniversaryEdition"},
+                                 {"VR", "VR"},
+                             });
+
+    std::vector<std::pair<std::string, std::string>> update_sources;
+    for (const auto& option : metadata.update_source_options) {
+        update_sources.emplace_back(std::string(option.token), std::string(option.label));
+    }
+    REQUIRE(update_sources == std::vector<std::pair<std::string, std::string>>{
+                                  {"GitHub", "GitHub"},
+                                  {"Both", "Both"},
+                              });
+
+    REQUIRE(settings::user_settings_is_absolute_path("C:\\CLASSIC\\Unsolved"));
+    REQUIRE(settings::user_settings_is_absolute_path("D:/CLASSIC/Unsolved"));
+    REQUIRE(settings::user_settings_is_absolute_path("\\\\server\\share\\Unsolved"));
+    REQUIRE(settings::user_settings_is_absolute_path(
+        "/home/deck/.local/share/Steam/steamapps/compatdata/377160/pfx/drive_c/Unsolved"));
+
+    REQUIRE_FALSE(settings::user_settings_is_absolute_path(""));
+    REQUIRE_FALSE(settings::user_settings_is_absolute_path("   "));
+    REQUIRE_FALSE(settings::user_settings_is_absolute_path("relative/unsolved"));
+    REQUIRE_FALSE(settings::user_settings_is_absolute_path("C:relative/unsolved"));
+    REQUIRE_FALSE(settings::user_settings_is_absolute_path("\\rooted\\without\\drive"));
+}

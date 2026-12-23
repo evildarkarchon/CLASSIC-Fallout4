@@ -1,12 +1,14 @@
 use std::fs::FileTimes;
 use std::time::{Duration, SystemTime};
 
-use classic_user_settings_core::{UserSettings, prepare_interactive_startup};
+use classic_user_settings_core::{
+    ICED_RESULTS_LIST_WIDTH_PERCENT_MAX, ICED_RESULTS_LIST_WIDTH_PERCENT_MIN,
+    ICED_RESULTS_ZOOM_PERCENT_MAX, ICED_RESULTS_ZOOM_PERCENT_MIN, UserSettings,
+    prepare_interactive_startup,
+};
 use tempfile::TempDir;
 
-use crate::widgets::split_pane::{
-    DEFAULT_SPLIT_WIDTH_PERCENT, MAX_SPLIT_WIDTH_PERCENT, MIN_SPLIT_WIDTH_PERCENT,
-};
+use crate::widgets::split_pane::DEFAULT_SPLIT_WIDTH_PERCENT;
 
 use super::*;
 
@@ -256,34 +258,34 @@ fn zoom_and_split_clamping_and_close_persistence_eligibility() {
     for _ in 0..5 {
         assert_eq!(ws.reduce(Message::ZoomOut, on_results), Outcome::empty());
     }
-    assert_eq!(ws.zoom_percent, MIN_RESULTS_ZOOM_PERCENT);
+    assert_eq!(ws.zoom_percent, ICED_RESULTS_ZOOM_PERCENT_MIN);
     for _ in 0..20 {
         assert_eq!(ws.reduce(Message::ZoomIn, on_results), Outcome::empty());
     }
-    assert_eq!(ws.zoom_percent, MAX_RESULTS_ZOOM_PERCENT);
+    assert_eq!(ws.zoom_percent, ICED_RESULTS_ZOOM_PERCENT_MAX);
 
     // Split width clamping 20..=60; zero disk effects on drag tick
     assert_eq!(
         ws.reduce(Message::SplitResized(5), on_results),
         Outcome::empty()
     );
-    assert_eq!(ws.list_width_percent, MIN_SPLIT_WIDTH_PERCENT);
+    assert_eq!(ws.list_width_percent, ICED_RESULTS_LIST_WIDTH_PERCENT_MIN);
     assert_eq!(
         ws.persistable_zoom_and_split(&settings),
         (
-            Some(MAX_RESULTS_ZOOM_PERCENT),
-            Some(MIN_SPLIT_WIDTH_PERCENT)
+            Some(ICED_RESULTS_ZOOM_PERCENT_MAX),
+            Some(ICED_RESULTS_LIST_WIDTH_PERCENT_MIN)
         )
     );
 
     ws.reduce(Message::SplitResized(95), on_results);
-    assert_eq!(ws.list_width_percent, MAX_SPLIT_WIDTH_PERCENT);
+    assert_eq!(ws.list_width_percent, ICED_RESULTS_LIST_WIDTH_PERCENT_MAX);
 
     ws.reduce(Message::ZoomReset, on_results);
     assert_eq!(ws.zoom_percent, DEFAULT_RESULTS_ZOOM_PERCENT);
     assert_eq!(
         ws.persistable_zoom_and_split(&settings),
-        (None, Some(MAX_SPLIT_WIDTH_PERCENT))
+        (None, Some(ICED_RESULTS_LIST_WIDTH_PERCENT_MAX))
     );
 
     // Missing / degraded settings never request UI.iced persistence.

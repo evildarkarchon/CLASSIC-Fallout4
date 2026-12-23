@@ -2,8 +2,12 @@
 
 use classic_shared_core::GameId;
 use classic_user_settings_core::{
-    GameVersionSelection, UpdateSource, UserSettings, UserSettingsUpdate, UserSettingsUpdateField,
-    UserSettingsUpdatePreview,
+    FrontendStateTransition, GameVersionSelection, ICED_RESULTS_LIST_WIDTH_PERCENT_MAX,
+    ICED_RESULTS_LIST_WIDTH_PERCENT_MIN, ICED_RESULTS_ZOOM_PERCENT_MAX,
+    ICED_RESULTS_ZOOM_PERCENT_MIN, IcedStateTransition, MAX_CONCURRENT_SCANS_MAX,
+    TUI_ACTIVE_TAB_MAX, TuiRememberedStateTransition, UpdateSource, UserSettings,
+    UserSettingsFrontendTransitionOutcome, UserSettingsUpdate, UserSettingsUpdateField,
+    UserSettingsUpdatePreview, is_absolute_user_path,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -374,4 +378,193 @@ fn preview_carries_every_requested_game_setup_field_as_canonical_paths() {
         accepted.fields()[5],
         UserSettingsUpdateField::IniFolder(None)
     ));
+}
+
+#[test]
+fn exported_validation_constants_agree_with_open_and_preview_boundaries() {
+    assert_eq!(MAX_CONCURRENT_SCANS_MAX, 32);
+    assert_eq!(ICED_RESULTS_ZOOM_PERCENT_MIN, 80);
+    assert_eq!(ICED_RESULTS_ZOOM_PERCENT_MAX, 200);
+    assert_eq!(ICED_RESULTS_LIST_WIDTH_PERCENT_MIN, 20);
+    assert_eq!(ICED_RESULTS_LIST_WIDTH_PERCENT_MAX, 60);
+    assert_eq!(TUI_ACTIVE_TAB_MAX, 3);
+
+    let root = tempfile::tempdir().unwrap();
+    let settings_path = root.path().join("CLASSIC Settings.yaml");
+
+    // Exact boundary values are accepted by UserSettings::open with zero diagnostics.
+    let valid_boundary_yaml = format!(
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "CLASSIC_Settings:\n",
+            "  Max Concurrent Scans: {max_conc}\n",
+            "UI:\n",
+            "  tui:\n",
+            "    active_tab: {tui_tab}\n",
+            "  iced:\n",
+            "    results_zoom_percent: {zoom_min}\n",
+            "    results_list_width_percent: {width_max}\n",
+        ),
+        max_conc = MAX_CONCURRENT_SCANS_MAX,
+        tui_tab = TUI_ACTIVE_TAB_MAX,
+        zoom_min = ICED_RESULTS_ZOOM_PERCENT_MIN,
+        width_max = ICED_RESULTS_LIST_WIDTH_PERCENT_MAX,
+    );
+    std::fs::write(&settings_path, &valid_boundary_yaml).unwrap();
+    let opened = UserSettings::open(root.path());
+    assert!(opened.diagnostics().is_empty());
+    assert_eq!(
+        opened.crash_log_scan_settings().max_concurrent_scans(),
+        MAX_CONCURRENT_SCANS_MAX
+    );
+    assert_eq!(
+        opened.frontend_state().tui().active_tab(),
+        TUI_ACTIVE_TAB_MAX
+    );
+    assert_eq!(
+        opened.frontend_state().iced().results_zoom_percent(),
+        ICED_RESULTS_ZOOM_PERCENT_MIN
+    );
+    assert_eq!(
+        opened.frontend_state().iced().results_list_width_percent(),
+        ICED_RESULTS_LIST_WIDTH_PERCENT_MAX
+    );
+
+    // Boundary + 1 / min - 1 values are rejected by open.
+    let invalid_boundary_yaml = format!(
+        concat!(
+            "schema_version: \"1.0\"\n",
+            "CLASSIC_Settings:\n",
+            "  Max Concurrent Scans: {max_conc}\n",
+            "UI:\n",
+            "  tui:\n",
+            "    active_tab: {tui_tab}\n",
+            "  iced:\n",
+            "    results_zoom_percent: {zoom_high}\n",
+            "    results_list_width_percent: {width_low}\n",
+        ),
+        max_conc = MAX_CONCURRENT_SCANS_MAX + 1,
+        tui_tab = u16::from(TUI_ACTIVE_TAB_MAX) + 1,
+        zoom_high = ICED_RESULTS_ZOOM_PERCENT_MAX + 1,
+        width_low = ICED_RESULTS_LIST_WIDTH_PERCENT_MIN - 1,
+    );
+    std::fs::write(&settings_path, &invalid_boundary_yaml).unwrap();
+    let invalid_opened = UserSettings::open(root.path());
+    let codes = invalid_opened
+        .diagnostics()
+        .iter()
+        .map(|d| d.code())
+        .collect::<Vec<_>>();
+    assert!(codes.contains(&"invalid_range_max_concurrent_scans"));
+    assert!(codes.contains(&"invalid_range_tui_active_tab"));
+    assert!(codes.contains(&"invalid_range_iced_results_zoom_percent"));
+    assert!(codes.contains(&"invalid_range_iced_results_list_width_percent"));
+
+    // Preview & frontend transitions enforce the exact same exported bounds.
+    std::fs::write(&settings_path, &valid_boundary_yaml).unwrap();
+    let current = UserSettings::open(root.path());
+    assert!(matches!(
+        current.preview_update(
+            UserSettingsUpdate::new()
+                .with_max_concurrent_scans(i64::from(MAX_CONCURRENT_SCANS_MAX))
+        ),
+        UserSettingsUpdatePreview::Accepted(_)
+    ));
+    assert!(matches!(
+        current.preview_update(
+            UserSettingsUpdate::new()
+                .with_max_concurrent_scans(i64::from(MAX_CONCURRENT_SCANS_MAX) + 1)
+        ),
+        UserSettingsUpdatePreview::Rejected(_)
+    ));
+
+    let tui_rejected = UserSettings::commit_frontend_state_transition(
+        root.path(),
+        current.revision(),
+        FrontendStateTransition::Tui(TuiRememberedStateTransition {
+            active_tab: i64::from(TUI_ACTIVE_TAB_MAX) + 1,
+            results_panel_width: 40,
+            sort_ascending: false,
+        }),
+    )
+    .unwrap();
+    assert!(matches!(
+        tui_rejected,
+        UserSettingsFrontendTransitionOutcome::Rejected { .. }
+    ));
+
+    let iced_rejected = UserSettings::commit_frontend_state_transition(
+        root.path(),
+        current.revision(),
+        FrontendStateTransition::Iced(IcedStateTransition {
+            main_window: None,
+            papyrus_window: None,
+            results_zoom_percent: Some(ICED_RESULTS_ZOOM_PERCENT_MAX + 1),
+            results_list_width_percent: Some(ICED_RESULTS_LIST_WIDTH_PERCENT_MIN - 1),
+        }),
+    )
+    .unwrap();
+    assert!(matches!(
+        iced_rejected,
+        UserSettingsFrontendTransitionOutcome::Rejected { .. }
+    ));
+}
+
+#[test]
+fn crate_root_is_absolute_user_path_matches_unsolved_destination_and_preserves_formid_paths() {
+    let proton_path =
+        "/home/deck/.local/share/Steam/steamapps/compatdata/377160/pfx/drive_c/Unsolved";
+    assert!(is_absolute_user_path(proton_path));
+    assert!(is_absolute_user_path(r"C:\CLASSIC\Unsolved"));
+    assert!(is_absolute_user_path(r"\\fileserver\classic\Unsolved"));
+    assert!(!is_absolute_user_path("relative/unsolved"));
+
+    let root = tempfile::tempdir().unwrap();
+    install_fixture(root.path(), "canonical_current_nested.yaml");
+    let settings = UserSettings::open(root.path());
+
+    let verbatim_formid_paths = vec![
+        "databases/Fallout4 FormIDs.db".to_string(),
+        r"..\shared\Custom FormIDs.db".to_string(),
+        "/opt/classic/extra.db".to_string(),
+    ];
+    let preview = settings.preview_update(
+        UserSettingsUpdate::new()
+            .with_unsolved_logs_destination(Some(proton_path.to_string()))
+            .with_formid_databases_for_game("Fallout4", verbatim_formid_paths.clone()),
+    );
+    let UserSettingsUpdatePreview::Accepted(accepted) = preview else {
+        panic!(
+            "expected Proton Unsolved Logs Destination and verbatim FormID paths to be accepted"
+        );
+    };
+    assert!(
+        accepted
+            .fields()
+            .contains(&UserSettingsUpdateField::UnsolvedLogsDestination(Some(
+                proton_path.to_string()
+            )))
+    );
+    let saved = accepted.commit(root.path()).unwrap();
+    assert!(matches!(
+        saved,
+        classic_user_settings_core::UserSettingsCommitOutcome::Committed { .. }
+    ));
+    let reopened = UserSettings::open(root.path());
+    assert_eq!(
+        reopened
+            .crash_log_scan_settings()
+            .unsolved_logs_destination(),
+        Some(proton_path)
+    );
+    assert_eq!(
+        reopened
+            .crash_log_scan_settings()
+            .formid_databases_for_game(GameId::Fallout4),
+        vec![
+            "databases/Fallout4 FormIDs.db",
+            r"..\shared\Custom FormIDs.db",
+            "/opt/classic/extra.db",
+        ]
+    );
 }

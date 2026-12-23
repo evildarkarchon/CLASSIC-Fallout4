@@ -114,6 +114,8 @@ private slots:
     void prepare_interactive_startup_leaves_degraded_documents_untouched_with_diagnostics();
     /// Unwritable missing root reports failed bootstrap diagnostics and falls back to published defaults.
     void prepare_interactive_startup_reports_failed_bootstrap_with_published_defaults_on_unwritable_root();
+    /// Validation metadata projects core limits and ordered Vocabulary options.
+    void validation_metadata_and_absolute_path_delegate_to_core_rules();
 };
 
 void GuiUserSettingsTests::open_returns_every_gui_group_from_one_revision()
@@ -740,6 +742,45 @@ void GuiUserSettingsTests::
     QCOMPARE(outcome.snapshot.revision, QStringLiteral("missing"));
     QCOMPARE(outcome.snapshot.update.updateCheck, defaults.update.updateCheck);
     QCOMPARE(outcome.snapshot.frontend.autoSwitchAfterScan, defaults.frontend.autoSwitchAfterScan);
+}
+
+void GuiUserSettingsTests::validation_metadata_and_absolute_path_delegate_to_core_rules()
+{
+    const auto metadata = classic::gui::GuiUserSettings::validationMetadata();
+    QCOMPARE(metadata.maxConcurrentScansMax, 32);
+
+    QStringList gameVersionTokens;
+    QStringList gameVersionLabels;
+    for (const auto& option : metadata.gameVersionOptions) {
+        gameVersionTokens.append(option.token);
+        gameVersionLabels.append(option.label);
+    }
+    QCOMPARE(gameVersionTokens, QStringList({QStringLiteral("auto"), QStringLiteral("Original"),
+                                             QStringLiteral("NextGen"), QStringLiteral("AnniversaryEdition"),
+                                             QStringLiteral("VR")}));
+    QCOMPARE(gameVersionLabels, QStringList({QStringLiteral("Auto"), QStringLiteral("Original"),
+                                             QStringLiteral("NextGen"), QStringLiteral("AnniversaryEdition"),
+                                             QStringLiteral("VR")}));
+
+    QStringList updateSourceTokens;
+    QStringList updateSourceLabels;
+    for (const auto& option : metadata.updateSourceOptions) {
+        updateSourceTokens.append(option.token);
+        updateSourceLabels.append(option.label);
+    }
+    QCOMPARE(updateSourceTokens, QStringList({QStringLiteral("GitHub"), QStringLiteral("Both")}));
+    QCOMPARE(updateSourceLabels, QStringList({QStringLiteral("GitHub"), QStringLiteral("Both")}));
+
+    QVERIFY(classic::gui::GuiUserSettings::isAbsoluteUserPath(
+        QStringLiteral("/home/deck/.local/share/Steam/steamapps/compatdata/377160/pfx/drive_c/Unsolved")));
+    QVERIFY(classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("C:/CLASSIC/Unsolved")));
+    QVERIFY(classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("D:\\CLASSIC\\Unsolved")));
+    QVERIFY(classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("\\\\fileserver\\share\\Unsolved")));
+    QVERIFY(classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("//fileserver/share/Unsolved")));
+    QVERIFY(!classic::gui::GuiUserSettings::isAbsoluteUserPath(QString()));
+    QVERIFY(!classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("relative/unsolved")));
+    QVERIFY(!classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("C:relative/unsolved")));
+    QVERIFY(!classic::gui::GuiUserSettings::isAbsoluteUserPath(QStringLiteral("\\single-backslash")));
 }
 
 #include "test_suite_registry.h"

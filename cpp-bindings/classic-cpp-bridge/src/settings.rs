@@ -11,12 +11,13 @@
 //! migration for non-interactive CLI runs.
 
 use classic_user_settings_core::{
-    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, FrontendStateTransition, GuiWindow,
-    Revision, UserSettings,
+    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, FrontendStateTransition,
+    GameVersionSelection, GuiWindow, MAX_CONCURRENT_SCANS_MAX, Revision, UpdateSource,
+    UserSettings,
     UserSettingsFrontendTransitionOutcome as CoreUserSettingsFrontendTransitionOutcome,
     UserSettingsUpdate as CoreUserSettingsUpdate,
     UserSettingsUpdateCommitOutcome as CoreUserSettingsUpdateCommitOutcome, WindowGeometry,
-    migrate_if_required, prepare_interactive_startup,
+    is_absolute_user_path, migrate_if_required, prepare_interactive_startup,
 };
 use classic_vocabulary::Vocabulary;
 use std::path::Path;
@@ -255,6 +256,32 @@ fn user_settings_open_gui_settings(classic_root: &str) -> ffi::GuiSettingsSnapsh
 fn user_settings_gui_published_defaults() -> ffi::GuiSettingsSnapshotDto {
     let settings = UserSettings::published_defaults();
     user_settings_gui_snapshot_dto(&settings)
+}
+
+/// Projects one core `Vocabulary` enum into ordered `(token, label)` option DTOs.
+fn user_settings_option_dtos<T: Vocabulary>() -> Vec<ffi::UserSettingsOptionDto> {
+    T::VARIANTS
+        .iter()
+        .copied()
+        .map(|variant| ffi::UserSettingsOptionDto {
+            token: variant.as_str().to_string(),
+            label: variant.label().to_string(),
+        })
+        .collect()
+}
+
+/// Returns core-owned User Settings validation limits and ordered selectable options.
+fn user_settings_validation_metadata() -> ffi::UserSettingsValidationMetadataDto {
+    ffi::UserSettingsValidationMetadataDto {
+        max_concurrent_scans_max: MAX_CONCURRENT_SCANS_MAX,
+        game_version_options: user_settings_option_dtos::<GameVersionSelection>(),
+        update_source_options: user_settings_option_dtos::<UpdateSource>(),
+    }
+}
+
+/// Returns whether `path` satisfies core's cross-platform absolute User Settings path rule.
+fn user_settings_is_absolute_path(path: &str) -> bool {
+    is_absolute_user_path(path)
 }
 
 /// Projects the GUI aggregate from one already-opened or default-only core snapshot.
@@ -788,6 +815,19 @@ mod ffi {
         message: String,
     }
 
+    /// One selectable User Settings option projected from a Rust core `Vocabulary`.
+    struct UserSettingsOptionDto {
+        token: String,
+        label: String,
+    }
+
+    /// Core-owned User Settings validation limits and ordered selectable options.
+    struct UserSettingsValidationMetadataDto {
+        max_concurrent_scans_max: u32,
+        game_version_options: Vec<UserSettingsOptionDto>,
+        update_source_options: Vec<UserSettingsOptionDto>,
+    }
+
     /// Structured result of committing a User Settings Update or geometry transition.
     ///
     /// `status` is `committed`, `conflict`, or `rejected`; fields unrelated to the selected
@@ -822,6 +862,12 @@ mod ffi {
 
         /// Return every GUI-consumed Rust-owned published default without filesystem access.
         fn user_settings_gui_published_defaults() -> GuiSettingsSnapshotDto;
+
+        /// Return core-owned User Settings validation limits and ordered selectable options.
+        fn user_settings_validation_metadata() -> UserSettingsValidationMetadataDto;
+
+        /// Return whether `path` satisfies core's cross-platform absolute User Settings path rule.
+        fn user_settings_is_absolute_path(path: &str) -> bool;
 
         /// Validate and commit a post-consent User Settings Update against `base_revision`.
         fn user_settings_commit_update(

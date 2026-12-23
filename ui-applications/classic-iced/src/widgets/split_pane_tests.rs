@@ -2,13 +2,16 @@ use super::*;
 
 #[test]
 fn clamp_split_percent_enforces_20_to_60_bounds() {
-    assert_eq!(clamp_split_percent(0), MIN_SPLIT_WIDTH_PERCENT);
-    assert_eq!(clamp_split_percent(19), MIN_SPLIT_WIDTH_PERCENT);
+    assert_eq!(clamp_split_percent(0), ICED_RESULTS_LIST_WIDTH_PERCENT_MIN);
+    assert_eq!(clamp_split_percent(19), ICED_RESULTS_LIST_WIDTH_PERCENT_MIN);
     assert_eq!(clamp_split_percent(20), 20);
     assert_eq!(clamp_split_percent(30), 30);
     assert_eq!(clamp_split_percent(60), 60);
-    assert_eq!(clamp_split_percent(61), MAX_SPLIT_WIDTH_PERCENT);
-    assert_eq!(clamp_split_percent(100), MAX_SPLIT_WIDTH_PERCENT);
+    assert_eq!(clamp_split_percent(61), ICED_RESULTS_LIST_WIDTH_PERCENT_MAX);
+    assert_eq!(
+        clamp_split_percent(100),
+        ICED_RESULTS_LIST_WIDTH_PERCENT_MAX
+    );
 }
 
 #[test]

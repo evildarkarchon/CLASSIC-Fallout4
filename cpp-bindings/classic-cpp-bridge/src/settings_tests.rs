@@ -1360,3 +1360,64 @@ fn test_user_settings_prepare_interactive_startup_failed_migration_skips_bootstr
     assert_eq!(std::fs::read(&legacy_path).unwrap(), original);
     assert_eq!(outcome.snapshot.commit_eligibility, "requires_migration");
 }
+
+#[test]
+fn test_user_settings_validation_metadata_projects_core_limit_and_ordered_options() {
+    let ffi::UserSettingsValidationMetadataDto {
+        max_concurrent_scans_max,
+        game_version_options,
+        update_source_options,
+    } = user_settings_validation_metadata();
+
+    assert_eq!(max_concurrent_scans_max, 32);
+    assert_eq!(
+        game_version_options
+            .iter()
+            .map(|ffi::UserSettingsOptionDto { token, label }| (token.as_str(), label.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("auto", "Auto"),
+            ("Original", "Original"),
+            ("NextGen", "NextGen"),
+            ("AnniversaryEdition", "AnniversaryEdition"),
+            ("VR", "VR"),
+        ]
+    );
+    assert_eq!(
+        update_source_options
+            .iter()
+            .map(|ffi::UserSettingsOptionDto { token, label }| (token.as_str(), label.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("GitHub", "GitHub"), ("Both", "Both")]
+    );
+}
+
+#[test]
+fn test_user_settings_is_absolute_path_matches_cross_platform_core_rule() {
+    for accepted in [
+        "/",
+        "/home/deck/.local/share/Steam/steamapps/compatdata/377160/pfx/drive_c/Unsolved",
+        "C:/CLASSIC/Unsolved",
+        r"D:\CLASSIC\Unsolved",
+        r"\\server\share\Unsolved",
+        "//server/share/Unsolved",
+    ] {
+        assert!(
+            user_settings_is_absolute_path(accepted),
+            "expected {accepted:?} to be accepted"
+        );
+    }
+
+    for rejected in [
+        "",
+        "relative/unsolved",
+        "./unsolved",
+        "C:relative",
+        r"\rooted",
+    ] {
+        assert!(
+            !user_settings_is_absolute_path(rejected),
+            "expected {rejected:?} to be rejected"
+        );
+    }
+}

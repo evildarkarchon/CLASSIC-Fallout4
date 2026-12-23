@@ -1,10 +1,12 @@
 use crate::frontend_state::{
     ICED_RESULTS_LIST_WIDTH_PERCENT_MAX, ICED_RESULTS_LIST_WIDTH_PERCENT_MIN,
-    ICED_RESULTS_ZOOM_PERCENT_MAX, ICED_RESULTS_ZOOM_PERCENT_MIN,
+    ICED_RESULTS_ZOOM_PERCENT_MAX, ICED_RESULTS_ZOOM_PERCENT_MIN, TUI_ACTIVE_TAB_MAX,
 };
 use crate::game_setup_settings::parse_managed_game;
 use crate::preference::is_absolute_user_path;
-use crate::scan_settings::{formid_databases_key, valid_formid_databases};
+use crate::scan_settings::{
+    MAX_CONCURRENT_SCANS_MAX, formid_databases_key, valid_formid_databases,
+};
 use crate::{CommitEligibility, GameVersionSelection, Revision, UpdateSource, UserSettings};
 use classic_shared_core::GameId;
 use std::collections::BTreeMap;
@@ -728,12 +730,14 @@ impl UserSettings {
         }
         if let Some(state) = update.tui_remembered_state {
             let active_tab = match u8::try_from(state.active_tab) {
-                Ok(value) if value <= 3 => Some(value),
+                Ok(value) if value <= TUI_ACTIVE_TAB_MAX => Some(value),
                 _ => {
                     diagnostics.push(UpdateDiagnostic::for_field(
                         TUI_ACTIVE_TAB.pointer_path,
                         "invalid_range_tui_active_tab",
-                        "TUI active tab must be an integer from 0 through 3",
+                        format!(
+                            "TUI active tab must be an integer from 0 through {TUI_ACTIVE_TAB_MAX}"
+                        ),
                     ));
                     None
                 }
@@ -972,14 +976,16 @@ impl UserSettings {
         );
         if let Some(value) = update.max_concurrent_scans {
             if let Ok(value) = u32::try_from(value)
-                && value <= 32
+                && value <= MAX_CONCURRENT_SCANS_MAX
             {
                 fields.push(UserSettingsUpdateField::MaxConcurrentScans(value));
             } else {
                 diagnostics.push(UpdateDiagnostic::for_field(
                     MAX_CONCURRENT_SCANS.pointer_path,
                     "invalid_range_max_concurrent_scans",
-                    "Max Concurrent Scans must be between 0 and 32",
+                    format!(
+                        "Max Concurrent Scans must be between 0 and {MAX_CONCURRENT_SCANS_MAX}"
+                    ),
                 ));
             }
         }
