@@ -40,9 +40,7 @@ futures = "0.3.32"
 tokio = {version = "1.54.1", features = ["full"]}
 
 # Performance
-dashmap = "6.2.1"
 num_cpus = "1.17.0"
-parking_lot = "0.13.0"
 
 # YAML
 # No default features: the `encoding` feature (YamlDecoder) is unused, and since

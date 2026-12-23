@@ -7,7 +7,7 @@ Crate metadata:
 - Crate: `classic-database-core`
 - Description: `Pure Rust database operations for CLASSIC`
 
-This crate is the Rust-side FormID Value Lookup layer for CLASSIC. It exposes a single strict, owned [`FormIdValueLookup`](#formidvaluelookup) facade over crate-private async SQLite connection pools, bounded TTL caching, and multi-database query flow for consumers that need entry text for `(formid, plugin)` pairs (see [ADR-0015](../adr/0015-formid-value-lookup-owns-database-pool.md)).
+This crate is the Rust-side FormID Value Lookup layer for CLASSIC. It exposes a single strict, owned [`FormIdValueLookup`](#formidvaluelookup) facade over a crate-private, immutable, run-scoped async SQLite engine (`SqliteEngine`) with bounded FIFO hit/negative-miss caching and deterministic caller-order multi-database query flow for consumers that need entry text for `(formid, plugin)` pairs (see [ADR-0015](../adr/0015-formid-value-lookup-owns-database-pool.md) and [ADR-0032](../adr/0032-deepen-formid-value-lookup-sqlite-engine.md)).
 
 It is a pure Rust business-logic crate. It does not own a UI surface, CXX bridge layer, or Tokio runtime.
 
@@ -46,7 +46,7 @@ This crate does not expose modules directly. `src/lib.rs` publicly re-exports ex
 - `FormIdValueLookupEntry` - one owned `(formid, plugin, reply)` entry for the in-memory adapter
 - `FormIdValueLookupInMemoryReply` - `Value(Option<String>)` or `OperationalFailure(String)` deterministic reply
 
-All SQLite pooling, cache entry/key types, cache tuning constants, internal error variants, and pool statistics live in the crate-private `pool_sqlx` module and are not part of the public API (ADR-0015).
+All SQLite pooling, bounded FIFO caching, SQL template caching, and internal error variants live in the crate-private `sqlite_engine` module (`SqliteEngine`) and are not part of the public API (ADR-0015, ADR-0032).
 
 ---
 
@@ -67,8 +67,8 @@ Lookup and lifecycle methods:
 
 - `lookup(&self, formid: &str, plugin: &str) -> Result<FormIdValueLookupOutcome, FormIdValueLookupError>` resolves one `(formid, plugin)` pair
 - `lookup_batch(&self, pairs: Vec<(String, String)>) -> Result<Vec<FormIdValueLookupOutcome>, FormIdValueLookupError>` preserves input order and returns one positional outcome per pair with all-or-error semantics
-- `clear_cache(&self)` clears cached query results while keeping underlying SQLite pools open (no-op on `disabled` and `in_memory` handles)
-- `close(&self) -> Result<(), FormIdValueLookupError>` asynchronously closes underlying SQLite connection pools and clears cached entries; idempotent on SQLite-backed handles and a no-op on `disabled` and `in_memory` handles
+- `clear_cache(&self)` clears all cached hits and negative misses while keeping underlying SQLite pools open (no-op on `disabled` and `in_memory` handles)
+- `close(&self) -> Result<(), FormIdValueLookupError>` marks the handle closed, clears cached entries, and idempotently closes underlying SQLite connection pools; subsequent queries on any clone fail immediately with a closed-handle `operational_failure` (no-op on `disabled` and `in_memory` handles)
 
 All facade inputs and outputs are owned, so callers receive opaque handles and typed data rather than callbacks. The CXX bridge does not expose this facade; it has no database module.
 
@@ -104,45 +104,53 @@ Deterministic owned inputs for `FormIdValueLookup::in_memory(...)`:
 
 ## Internal Pool, Caching, And Query Flow
 
-The crate-private `pool_sqlx` engine implements SQLite access behind `FormIdValueLookup`:
+The crate-private `sqlite_engine` module (`SqliteEngine`) implements run-scoped SQLite access behind `FormIdValueLookup` (ADR-0032):
 
 1. `FormIdValueLookup::sqlite` or `FormIdValueLookup::sqlite_databases` validates `game_table` upfront before touching the filesystem or opening pools.
-2. For `sqlite`, a missing file returns `operational_failure` immediately; the single pool opens with a 1-connection budget and a 5-minute cache TTL.
-3. For `sqlite_databases`, missing candidate paths are skipped with a warning; if none remain, `FormIdValueLookup::disabled()` is returned. Otherwise, remaining paths are sorted/deduplicated for deterministic connection-budget allocation using internal scan-workload defaults (adaptive global budget `(num_cpus * 4).clamp(8, 64)`, 30-minute cache TTL, 30,000-entry cache capacity, 4,096-op / 300-second proactive cleanup).
-4. Each database file gets its own read-only `sqlx::SqlitePool` (`synchronous=NORMAL`, `temp_store=MEMORY`, `cache_size=10000`, `mmap_size=30000000`), and `sqlite_schema` is probed **once at open time** to cache whether the active game table exists in that database.
-5. `lookup()` and `lookup_batch()` serve cache hits first, then query only opened pools whose cached table-presence metadata confirms the active game table exists.
-6. Callers await `close().await` deterministically when the lookup handle is no longer needed.
+2. For `sqlite`, a missing file returns `operational_failure` immediately; the single pool opens with a 1-connection budget.
+3. For `sqlite_databases`, missing candidate paths are skipped with a warning; if none remain, `FormIdValueLookup::disabled()` is returned. Otherwise, remaining paths are deduplicated while **preserving caller first-seen order** (matching `classic-scanlog-core` intake's `Main -> FOLON -> custom` order) and assigned an adaptive global connection budget `(std::thread::available_parallelism() * 4).clamp(8, 64)`.
+4. Each database file opens read-only via `SqliteConnectOptions::new().filename(path)` (avoiding URI-escaping bugs on paths containing `?` or `#`) with `synchronous=NORMAL`, `temp_store=MEMORY`, `cache_size=10000`, and `mmap_size=30000000`, and `sqlite_schema` is probed **once at open time** to check whether `game_table` exists.
+5. Any opened pool lacking `game_table` is closed immediately during open so zero idle connections or OS file handles remain to wrong-game databases. Surviving pools are stored in an immutable `Arc<[(PathBuf, SqlitePool)]>` in caller first-seen order. When zero opened databases expose `game_table`, open still returns `Ok(FormIdValueLookup)` backed by an empty slice (`Arc<[]>`) so queries fail strictly with `operational_failure` without re-probing `sqlite_schema` (preserving ADR-0015 and ADR-0005 per-log disabled-lookup retry).
+6. Closed state is tracked by an explicit `AtomicBool`: `close().await` marks the handle closed, clears the cache, and idempotently closes every active pool so subsequent single or non-empty batch queries on any clone fail immediately with a clear closed-handle `operational_failure`.
 
 ### Connection-budget model
 
-Inside the private pool engine, the connection budget is global across all opened database files in one handle:
+Inside `SqliteEngine`, the connection budget is global across all opened database files in one handle:
 
-- if there are `N` opened database files, the configured global budget is split deterministically across the sorted unique path set
-- the effective budget is clamped upward to at least `N`, so every active pool receives at least one connection
+- if there are `N` unique existing database files, the configured global budget (`1` for `sqlite()`, `(available_parallelism * 4).clamp(8, 64)` for `sqlite_databases()`) is split deterministically across the caller-ordered deduplicated path list
+- the effective budget is clamped upward to at least `N`, so every pool receives at least one connection
+
+### Run-scoped bounded FIFO cache with negative caching
+
+Each `SqliteEngine` owns a single `30_000`-entry `std::sync::RwLock`-guarded `O(1)` FIFO cache (`HashMap<LookupKey, Option<String>>` + `VecDeque<LookupKey>`) with no TTL expiration, timestamps, or background cleanup:
+
+- keys are `(formid, normalized_plugin)` (`LookupKey`); `game_table` is immutable per handle and omitted from the key
+- values are `Option<String>`: `Some(entry)` caches `Found` hits and `None` caches `Missing` negative misses for the handle's lifetime (both evicted by `clear_cache()` and `close()`)
+- blank/whitespace values (`malformed_result`) and SQL/operational errors (`operational_failure`) are validated before cache insertion and are never cached
 
 ### Single lookup flow
 
 On a SQLite-backed handle, `lookup(formid, plugin)` does the following:
 
-1. maybe run proactive expired-entry cache cleanup
-2. check the in-memory cache using a case-normalized plugin key
-3. on cache miss, select opened pools whose cached open-time probe confirmed `game_table` exists (failing strictly if none does)
-4. query each eligible pool with exact plugin case first, then fall back to `COLLATE nocase`
-5. cache the first found value, reject blank values as `malformed_result`, and return `Ok(FormIdValueLookupOutcome::Found(entry))`
-6. if no eligible database returns a row, return `Ok(FormIdValueLookupOutcome::Missing)`
+1. check the `AtomicBool` closed guard first; if closed, return a closed-handle `operational_failure` immediately without reading the cache
+2. check the `RwLock` FIFO cache under a short read lock using `LookupKey::new(formid, plugin)` (returning `Found` or cached `Missing` on hit)
+3. ensure the immutable active-pool slice is non-empty (failing strictly with `operational_failure` naming `game_table` if empty)
+4. query active pools in caller first-seen order using prebuilt exact-case SQL first, then prebuilt `COLLATE nocase` SQL
+5. if a row is found, reject blank/whitespace text as `malformed_result` without touching the cache; otherwise insert `Some(entry)` under a short write lock and return `Ok(FormIdValueLookupOutcome::Found(entry))`
+6. if no active database returns a row, insert `None` (negative miss) under a short write lock and return `Ok(FormIdValueLookupOutcome::Missing)`
 
 ### Batch lookup flow
 
-On a SQLite-backed handle, `lookup_batch(pairs)` adds batch optimization while preserving positional order:
+On a SQLite-backed handle, `lookup_batch(pairs)` preserves positional order while avoiding redundant queries and allocations:
 
 1. short-circuit empty inputs to `Ok(Vec::new())`
-2. pre-check the cache for every requested pair
-3. chunk remaining uncached pairs using the internal batch size (`128`)
-4. round each chunk up to a stable bucket shape (`8`, `16`, `32`, `64`, `128`, `256`, `512`, `1024`) by padding with duplicate pairs so SQLite prepared-statement/SQL templates stay stable
-5. reuse cached `UNION ALL` SQL templates for `(game_table, bucket_len, case_insensitive)`
-6. query all eligible pools in parallel with `futures::future::join_all` (exact-case pass first, then `COLLATE nocase` only for unresolved keys)
-7. cache found values with bounded-capacity bulk eviction (purging expired entries first, then deterministic oldest-first eviction)
-8. project results back into input order, returning `malformed_result` if any matched value is blank
+2. check the `AtomicBool` closed guard; if closed, return a closed-handle `operational_failure`
+3. acquire **one read lock** to pre-check the cache for every input pair and deduplicate remaining uncached `(formid, normalized_plugin)` pairs before chunking
+4. if any uncached unique pairs remain, ensure the active-pool slice is non-empty
+5. chunk deduplicated uncached pairs into slices of at most `128` and round each chunk up to one of the five reachable stable-shape buckets (`8`, `16`, `32`, `64`, `128`) by padding with the chunk's final pair
+6. reuse lazily initialized `UNION ALL` SQL templates from a fixed `[OnceLock<String>; 10]` (5 exact-case buckets + 5 `COLLATE nocase` buckets)
+7. query all active pools in parallel with `futures::future::join_all` (exact-case pass first, then `COLLATE nocase` only for still-unresolved unique keys), merging in caller first-seen slice order with first-match-wins and validating blank values immediately as `malformed_result` with exact caller `(formid, plugin)` attribution
+8. project resolved outcomes directly into the positional `Vec<FormIdValueLookupOutcome>` and commit all newly resolved hits and negative misses under **one write lock** (skipped if closed or if any chunk errored)
 
 ### Table identifier validation
 
@@ -184,11 +192,11 @@ This crate exposes async APIs but does not create its own Tokio runtime.
 
 Concurrency and caching notes:
 
-- `FormIdValueLookup` is `Clone + Send + Sync`; clones share the same underlying SQLite pools and query cache via `Arc`
-- internal caches and pool maps use concurrent primitives (`DashMap`, atomics, `Arc`, `RwLock`)
-- batch queries execute across eligible database files in parallel with `futures::future::join_all`
-- single-entry lookups iterate pool-by-pool
-- cache maintenance is hybrid: lazy expiration on read, proactive threshold + interval cleanup, and bounded-capacity bulk eviction
+- `FormIdValueLookup` is `Clone + Send + Sync`; clones share the same immutable `SqliteEngine` (active-pool slice, closed guard, templates, and query cache) via `Arc`
+- active pools are stored in an immutable `Arc<[(PathBuf, SqlitePool)]>`, closed state uses an `AtomicBool`, batch SQL templates use `[OnceLock<String>; 10]`, and the bounded FIFO cache uses `std::sync::RwLock` (never held across `.await`)
+- batch queries execute across active database files in parallel with `futures::future::join_all` and merge results in deterministic caller first-seen order
+- single-entry lookups iterate active pools in caller first-seen order
+- cache eviction is strictly `O(1)` FIFO at the `30_000`-entry cap (caching both hits and negative misses) with explicit `clear_cache()` and `close()` invalidation
 
 ---
 
@@ -241,12 +249,12 @@ lookup.close().await?;
 
 ## Contributor Notes And Known Limits
 
-- The public API is strictly the five re-exports in `src/lib.rs` (ADR-0015). Keep pool internals, tuning knobs, and statistics crate-private in `src/pool_sqlx.rs`.
+- The public API is strictly the five re-exports in `src/lib.rs` (ADR-0015). Keep `SqliteEngine` internals crate-private in `src/sqlite_engine.rs` (ADR-0032).
 - `game_table` is immutable for the lifetime of a `FormIdValueLookup` handle and validated upfront in `sqlite()` and `sqlite_databases()`.
-- Read-only table presence is probed once per opened pool in `sqlite_schema` and cached for the handle's lifetime; runtime schema mutations on an already-open read-only file are intentionally not re-probed.
-- Cross-database duplicate resolution is not a stable priority contract: when duplicate `(formid, plugin)` rows exist across separate DB files, the first match returned wins.
-- `clear_cache()` exists primarily for cold-vs-warm benchmarking and testing under default Cargo features without leaking internal pool types.
-- The crate depends on `tokio`, but runtime construction belongs in higher layers, not here.
+- Read-only table presence is probed once per opened pool in `sqlite_schema`; pools lacking `game_table` are closed immediately during open, and runtime schema mutations on an already-open read-only file are intentionally not re-probed.
+- Cross-database duplicate resolution is deterministic: when duplicate `(formid, plugin)` rows exist across separate DB files, the earliest database in caller first-seen order (`Main -> FOLON -> custom` in scanlog intake) wins.
+- `clear_cache()` evicts both cached hits and cached negative misses, and exists primarily for cold-vs-warm benchmarking and testing under default Cargo features without leaking internal engine types.
+- Runtime `[dependencies]` are strictly `{ sqlx, futures, thiserror, log }` (`sqlx` carries `runtime-tokio`); `tokio` and `classic-shared-core` live in `[dev-dependencies]` only, and runtime construction belongs in higher layers, not here.
 
 If you extend this crate, update this document when you change:
 
