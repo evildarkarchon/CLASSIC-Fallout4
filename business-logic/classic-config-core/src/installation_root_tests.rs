@@ -202,3 +202,69 @@ fn an_empty_parent_or_input_derives_no_relative_install_candidate() {
     assert_eq!(locate_installation_root(Some(Path::new("bin")), None), None);
     assert_eq!(locate_installation_root(None, Some(Path::new(""))), None);
 }
+
+#[test]
+fn installation_root_not_found_formats_canonical_message_with_both_paths() {
+    let not_found = InstallationRootNotFound {
+        executable_dir: Some(PathBuf::from("C:/Tools/CLASSIC/bin")),
+        working_dir: Some(PathBuf::from("C:/Users/player")),
+    };
+
+    assert_eq!(
+        not_found.format_for_app("classic-iced"),
+        "CLASSIC Data not found. Run classic-iced from the CLASSIC installation folder, or place it next to the CLASSIC Data folder.\n  Executable folder: C:/Tools/CLASSIC/bin\n  Working directory: C:/Users/player"
+    );
+    assert_eq!(
+        not_found.format_for_app("classic-tui"),
+        "CLASSIC Data not found. Run classic-tui from the CLASSIC installation folder, or place it next to the CLASSIC Data folder.\n  Executable folder: C:/Tools/CLASSIC/bin\n  Working directory: C:/Users/player"
+    );
+    assert_eq!(
+        not_found.format_for_app("classic-cli"),
+        "CLASSIC Data not found. Run classic-cli from the CLASSIC installation folder, or place it next to the CLASSIC Data folder.\n  Executable folder: C:/Tools/CLASSIC/bin\n  Working directory: C:/Users/player"
+    );
+}
+
+#[test]
+fn installation_root_not_found_marks_missing_or_empty_paths_unavailable() {
+    let neither = InstallationRootNotFound {
+        executable_dir: None,
+        working_dir: None,
+    };
+    assert_eq!(
+        neither.format_for_app("classic-tui"),
+        "CLASSIC Data not found. Run classic-tui from the CLASSIC installation folder, or place it next to the CLASSIC Data folder.\n  Executable folder: (unavailable)\n  Working directory: (unavailable)"
+    );
+
+    let empty_and_present = InstallationRootNotFound {
+        executable_dir: Some(PathBuf::new()),
+        working_dir: Some(PathBuf::from("C:/Users/player")),
+    };
+    assert_eq!(
+        empty_and_present.format_for_app("classic-cli"),
+        "CLASSIC Data not found. Run classic-cli from the CLASSIC installation folder, or place it next to the CLASSIC Data folder.\n  Executable folder: (unavailable)\n  Working directory: C:/Users/player"
+    );
+
+    let present_and_none = InstallationRootNotFound {
+        executable_dir: Some(PathBuf::from("C:/Tools/CLASSIC")),
+        working_dir: None,
+    };
+    assert_eq!(
+        present_and_none.format_for_app("classic-iced"),
+        "CLASSIC Data not found. Run classic-iced from the CLASSIC installation folder, or place it next to the CLASSIC Data folder.\n  Executable folder: C:/Tools/CLASSIC\n  Working directory: (unavailable)"
+    );
+}
+
+#[test]
+fn installation_root_not_found_implements_std_error_and_display() {
+    let not_found = InstallationRootNotFound {
+        executable_dir: Some(PathBuf::from("C:/Tools/CLASSIC")),
+        working_dir: None,
+    };
+
+    let error: &dyn std::error::Error = &not_found;
+    assert_eq!(
+        error.to_string(),
+        "CLASSIC Data not found. Run CLASSIC from the CLASSIC installation folder, or place it next to the CLASSIC Data folder.\n  Executable folder: C:/Tools/CLASSIC\n  Working directory: (unavailable)"
+    );
+    assert_eq!(not_found.format_for_app("   "), error.to_string());
+}

@@ -75,9 +75,34 @@ TEST_CASE("CLI states CLASSIC Data not found and names both search starts", "[cl
     REQUIRE_FALSE(locate_cli_installation_root(location).has_value());
 
     const std::string message = cli_installation_root_not_found_message(location);
-    REQUIRE(message.rfind("CLASSIC Data not found", 0) == 0);
-    REQUIRE(message.find(location.executable_dir) != std::string::npos);
-    REQUIRE(message.find(location.working_dir) != std::string::npos);
+    REQUIRE(message == "CLASSIC Data not found. Run classic-cli from the CLASSIC installation folder, or place it "
+                       "next to the CLASSIC Data folder.\n  Executable folder: " +
+                           location.executable_dir + "\n  Working directory: " + location.working_dir);
+
+    const std::string unavailable = cli_installation_root_not_found_message(CliProcessLocation{"", ""});
+    REQUIRE(unavailable == "CLASSIC Data not found. Run classic-cli from the CLASSIC installation folder, or place it "
+                           "next to the CLASSIC Data folder.\n  Executable folder: (unavailable)\n"
+                           "  Working directory: (unavailable)");
+}
+
+TEST_CASE("CXX format_installation_root_not_found formats present and unavailable search starts",
+          "[bridge][installation-root]") {
+    const std::string both(classic::config::format_installation_root_not_found(
+        "classic-cli", "C:/Tools/CLASSIC/bin", "C:/Users/player"));
+    REQUIRE(both == "CLASSIC Data not found. Run classic-cli from the CLASSIC installation folder, or place it "
+                    "next to the CLASSIC Data folder.\n  Executable folder: C:/Tools/CLASSIC/bin\n"
+                    "  Working directory: C:/Users/player");
+
+    const std::string exe_missing(
+        classic::config::format_installation_root_not_found("classic-cli", "", "C:/Users/player"));
+    REQUIRE(exe_missing == "CLASSIC Data not found. Run classic-cli from the CLASSIC installation folder, or place it "
+                           "next to the CLASSIC Data folder.\n  Executable folder: (unavailable)\n"
+                           "  Working directory: C:/Users/player");
+
+    const std::string neither(classic::config::format_installation_root_not_found("classic-cli", "", ""));
+    REQUIRE(neither == "CLASSIC Data not found. Run classic-cli from the CLASSIC installation folder, or place it "
+                       "next to the CLASSIC Data folder.\n  Executable folder: (unavailable)\n"
+                       "  Working directory: (unavailable)");
 }
 
 TEST_CASE("CLI scan, app update and YAML Data update stop before any work when CLASSIC Data is missing",

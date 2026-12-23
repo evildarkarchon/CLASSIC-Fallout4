@@ -58,6 +58,26 @@ fn installation_root_bridge_uses_empty_strings_for_absent_inputs_and_no_match() 
 }
 
 #[test]
+fn format_installation_root_not_found_bridge_renders_present_and_unavailable_paths() {
+    assert_eq!(
+        format_installation_root_not_found(
+            "classic-cli",
+            "C:/Tools/CLASSIC/bin",
+            "C:/Users/player"
+        ),
+        "CLASSIC Data not found. Run classic-cli from the CLASSIC installation folder, or place it next to the CLASSIC Data folder.\n  Executable folder: C:/Tools/CLASSIC/bin\n  Working directory: C:/Users/player"
+    );
+    assert_eq!(
+        format_installation_root_not_found("classic-cli", "", "C:/Users/player"),
+        "CLASSIC Data not found. Run classic-cli from the CLASSIC installation folder, or place it next to the CLASSIC Data folder.\n  Executable folder: (unavailable)\n  Working directory: C:/Users/player"
+    );
+    assert_eq!(
+        format_installation_root_not_found("classic-cli", "", ""),
+        "CLASSIC Data not found. Run classic-cli from the CLASSIC installation folder, or place it next to the CLASSIC Data folder.\n  Executable folder: (unavailable)\n  Working directory: (unavailable)"
+    );
+}
+
+#[test]
 #[serial]
 fn load_help_popup_main_returns_trimmed_prose_for_valid_installation_root() {
     let cache_root = tempdir().expect("create isolated cache root");

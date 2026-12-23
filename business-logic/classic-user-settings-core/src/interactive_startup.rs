@@ -9,7 +9,8 @@
 use crate::automatic_bootstrap::bootstrap_if_missing;
 use crate::automatic_migration::migrate_opened_if_required;
 use crate::{
-    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, CommitEligibility, Revision, UserSettings,
+    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, CommitEligibility, Revision,
+    StartupLogEntry, UserSettings,
 };
 use std::path::Path;
 
@@ -22,6 +23,17 @@ pub struct InteractiveStartupOutcome {
     pub migration: AutomaticMigrationOutcome,
     /// Outcome of Silent Startup Bootstrap (skipped when migration was required or a file existed).
     pub bootstrap: AutomaticBootstrapOutcome,
+}
+
+impl InteractiveStartupOutcome {
+    /// Projects structured log entries for both Silent Startup Migration and Silent Startup
+    /// Bootstrap in startup execution order (migration before bootstrap).
+    #[must_use]
+    pub fn startup_log_entries(&self) -> Vec<StartupLogEntry> {
+        let mut entries = self.migration.startup_log_entries();
+        entries.extend(self.bootstrap.startup_log_entries());
+        entries
+    }
 }
 
 /// Prepares User Settings for an interactive frontend in one pass (ADR-0016).
@@ -78,3 +90,7 @@ pub fn prepare_interactive_startup(classic_root: impl AsRef<Path>) -> Interactiv
         bootstrap: AutomaticBootstrapOutcome::NotRequired,
     }
 }
+
+#[cfg(test)]
+#[path = "interactive_startup_tests.rs"]
+mod tests;
