@@ -108,6 +108,24 @@ fn crashgen_entry_from_raw(raw_entry: &CrashgenEntryRaw) -> CrashgenEntry {
     }
 }
 
+/// Looks up one raw crashgen registry entry by exact key first, then by normalized key.
+fn find_raw_crashgen_entry<'a>(
+    raw_registry: &'a HashMap<String, CrashgenEntryRaw>,
+    name: &str,
+) -> Option<&'a CrashgenEntryRaw> {
+    let normalized_query = normalize_crashgen_name(name);
+    if normalized_query.is_empty() {
+        return None;
+    }
+
+    raw_registry.get(name).or_else(|| {
+        raw_registry
+            .iter()
+            .find(|(key, _)| normalize_crashgen_name(key) == normalized_query)
+            .map(|(_, entry)| entry)
+    })
+}
+
 /// Resolves one crashgen entry directly from raw YAML `Crashgen_Registry` data.
 ///
 /// Matches by whitespace-stripped, case-insensitive name, falling back to `"default"`
@@ -116,27 +134,8 @@ pub(super) fn lookup_crashgen_entry(
     raw_registry: &HashMap<String, CrashgenEntryRaw>,
     crashgen_name: &str,
 ) -> CrashgenEntry {
-    let normalized_query = normalize_crashgen_name(crashgen_name);
-    let matched = if normalized_query.is_empty() {
-        None
-    } else {
-        raw_registry.get(crashgen_name).or_else(|| {
-            raw_registry
-                .iter()
-                .find(|(key, _)| normalize_crashgen_name(key) == normalized_query)
-                .map(|(_, entry)| entry)
-        })
-    };
-
-    matched
-        .or_else(|| {
-            raw_registry.get("default").or_else(|| {
-                raw_registry
-                    .iter()
-                    .find(|(key, _)| normalize_crashgen_name(key) == "default")
-                    .map(|(_, entry)| entry)
-            })
-        })
+    find_raw_crashgen_entry(raw_registry, crashgen_name)
+        .or_else(|| find_raw_crashgen_entry(raw_registry, "default"))
         .map(crashgen_entry_from_raw)
         .unwrap_or_else(CrashgenEntry::default_entry)
 }

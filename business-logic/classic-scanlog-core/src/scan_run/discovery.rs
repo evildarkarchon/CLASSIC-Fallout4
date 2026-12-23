@@ -239,19 +239,41 @@ async fn ensure_directories(
     Ok(true)
 }
 
-async fn move_files(
+#[derive(Clone, Copy)]
+enum TransferMode {
+    Move,
+    Copy,
+}
+
+impl TransferMode {
+    async fn apply(self, source: &Path, target: &Path) -> Result<()> {
+        let (action, past, outcome) = match self {
+            Self::Move => ("move", "Moved", fs::rename(source, target).await),
+            Self::Copy => ("copy", "Copied", fs::copy(source, target).await.map(|_| ())),
+        };
+        outcome.map_err(|error| {
+            discovery_io_error(format!(
+                "Failed to {action} {} to {}: {error}",
+                source.display(),
+                target.display(),
+            ))
+        })?;
+        debug!("{past}: {} -> {}", source.display(), target.display());
+        Ok(())
+    }
+}
+
+async fn transfer_files(
     source_dir: &Path,
     target_dir: &Path,
     pattern: &str,
+    mode: TransferMode,
     cancellation: &Cancellation,
 ) -> Result<Option<usize>> {
-    let mut moved_count = 0;
+    let mut transferred_count = 0;
 
     if cancellation.is_cancelled() {
         return Ok(None);
-    }
-    if !source_dir.exists() {
-        return Ok(Some(0));
     }
 
     let pattern_str = literal_dir_glob(source_dir, &[pattern]);
@@ -270,22 +292,8 @@ async fn move_files(
         if let Some(filename) = source_path.file_name() {
             let target_path = target_dir.join(filename);
             if !target_path.exists() {
-                fs::rename(&source_path, &target_path)
-                    .await
-                    .map_err(|error| {
-                        discovery_io_error(format!(
-                            "Failed to move {} to {}: {}",
-                            source_path.display(),
-                            target_path.display(),
-                            error
-                        ))
-                    })?;
-                moved_count += 1;
-                debug!(
-                    "Moved: {} -> {}",
-                    source_path.display(),
-                    target_path.display()
-                );
+                mode.apply(&source_path, &target_path).await?;
+                transferred_count += 1;
                 if cancellation.is_cancelled() {
                     return Ok(None);
                 }
@@ -296,8 +304,31 @@ async fn move_files(
     if cancellation.is_cancelled() {
         Ok(None)
     } else {
-        Ok(Some(moved_count))
+        Ok(Some(transferred_count))
     }
+}
+
+async fn move_files(
+    source_dir: &Path,
+    target_dir: &Path,
+    pattern: &str,
+    cancellation: &Cancellation,
+) -> Result<Option<usize>> {
+    if cancellation.is_cancelled() {
+        return Ok(None);
+    }
+    if !source_dir.exists() {
+        return Ok(Some(0));
+    }
+
+    transfer_files(
+        source_dir,
+        target_dir,
+        pattern,
+        TransferMode::Move,
+        cancellation,
+    )
+    .await
 }
 
 async fn copy_files(
@@ -306,8 +337,6 @@ async fn copy_files(
     pattern: &str,
     cancellation: &Cancellation,
 ) -> Result<Option<usize>> {
-    let mut copied_count = 0;
-
     if cancellation.is_cancelled() {
         return Ok(None);
     }
@@ -316,50 +345,35 @@ async fn copy_files(
         _ => return Ok(Some(0)),
     };
 
-    let pattern_str = literal_dir_glob(source_dir, &[pattern]);
-    for entry in glob::glob(&pattern_str).map_err(|error| {
-        discovery_io_error(format!("Invalid glob pattern '{}': {}", pattern, error))
-    })? {
-        // Yield only between glob entries so cancellation never interrupts
-        // an in-flight filesystem mutation.
+    transfer_files(
+        source_dir,
+        target_dir,
+        pattern,
+        TransferMode::Copy,
+        cancellation,
+    )
+    .await
+}
+
+async fn collect_glob_matches(
+    dir: &Path,
+    components: &[&str],
+    out: &mut Vec<PathBuf>,
+    cancellation: &Cancellation,
+) -> Result<bool> {
+    let pattern_str = literal_dir_glob(dir, components);
+    for entry in glob::glob(&pattern_str)
+        .map_err(|error| discovery_io_error(format!("Invalid glob pattern: {}", error)))?
+    {
         tokio::task::yield_now().await;
         if cancellation.is_cancelled() {
-            return Ok(None);
+            return Ok(false);
         }
-        let source_path = entry
+        let path = entry
             .map_err(|error| discovery_io_error(format!("Failed to read glob entry: {}", error)))?;
-
-        if let Some(filename) = source_path.file_name() {
-            let target_path = target_dir.join(filename);
-            if !target_path.exists() {
-                fs::copy(&source_path, &target_path)
-                    .await
-                    .map_err(|error| {
-                        discovery_io_error(format!(
-                            "Failed to copy {} to {}: {}",
-                            source_path.display(),
-                            target_path.display(),
-                            error
-                        ))
-                    })?;
-                copied_count += 1;
-                debug!(
-                    "Copied: {} -> {}",
-                    source_path.display(),
-                    target_path.display()
-                );
-                if cancellation.is_cancelled() {
-                    return Ok(None);
-                }
-            }
-        }
+        out.push(path);
     }
-
-    if cancellation.is_cancelled() {
-        Ok(None)
-    } else {
-        Ok(Some(copied_count))
-    }
+    Ok(true)
 }
 
 async fn collect_crash_logs(
@@ -374,40 +388,31 @@ async fn collect_crash_logs(
     }
 
     // Collect from Crash Logs directory (recursively)
-    if crash_logs_dir.exists() {
-        let pattern_str = literal_dir_glob(crash_logs_dir, &["**", CRASH_LOG_PATTERN]);
-        for entry in glob::glob(&pattern_str)
-            .map_err(|error| discovery_io_error(format!("Invalid glob pattern: {}", error)))?
-        {
-            tokio::task::yield_now().await;
-            if cancellation.is_cancelled() {
-                return Ok(None);
-            }
-            let path = entry.map_err(|error| {
-                discovery_io_error(format!("Failed to read glob entry: {}", error))
-            })?;
-            crash_files.push(path);
-        }
+    if crash_logs_dir.exists()
+        && !collect_glob_matches(
+            crash_logs_dir,
+            &["**", CRASH_LOG_PATTERN],
+            &mut crash_files,
+            cancellation,
+        )
+        .await?
+    {
+        return Ok(None);
     }
 
     // Collect from custom folder if configured (non-recursive)
     if let Some(custom_folder) = custom_folder
         && custom_folder.exists()
         && custom_folder.is_dir()
+        && !collect_glob_matches(
+            custom_folder,
+            &[CRASH_LOG_PATTERN],
+            &mut crash_files,
+            cancellation,
+        )
+        .await?
     {
-        let pattern_str = literal_dir_glob(custom_folder, &[CRASH_LOG_PATTERN]);
-        for entry in glob::glob(&pattern_str)
-            .map_err(|error| discovery_io_error(format!("Invalid glob pattern: {}", error)))?
-        {
-            tokio::task::yield_now().await;
-            if cancellation.is_cancelled() {
-                return Ok(None);
-            }
-            let path = entry.map_err(|error| {
-                discovery_io_error(format!("Failed to read glob entry: {}", error))
-            })?;
-            crash_files.push(path);
-        }
+        return Ok(None);
     }
 
     debug!("Collected {} crash log files", crash_files.len());

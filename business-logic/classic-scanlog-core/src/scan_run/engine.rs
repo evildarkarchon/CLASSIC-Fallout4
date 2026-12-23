@@ -94,28 +94,28 @@ impl<'observer, 'control> ObserverDispatch<'observer, 'control> {
     }
 }
 
-/// Prepared execution state shared by initial Ready runs and recovery continuations.
-pub(super) struct PreparedRun {
-    ready: ScanReadyAnalysis,
+/// Run-scoped context shared between a prepared Ready run and a paused recovery continuation.
+struct PreparedRunContext {
     discovery: CrashLogScanDiscoveryResult,
     setup: Option<Arc<CrashLogScanSetupResult>>,
-    installed_yaml_data: InstalledYamlDataRunData,
     unsolved_logs: Option<StandardUnsolvedLogsIntent>,
     max_concurrent: Option<usize>,
     #[cfg(test)]
     test_hooks: ScanRunTestHooks,
 }
 
+/// Prepared execution state shared by initial Ready runs and recovery continuations.
+pub(super) struct PreparedRun {
+    ready: ScanReadyAnalysis,
+    installed_yaml_data: InstalledYamlDataRunData,
+    context: PreparedRunContext,
+}
+
 /// Private state retained behind one opaque, process-local continuation.
 pub(super) struct PreparedContinuation {
     recovery_plan: LocalIgnoreRecoveryPlan,
     readiness: ScanIntakeReadiness,
-    discovery: CrashLogScanDiscoveryResult,
-    setup: Option<Arc<CrashLogScanSetupResult>>,
-    unsolved_logs: Option<StandardUnsolvedLogsIntent>,
-    max_concurrent: Option<usize>,
-    #[cfg(test)]
-    test_hooks: ScanRunTestHooks,
+    context: PreparedRunContext,
 }
 
 /// Opaque, process-local, non-cloneable continuation for one paused scan run.
@@ -184,18 +184,13 @@ impl CrashLogScanRunContinuation {
             .ok_or(ResumeError::ContinuationConsumed)?;
 
         if cancellation.is_cancelled() {
-            return Ok(cancelled_after_discovery(state.discovery, None));
+            return Ok(cancelled_after_discovery(state.context.discovery, None));
         }
 
         let PreparedContinuation {
             recovery_plan,
             readiness,
-            discovery,
-            setup,
-            unsolved_logs,
-            max_concurrent,
-            #[cfg(test)]
-            test_hooks,
+            context,
         } = state;
         let (snapshot, installed_yaml_data, reset_completed) = match decision {
             LocalIgnoreRecoveryDecision::ProceedWithoutIgnore => {
@@ -205,7 +200,9 @@ impl CrashLogScanRunContinuation {
             }
             LocalIgnoreRecoveryDecision::ResetToDefault => {
                 #[cfg(test)]
-                test_hooks.enter_local_ignore_reset_critical_section();
+                context
+                    .test_hooks
+                    .enter_local_ignore_reset_critical_section();
                 match recovery_plan.reset_to_default() {
                     Ok(LocalIgnoreResetOutcome::Reset(reset)) => {
                         let installed_yaml_data =
@@ -230,7 +227,7 @@ impl CrashLogScanRunContinuation {
             // Carry the reset receipt into the cancelled result so frontends can still tell the
             // user what changed and where the backup went.
             return Ok(cancelled_after_discovery(
-                discovery,
+                context.discovery,
                 Some(installed_yaml_data),
             ));
         }
@@ -238,13 +235,8 @@ impl CrashLogScanRunContinuation {
         let ready = readiness.into_scan_ready(Arc::new(snapshot));
         let prepared = PreparedRun {
             ready,
-            discovery,
-            setup,
             installed_yaml_data,
-            unsolved_logs,
-            max_concurrent,
-            #[cfg(test)]
-            test_hooks,
+            context,
         };
 
         let mut dispatch = ObserverDispatch::new(observer, observer_failure_policy, cancellation);
@@ -472,6 +464,15 @@ async fn execute_validated(
         )
     })?;
 
+    let context = PreparedRunContext {
+        discovery,
+        setup: setup.map(Arc::new),
+        unsolved_logs,
+        max_concurrent: configuration.max_concurrent,
+        #[cfg(test)]
+        test_hooks,
+    };
+
     match installed_outcome {
         InstalledYamlDataLoadOutcome::Ready(snapshot) => {
             let snapshot = Arc::new(snapshot);
@@ -479,35 +480,24 @@ async fn execute_validated(
             let ready = readiness.into_scan_ready(snapshot);
             let prepared = PreparedRun {
                 ready,
-                discovery,
-                setup: setup.map(Arc::new),
                 installed_yaml_data,
-                unsolved_logs,
-                max_concurrent: configuration.max_concurrent,
-                #[cfg(test)]
-                test_hooks,
+                context,
             };
             let result = execute_prepared_scan_run(prepared, cancellation, dispatch).await?;
             Ok((result, None))
         }
         InstalledYamlDataLoadOutcome::LocalIgnoreRecoveryRequired(recovery_plan) => {
             let installed_yaml_data = InstalledYamlDataRunData::from_recovery_plan(&recovery_plan);
-            let setup = setup.map(Arc::new);
             let paused = local_ignore_recovery_required_result(
-                discovery.clone(),
-                setup.as_deref().cloned(),
+                context.discovery.clone(),
+                context.setup.as_deref().cloned(),
                 installed_yaml_data,
             );
             let continuation = CrashLogScanRunContinuation::new(
                 PreparedContinuation {
                     recovery_plan,
                     readiness,
-                    discovery,
-                    setup,
-                    unsolved_logs,
-                    max_concurrent: configuration.max_concurrent,
-                    #[cfg(test)]
-                    test_hooks,
+                    context,
                 },
                 cancellation.clone(),
             );
@@ -546,13 +536,16 @@ async fn execute_prepared_scan_run(
 ) -> std::result::Result<SettledRunResult, InfrastructureError> {
     let PreparedRun {
         ready,
-        discovery,
-        setup,
         installed_yaml_data,
-        unsolved_logs,
-        max_concurrent,
-        #[cfg(test)]
-        test_hooks,
+        context:
+            PreparedRunContext {
+                discovery,
+                setup,
+                unsolved_logs,
+                max_concurrent,
+                #[cfg(test)]
+                test_hooks,
+            },
     } = prepared;
     let database_path = ready.formid_readiness().database_paths().first().cloned();
     #[cfg(test)]

@@ -128,7 +128,7 @@ fn installed_snapshot_prepares_scan_ready_payload() {
         .expect("non-YAML readiness should prepare");
     let ready = readiness.into_scan_ready(installed_snapshot(root, "auto"));
 
-    assert_eq!(ready.snapshot().yaml_data().classic_version, "v9.1.0");
+    assert_eq!(ready.snapshot.yaml_data().classic_version, "v9.1.0");
     assert_eq!(ready.metadata().crashgen_name, "Buffout 4");
     assert!(
         !ready.metadata().crashgen_latest.is_empty(),
@@ -138,7 +138,7 @@ fn installed_snapshot_prepares_scan_ready_payload() {
     assert!(ready.metadata().options.fcx_mode);
     assert!(ready.metadata().options.simplify_logs);
     assert_eq!(
-        ready.snapshot().simplify_remove_list(),
+        ready.snapshot.simplify_remove_list(),
         &["(void*)".to_string(), "Basic Render Driver".to_string()]
     );
     assert!(ready.formid_readiness().is_enabled());
@@ -504,9 +504,9 @@ fn installed_snapshot_anchors_scan_ready_to_snapshot_version_registry() {
     .expect("readiness should prepare")
     .into_scan_ready(Arc::clone(&snapshot));
 
-    assert!(Arc::ptr_eq(ready.snapshot(), &snapshot));
+    assert!(Arc::ptr_eq(&ready.snapshot, &snapshot));
     assert!(Arc::ptr_eq(
-        ready.snapshot().version_registry(),
+        ready.snapshot.version_registry(),
         snapshot.version_registry(),
     ));
     assert_eq!(ready.metadata().game_version, "1.12.500.2");
@@ -595,12 +595,12 @@ fn recovery_settlement_attaches_concrete_snapshot_and_retains_version_registry()
     .expect("readiness should prepare");
     let proceed_snapshot = Arc::new(plan_proceed.proceed_without_ignore());
     let ready_proceed = readiness_proceed.into_scan_ready(Arc::clone(&proceed_snapshot));
-    assert!(Arc::ptr_eq(ready_proceed.snapshot(), &proceed_snapshot));
+    assert!(Arc::ptr_eq(&ready_proceed.snapshot, &proceed_snapshot));
     assert!(Arc::ptr_eq(
-        ready_proceed.snapshot().version_registry(),
+        ready_proceed.snapshot.version_registry(),
         &initial_registry_proceed,
     ));
-    assert!(ready_proceed.snapshot().yaml_data().ignore_list.is_empty());
+    assert!(ready_proceed.snapshot.yaml_data().ignore_list.is_empty());
 
     // Reset To Default keeps the exact same Arc<VersionRegistry> and restores default ignore list
     let plan_reset = load_plan();
@@ -626,13 +626,13 @@ fn recovery_settlement_attaches_concrete_snapshot_and_retains_version_registry()
         }
     };
     let ready_reset = readiness_reset.into_scan_ready(Arc::clone(&reset_snapshot));
-    assert!(Arc::ptr_eq(ready_reset.snapshot(), &reset_snapshot));
+    assert!(Arc::ptr_eq(&ready_reset.snapshot, &reset_snapshot));
     assert!(Arc::ptr_eq(
-        ready_reset.snapshot().version_registry(),
+        ready_reset.snapshot.version_registry(),
         &initial_registry_reset,
     ));
     assert_eq!(
-        ready_reset.snapshot().yaml_data().ignore_list,
+        ready_reset.snapshot.yaml_data().ignore_list,
         vec!["DefaultIgnored.esp".to_string()]
     );
 }

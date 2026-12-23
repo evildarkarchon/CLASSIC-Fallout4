@@ -269,13 +269,6 @@ pub(super) struct ScanReadyAnalysis {
 }
 
 impl ScanReadyAnalysis {
-    /// Returns the concrete Installed YAML Data Snapshot backing this run.
-    #[must_use]
-    #[cfg(test)]
-    pub(super) fn snapshot(&self) -> &Arc<InstalledYamlDataSnapshot> {
-        &self.snapshot
-    }
-
     /// Returns the compact resolved run metadata.
     #[must_use]
     pub(super) fn metadata(&self) -> &RunMetadata {
