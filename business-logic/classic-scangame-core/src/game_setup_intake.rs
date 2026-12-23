@@ -667,6 +667,16 @@ impl GameSetupIntakeResult {
                 .any(|check| check.state == GameSetupCheckState::Failed)
     }
 
+    /// Return `true` when this Game Setup Intake result requires user attention.
+    ///
+    /// Evaluates to `true` when any check failed or fatal error occurred
+    /// (`has_errors()`), when `status != GameSetupIntakeStatus::Ready`, or when
+    /// any required user action is present (`!actions.is_empty()`).
+    #[must_use]
+    pub fn requires_attention(&self) -> bool {
+        self.has_errors() || self.status != GameSetupIntakeStatus::Ready || !self.actions.is_empty()
+    }
+
     /// Return the number of typed checks produced by the run.
     #[must_use]
     pub fn total_checks(&self) -> usize {
@@ -1636,7 +1646,7 @@ fn run_xse_script_hash_checks(
 
 /// Normalize a raw game-version setup selection.
 #[must_use]
-pub fn normalize_game_setup_version_selection(value: &str) -> String {
+pub(crate) fn normalize_game_setup_version_selection(value: &str) -> String {
     let normalized: String = value
         .chars()
         .filter(|ch| ch.is_ascii_alphanumeric())
@@ -1651,17 +1661,6 @@ pub fn normalize_game_setup_version_selection(value: &str) -> String {
         _ => "auto",
     }
     .to_string()
-}
-
-/// Return whether saved paths are missing and Game Setup Intake should resolve them.
-#[must_use]
-pub fn game_setup_needs_path_detection(
-    game_path: Option<&str>,
-    docs_path: Option<&str>,
-) -> (bool, bool) {
-    let needs_game = game_path.is_none_or(|path| path.trim().is_empty());
-    let needs_docs = docs_path.is_none_or(|path| path.trim().is_empty());
-    (needs_game, needs_docs)
 }
 
 /// Return the game identity implied by an explicit Fallout 4 version selection.

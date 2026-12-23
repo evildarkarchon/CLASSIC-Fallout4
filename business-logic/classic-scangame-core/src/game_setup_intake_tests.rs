@@ -40,19 +40,6 @@ fn normalizes_game_setup_version_selection_aliases() {
 }
 
 #[test]
-fn game_setup_path_detection_treats_blank_values_as_missing() {
-    assert_eq!(game_setup_needs_path_detection(None, None), (true, true));
-    assert_eq!(
-        game_setup_needs_path_detection(Some("C:/Games/Fallout4"), Some("")),
-        (false, true)
-    );
-    assert_eq!(
-        game_setup_needs_path_detection(Some("C:/Games/Fallout4"), Some("C:/Docs")),
-        (false, false)
-    );
-}
-
-#[test]
 fn docs_relative_path_uses_proton_safe_separator() {
     assert_eq!(docs_relative_path("Fallout4"), "My Games/Fallout4");
     assert_eq!(docs_relative_path("Fallout4VR"), "My Games/Fallout4VR");

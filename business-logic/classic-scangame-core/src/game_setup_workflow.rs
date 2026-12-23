@@ -1,6 +1,6 @@
 //! Unified Game Setup orchestration for interactive frontends (ADR-0020).
 //!
-//! Keeps [`crate::game_setup_intake`] strictly read-only while providing one
+//! Keeps `game_setup_intake` strictly read-only while providing one
 //! deep workflow surface that every interactive frontend (`classic-gui` via
 //! `classic-cpp-bridge`, `classic-iced`, and `classic-tui`) shares for:
 //! - settings-backed **Game Setup Intake** with internal **XSE Folder** log resolution
@@ -11,11 +11,12 @@
 //!   (normalizing `game_executable` and syncing `ini_folder` with `documents_root`)
 
 use crate::game_setup_intake::{
-    GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupIntake, GameSetupIntakeResult,
+    GameSetupCheck, GameSetupCheckKind, GameSetupCheckState, GameSetupIntake,
+    GameSetupIntakeResult, GameSetupIntakeStatus, GameSetupResolvedPaths, GameSetupVersionFacts,
+    normalize_game_setup_version_selection,
 };
 use crate::game_setup_report::{
-    GameSetupReportError, WrittenGameSetupReport, write_game_setup_report,
-    write_game_setup_report_sync,
+    GameSetupReportError, WrittenGameSetupReport, write_game_setup_report_sync,
 };
 use crate::path_discovery::normalize_game_executable_path;
 use crate::texture_compliance::scan_game_textures;
@@ -208,51 +209,71 @@ pub fn run_game_setup_intake_for_installation(installation_root: &Path) -> GameS
 }
 
 /// Runs **Game Setup Intake** from `settings`, evaluates unpacked DDS and BA2
-/// `DX10` texture dimension compliance for the resolved game root (on a
-/// blocking worker), and writes the canonical **Game Setup Report** via
-/// **Durable Publication**.
+/// `DX10` texture dimension compliance for the resolved game root, and writes
+/// the canonical **Game Setup Report** via synchronous **Durable Publication**
+/// inside a single blocking worker task.
+///
+/// If the blocking worker task panics, returns a pure in-memory
+/// [`GameSetupIntakeStatus::FatalError`] outcome for `settings.managed_game()`
+/// with zero async-thread disk I/O and [`GameSetupReportError::TaskPanicked`].
 pub async fn run_game_setup_scan_and_write_report(
     installation_root: &Path,
     settings: GameSetupSettings,
 ) -> GameSetupScanOutcome {
+    let managed_game = settings.managed_game();
+    let requested_version = settings.game_version_selection().as_str().to_string();
     let root = installation_root.to_path_buf();
-    let intake =
-        tokio::task::spawn_blocking(move || run_game_setup_scan_with_textures(&root, &settings))
-            .await
-            .unwrap_or_else(|err| {
-                let mut fallback = GameSetupIntake::new(GameId::Fallout4, "auto").run();
-                fallback
-                    .fatal_errors
-                    .push(format!("Game Setup scan task panicked: {err}"));
-                fallback.rendered_report = fallback.render_report();
-                fallback
-            });
-
-    let report = write_game_setup_report(installation_root, &intake).await;
-    GameSetupScanOutcome { intake, report }
-}
-
-/// Opens **User Settings** read-only at `installation_root`, runs **Game Setup
-/// Intake** plus texture dimension compliance, and writes the canonical
-/// **Game Setup Report** via **Durable Publication**.
-pub async fn run_game_setup_scan_and_write_report_for_installation(
-    installation_root: &Path,
-) -> GameSetupScanOutcome {
-    let root = installation_root.to_path_buf();
-    let settings = tokio::task::spawn_blocking(move || {
-        UserSettings::open(&root).game_setup_settings().clone()
+    run_game_setup_scan_and_write_report_with(managed_game, requested_version, move || {
+        let intake = run_game_setup_scan_with_textures(&root, &settings);
+        let report = write_game_setup_report_sync(&root, &intake);
+        GameSetupScanOutcome { intake, report }
     })
     .await
-    .unwrap_or_else(|_| {
-        UserSettings::open(installation_root)
-            .game_setup_settings()
-            .clone()
-    });
-    run_game_setup_scan_and_write_report(installation_root, settings).await
 }
 
-/// Synchronous variant of
-/// [`run_game_setup_scan_and_write_report_for_installation`] for worker threads
+async fn run_game_setup_scan_and_write_report_with<F>(
+    managed_game: GameId,
+    requested_version: String,
+    work: F,
+) -> GameSetupScanOutcome
+where
+    F: FnOnce() -> GameSetupScanOutcome + Send + 'static,
+{
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|err| build_panicked_scan_outcome(managed_game, requested_version, &err))
+}
+
+fn build_panicked_scan_outcome(
+    managed_game: GameId,
+    requested_version: String,
+    err: &tokio::task::JoinError,
+) -> GameSetupScanOutcome {
+    let selected = normalize_game_setup_version_selection(&requested_version);
+    let mut intake = GameSetupIntakeResult {
+        status: GameSetupIntakeStatus::FatalError,
+        game_id: managed_game,
+        paths: GameSetupResolvedPaths::default(),
+        path_updates: Vec::new(),
+        version: GameSetupVersionFacts {
+            requested: requested_version,
+            selected,
+            ..GameSetupVersionFacts::default()
+        },
+        checks: Vec::new(),
+        actions: Vec::new(),
+        fatal_errors: vec![format!("Game Setup scan task panicked: {err}")],
+        rendered_report: String::new(),
+    };
+    intake.rendered_report = intake.render_report();
+    GameSetupScanOutcome {
+        intake,
+        report: Err(GameSetupReportError::TaskPanicked(err.to_string())),
+    }
+}
+
+/// Synchronous variant of [`run_game_setup_scan_and_write_report`] that opens
+/// **User Settings** read-only at `installation_root` for worker threads
 /// (such as the C++ GUI `GameFilesWorker`) that already run off the UI thread.
 #[must_use]
 pub fn run_game_setup_scan_and_write_report_for_installation_sync(

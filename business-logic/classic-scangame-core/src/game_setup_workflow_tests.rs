@@ -1,5 +1,7 @@
 use super::*;
-use crate::GameSetupIntakeStatus;
+use crate::game_setup_intake::{
+    GameSetupIntakeStatus, GameSetupResolvedPaths, GameSetupVersionFacts,
+};
 use classic_user_settings_core::{UserSettings, UserSettingsUpdate};
 use tempfile::TempDir;
 
@@ -207,9 +209,7 @@ fn run_game_setup_scan_and_write_report_for_installation_sync_publishes_report()
 
 #[test]
 fn game_setup_scan_and_write_report_includes_texture_compliance_while_startup_intake_stays_fast() {
-    use crate::texture_compliance::test_support::{
-        SyntheticBa2Entry, build_ba2_dx10, build_dds_header,
-    };
+    use crate::test_support::{SyntheticBa2Entry, build_ba2_dx10, build_dds_header};
 
     let root = TempDir::new().unwrap();
     let game_dir = root.path().join("StarfieldGame");
@@ -323,9 +323,7 @@ fn game_setup_scan_and_write_report_includes_texture_compliance_while_startup_in
 
 #[test]
 fn game_setup_scan_and_write_report_passes_texture_check_when_all_textures_compliant() {
-    use crate::texture_compliance::test_support::{
-        SyntheticBa2Entry, build_ba2_dx10, build_dds_header,
-    };
+    use crate::test_support::{SyntheticBa2Entry, build_ba2_dx10, build_dds_header};
 
     let root = TempDir::new().unwrap();
     let game_dir = root.path().join("StarfieldGame");
@@ -370,9 +368,11 @@ fn game_setup_scan_and_write_report_passes_texture_check_when_all_textures_compl
     );
     std::fs::write(root.path().join("CLASSIC Settings.yaml"), settings_yaml).unwrap();
 
-    let outcome = classic_shared_core::get_runtime().block_on(
-        run_game_setup_scan_and_write_report_for_installation(root.path()),
-    );
+    let settings = UserSettings::open(root.path())
+        .game_setup_settings()
+        .clone();
+    let outcome = classic_shared_core::get_runtime()
+        .block_on(run_game_setup_scan_and_write_report(root.path(), settings));
     let texture_check = outcome
         .intake
         .checks
@@ -383,7 +383,71 @@ fn game_setup_scan_and_write_report_passes_texture_check_when_all_textures_compl
     assert!(texture_check.details.is_empty());
 
     let written = outcome.report.expect("report write should succeed");
+    assert!(written.path.is_file());
+    assert_eq!(
+        written.path.parent(),
+        Some(root.path().join("Game Setup Reports").as_path())
+    );
     assert!(written.content.contains("[passed] texture_dimensions:"));
+}
+
+#[test]
+fn run_game_setup_scan_and_write_report_panic_returns_in_memory_fatal_error_without_disk_io() {
+    let outcome =
+        classic_shared_core::get_runtime().block_on(run_game_setup_scan_and_write_report_with(
+            GameId::Fallout4VR,
+            "VR".to_string(),
+            || -> GameSetupScanOutcome {
+                panic!("simulated worker panic");
+            },
+        ));
+
+    assert_eq!(outcome.intake.status, GameSetupIntakeStatus::FatalError);
+    assert_eq!(outcome.intake.game_id, GameId::Fallout4VR);
+    assert_eq!(outcome.intake.paths, GameSetupResolvedPaths::default());
+    assert!(outcome.intake.path_updates.is_empty());
+    assert_eq!(
+        outcome.intake.version,
+        GameSetupVersionFacts {
+            requested: "VR".to_string(),
+            selected: "VR".to_string(),
+            ..GameSetupVersionFacts::default()
+        }
+    );
+    assert!(outcome.intake.checks.is_empty());
+    assert!(outcome.intake.actions.is_empty());
+    assert!(outcome.intake.has_errors());
+    assert!(outcome.intake.requires_attention());
+    assert_eq!(outcome.intake.fatal_errors.len(), 1);
+    assert!(
+        outcome.intake.fatal_errors[0].contains("Game Setup scan task panicked:"),
+        "unexpected fatal error: {:?}",
+        outcome.intake.fatal_errors
+    );
+    assert!(
+        outcome.intake.fatal_errors[0].contains("simulated worker panic"),
+        "expected panic payload in fatal error: {:?}",
+        outcome.intake.fatal_errors
+    );
+    assert_eq!(
+        outcome.intake.rendered_report,
+        outcome.intake.render_report()
+    );
+    assert!(
+        outcome
+            .intake
+            .rendered_report
+            .contains("Game Setup Intake: Fallout4VR (fatal_error)")
+    );
+
+    let err = outcome
+        .report
+        .expect_err("panicked worker must return Err(GameSetupReportError::TaskPanicked)");
+    assert!(
+        matches!(&err, GameSetupReportError::TaskPanicked(detail) if detail.contains("simulated worker panic")),
+        "expected TaskPanicked with panic detail, got: {err:?}"
+    );
+    assert!(err.to_string().contains("Game Setup scan task panicked:"));
 }
 
 #[test]

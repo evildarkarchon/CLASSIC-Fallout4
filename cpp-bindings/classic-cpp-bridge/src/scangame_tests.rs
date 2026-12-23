@@ -71,7 +71,7 @@ fn test_run_game_setup_scan_and_write_report_writes_canonical_hyphenated_report(
 
 #[test]
 fn test_run_game_setup_scan_and_write_report_reports_non_compliant_dds_and_ba2_textures() {
-    use classic_scangame_core::texture_compliance::test_support::{
+    use classic_scangame_core::test_support::{
         SyntheticBa2Entry, build_ba2_dx10, build_dds_header,
     };
 

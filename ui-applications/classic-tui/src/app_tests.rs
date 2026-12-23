@@ -2083,7 +2083,7 @@ fn start_game_files_scan_writes_report_and_opens_game_setup_overlay_without_poll
 
 #[test]
 fn start_game_files_scan_lists_non_compliant_unpacked_dds_and_ba2_dx10_textures_in_report() {
-    use classic_scangame_core::texture_compliance::test_support::{
+    use classic_scangame_core::test_support::{
         SyntheticBa2Entry, build_ba2_dx10, build_dds_header,
     };
 
