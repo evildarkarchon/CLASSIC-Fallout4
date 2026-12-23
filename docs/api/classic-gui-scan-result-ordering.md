@@ -50,7 +50,7 @@ The Rust contract preserves terminal results in discovery order independently of
 
 `discovery_index` is the zero-based position in Rust's accepted discovery sequence.
 
-- Standard runs use the accepted order produced by Rust-owned `LogCollector` discovery.
+- Standard runs use the accepted order produced by Rust-owned Standard discovery.
 - Targeted runs canonicalize, expand directories, de-duplicate accepted logs, and retain rejected `{path, reason}` entries in discovery data.
 - Rejected Targeted inputs do not receive per-log outcomes.
 

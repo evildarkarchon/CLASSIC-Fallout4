@@ -164,7 +164,8 @@ pub struct SuspectStackRule {
 ///
 /// This is a simple transport type used to carry `Crashgen_Registry` data
 /// from `YamlDataCore` into the crash-log analysis layer (`classic-scanlog-core`),
-/// which converts it to the `CrashgenRegistry` / `CrashgenEntry` types.
+/// which resolves entries directly into `CrashgenEntry` values for
+/// `CrashgenSettingsAnalyzer`.
 #[derive(Debug, Clone)]
 pub struct CrashgenEntryRaw {
     /// Bracket header used by this crashgen (e.g., `"[Compatibility]"`), for display only.
@@ -339,8 +340,8 @@ pub struct YamlDataCore {
     /// Per-crashgen settings registry loaded from `Crashgen_Registry` in the game YAML.
     ///
     /// Maps crashgen names (including `"default"`) to their raw configuration data.
-    /// Converted to `CrashgenRegistry` by `build_analysis_config_from_yaml` in
-    /// `classic-scanlog-core`.
+    /// Consumed directly from `InstalledYamlDataSnapshot` by `classic-scanlog-core`
+    /// when constructing `CrashgenSettingsAnalyzer`.
     pub crashgen_registry: HashMap<String, CrashgenEntryRaw>,
 }
 

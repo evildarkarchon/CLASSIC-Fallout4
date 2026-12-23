@@ -4,8 +4,8 @@ Contributor-facing API documentation for [`business-logic/classic-scanlog-core/`
 
 `classic-scanlog-core` owns two distinct kinds of behavior:
 
-- independently useful Crash Log discovery, custom-scan policy, report discovery, Simplified Logs, Papyrus Monitor, and Focused Semantic Analyzer utilities
-- the single complete Crash Log Scan Run use-case boundary in `scan_run::contract`
+- independently useful custom-scan folder policy, Autoscan Report Catalog, Papyrus Monitor, and Focused Semantic Analyzer utilities
+- the single complete Crash Log Scan Run use-case boundary in `scan_run::contract` (which owns Standard/Targeted Crash Log discovery and Simplified Logs handling internally under [ADR-0031](../adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md))
 
 A new run always enters through `scan_run::contract::execute`. A run paused for
 Local Ignore recovery is answered only by settling its `PendingRecovery`
@@ -88,36 +88,44 @@ Autoscan Report writer, concurrency-policy helper, or process-global FCX
 control. Callers that need a complete scan must not assemble those stages
 themselves.
 
-Internally, `scan_run` is organized as a strictly acyclic five-submodule DAG
-(`types` + `intake` -> `executor` -> `engine` -> `contract`):
+Internally, `scan_run` is organized as a strictly acyclic six-submodule DAG
+(`types` + `intake` + `discovery` -> `executor` -> `engine` -> `contract`;
+[ADR-0031](../adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md)):
 `scan_run/types.rs` (public data types, vocabulary enums, cancellation,
 observer, and aliased upstream re-exports) and `scan_run/intake.rs`
-(snapshot-only intake, `AnalysisConfig` building carrying the snapshot's
-`Arc<VersionRegistry>`, FormID database path
-resolution, and `Unsolved Logs Destination` validation) are private leaf
-modules; `scan_run/executor.rs` depends one-way on `types` and `intake` and
-defines one immutable per-run `ScanRunExecutor` owning Focused Semantic
-Analyzer construction, per-log parsing via the crate-private
-`crash_log_document` module (including Simplify Logs reformatting, Unsolved
-Logs stack-trace detection, normalized 3-/4-part header game-version facts,
-game-aware `[FF]` plugin-limit classification and Crashgen floor/exception
-evaluation through the snapshot-owned `VersionRegistry`, and ASCII
-case-insensitive GPU vendor extraction; see
+(eager non-YAML `ScanIntakeReadiness` validation, FormID database path
+resolution, `Unsolved Logs Destination` validation, and snapshot-backed
+`ScanReadyAnalysis` + compact `RunMetadata` carrying an owned
+`Arc<InstalledYamlDataSnapshot>` without an intermediate `AnalysisConfig`) are
+private leaf modules; `scan_run/discovery.rs` (depends on `types` and
+crate-private `simplified_logs`) owns Standard and Targeted Crash Log discovery
+with cooperative cancellation and unconditional Simplified Logs exclusion,
+returning `CrashLogScanDiscoveryResult` directly; `scan_run/executor.rs`
+depends one-way on `types` and `intake` and defines one immutable per-run
+`ScanRunExecutor` borrowing directly from `InstalledYamlDataSnapshot` (and
+looking up crashgen entries on `&HashMap<String, CrashgenEntryRaw>` without a
+standalone `CrashgenRegistry`) for Focused Semantic Analyzer construction,
+per-log parsing via the crate-private `crash_log_document` module (including
+Simplify Logs reformatting, Unsolved Logs stack-trace detection, normalized
+3-/4-part header game-version facts, game-aware `[FF]` plugin-limit
+classification and Crashgen floor/exception evaluation through the
+snapshot-owned `VersionRegistry`, and ASCII case-insensitive GPU vendor
+extraction; see
 [ADR-0021](../adr/0021-consolidate-crash-log-document-parsing.md) and
 [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md)), private
-Autoscan Report Contribution collection, Autoscan Report Assembly and
-persistence, Simplify Logs copy writing, and Standard-run Unsolved Logs
-relocation directly into terminal `LogResult` values; `scan_run/engine.rs`
-depends one-way on `types`, `intake`, and `executor` (coordinating discovery,
-FCX setup anchored to the Installation Root's Installed Version Registry with
-fail-soft embedded fallback, FormID lookup open/close lifecycle, scheduling,
-and Local Ignore recovery continuation); and `scan_run/contract.rs` (`pub mod contract`)
-re-exports `types` and exposes `PendingRecovery`, `RunResult`,
-`SettledRunResult`, and the `execute*` entry points by delegating one-way to
-`engine`. Crashgen version parsing and floor/exception evaluation live in
-`classic-version-registry-core` (never re-exported from `classic-scanlog-core`),
-and internal scan-run errors (`error::ScanLogError`) remain crate-private
-implementation details.
+Autoscan Report Contribution collection, direct single-buffer Autoscan Report
+Assembly and persistence, Simplify Logs copy writing, and Standard-run Unsolved
+Logs relocation directly into terminal `LogResult` values; `scan_run/engine.rs`
+depends one-way on `types`, `intake`, `discovery`, and `executor` (coordinating
+discovery, FCX setup anchored to the Installation Root's Installed Version
+Registry with fail-soft embedded fallback, FormID lookup open/close lifecycle,
+scheduling, and Local Ignore recovery continuation); and `scan_run/contract.rs`
+(`pub mod contract`) re-exports `types` and exposes `PendingRecovery`,
+`RunResult`, `SettledRunResult`, and the `execute*` entry points by delegating
+one-way to `engine`. Crashgen version parsing and floor/exception evaluation
+live in `classic-version-registry-core` (never re-exported from
+`classic-scanlog-core`), and internal scan-run errors (`error::ScanLogError`)
+remain crate-private implementation details.
 
 ### Request contract
 
@@ -249,7 +257,7 @@ cancellation short-circuits abandonment ahead of every event.
   `LocalIgnoreRecoveryRequired`,
   `CancelledBeforeDiscovery`, or `Cancelled`
 - the complete discovery result when discovery finished
-- the run-scoped FCX setup result (`CrashLogScanSetupResult`) when applicable, whose `status: GameSetupIntakeStatus`, `checks[i].kind: GameSetupCheckKind`, `checks[i].state: GameSetupCheckState`, `path_updates[i].kind: GameSetupPathUpdateKind`, `configuration_issues: Vec<ConfigIssue>` (directly carrying the unified `classic_scangame_core::ConfigIssue` with `file_path: PathBuf`, `section: String`, and `severity: IssueSeverity` rather than a duplicated scanlog-local struct), and `actions: Vec<GameSetupRequiredAction>` directly carry the typed [`classic-scangame-core`](classic-scangame-core.md#vocabulary-tokens-and-display-labels) types and Vocabulary enums (re-exported directly from `classic_scanlog_core` and `scan_run::contract`) rather than raw strings
+- the run-scoped FCX setup result (`CrashLogScanSetupResult`) when applicable, whose `status: GameSetupIntakeStatus`, `checks: Vec<GameSetupCheck>` (`kind: GameSetupCheckKind`, `state: GameSetupCheckState`), `path_updates: Vec<GameSetupPathUpdate>` (`kind: GameSetupPathUpdateKind`), `configuration_issues: Vec<ConfigIssue>` (with `file_path: PathBuf`, `section: String`, and `severity: IssueSeverity`), and `actions: Vec<GameSetupRequiredAction>` directly carry the unified [`classic-scangame-core`](classic-scangame-core.md#vocabulary-tokens-and-display-labels) types and Vocabulary enums (re-exported directly from `classic_scanlog_core` and `scan_run::contract`; the former duplicate `CrashLogScanSetupCheck` and `CrashLogScanSetupPathUpdate` structs retired under [ADR-0031](../adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md)) rather than raw strings or duplicated scanlog-local structs
 - the selected Installed YAML Data metadata when intake was reached
 - Rust-selected effective concurrency when selection occurred
 - aggregate total, succeeded, failed, unsolved, and cancelled counts
@@ -487,74 +495,43 @@ empty results into failures.
 
 ---
 
-## Crash Log Collection And Targeted Input Resolution
+## Crash Log Discovery And Targeted Input Resolution
 
-The `log_collection` module is the discovery/intake area of this crate. It
-moved here from `classic-file-io-core` (#254), so file I/O no longer depends on
-XSE Folder resolution. A Crash Log Scan Run's Standard discovery builds a
-`LogCollector` and its Targeted discovery calls into `log_collection` with
-explicit cancellation; the public `LogCollector` and `resolve_targeted_inputs`
-primitives stay available for direct Rust callers (the CXX bridge does not
-expose them today). Calling them does not start, schedule, or finalize a run,
-and never moves Unsolved Logs.
+Crash Log discovery is a crate-private stage (`scan_run::discovery`) invoked
+solely by `scan_run::contract::execute`. Under
+[ADR-0031](../adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md),
+the former zero-caller public discovery module and re-exports
+(`log_collection`, `LogCollector`, `LogCollectionError`, `CRASH_LOG_PATTERN`,
+`CRASH_AUTOSCAN_PATTERN`, `resolve_targeted_inputs`, `TargetedResolution`, and
+`RejectedInput`) were retired and locked out in
+`tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`).
+Discovery I/O and glob failures map to crate-private `ScanLogError::IoError`
+and surface on `InfrastructureErrorStage::Discovery` with the unchanged
+`"File I/O error: ..."` prefix.
 
-Root re-exports: `LogCollector`, `LogCollectionError`, `CRASH_LOG_PATTERN`
-(`crash-*.log`), `CRASH_AUTOSCAN_PATTERN` (`crash-*-AUTOSCAN.md`),
-`resolve_targeted_inputs`, `TargetedResolution`, and `RejectedInput`.
-`log_collection::Result<T>` is `Result<T, LogCollectionError>` ([ADR-0024](../adr/0024-stateless-file-io-primitives-and-error-boundaries.md)),
-mapped into crate-internal `ScanLogError::LogCollectionError` with the same
-`"File I/O error: {0}"` infrastructure-error prefix. There is no re-export from
-`classic_file_io_core`; import these names from `classic_scanlog_core`.
+### Standard discovery
 
-### `LogCollector`
+1. Derive the XSE Folder through `classic_scangame_core::resolve_xse_folder_for_scan_with_registry` anchored to `installation_root`.
+2. Skip any Custom Scan Folder located inside `Simplified Logs` with a warning (omitting it from `searched_locations`).
+3. Ensure `Crash Logs/` and `Crash Logs/Pastebin/` exist beneath `base_directory`.
+4. Move `crash-*.log` and `crash-*-AUTOSCAN.md` from `base_directory` into `Crash Logs/` without overwriting existing files.
+5. Copy `crash-*.log` from the optional XSE Folder into `Crash Logs/` without overwriting existing files (preserving XSE originals).
+6. Collect all `crash-*.log` files found recursively under `Crash Logs/` plus non-recursively under the optional additive custom folder, escaping literal `[...]` directory characters in glob patterns.
 
-Construction and accessors:
+### Targeted discovery
 
-- `LogCollector::new(base_folder, xse_folder, custom_folder)`
-- `with_current_dir(xse_folder, custom_folder)`
-- `crash_logs_dir()` (`<base>/Crash Logs`) and `pastebin_dir()` (`<base>/Crash Logs/Pastebin`)
+Resolves explicit user-supplied file and directory paths directly into
+`CrashLogScanDiscoveryResult` (`accepted_logs` + `rejected_inputs: Vec<CrashLogScanRejectedInput>`) without creating directories or moving/copying files:
 
-*(The zero-caller `LogCollector::new_for_scan` constructor retired under [ADR-0023](../adr/0023-anchor-version-registry-to-installed-yaml-data.md) and is locked out in `tests/fixtures/crash_log_scan_run/manifest.json` (`forbiddenExports`). Crash Log Scan Run Standard discovery derives the XSE Folder through `classic_scangame_core::resolve_xse_folder_for_scan` / `resolve_xse_folder_for_scan_with_registry` anchored to `installation_root` and passes it to `LogCollector::new`.)*
-
-Workflow methods, all `async` and returning `Result<_, LogCollectionError>`:
-
-- `move_from_base_folder() -> usize`
-- `copy_from_xse_folder() -> usize`
-- `collect_crash_logs() -> Vec<PathBuf>`
-- `collect_all() -> Vec<PathBuf>`
-
-`collect_all()` flow:
-
-1. Ensure `Crash Logs/` and `Crash Logs/Pastebin/` exist.
-2. Move `crash-*.log` and `crash-*-AUTOSCAN.md` from the base folder into `Crash Logs/`.
-3. Copy `crash-*.log` from the optional XSE Folder into `Crash Logs/`.
-4. Return all `crash-*.log` files found recursively under `Crash Logs/` plus the optional custom folder.
-
-Behavior worth knowing:
-
-- base-folder files are moved, and XSE Folder files copied, only when the destination path does not already exist; XSE originals are preserved
-- the custom folder is searched with a non-recursive `crash-*.log` glob and is additive to XSE Folder import, never a replacement
-- autoscan markdown is organized by `move_from_base_folder()`, but `collect_crash_logs()` returns only `.log` files and does not deduplicate across sources
-- `Io(String)` carries formatted glob or directory-setup failures
-- for complete Crash Log Scan Runs, crate-private cancellation-aware entry points take an explicit cancellation flag rather than task-local state and check only at safe boundaries between completed directory/file operations and enumeration entries; cancellation discards the accumulator and returns the zero/empty sentinel, which the scan-run engine distinguishes by reading the same monotonic `Cancellation` control; completed moves and copies are not rolled back
-
-### `resolve_targeted_inputs`
-
-`resolve_targeted_inputs(inputs: Vec<PathBuf>) -> TargetedResolution` resolves
-explicit user-supplied file and directory paths for Targeted runs.
-
-- `TargetedResolution { logs: Vec<PathBuf>, rejected: Vec<RejectedInput> }` - deduplicated accepted logs in first-seen order, plus rejected inputs
-- `RejectedInput { path: PathBuf, reason: String }` - the original input and a human-readable reason; the run contract converts it into `CrashLogScanRejectedInput`
-
-Behavior worth knowing:
-
-- explicit regular file inputs are accepted directly regardless of file name
-- directory inputs are searched recursively with `**/crash-*.log`
+- explicit regular file inputs are accepted directly regardless of file name unless they lie inside `Simplified Logs`
+- directory inputs are searched recursively with `**/crash-*.log`, skipping any copies inside `Simplified Logs`
 - paths are canonicalized for deduplication while preserving first-seen order
-- non-existent paths, non-file/non-directory paths, unreadable paths, and directories without matches are rejected with specific reasons
-- no directories are created and no files are moved or copied
-- for complete Crash Log Scan Runs, the crate-private cancellation-aware variant takes an explicit cancellation flag, yields between recursive entries, discards partial accumulators on cancellation, and returns an empty resolution for the scan-run engine to discard
-- this public function does not know the installation root, so it does not exclude `Simplified Logs`; a Crash Log Scan Run's Targeted discovery uses a crate-internal variant that excludes `Simplified Logs` and accepts the explicit cancellation control (see [Simplified Logs](#simplified-logs))
+- non-existent paths, non-file/non-directory paths, unreadable paths, `Simplified Logs` paths, and directories without matches are rejected with specific reasons
+
+Both Standard and Targeted discovery observe the run's monotonic `Cancellation`
+at safe filesystem/enumeration boundaries and discard partial accumulators when
+cancelled before discovery commits; completed base moves and XSE copies are not
+rolled back.
 
 ## Simplified Logs
 
@@ -578,14 +555,14 @@ Empty and whitespace-only `exclude_log_records` entries are dropped when the
 removal list is built (`str::contains("")` is always true, so one such entry
 would remove every line).
 
-Root re-exports, both from the `simplified_logs` module:
-
-- `simplified_logs_directory(installation_root) -> PathBuf` - derives the
-  folder path; touches no filesystem.
-- `is_inside_simplified_logs(installation_root, path) -> bool` - compares
-  canonical paths, so case, `..`, and junction differences do not hide the
-  folder; `false` when either path does not exist. `validate_custom_scan_folder`
-  calls it to reject Custom Scan Folders inside `Simplified Logs`.
+The `simplified_logs` module (`simplified_logs_directory`,
+`is_inside_simplified_logs`, and copy-writing helpers) is crate-private under
+[ADR-0031](../adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md)
+(public re-exports are retired and locked out in `forbiddenExports`).
+`validate_custom_scan_folder` calls `is_inside_simplified_logs` internally to
+reject Custom Scan Folders inside `Simplified Logs` using canonical path
+comparison so case, `..`, and Windows junction differences cannot bypass the
+guard.
 
 ## Autoscan Report Catalog And Reading
 
@@ -753,16 +730,23 @@ only a complete Crash Log Scan Run needs to coordinate all six results.
   identifiers and distinguishes lookup disabled, miss, and hit states without
   carrying report prose. Lookup misses are data; malformed replies and
   operational failures use the shared typed analyzer error.
-- `CrashgenRegistry` (`CrashgenEntry`) inspects crashgen registry metadata
-  without owning a run lifecycle.
+- `CrashgenEntry` remains re-exported at the crate root (from
+  `crashgen_settings_analyzer`) as the configuration input to
+  `CrashgenSettingsAnalyzer::new`; the former `crashgen_registry` module and
+  `CrashgenRegistry` type retired under
+  [ADR-0031](../adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md)
+  (locked out in `forbiddenExports`).
 
 ### Report assembly
 
-Autoscan Report rendering mechanics are private implementation details.
-`ReportFragment`, `ReportComposer`, `ReportGenerator`, `StringPool`, and the
-fragment-producing `SettingsValidator` facade are not public Rust or CXX bridge
-contracts. Callers use semantic analyzers for focused work or the complete
-Crash Log Scan Run contract for persisted reports.
+Autoscan Report rendering mechanics are private implementation details. Under
+[ADR-0031](../adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md),
+the private `AutoscanReportAssembler` renders directly into one pre-allocated
+`String` buffer (and `write_autoscan_report` writes `&str` directly) with no
+internal or external `ReportFragment`, `ReportComposer`, `ReportGenerator`,
+`StringPool`, or `SettingsValidator` wrappers — all locked out in
+`forbiddenExports`. Callers use semantic analyzers for focused work or the
+complete Crash Log Scan Run contract for persisted reports.
 
 The private contribution collector runs the applicable analyzers without
 rendering. A present empty aggregate records completed analysis with no match;
@@ -781,11 +765,12 @@ by `PendingRecovery::settle`.
 
 Successful runs over identical Crash Log, YAML Data, scan facts, and options
 must persist byte-identical Autoscan Reports. The public-seam regression test
-[`autoscan_report_goldens.rs`](../../business-logic/classic-scanlog-core/tests/autoscan_report_goldens.rs)
+[`autoscan_report_goldens.rs`](../../business-logic/classic-scanlog-core/tests/integration/autoscan_report_goldens.rs)
 compares persisted bytes against the immutable
 [`autoscan_report_goldens`](../../tests/fixtures/autoscan_report_goldens/README.md)
 corpus without calling private collector or formatting helpers. See
-[ADR-0005](../adr/0005-semantic-autoscan-report-contributions.md).
+[ADR-0005](../adr/0005-semantic-autoscan-report-contributions.md) and
+[ADR-0031](../adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md).
 
 ### Papyrus Monitor
 
@@ -839,6 +824,14 @@ Scheduling, admission, observer serialization, and effective-concurrency
 selection are private implementation details of the final run operation;
 frontends and the CXX bridge do not own the runtime or reconstruct the
 scheduling policy.
+
+### Dependencies and boundary guard
+
+`business-logic/classic-scanlog-core/tests/integration/dependency_boundary.rs`
+pins that `serde` and `serde_json` live strictly in `[dev-dependencies]`
+([ADR-0031](../adr/0031-collapse-scanlog-discovery-and-scan-run-middlemen.md))
+and that `classic-user-settings-core` stays absent from normal `[dependencies]`
+([ADR-0009](../adr/0009-rust-owns-crash-log-scan-launch-and-settled-recovery.md)).
 
 ---
 
