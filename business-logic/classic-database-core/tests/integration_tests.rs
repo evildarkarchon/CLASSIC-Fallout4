@@ -759,6 +759,93 @@ mod strict_errors {
     }
 
     #[tokio::test]
+    async fn blank_malformed_result_is_never_cached_on_single_or_batch() {
+        let (_file, db_path) = create_test_database(
+            "Fallout4",
+            &[
+                ("000610", "BlankSingle.esp", "   "),
+                ("000611", "BlankBatch.esp", "\t\n "),
+                ("000612", "Good.esp", "Valid Record"),
+            ],
+        )
+        .await;
+
+        let lookup = FormIdValueLookup::sqlite(db_path.clone(), "Fallout4".to_string())
+            .await
+            .expect("sqlite lookup should open");
+
+        // Trigger malformed_result twice on both single and batch paths.
+        for _ in 0..2 {
+            let err = lookup
+                .lookup("000610", "BlankSingle.esp")
+                .await
+                .expect_err("blank single row must fail with malformed_result");
+            assert_eq!(err.code(), "malformed_result");
+            assert_eq!(err.formid(), Some("000610"));
+            assert_eq!(err.plugin(), Some("BlankSingle.esp"));
+
+            let batch_err = lookup
+                .lookup_batch(vec![
+                    ("000612".to_string(), "Good.esp".to_string()),
+                    ("000611".to_string(), "BLANKBATCH.ESP".to_string()),
+                ])
+                .await
+                .expect_err("blank batch row must fail with malformed_result");
+            assert_eq!(batch_err.code(), "malformed_result");
+            assert_eq!(batch_err.formid(), Some("000611"));
+            assert_eq!(batch_err.plugin(), Some("BLANKBATCH.ESP"));
+        }
+
+        // Repair both blank rows externally WITHOUT calling clear_cache().
+        let rw_opts = SqliteConnectOptions::new().filename(&db_path);
+        let rw_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(rw_opts)
+            .await
+            .expect("external rw connection should open");
+        sqlx::query(
+            "UPDATE Fallout4 SET entry = 'Fixed Single' \
+             WHERE formid = '000610' AND plugin = 'BlankSingle.esp'",
+        )
+        .execute(&rw_pool)
+        .await
+        .expect("external single repair should succeed");
+        sqlx::query(
+            "UPDATE Fallout4 SET entry = 'Fixed Batch' \
+             WHERE formid = '000611' AND plugin = 'BlankBatch.esp'",
+        )
+        .execute(&rw_pool)
+        .await
+        .expect("external batch repair should succeed");
+        rw_pool.close().await;
+
+        // Because malformed_result must never poison the cache, repaired rows are immediately
+        // observed without calling clear_cache().
+        assert_eq!(
+            lookup
+                .lookup("000610", "BlankSingle.esp")
+                .await
+                .expect("repaired single row must be observed without clear_cache"),
+            FormIdValueLookupOutcome::Found("Fixed Single".to_string())
+        );
+        assert_eq!(
+            lookup
+                .lookup_batch(vec![
+                    ("000612".to_string(), "Good.esp".to_string()),
+                    ("000611".to_string(), "BLANKBATCH.ESP".to_string()),
+                ])
+                .await
+                .expect("repaired batch row must be observed without clear_cache"),
+            vec![
+                FormIdValueLookupOutcome::Found("Valid Record".to_string()),
+                FormIdValueLookupOutcome::Found("Fixed Batch".to_string()),
+            ]
+        );
+
+        lookup.close().await.expect("close should succeed");
+    }
+
+    #[tokio::test]
     async fn malformed_schema_returns_operational_failure_without_partial_misses() {
         let (_file, broken_path) = create_raw_sqlite_fixture(&[
             "CREATE TABLE Fallout4 (formid TEXT NOT NULL, plugin TEXT NOT NULL)",
@@ -927,6 +1014,114 @@ mod batch_ordering {
         assert_eq!(outcomes, expected);
         lookup.close().await.expect("close should succeed");
     }
+
+    #[tokio::test]
+    async fn lookup_batch_deduplicates_mixed_case_pairs_across_chunks_and_attributes_malformed_result()
+     {
+        // Populate 150 valid rows plus 1 blank row (> 128-pair chunk size).
+        let mut owned_entries: Vec<(String, String, String)> = (0..150)
+            .map(|i| {
+                (
+                    format!("DD_{i:04}"),
+                    "DedupMod.esp".to_string(),
+                    format!("Dedup Value {i}"),
+                )
+            })
+            .collect();
+        owned_entries.push((
+            "DD_BLANK".to_string(),
+            "BlankPlug.esp".to_string(),
+            "  \t ".to_string(),
+        ));
+        let entry_refs: Vec<(&str, &str, &str)> = owned_entries
+            .iter()
+            .map(|(f, p, e)| (f.as_str(), p.as_str(), e.as_str()))
+            .collect();
+        let (_file, db_path) = create_test_database("Fallout4", &entry_refs).await;
+
+        let lookup = FormIdValueLookup::sqlite(db_path.clone(), "Fallout4".to_string())
+            .await
+            .expect("sqlite lookup should open");
+
+        // Build > 200 pairs with duplicates spanning chunk boundaries and mixed plugin casing.
+        let mut valid_request = Vec::new();
+        let mut valid_expected = Vec::new();
+        for i in 0..150 {
+            let plugin = match i % 3 {
+                0 => "DedupMod.esp",
+                1 => "DEDUPMOD.ESP",
+                _ => "dedupmod.esp",
+            };
+            valid_request.push((format!("DD_{i:04}"), plugin.to_string()));
+            valid_expected.push(FormIdValueLookupOutcome::Found(format!("Dedup Value {i}")));
+        }
+        // Duplicate early hits and misses well past the 128-pair chunk boundary in opposite casing.
+        for i in 0..40 {
+            valid_request.push((format!("DD_{i:04}"), "dEdUpMoD.eSp".to_string()));
+            valid_expected.push(FormIdValueLookupOutcome::Found(format!("Dedup Value {i}")));
+        }
+        valid_request.insert(5, ("DD_MISS".to_string(), "Missing.esp".to_string()));
+        valid_expected.insert(5, FormIdValueLookupOutcome::Missing);
+        valid_request.push(("DD_MISS".to_string(), "MISSING.ESP".to_string()));
+        valid_expected.push(FormIdValueLookupOutcome::Missing);
+
+        assert!(valid_request.len() > 190);
+        let outcomes = lookup
+            .lookup_batch(valid_request)
+            .await
+            .expect("deduplicated multi-chunk batch should succeed");
+        assert_eq!(outcomes, valid_expected);
+
+        // Fresh cold handle to verify pre-chunk deduplication + exact (formid, plugin)
+        // attribution when a duplicated blank row spans chunk boundaries.
+        lookup.clear_cache();
+        let mut malformed_request: Vec<(String, String)> = (0..150)
+            .map(|i| (format!("DD_{i:04}"), "DEDUPMOD.ESP".to_string()))
+            .collect();
+        malformed_request.insert(10, ("DD_BLANK".to_string(), "BLANKPLUG.ESP".to_string()));
+        malformed_request.push(("DD_BLANK".to_string(), "blankplug.esp".to_string()));
+
+        let err = lookup
+            .lookup_batch(malformed_request.clone())
+            .await
+            .expect_err("batch containing duplicated blank row must fail with malformed_result");
+        assert_eq!(err.code(), "malformed_result");
+        assert_eq!(err.formid(), Some("DD_BLANK"));
+        assert_eq!(err.plugin(), Some("BLANKPLUG.ESP"));
+
+        // Repair the blank row externally without clear_cache() and verify full batch succeeds.
+        let rw_opts = SqliteConnectOptions::new().filename(&db_path);
+        let rw_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(rw_opts)
+            .await
+            .expect("external rw connection should open");
+        sqlx::query(
+            "UPDATE Fallout4 SET entry = 'Repaired Blank' \
+             WHERE formid = 'DD_BLANK' AND plugin = 'BlankPlug.esp'",
+        )
+        .execute(&rw_pool)
+        .await
+        .expect("external repair should succeed");
+        rw_pool.close().await;
+
+        let repaired_outcomes = lookup
+            .lookup_batch(malformed_request)
+            .await
+            .expect("repaired multi-chunk batch must succeed without clear_cache");
+        assert_eq!(
+            repaired_outcomes[10],
+            FormIdValueLookupOutcome::Found("Repaired Blank".to_string())
+        );
+        assert_eq!(
+            repaired_outcomes.last(),
+            Some(&FormIdValueLookupOutcome::Found(
+                "Repaired Blank".to_string()
+            ))
+        );
+
+        lookup.close().await.expect("close should succeed");
+    }
 }
 
 // ============================================================================
@@ -1078,6 +1273,100 @@ mod concurrency_and_lifecycle {
             in_memory.lookup("000901", "Cache.esp").await.unwrap(),
             FormIdValueLookupOutcome::Found("InMemory Entry".to_string())
         );
+    }
+
+    #[tokio::test]
+    async fn negative_miss_caching_serves_cached_misses_until_clear_cache() {
+        let (_file, db_path) =
+            create_test_database("Fallout4", &[("000901", "Cache.esp", "Existing Entry")]).await;
+
+        let lookup =
+            FormIdValueLookup::sqlite_databases(vec![db_path.clone()], "Fallout4".to_string())
+                .await
+                .expect("lookup should open");
+
+        // Warm negative misses for both single and batch lookup paths.
+        assert_eq!(
+            lookup
+                .lookup("000910", "NegMod.esp")
+                .await
+                .expect("initial single miss should succeed"),
+            FormIdValueLookupOutcome::Missing
+        );
+        assert_eq!(
+            lookup
+                .lookup_batch(vec![
+                    ("000911".to_string(), "NegMod.esp".to_string()),
+                    ("000901".to_string(), "Cache.esp".to_string()),
+                ])
+                .await
+                .expect("initial batch with miss should succeed"),
+            vec![
+                FormIdValueLookupOutcome::Missing,
+                FormIdValueLookupOutcome::Found("Existing Entry".to_string()),
+            ]
+        );
+
+        // Insert both previously missing rows externally via a read-write connection.
+        let rw_opts = SqliteConnectOptions::new().filename(&db_path);
+        let rw_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(rw_opts)
+            .await
+            .expect("external rw connection should open");
+        sqlx::query(
+            "INSERT INTO Fallout4 (formid, plugin, entry) \
+             VALUES ('000910', 'NegMod.esp', 'Inserted Single'), \
+                    ('000911', 'NegMod.esp', 'Inserted Batch')",
+        )
+        .execute(&rw_pool)
+        .await
+        .expect("external inserts should succeed");
+        rw_pool.close().await;
+
+        // Before clear_cache(), both single and batch lookups must still observe cached misses
+        // (including case-insensitive plugin variants).
+        assert_eq!(
+            lookup
+                .lookup("000910", "NEGMOD.ESP")
+                .await
+                .expect("cached single negative miss should succeed"),
+            FormIdValueLookupOutcome::Missing
+        );
+        assert_eq!(
+            lookup
+                .lookup_batch(vec![
+                    ("000910".to_string(), "negmod.esp".to_string()),
+                    ("000911".to_string(), "NEGMOD.ESP".to_string()),
+                ])
+                .await
+                .expect("cached batch negative misses should succeed"),
+            vec![
+                FormIdValueLookupOutcome::Missing,
+                FormIdValueLookupOutcome::Missing,
+            ]
+        );
+
+        // clear_cache() must evict negative misses so fresh SQLite rows are observed.
+        lookup.clear_cache();
+        assert_eq!(
+            lookup
+                .lookup("000910", "NegMod.esp")
+                .await
+                .expect("single lookup after clear_cache should observe inserted row"),
+            FormIdValueLookupOutcome::Found("Inserted Single".to_string())
+        );
+        assert_eq!(
+            lookup
+                .lookup_batch(vec![("000911".to_string(), "NegMod.esp".to_string())])
+                .await
+                .expect("batch lookup after clear_cache should observe inserted row"),
+            vec![FormIdValueLookupOutcome::Found(
+                "Inserted Batch".to_string()
+            )]
+        );
+
+        lookup.close().await.expect("close should succeed");
     }
 
     #[tokio::test]

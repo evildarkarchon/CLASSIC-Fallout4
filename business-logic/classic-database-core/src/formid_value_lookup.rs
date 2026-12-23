@@ -4,21 +4,18 @@ use log::warn;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 use thiserror::Error;
 
-use crate::pool_sqlx::{DEFAULT_CACHE_TTL_SECS, DatabasePool};
-
-const DEFAULT_LOOKUP_BATCH_SIZE: usize = 128;
+use crate::sqlite_engine::SqliteEngine;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct LookupKey {
+pub(crate) struct LookupKey {
     formid: String,
     normalized_plugin: String,
 }
 
 impl LookupKey {
-    fn new(formid: &str, plugin: &str) -> Self {
+    pub(crate) fn new(formid: &str, plugin: &str) -> Self {
         Self {
             formid: formid.to_string(),
             normalized_plugin: plugin.to_lowercase(),
@@ -84,7 +81,7 @@ pub struct FormIdValueLookupError {
 }
 
 impl FormIdValueLookupError {
-    fn malformed_result(formid: &str, plugin: &str) -> Self {
+    pub(crate) fn malformed_result(formid: &str, plugin: &str) -> Self {
         Self {
             kind: FormIdValueLookupErrorKind::MalformedResult,
             formid: Some(formid.to_string()),
@@ -93,7 +90,7 @@ impl FormIdValueLookupError {
         }
     }
 
-    fn operational_failure(formid: &str, plugin: &str, detail: impl AsRef<str>) -> Self {
+    pub(crate) fn operational_failure(formid: &str, plugin: &str, detail: impl AsRef<str>) -> Self {
         Self {
             kind: FormIdValueLookupErrorKind::OperationalFailure,
             formid: Some(formid.to_string()),
@@ -112,18 +109,6 @@ impl FormIdValueLookupError {
             plugin: None,
             message: format!(
                 "FormID Value Lookup adapter initialization failed: {}",
-                detail.as_ref()
-            ),
-        }
-    }
-
-    fn close_failure(detail: impl AsRef<str>) -> Self {
-        Self {
-            kind: FormIdValueLookupErrorKind::OperationalFailure,
-            formid: None,
-            plugin: None,
-            message: format!(
-                "FormID Value Lookup adapter close failed: {}",
                 detail.as_ref()
             ),
         }
@@ -157,13 +142,13 @@ impl FormIdValueLookupError {
 enum FormIdValueLookupAdapter {
     Disabled,
     InMemory(Arc<HashMap<LookupKey, FormIdValueLookupInMemoryReply>>),
-    Sqlite(Arc<DatabasePool>),
+    Sqlite(Arc<SqliteEngine>),
 }
 
 impl FormIdValueLookupAdapter {
-    fn database_pool(&self) -> Option<&DatabasePool> {
+    fn sqlite_engine(&self) -> Option<&SqliteEngine> {
         match self {
-            Self::Sqlite(pool) => Some(pool.as_ref()),
+            Self::Sqlite(engine) => Some(engine.as_ref()),
             Self::Disabled | Self::InMemory(_) => None,
         }
     }
@@ -216,7 +201,7 @@ impl FormIdValueLookup {
         database_path: PathBuf,
         game_table: String,
     ) -> Result<Self, FormIdValueLookupError> {
-        DatabasePool::validate_table_identifier(&game_table)
+        SqliteEngine::validate_table_identifier(&game_table)
             .map_err(|error| FormIdValueLookupError::initialization_failure(error.to_string()))?;
 
         if !database_path.is_file() {
@@ -226,16 +211,11 @@ impl FormIdValueLookup {
             )));
         }
 
-        let pool = DatabasePool::open(
-            vec![database_path],
-            Some(1),
-            Duration::from_secs(DEFAULT_CACHE_TTL_SECS),
-            game_table,
-        )
-        .await
-        .map_err(|error| FormIdValueLookupError::initialization_failure(error.to_string()))?;
+        let engine = SqliteEngine::open(vec![database_path], Some(1), game_table)
+            .await
+            .map_err(|error| FormIdValueLookupError::initialization_failure(error.to_string()))?;
         Ok(Self {
-            adapter: FormIdValueLookupAdapter::Sqlite(Arc::new(pool)),
+            adapter: FormIdValueLookupAdapter::Sqlite(Arc::new(engine)),
         })
     }
 
@@ -250,7 +230,7 @@ impl FormIdValueLookup {
         database_paths: Vec<PathBuf>,
         game_table: String,
     ) -> Result<Self, FormIdValueLookupError> {
-        DatabasePool::validate_table_identifier(&game_table)
+        SqliteEngine::validate_table_identifier(&game_table)
             .map_err(|error| FormIdValueLookupError::initialization_failure(error.to_string()))?;
 
         let mut existing_paths = Vec::with_capacity(database_paths.len());
@@ -273,12 +253,12 @@ impl FormIdValueLookup {
             return Ok(Self::disabled());
         }
 
-        let pool = DatabasePool::open_scan_workload(existing_paths, game_table)
+        let engine = SqliteEngine::open(existing_paths, None, game_table)
             .await
             .map_err(|error| FormIdValueLookupError::initialization_failure(error.to_string()))?;
 
         Ok(Self {
-            adapter: FormIdValueLookupAdapter::Sqlite(Arc::new(pool)),
+            adapter: FormIdValueLookupAdapter::Sqlite(Arc::new(engine)),
         })
     }
 
@@ -289,9 +269,7 @@ impl FormIdValueLookup {
         plugin: &str,
     ) -> Result<FormIdValueLookupOutcome, FormIdValueLookupError> {
         match &self.adapter {
-            FormIdValueLookupAdapter::Sqlite(pool) => {
-                lookup_database(pool.as_ref(), formid, plugin).await
-            }
+            FormIdValueLookupAdapter::Sqlite(engine) => engine.lookup(formid, plugin).await,
             FormIdValueLookupAdapter::Disabled => Ok(FormIdValueLookupOutcome::Disabled),
             FormIdValueLookupAdapter::InMemory(replies) => {
                 let reply = replies.get(&LookupKey::new(formid, plugin));
@@ -324,9 +302,7 @@ impl FormIdValueLookup {
         pairs: Vec<(String, String)>,
     ) -> Result<Vec<FormIdValueLookupOutcome>, FormIdValueLookupError> {
         match &self.adapter {
-            FormIdValueLookupAdapter::Sqlite(pool) => {
-                lookup_database_batch(pool.as_ref(), pairs).await
-            }
+            FormIdValueLookupAdapter::Sqlite(engine) => engine.lookup_batch(pairs).await,
             FormIdValueLookupAdapter::Disabled | FormIdValueLookupAdapter::InMemory(_) => {
                 let mut outcomes = Vec::with_capacity(pairs.len());
                 for (formid, plugin) in pairs {
@@ -343,10 +319,8 @@ impl FormIdValueLookup {
     /// [`FormIdValueLookup::in_memory`] handles, and is idempotent on SQLite-backed
     /// handles.
     pub async fn close(&self) -> Result<(), FormIdValueLookupError> {
-        if let Some(pool) = self.adapter.database_pool() {
-            pool.close()
-                .await
-                .map_err(|error| FormIdValueLookupError::close_failure(error.to_string()))?;
+        if let Some(engine) = self.adapter.sqlite_engine() {
+            engine.close().await;
         }
         Ok(())
     }
@@ -356,67 +330,10 @@ impl FormIdValueLookup {
     /// This is a no-op for [`FormIdValueLookup::disabled`] and
     /// [`FormIdValueLookup::in_memory`] handles.
     pub fn clear_cache(&self) {
-        if let Some(pool) = self.adapter.database_pool() {
-            let _ = pool.clear_cache(false);
+        if let Some(engine) = self.adapter.sqlite_engine() {
+            engine.clear_cache();
         }
     }
-}
-
-/// Resolves one database-backed reply without collapsing failures into misses.
-async fn lookup_database(
-    pool: &DatabasePool,
-    formid: &str,
-    plugin: &str,
-) -> Result<FormIdValueLookupOutcome, FormIdValueLookupError> {
-    pool.get_entry_strict(formid, plugin)
-        .await
-        .map_err(|error| {
-            FormIdValueLookupError::operational_failure(formid, plugin, error.to_string())
-        })
-        .and_then(|value| match value {
-            Some(value) if value.trim().is_empty() => {
-                Err(FormIdValueLookupError::malformed_result(formid, plugin))
-            }
-            Some(value) => Ok(FormIdValueLookupOutcome::Found(value)),
-            None => Ok(FormIdValueLookupOutcome::Missing),
-        })
-}
-
-/// Resolves a positional database batch with all-or-error semantics.
-async fn lookup_database_batch(
-    pool: &DatabasePool,
-    pairs: Vec<(String, String)>,
-) -> Result<Vec<FormIdValueLookupOutcome>, FormIdValueLookupError> {
-    if pairs.is_empty() {
-        return Ok(Vec::new());
-    }
-    let Some(first_pair) = pairs.first().cloned() else {
-        return Ok(Vec::new());
-    };
-    let results = pool
-        .get_entries_batch_strict(pairs.clone(), DEFAULT_LOOKUP_BATCH_SIZE)
-        .await
-        .map_err(|error| {
-            FormIdValueLookupError::operational_failure(
-                &first_pair.0,
-                &first_pair.1,
-                error.to_string(),
-            )
-        })?;
-
-    pairs
-        .into_iter()
-        .map(|(formid, plugin)| {
-            let key = format!("{formid}:{plugin}");
-            match results.get(&key) {
-                Some(value) if value.trim().is_empty() => {
-                    Err(FormIdValueLookupError::malformed_result(&formid, &plugin))
-                }
-                Some(value) => Ok(FormIdValueLookupOutcome::Found(value.clone())),
-                None => Ok(FormIdValueLookupOutcome::Missing),
-            }
-        })
-        .collect()
 }
 
 // Keep the repository's required sibling-test declaration intact under rustfmt.
