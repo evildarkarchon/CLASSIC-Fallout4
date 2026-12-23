@@ -228,6 +228,25 @@ pub struct InstalledYamlDataDiagnostic {
 }
 
 impl InstalledYamlDataDiagnostic {
+    /// Creates a structured diagnostic record for Installed YAML Data selection,
+    /// validation, generation, or reset events.
+    #[must_use]
+    pub fn new(
+        role: Option<InstalledYamlDataRole>,
+        candidate: Option<InstalledYamlDataProvenance>,
+        path: Option<PathBuf>,
+        kind: InstalledYamlDataDiagnosticKind,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            role,
+            candidate,
+            path,
+            kind,
+            message: message.into(),
+        }
+    }
+
     /// Return the affected update-eligible role, or `None` for installation-wide and Local Ignore diagnostics.
     #[must_use]
     pub const fn role(&self) -> Option<InstalledYamlDataRole> {
@@ -269,6 +288,22 @@ pub struct InspectedYamlDataFile {
 }
 
 impl InspectedYamlDataFile {
+    /// Creates a plain metadata record describing one selected update-eligible YAML Data file.
+    #[must_use]
+    pub const fn new(
+        role: InstalledYamlDataRole,
+        provenance: InstalledYamlDataProvenance,
+        schema_version: SchemaVersion,
+        identity: YamlDataContentIdentity,
+    ) -> Self {
+        Self {
+            role,
+            provenance,
+            schema_version,
+            identity,
+        }
+    }
+
     /// Return whether this is the Main or selected-game file.
     #[must_use]
     pub const fn role(&self) -> InstalledYamlDataRole {

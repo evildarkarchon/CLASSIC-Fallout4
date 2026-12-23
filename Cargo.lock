@@ -710,7 +710,6 @@ dependencies = [
 name = "classic-scan-presentation"
 version = "9.2.0"
 dependencies = [
- "classic-config-core",
  "classic-scan-launch",
  "classic-scanlog-core",
  "classic-shared-core",

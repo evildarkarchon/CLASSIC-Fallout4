@@ -7,22 +7,18 @@ use crate::display::{
     BYTE, CONCURRENT_SCAN, CRASH_LOG, DisplayLine, DisplaySegment, DisplaySeverity, LOG,
     SEARCHED_LOCATION, TARGETED_INPUT, count, count_usize,
 };
-use classic_config_core::{
-    InstalledYamlDataProvenance, InstalledYamlDataRole, YamlDataContentIdentity,
-};
 use classic_scanlog_core::scan_run::contract::{
-    Event, InfrastructureError, InstalledYamlDataRunData, InstalledYamlDataRunDiagnostic,
-    InstalledYamlDataRunDiagnosticKind, LocalIgnoreResetConflictError,
-    LocalIgnoreResetDurabilityUnknownError, LocalIgnoreResetFailure, LocalIgnoreResetRunData,
-    LocalIgnoreRunState, LogDisposition, LogEvent, LogResult, ObserverFailurePolicy, ResumeError,
-    RunResult, RunStatus,
+    Event, InfrastructureError, InspectedYamlDataFile, InstalledYamlDataRunData,
+    InstalledYamlDataRunDiagnostic, InstalledYamlDataRunDiagnosticKind,
+    LocalIgnoreResetConflictError, LocalIgnoreResetDurabilityUnknownError, LocalIgnoreResetFailure,
+    LocalIgnoreResetRunData, LocalIgnoreRunState, LogDisposition, LogEvent, LogResult,
+    ObserverFailurePolicy, ResumeError, RunResult, RunStatus, YamlDataContentIdentity,
 };
 use classic_scanlog_core::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanRejectedInput,
     CrashLogScanSetupResult, GameSetupCheckState, GameSetupIntakeStatus, IssueSeverity,
 };
 use classic_vocabulary::Vocabulary;
-use std::fmt;
 use std::path::Path;
 
 use DisplaySegment::{Emphasis, Label, Name, Path as PathSegment, Text};
@@ -547,18 +543,8 @@ fn append_installed_yaml_data_filtered(
     mut include_diagnostic: impl FnMut(&InstalledYamlDataRunDiagnostic) -> bool,
 ) {
     lines.push(render_installed_yaml_data_header());
-    lines.push(render_yaml_data_file(
-        data.main.role(),
-        data.main.provenance(),
-        data.main.schema_version(),
-        data.main.identity(),
-    ));
-    lines.push(render_yaml_data_file(
-        data.game_file.role(),
-        data.game_file.provenance(),
-        data.game_file.schema_version(),
-        data.game_file.identity(),
-    ));
+    lines.push(render_yaml_data_file(&data.main));
+    lines.push(render_yaml_data_file(&data.game_file));
     lines.push(render_local_ignore(
         data.local_ignore_state,
         &data.local_ignore_identity,
@@ -568,36 +554,17 @@ fn append_installed_yaml_data_filtered(
     }
     for diagnostic in &data.diagnostics {
         if include_diagnostic(diagnostic) {
-            lines.push(render_installed_yaml_data_diagnostic(
-                diagnostic.role(),
-                diagnostic.candidate(),
-                diagnostic.path(),
-                diagnostic.kind(),
-                diagnostic.message(),
-            ));
+            lines.push(render_installed_yaml_data_diagnostic(diagnostic));
         }
     }
 }
 
 /// Renders the header that opens the Installed YAML Data block.
-///
-/// Split out rather than inlined so that this line — the block's only fixed prose that is not
-/// a Display Label — reaches the tests through the same call the renderer makes, instead of
-/// being unreachable behind a struct no test can build.
-pub(crate) fn render_installed_yaml_data_header() -> DisplayLine {
+fn render_installed_yaml_data_header() -> DisplayLine {
     DisplayLine::new(Info, vec![Text("Installed YAML Data")])
 }
 
 /// Renders one selected update-eligible YAML Data file.
-///
-/// This takes the file's facts rather than the `InspectedYamlDataFile` that carries them.
-/// That type is accessor-only with no public constructor, so a struct-taking renderer could
-/// not be pinned by a test at all; taking the facts also narrows the renderer to exactly
-/// what it reads.
-///
-/// `schema_version` is borrowed as a `Display` rather than named as `SchemaVersion`, so
-/// rendering a version does not pull this crate's dependency graph out to the settings crate
-/// that owns the type.
 ///
 /// # Why the line opens on fixed prose
 ///
@@ -609,21 +576,17 @@ pub(crate) fn render_installed_yaml_data_header() -> DisplayLine {
 /// `game YAML Data: bundled …` beside `Main YAML Data: bundled …`, which reads as a
 /// capitalization bug rather than as the distinction it is. The fix belongs here, in the
 /// sentence, rather than in a label that is correct everywhere it was designed to appear.
-pub(crate) fn render_yaml_data_file(
-    role: InstalledYamlDataRole,
-    provenance: InstalledYamlDataProvenance,
-    schema_version: impl fmt::Display,
-    identity: &YamlDataContentIdentity,
-) -> DisplayLine {
+fn render_yaml_data_file(file: &InspectedYamlDataFile) -> DisplayLine {
+    let identity = file.identity();
     DisplayLine::new(
         Info,
         vec![
             Text("Selected"),
-            Label(role.label()),
+            Label(file.role().label()),
             Text("YAML Data:"),
-            Label(provenance.label()),
+            Label(file.provenance().label()),
             Text("- schema"),
-            Emphasis(schema_version.to_string()),
+            Emphasis(file.schema_version().to_string()),
             Text("- sha256"),
             Emphasis(identity.sha256_hex()),
             Text("-"),
@@ -633,7 +596,7 @@ pub(crate) fn render_yaml_data_file(
 }
 
 /// Renders how Local Ignore YAML Data entered the run snapshot.
-pub(crate) fn render_local_ignore(
+fn render_local_ignore(
     state: LocalIgnoreRunState,
     identity: &YamlDataContentIdentity,
 ) -> DisplayLine {
@@ -659,7 +622,7 @@ pub(crate) fn render_local_ignore(
 }
 
 /// Renders the durable backup and replacement a completed reset published.
-pub(crate) fn render_local_ignore_reset(reset: &LocalIgnoreResetRunData) -> [DisplayLine; 2] {
+fn render_local_ignore_reset(reset: &LocalIgnoreResetRunData) -> [DisplayLine; 2] {
     [
         DisplayLine::new(
             Info,
@@ -683,16 +646,10 @@ pub(crate) fn render_local_ignore_reset(reset: &LocalIgnoreResetRunData) -> [Dis
 }
 
 /// Renders one structured selection, validation, generation, or reset diagnostic.
-///
-/// Like [`render_yaml_data_file`] this takes facts rather than the diagnostic struct, which
-/// is accessor-only with no public constructor.
-pub(crate) fn render_installed_yaml_data_diagnostic(
-    role: Option<InstalledYamlDataRole>,
-    candidate: Option<InstalledYamlDataProvenance>,
-    path: Option<&Path>,
-    kind: InstalledYamlDataRunDiagnosticKind,
-    message: &str,
+fn render_installed_yaml_data_diagnostic(
+    diagnostic: &InstalledYamlDataRunDiagnostic,
 ) -> DisplayLine {
+    let kind = diagnostic.kind();
     let severity = match kind {
         InstalledYamlDataRunDiagnosticKind::LocalIgnoreGenerated
         | InstalledYamlDataRunDiagnosticKind::LocalIgnoreReset => Notice,
@@ -709,17 +666,17 @@ pub(crate) fn render_installed_yaml_data_diagnostic(
     let mut segments = vec![
         Label(kind.label()),
         Text("-"),
-        Emphasis(message.to_string()),
+        Emphasis(diagnostic.message().to_string()),
     ];
-    if let Some(role) = role {
+    if let Some(role) = diagnostic.role() {
         segments.push(Text("- role"));
         segments.push(Label(role.label()));
     }
-    if let Some(candidate) = candidate {
+    if let Some(candidate) = diagnostic.candidate() {
         segments.push(Text("- candidate"));
         segments.push(Label(candidate.label()));
     }
-    if let Some(path) = path {
+    if let Some(path) = diagnostic.path() {
         segments.push(Text("- path"));
         segments.push(PathSegment(path.to_path_buf()));
     }

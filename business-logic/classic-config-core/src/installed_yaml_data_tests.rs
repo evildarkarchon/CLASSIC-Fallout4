@@ -3,7 +3,8 @@ use super::{
     project_reset_lock_error, reset_fault,
 };
 use crate::{
-    InstalledHelpPopupMainError, InstalledVersionRegistryError, InstalledYamlDataDiagnosticKind,
+    InspectedYamlDataFile, InstalledHelpPopupMainError, InstalledVersionRegistryError,
+    InstalledYamlDataDiagnostic, InstalledYamlDataDiagnosticKind,
     InstalledYamlDataInspectionError, InstalledYamlDataInspectionRequest,
     InstalledYamlDataLoadError, InstalledYamlDataLoadOutcome, InstalledYamlDataLoadRequest,
     InstalledYamlDataProvenance, InstalledYamlDataRole, LocalIgnoreResetError,
@@ -14,6 +15,7 @@ use crate::{
     load_installed_version_registry_with_env_or_embedded, load_installed_yaml_data_with_env,
 };
 use classic_shared_core::GameId;
+use classic_shared_core::yaml::SchemaVersion;
 use classic_vocabulary::{Vocabulary, assert_vocabulary_conformance, from_token};
 use sha2::{Digest, Sha256};
 use std::io;
@@ -3832,5 +3834,86 @@ Mods_FREQ: []"#,
         Some(crate::CoreModExclude::PluginAny(vec![
             "SomeWorldspace.esm".to_string()
         ]))
+    );
+}
+
+#[test]
+fn inspected_yaml_data_file_new_round_trips_through_getters() {
+    const fn construct(
+        role: InstalledYamlDataRole,
+        provenance: InstalledYamlDataProvenance,
+        schema_version: SchemaVersion,
+        identity: YamlDataContentIdentity,
+    ) -> InspectedYamlDataFile {
+        InspectedYamlDataFile::new(role, provenance, schema_version, identity)
+    }
+
+    let main_identity = YamlDataContentIdentity::from_bytes(b"main yaml bytes");
+    let main_file = construct(
+        InstalledYamlDataRole::Main,
+        InstalledYamlDataProvenance::Bundled,
+        SchemaVersion::new(2, 0),
+        main_identity.clone(),
+    );
+    assert_eq!(main_file.role(), InstalledYamlDataRole::Main);
+    assert_eq!(main_file.provenance(), InstalledYamlDataProvenance::Bundled);
+    assert_eq!(main_file.schema_version(), SchemaVersion::new(2, 0));
+    assert_eq!(main_file.identity(), &main_identity);
+
+    let game_identity = YamlDataContentIdentity::from_bytes(b"game yaml bytes");
+    let game_file = InspectedYamlDataFile::new(
+        InstalledYamlDataRole::Game,
+        InstalledYamlDataProvenance::Updated,
+        SchemaVersion::new(1, 0),
+        game_identity.clone(),
+    );
+    assert_eq!(game_file.role(), InstalledYamlDataRole::Game);
+    assert_eq!(game_file.provenance(), InstalledYamlDataProvenance::Updated);
+    assert_eq!(game_file.schema_version(), SchemaVersion::new(1, 0));
+    assert_eq!(game_file.identity(), &game_identity);
+}
+
+#[test]
+fn installed_yaml_data_diagnostic_new_round_trips_through_getters() {
+    let path = PathBuf::from("C:/CLASSIC/CLASSIC Data/databases/CLASSIC Fallout4.yaml");
+    let with_context = InstalledYamlDataDiagnostic::new(
+        Some(InstalledYamlDataRole::Game),
+        Some(InstalledYamlDataProvenance::Updated),
+        Some(path.clone()),
+        InstalledYamlDataDiagnosticKind::IncompatibleSchema,
+        "schema 10.0 is newer than this client understands",
+    );
+    assert_eq!(with_context.role(), Some(InstalledYamlDataRole::Game));
+    assert_eq!(
+        with_context.candidate(),
+        Some(InstalledYamlDataProvenance::Updated)
+    );
+    assert_eq!(with_context.path(), Some(path.as_path()));
+    assert_eq!(
+        with_context.kind(),
+        InstalledYamlDataDiagnosticKind::IncompatibleSchema
+    );
+    assert_eq!(
+        with_context.message(),
+        "schema 10.0 is newer than this client understands"
+    );
+
+    let without_context = InstalledYamlDataDiagnostic::new(
+        None,
+        None,
+        None,
+        InstalledYamlDataDiagnosticKind::LocalIgnoreGenerated,
+        String::from("Local Ignore was generated from Main defaults"),
+    );
+    assert_eq!(without_context.role(), None);
+    assert_eq!(without_context.candidate(), None);
+    assert_eq!(without_context.path(), None);
+    assert_eq!(
+        without_context.kind(),
+        InstalledYamlDataDiagnosticKind::LocalIgnoreGenerated
+    );
+    assert_eq!(
+        without_context.message(),
+        "Local Ignore was generated from Main defaults"
     );
 }

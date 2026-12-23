@@ -130,16 +130,8 @@ pub fn render_local_ignore_recovery(
     prompt
 }
 
-/// Renders a recovery prompt from the facts it reads.
-///
-/// `pub(crate)` and fact-taking for the reason [`crate::render::render_yaml_data_file`] is:
-/// [`InstalledYamlDataRunData`] embeds accessor-only types with no public constructor, so no
-/// test can assemble one to feed through [`render_local_ignore_recovery`]. Pinning this
-/// wording means calling the renderer with the same facts that function reads out.
-pub(crate) fn render_recovery_prompt(
-    reset_available: bool,
-    retained_logs: Option<usize>,
-) -> RecoveryPrompt {
+/// Renders the situation lines and decision descriptions for a recovery prompt.
+fn render_recovery_prompt(reset_available: bool, retained_logs: Option<usize>) -> RecoveryPrompt {
     let mut lines = vec![DisplayLine::new(
         Warning,
         vec![Text(

@@ -1,16 +1,52 @@
 use super::*;
-use classic_scanlog_core::scan_run::contract::LocalIgnoreRecoveryDecision;
+use classic_scanlog_core::scan_run::contract::{
+    InspectedYamlDataFile, InstalledYamlDataProvenance, InstalledYamlDataRole,
+    InstalledYamlDataRunData, InstalledYamlDataRunDiagnostic, InstalledYamlDataRunDiagnosticKind,
+    LocalIgnoreRecoveryDecision, LocalIgnoreRunState, SchemaVersion, YamlDataContentIdentity,
+};
 use classic_vocabulary::Vocabulary;
+use std::path::PathBuf;
 
 use DisplaySegment::{Count, Text};
 use DisplaySeverity::{Info, Notice, Warning};
 
-/// Verifies the prompt states why the run paused when no retained-discovery count is supplied.
+fn installed_yaml_data_for_recovery(reset_available: bool) -> InstalledYamlDataRunData {
+    InstalledYamlDataRunData {
+        main: InspectedYamlDataFile::new(
+            InstalledYamlDataRole::Main,
+            InstalledYamlDataProvenance::Bundled,
+            SchemaVersion::new(2, 0),
+            YamlDataContentIdentity::from_bytes(b"main yaml"),
+        ),
+        game_file: InspectedYamlDataFile::new(
+            InstalledYamlDataRole::Game,
+            InstalledYamlDataProvenance::Bundled,
+            SchemaVersion::new(1, 0),
+            YamlDataContentIdentity::from_bytes(b"game yaml"),
+        ),
+        local_ignore_state: LocalIgnoreRunState::RecoveryRequired,
+        local_ignore_identity: YamlDataContentIdentity::from_bytes(b"malformed local ignore"),
+        diagnostics: vec![InstalledYamlDataRunDiagnostic::new(
+            None,
+            None,
+            Some(PathBuf::from("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml")),
+            InstalledYamlDataRunDiagnosticKind::Parse,
+            "Local Ignore YAML is malformed",
+        )],
+        local_ignore_reset_available: reset_available,
+        local_ignore_reset: None,
+    }
+}
+
+/// Verifies the prompt populates Installed YAML Data context lines and states why the run paused
+/// when no retained-discovery count is supplied.
 #[test]
 fn recovery_prompt_pins_its_situation_lines() {
-    let prompt = render_recovery_prompt(true, None);
+    let data = installed_yaml_data_for_recovery(true);
+    let prompt = render_local_ignore_recovery(Some(&data), None);
 
-    assert!(prompt.context_lines.is_empty());
+    assert!(!prompt.context_lines.is_empty());
+    assert_eq!(prompt.context_lines, render_installed_yaml_data(&data));
     assert_eq!(
         prompt.lines,
         vec![DisplayLine {
@@ -25,7 +61,12 @@ fn recovery_prompt_pins_its_situation_lines() {
 /// Verifies the retained-discovery line uses Rust-resolved singular and plural nouns.
 #[test]
 fn recovery_prompt_pins_retained_discovery_singular_and_plural() {
-    let singular = render_recovery_prompt(true, Some(1));
+    let available_data = installed_yaml_data_for_recovery(true);
+    let singular = render_local_ignore_recovery(Some(&available_data), Some(1));
+    assert_eq!(
+        singular.context_lines,
+        render_installed_yaml_data(&available_data)
+    );
     assert_eq!(
         singular.lines,
         vec![
@@ -49,7 +90,12 @@ fn recovery_prompt_pins_retained_discovery_singular_and_plural() {
         ]
     );
 
-    let plural = render_recovery_prompt(false, Some(2));
+    let unavailable_data = installed_yaml_data_for_recovery(false);
+    let plural = render_local_ignore_recovery(Some(&unavailable_data), Some(2));
+    assert_eq!(
+        plural.context_lines,
+        render_installed_yaml_data(&unavailable_data)
+    );
     assert_eq!(
         plural.lines,
         vec![
@@ -117,7 +163,8 @@ fn resuming_line_pins_singular_and_plural() {
 /// once here, and identical in every frontend and on every binding surface.
 #[test]
 fn recovery_prompt_pins_both_decision_descriptions() {
-    let prompt = render_recovery_prompt(true, None);
+    let data = installed_yaml_data_for_recovery(true);
+    let prompt = render_local_ignore_recovery(Some(&data), None);
 
     assert_eq!(
         prompt.decisions,
@@ -148,8 +195,10 @@ fn recovery_prompt_pins_both_decision_descriptions() {
 /// is about to create, and it can only do that if core tells it what it is withholding.
 #[test]
 fn recovery_prompt_marks_an_unavailable_reset_and_explains_it() {
-    let prompt = render_recovery_prompt(false, None);
+    let data = installed_yaml_data_for_recovery(false);
+    let prompt = render_local_ignore_recovery(Some(&data), None);
 
+    assert_eq!(prompt.context_lines, render_installed_yaml_data(&data));
     assert_eq!(
         prompt.lines.last(),
         Some(&DisplayLine {
@@ -179,7 +228,8 @@ fn recovery_prompt_marks_an_unavailable_reset_and_explains_it() {
 #[test]
 fn recovery_prompt_never_withdraws_proceeding() {
     for reset_available in [true, false] {
-        let prompt = render_recovery_prompt(reset_available, None);
+        let data = installed_yaml_data_for_recovery(reset_available);
+        let prompt = render_local_ignore_recovery(Some(&data), None);
         let proceed = prompt
             .decisions
             .iter()
@@ -197,7 +247,8 @@ fn recovery_prompt_never_withdraws_proceeding() {
 /// and reaches the contract through `abandon`, so a frontend's cancel affordance is its own.
 #[test]
 fn recovery_prompt_describes_every_contract_decision_and_no_others() {
-    let prompt = render_recovery_prompt(true, None);
+    let data = installed_yaml_data_for_recovery(true);
+    let prompt = render_local_ignore_recovery(Some(&data), None);
 
     let described: Vec<LocalIgnoreRecoveryDecision> = prompt
         .decisions
@@ -213,9 +264,6 @@ fn recovery_prompt_describes_every_contract_decision_and_no_others() {
 /// A run that reported nothing has not reported a denial. Withdrawing an option on silence
 /// would regress the behaviour that shipped before the availability fact existed, and this
 /// is the one place that rule is now written — the three frontends each used to write it.
-///
-/// Goes through the public entry point rather than [`render_recovery_prompt`], because the
-/// `Option` this pins is resolved there and nowhere else.
 #[test]
 fn recovery_prompt_treats_absent_installed_yaml_data_as_available() {
     let prompt = render_local_ignore_recovery(None, None);
