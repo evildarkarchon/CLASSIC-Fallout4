@@ -10,11 +10,10 @@ use super::discovery::{discover_scan_source, discovery_relevant_path};
 use super::executor::ScanRunExecutor;
 use super::intake::{CrashLogScanIntake, CrashLogScanOptions, ScanReadyAnalysis};
 use super::types::{
-    Cancellation, Configuration, CrashLogScanDiscoveryResult, CrashLogScanSetupCheck,
-    CrashLogScanSetupContext, CrashLogScanSetupPathUpdate, CrashLogScanSetupResult, Event,
-    InfrastructureError, InfrastructureErrorStage, InstalledYamlDataRunData,
-    LocalIgnoreRecoveryDecision, LogDisposition, LogEvent, LogResult, Observer,
-    ObserverDeliveryFailure, ObserverFailurePolicy, Request, ResumeError, RunStatus,
+    Cancellation, Configuration, CrashLogScanDiscoveryResult, CrashLogScanSetupContext,
+    CrashLogScanSetupResult, Event, InfrastructureError, InfrastructureErrorStage,
+    InstalledYamlDataRunData, LocalIgnoreRecoveryDecision, LogDisposition, LogEvent, LogResult,
+    Observer, ObserverDeliveryFailure, ObserverFailurePolicy, Request, ResumeError, RunStatus,
     SettledRunResult, StandardUnsolvedLogsIntent, project_local_ignore_reset_conflict,
     project_local_ignore_reset_error,
 };
@@ -1170,24 +1169,8 @@ fn setup_from_game_setup(
 
     CrashLogScanSetupResult {
         status: value.status,
-        checks: value
-            .checks
-            .into_iter()
-            .map(|check| CrashLogScanSetupCheck {
-                kind: check.kind,
-                state: check.state,
-                message: check.message,
-                details: check.details,
-            })
-            .collect(),
-        path_updates: value
-            .path_updates
-            .into_iter()
-            .map(|update| CrashLogScanSetupPathUpdate {
-                kind: update.kind,
-                path: update.path,
-            })
-            .collect(),
+        checks: value.checks,
+        path_updates: value.path_updates,
         configuration_issues,
         actions: value.actions,
         fatal_errors: value.fatal_errors,

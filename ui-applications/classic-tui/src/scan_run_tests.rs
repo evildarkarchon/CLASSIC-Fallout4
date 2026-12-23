@@ -18,8 +18,8 @@ use classic_scanlog_core::scan_run::contract::{
 };
 use classic_scanlog_core::{
     CrashLogScanDiscoveryResult, CrashLogScanDiscoverySource, CrashLogScanFacts,
-    CrashLogScanRejectedInput, CrashLogScanRunStatus, CrashLogScanSetupCheck,
-    CrashLogScanSetupResult, ScanProgressPhase, TargetedCrashLogScanSource,
+    CrashLogScanRejectedInput, CrashLogScanRunStatus, CrashLogScanSetupResult, GameSetupCheck,
+    ScanProgressPhase, TargetedCrashLogScanSource,
 };
 use classic_shared_core::GameId;
 use classic_shared_core::get_runtime;
@@ -386,7 +386,7 @@ fn setup_display_lines_are_rendered_through_core_without_raw_markdown_report() {
     let mut result = mixed_outcome_result();
     let setup = CrashLogScanSetupResult {
         status: classic_scanlog_core::GameSetupIntakeStatus::ActionRequired,
-        checks: vec![CrashLogScanSetupCheck {
+        checks: vec![GameSetupCheck {
             kind: classic_scanlog_core::GameSetupCheckKind::GamePath,
             state: classic_scanlog_core::GameSetupCheckState::Failed,
             message: "Game root is missing".to_string(),
