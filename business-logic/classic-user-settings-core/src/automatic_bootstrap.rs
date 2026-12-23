@@ -7,8 +7,8 @@
 //! files are never overwritten.
 
 use crate::{
-    Revision, UserSettings, UserSettingsCommitError, UserSettingsCommitOutcome, UserSettingsUpdate,
-    UserSettingsUpdatePreview,
+    Revision, StartupLogEntry, UserSettings, UserSettingsCommitError, UserSettingsCommitOutcome,
+    UserSettingsUpdate, UserSettingsUpdatePreview,
 };
 use std::path::Path;
 
@@ -36,6 +36,36 @@ pub enum AutomaticBootstrapOutcome {
     /// read-only Installation Root). Callers may log the failure and continue with in-memory
     /// published defaults.
     Failed(UserSettingsCommitError),
+}
+
+impl AutomaticBootstrapOutcome {
+    /// Projects structured log entries describing this Silent Startup Bootstrap outcome.
+    ///
+    /// - `NotRequired` emits no entries.
+    /// - `Bootstrapped` emits one `Info` entry.
+    /// - `Conflict` and `Failed` each emit one `Warning` entry.
+    #[must_use]
+    pub fn startup_log_entries(&self) -> Vec<StartupLogEntry> {
+        match self {
+            Self::NotRequired => Vec::new(),
+            Self::Bootstrapped { .. } => vec![StartupLogEntry::info(
+                "Silent Startup Bootstrap created canonical CLASSIC Settings.yaml",
+            )],
+            Self::Conflict {
+                expected_revision,
+                actual_revision,
+            } => vec![StartupLogEntry::warning(format!(
+                "User Settings bootstrap conflict (expected {}, found {}); opening latest User Settings",
+                expected_revision.token(),
+                actual_revision.token()
+            ))],
+            Self::Failed(error) => vec![StartupLogEntry::warning(format!(
+                "User Settings bootstrap failed [{}]: {}; continuing with in-memory published defaults",
+                error.code(),
+                error.message()
+            ))],
+        }
+    }
 }
 
 /// Silently creates `<classic_root>/CLASSIC Settings.yaml` when an already-opened
@@ -83,3 +113,7 @@ pub(crate) fn bootstrap_if_missing(
         Err(error) => AutomaticBootstrapOutcome::Failed(error),
     }
 }
+
+#[cfg(test)]
+#[path = "automatic_bootstrap_tests.rs"]
+mod tests;

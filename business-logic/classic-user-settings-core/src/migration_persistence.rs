@@ -211,7 +211,7 @@ pub struct UserSettingsMigrationError {
 
 impl UserSettingsMigrationError {
     /// Builds one stage-specific migration persistence failure.
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),

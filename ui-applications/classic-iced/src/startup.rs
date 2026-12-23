@@ -1,12 +1,12 @@
 //! Process startup helpers: CLI probes, tracing/log rotation, Installation Root lookup,
 //! and silent ADR-0011/ADR-0016 `UserSettings` preparation.
 
-use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub use classic_config_core::InstallationRootNotFound;
 use classic_user_settings_core::{
-    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, UserSettings, prepare_interactive_startup,
+    StartupLogEntry, StartupLogLevel, UserSettings, prepare_interactive_startup,
 };
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::EnvFilter;
@@ -123,32 +123,10 @@ pub fn init_logging(data_dir: &Path) -> Option<WorkerGuard> {
     Some(guard)
 }
 
-/// No Installation Root was found from this process's executable folder or working directory.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstallationRootNotFound {
-    pub executable_dir: Option<PathBuf>,
-    pub working_dir: Option<PathBuf>,
+/// Formats the canonical "CLASSIC Data not found" message for `classic-iced`.
+pub fn format_installation_root_not_found(not_found: &InstallationRootNotFound) -> String {
+    not_found.format_for_app("classic-iced")
 }
-
-impl fmt::Display for InstallationRootNotFound {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let describe = |path: &Option<PathBuf>| {
-            path.as_deref().map_or_else(
-                || "(unavailable)".to_owned(),
-                |path| path.display().to_string(),
-            )
-        };
-        write!(
-            f,
-            "CLASSIC Data not found. Run classic-iced from the CLASSIC installation folder, or \
-             place it next to the CLASSIC Data folder.\n\nExecutable folder: {}\nWorking directory: {}",
-            describe(&self.executable_dir),
-            describe(&self.working_dir)
-        )
-    }
-}
-
-impl std::error::Error for InstallationRootNotFound {}
 
 /// Locates the CLASSIC Installation Root using `classic-config-core`'s shared search order.
 pub fn locate_installation_root() -> Result<PathBuf, InstallationRootNotFound> {
@@ -171,50 +149,15 @@ pub fn locate_installation_root() -> Result<PathBuf, InstallationRootNotFound> {
 /// surfaced as startup modals or bottom status-bar messages.
 pub fn prepare_startup_settings(classic_root: &Path) -> UserSettings {
     let outcome = prepare_interactive_startup(classic_root);
-    log_automatic_migration(&outcome.migration);
-    log_automatic_bootstrap(&outcome.bootstrap);
+    log_startup_entries(&outcome.startup_log_entries());
     outcome.settings
 }
 
-fn log_automatic_migration(outcome: &AutomaticMigrationOutcome) {
-    match outcome {
-        AutomaticMigrationOutcome::NotRequired => {}
-        AutomaticMigrationOutcome::Applied(_) => {
-            tracing::info!("Silent Startup Migration migrated User Settings to canonical layout");
-        }
-        AutomaticMigrationOutcome::Unavailable(diagnostics) => {
-            tracing::warn!(
-                count = diagnostics.len(),
-                "Silent Startup Migration unavailable; continuing read-only"
-            );
-        }
-        AutomaticMigrationOutcome::Conflict { .. } => {
-            tracing::warn!(
-                "Silent Startup Migration observed a concurrent update; opening latest User Settings"
-            );
-        }
-        AutomaticMigrationOutcome::Failed(error) => {
-            tracing::warn!(error = %error, "Silent Startup Migration failed; continuing read-only");
-        }
-    }
-}
-
-fn log_automatic_bootstrap(outcome: &AutomaticBootstrapOutcome) {
-    match outcome {
-        AutomaticBootstrapOutcome::NotRequired => {}
-        AutomaticBootstrapOutcome::Bootstrapped { .. } => {
-            tracing::info!("Silent Startup Bootstrap created canonical CLASSIC Settings.yaml");
-        }
-        AutomaticBootstrapOutcome::Conflict { .. } => {
-            tracing::warn!(
-                "Silent Startup Bootstrap observed concurrent creation; opening latest User Settings"
-            );
-        }
-        AutomaticBootstrapOutcome::Failed(error) => {
-            tracing::warn!(
-                error = %error,
-                "Silent Startup Bootstrap failed; continuing with in-memory published defaults"
-            );
+fn log_startup_entries(entries: &[StartupLogEntry]) {
+    for entry in entries {
+        match entry.level {
+            StartupLogLevel::Info => tracing::info!("{}", entry.message),
+            StartupLogLevel::Warning => tracing::warn!("{}", entry.message),
         }
     }
 }

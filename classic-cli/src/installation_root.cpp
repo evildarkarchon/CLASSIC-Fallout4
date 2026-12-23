@@ -29,11 +29,6 @@ std::string path_to_utf8(const fs::path& path) {
     return std::string(utf8.begin(), utf8.end());
 }
 
-/// Renders an optional process fact for the not-found message.
-std::string describe(const std::string& path) {
-    return path.empty() ? std::string("(unavailable)") : path;
-}
-
 } // namespace
 
 CliProcessLocation current_cli_process_location() {
@@ -68,9 +63,10 @@ std::optional<std::string> locate_cli_installation_root(const CliProcessLocation
 }
 
 std::string cli_installation_root_not_found_message(const CliProcessLocation& location) {
-    return fmt::format("CLASSIC Data not found. Run classic-cli from the CLASSIC installation folder, or place "
-                       "it next to the CLASSIC Data folder.\n  Executable folder: {}\n  Working directory: {}",
-                       describe(location.executable_dir), describe(location.working_dir));
+    const rust::String message = classic::config::format_installation_root_not_found(
+        rust::Str("classic-cli"), rust::Str(location.executable_dir.data(), location.executable_dir.size()),
+        rust::Str(location.working_dir.data(), location.working_dir.size()));
+    return std::string(message.data(), message.size());
 }
 
 std::optional<std::string> require_cli_installation_root(const CliProcessLocation& location) {

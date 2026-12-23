@@ -15,16 +15,14 @@ std::string to_std_string(const rust::String& value) {
 
 } // namespace
 
-/// Delegates the whole transition to Rust; only a migration that could not run is reported.
+/// Delegates the whole transition to Rust; only Warning log entries are printed to stderr
+/// (preserving ADR-0011 silent output when migration is NotRequired or Applied).
 void migrate_user_settings_silently(const std::string& classic_root) {
     const auto outcome = classic::settings::user_settings_migrate_if_required(classic_root);
-    const std::string status = to_std_string(outcome.status);
-    if (status == "not_required" || status == "applied") {
-        return;
-    }
-    for (const auto& diagnostic : outcome.diagnostics) {
-        fmt::print(stderr, "User Settings migration {} [{}]: {}\n", status, to_std_string(diagnostic.code),
-                   to_std_string(diagnostic.message));
+    for (const auto& entry : outcome.log_entries) {
+        if (to_std_string(entry.level) == "warning") {
+            fmt::print(stderr, "{}\n", to_std_string(entry.message));
+        }
     }
 }
 

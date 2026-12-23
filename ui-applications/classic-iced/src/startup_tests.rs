@@ -128,8 +128,31 @@ fn prepare_startup_settings_preserves_current_canonical_document() {
 }
 
 #[test]
-fn conflict_outcomes_log_at_warn_level() {
-    use classic_user_settings_core::Revision;
+fn installation_root_not_found_formats_canonical_layout_for_classic_iced() {
+    let present = InstallationRootNotFound {
+        executable_dir: Some(PathBuf::from("C:/Tools/CLASSIC/bin")),
+        working_dir: Some(PathBuf::from("C:/Users/player")),
+    };
+    assert_eq!(
+        format_installation_root_not_found(&present),
+        "CLASSIC Data not found. Run classic-iced from the CLASSIC installation folder, or place it next to the CLASSIC Data folder.\n  Executable folder: C:/Tools/CLASSIC/bin\n  Working directory: C:/Users/player"
+    );
+
+    let unavailable = InstallationRootNotFound {
+        executable_dir: None,
+        working_dir: None,
+    };
+    assert_eq!(
+        format_installation_root_not_found(&unavailable),
+        "CLASSIC Data not found. Run classic-iced from the CLASSIC installation folder, or place it next to the CLASSIC Data folder.\n  Executable folder: (unavailable)\n  Working directory: (unavailable)"
+    );
+}
+
+#[test]
+fn startup_log_entries_emit_info_and_every_warning_diagnostic_via_tracing() {
+    use classic_user_settings_core::{
+        AutomaticBootstrapOutcome, AutomaticMigrationOutcome, MigrationPlanningOutcome, Revision,
+    };
     use std::io;
     use std::sync::{Arc, Mutex};
 
@@ -157,6 +180,33 @@ fn conflict_outcomes_log_at_warn_level() {
         }
     }
 
+    // Build two genuine MigrationDiagnostics from real unsupported migration plans.
+    let older_root = TempDir::new().expect("older root");
+    fs::write(
+        older_root.path().join("CLASSIC Settings.yaml"),
+        "schema_version: \"0.5\"\nCLASSIC_Settings:\n  FCX Mode: true\n",
+    )
+    .expect("write older schema");
+    let MigrationPlanningOutcome::Unsupported(mut diagnostics) =
+        UserSettings::open(older_root.path()).plan_migration()
+    else {
+        panic!("older schema must return Unsupported diagnostics");
+    };
+
+    let future_root = TempDir::new().expect("future root");
+    fs::write(
+        future_root.path().join("CLASSIC Settings.yaml"),
+        "schema_version: \"2.0\"\nCLASSIC_Settings:\n  FCX Mode: true\n",
+    )
+    .expect("write future schema");
+    let MigrationPlanningOutcome::Unsupported(future_diagnostics) =
+        UserSettings::open(future_root.path()).plan_migration()
+    else {
+        panic!("future major schema must return Unsupported diagnostics");
+    };
+    diagnostics.extend(future_diagnostics);
+    assert_eq!(diagnostics.len(), 2);
+
     let buffer = SharedBuf::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(buffer.clone())
@@ -165,25 +215,68 @@ fn conflict_outcomes_log_at_warn_level() {
         .finish();
 
     tracing::subscriber::with_default(subscriber, || {
-        log_automatic_migration(&AutomaticMigrationOutcome::Conflict {
-            expected_revision: Revision::Missing,
-            actual_revision: Revision::Missing,
-        });
-        log_automatic_bootstrap(&AutomaticBootstrapOutcome::Conflict {
-            expected_revision: Revision::Missing,
-            actual_revision: Revision::Missing,
-        });
+        log_startup_entries(
+            &AutomaticBootstrapOutcome::Bootstrapped {
+                revision: Revision::Missing,
+            }
+            .startup_log_entries(),
+        );
+        log_startup_entries(
+            &AutomaticMigrationOutcome::Unavailable(diagnostics).startup_log_entries(),
+        );
+        log_startup_entries(
+            &AutomaticMigrationOutcome::Unavailable(Vec::new()).startup_log_entries(),
+        );
+        log_startup_entries(
+            &AutomaticMigrationOutcome::Conflict {
+                expected_revision: Revision::Missing,
+                actual_revision: Revision::Unavailable,
+            }
+            .startup_log_entries(),
+        );
+        log_startup_entries(
+            &AutomaticBootstrapOutcome::Conflict {
+                expected_revision: Revision::Missing,
+                actual_revision: Revision::Unavailable,
+            }
+            .startup_log_entries(),
+        );
     });
 
     let captured = String::from_utf8(buffer.0.lock().unwrap().clone()).expect("utf8 logs");
     assert!(
-        captured.contains("WARN")
-            && captured.contains("Silent Startup Migration observed a concurrent update"),
-        "expected migration Conflict to log at WARN: {captured}"
+        captured.contains("INFO")
+            && captured
+                .contains("Silent Startup Bootstrap created canonical CLASSIC Settings.yaml"),
+        "expected Bootstrapped to log at INFO: {captured}"
     );
     assert!(
         captured.contains("WARN")
-            && captured.contains("Silent Startup Bootstrap observed concurrent creation"),
-        "expected bootstrap Conflict to log at WARN: {captured}"
+            && captured
+                .contains("User Settings migration unavailable [unsupported_schema_version_gap]:"),
+        "expected first Unavailable [code]: message diagnostic at WARN: {captured}"
+    );
+    assert!(
+        captured.contains("WARN")
+            && captured
+                .contains("User Settings migration unavailable [future_major_schema_read_only]:"),
+        "expected second Unavailable [code]: message diagnostic at WARN: {captured}"
+    );
+    assert!(
+        captured.contains("WARN")
+            && captured.contains("User Settings migration unavailable; continuing read-only"),
+        "expected empty Unavailable fallback at WARN: {captured}"
+    );
+    assert!(
+        captured.contains("WARN")
+            && captured
+                .contains("User Settings migration conflict (expected missing, found unavailable)"),
+        "expected migration Conflict at WARN: {captured}"
+    );
+    assert!(
+        captured.contains("WARN")
+            && captured
+                .contains("User Settings bootstrap conflict (expected missing, found unavailable)"),
+        "expected bootstrap Conflict at WARN: {captured}"
     );
 }

@@ -68,8 +68,9 @@ fn main() -> color_eyre::Result<()> {
     let mut app = match App::new() {
         Ok(app) => app,
         Err(not_found) => {
-            tracing::error!("{not_found}");
-            eprintln!("{not_found}");
+            let message = classic_tui::state::format_installation_root_not_found(&not_found);
+            tracing::error!("{message}");
+            eprintln!("{message}");
             // `exit` skips destructors; flush the non-blocking log writer first.
             drop(log_guard);
             std::process::exit(1);

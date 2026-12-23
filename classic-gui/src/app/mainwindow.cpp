@@ -157,35 +157,17 @@ void presentDegradedUserSettings(QWidget* parent, const classic::gui::GuiUserSet
                              .arg(snapshot.classification, detail));
 }
 
-/// Logs non-silent outcomes from single-pass interactive User Settings startup (ADR-0016).
+/// Logs warning entries from single-pass interactive User Settings startup (ADR-0016).
 ///
-/// The Rust core owns migration and bootstrap ordering, verified backups, and rollback, so
-/// normal no-op/applied migration and no-op/bootstrapped startup stay silent. Any other
-/// outcome is logged via `qWarning` only, because the status bar is reserved for scan progress
-/// and startup must never block on migration or bootstrap failures.
+/// The Rust core owns migration and bootstrap ordering, verified backups, rollback, and
+/// canonical log copy, so normal no-op/applied migration and no-op/bootstrapped startup stay
+/// silent while Warning entries are emitted via `qWarning` only (the status bar is reserved
+/// for scan progress and startup must never block on migration or bootstrap failures).
 void logInteractiveStartupOutcomes(const classic::gui::GuiUserSettingsInteractiveStartupResult& startup)
 {
-    if (startup.migrationStatus != QStringLiteral("not_required") &&
-        startup.migrationStatus != QStringLiteral("applied")) {
-        if (startup.migrationDiagnostics.empty()) {
-            qWarning().noquote() << QStringLiteral("User Settings migration %1").arg(startup.migrationStatus);
-        } else {
-            for (const auto& diagnostic : startup.migrationDiagnostics) {
-                qWarning().noquote() << QStringLiteral("User Settings migration %1 [%2]: %3")
-                                            .arg(startup.migrationStatus, diagnostic.code, diagnostic.message);
-            }
-        }
-    }
-
-    if (startup.bootstrapStatus == QStringLiteral("conflict") ||
-        startup.bootstrapStatus == QStringLiteral("failed")) {
-        if (startup.bootstrapDiagnostics.empty()) {
-            qWarning().noquote() << QStringLiteral("User Settings bootstrap %1").arg(startup.bootstrapStatus);
-        } else {
-            for (const auto& diagnostic : startup.bootstrapDiagnostics) {
-                qWarning().noquote() << QStringLiteral("User Settings bootstrap %1 [%2]: %3")
-                                            .arg(startup.bootstrapStatus, diagnostic.code, diagnostic.message);
-            }
+    for (const auto& entry : startup.logEntries) {
+        if (entry.level == QStringLiteral("warning")) {
+            qWarning().noquote() << entry.message;
         }
     }
 }

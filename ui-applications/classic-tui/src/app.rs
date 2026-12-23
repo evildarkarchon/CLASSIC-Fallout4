@@ -22,10 +22,10 @@ use classic_scanlog_core::{AutoscanReportCatalog, PapyrusPollEvent, validate_cus
 use classic_shared_core::get_runtime;
 use classic_update_core::{AppNotificationDisplayContent, AppUpdateCheck};
 use classic_user_settings_core::{
-    AutomaticBootstrapOutcome, AutomaticMigrationOutcome, CommitEligibility,
-    FrontendStateTransition, LegacyTuiStateImportOutcome, TuiRememberedStateTransition,
-    UserSettings, UserSettingsFrontendTransitionOutcome, UserSettingsUpdate,
-    UserSettingsUpdateCommitOutcome, import_legacy_tui_state, prepare_interactive_startup,
+    CommitEligibility, FrontendStateTransition, LegacyTuiStateImportOutcome, StartupLogEntry,
+    StartupLogLevel, TuiRememberedStateTransition, UserSettings,
+    UserSettingsFrontendTransitionOutcome, UserSettingsUpdate, UserSettingsUpdateCommitOutcome,
+    import_legacy_tui_state, prepare_interactive_startup,
 };
 use classic_web_core::{CURATED_ARTICLES, validate_https_url};
 use ratatui::Terminal;
@@ -459,8 +459,7 @@ impl App {
     ) -> Self {
         let classic_root = classic_root.into();
         let startup = prepare_interactive_startup(&classic_root);
-        log_automatic_migration(&startup.migration);
-        log_automatic_bootstrap(&startup.bootstrap);
+        log_startup_entries(&startup.startup_log_entries());
         Self::from_settings(
             classic_root,
             legacy_tui_state_path,
@@ -1458,49 +1457,16 @@ impl App {
     }
 }
 
-/// Logs non-`NotRequired` Silent Startup Migration outcomes via `tracing`.
+/// Logs core-projected Silent Startup Migration and Bootstrap entries via `tracing`.
 ///
-/// Migration outcomes never reach the status line: it is reserved for scan progress, and a
-/// document left unmigrated is explained in the Settings overlay instead.
-fn log_automatic_migration(outcome: &AutomaticMigrationOutcome) {
-    match outcome {
-        AutomaticMigrationOutcome::NotRequired => {}
-        AutomaticMigrationOutcome::Applied(_) => {
-            tracing::info!("Silent Startup Migration migrated User Settings to canonical layout");
-        }
-        AutomaticMigrationOutcome::Unavailable(diagnostics) => {
-            for diagnostic in diagnostics {
-                tracing::warn!(
-                    "User Settings could not be migrated [{}]: {}",
-                    diagnostic.code(),
-                    diagnostic.message()
-                );
-            }
-        }
-        AutomaticMigrationOutcome::Conflict { .. } => tracing::warn!(
-            "User Settings changed in another process during migration; it will be retried on the next start"
-        ),
-        AutomaticMigrationOutcome::Failed(error) => {
-            tracing::warn!("User Settings migration failed: {error}");
-        }
-    }
-}
-
-/// Logs non-`NotRequired` Silent Startup Bootstrap outcomes via `tracing`.
-///
-/// Bootstrap outcomes never reach the status line: it is reserved for scan progress, and on an
-/// unwritable Installation Root the TUI continues with in-memory published defaults (ADR-0016).
-fn log_automatic_bootstrap(outcome: &AutomaticBootstrapOutcome) {
-    match outcome {
-        AutomaticBootstrapOutcome::NotRequired => {}
-        AutomaticBootstrapOutcome::Bootstrapped { .. } => {
-            tracing::info!("Silent Startup Bootstrap created canonical CLASSIC Settings.yaml");
-        }
-        AutomaticBootstrapOutcome::Conflict { .. } => tracing::warn!(
-            "User Settings was created in another process during startup bootstrap; opening the latest document"
-        ),
-        AutomaticBootstrapOutcome::Failed(error) => {
-            tracing::warn!("User Settings startup bootstrap failed: {error}");
+/// Startup outcomes never reach the status line: it is reserved for scan progress, and a
+/// document left unmigrated is explained in the Settings overlay instead. On an unwritable
+/// Installation Root the TUI continues with in-memory published defaults (ADR-0016).
+fn log_startup_entries(entries: &[StartupLogEntry]) {
+    for entry in entries {
+        match entry.level {
+            StartupLogLevel::Info => tracing::info!("{}", entry.message),
+            StartupLogLevel::Warning => tracing::warn!("{}", entry.message),
         }
     }
 }
