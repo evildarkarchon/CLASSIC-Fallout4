@@ -799,6 +799,49 @@ fn installed_yaml_data() -> InstalledYamlDataRunData {
     }
 }
 
+/// Builds an in-memory `LocalIgnoreResetRunData` receipt for presentation unit tests.
+fn local_ignore_reset_run_data() -> LocalIgnoreResetRunData {
+    LocalIgnoreResetRunData {
+        local_ignore_path: PathBuf::from("C:/CLASSIC/CLASSIC Ignore.yaml"),
+        backup_path: PathBuf::from("C:/CLASSIC/CLASSIC Ignore.yaml.bak"),
+        malformed_identity: YamlDataContentIdentity::from_bytes(b"malformed"),
+        backup_identity: YamlDataContentIdentity::from_bytes(b"malformed"),
+        replacement_identity: YamlDataContentIdentity::from_bytes(b"defaults"),
+    }
+}
+
+/// Builds an updated-candidate `IncompatibleSchema` diagnostic for `role`.
+fn updated_incompatible_schema_diagnostic(
+    role: InstalledYamlDataRole,
+) -> InstalledYamlDataRunDiagnostic {
+    let (path, message) = match role {
+        InstalledYamlDataRole::Main => (
+            "C:/Cache/CLASSIC/CLASSIC Main.yaml",
+            "updated Main schema 99.0 is incompatible",
+        ),
+        InstalledYamlDataRole::Game => (
+            "C:/Cache/CLASSIC/CLASSIC Fallout4.yaml",
+            "updated game schema 99.0 is incompatible",
+        ),
+    };
+    InstalledYamlDataRunDiagnostic::new(
+        Some(role),
+        Some(InstalledYamlDataProvenance::Updated),
+        Some(PathBuf::from(path)),
+        InstalledYamlDataRunDiagnosticKind::IncompatibleSchema,
+        message,
+    )
+}
+
+/// Builds a Local Ignore diagnostic with no Main/game role or candidate provenance.
+fn local_ignore_diagnostic(
+    path: impl Into<PathBuf>,
+    kind: InstalledYamlDataRunDiagnosticKind,
+    message: &str,
+) -> InstalledYamlDataRunDiagnostic {
+    InstalledYamlDataRunDiagnostic::new(None, None, Some(path.into()), kind, message)
+}
+
 /// Verifies the block opens with its header.
 #[test]
 fn installed_yaml_data_pins_its_header() {
@@ -901,13 +944,7 @@ fn installed_yaml_data_pins_the_local_ignore_line() {
 /// Verifies a completed reset reports where the user's original bytes went.
 #[test]
 fn installed_yaml_data_pins_the_reset_receipt_lines() {
-    let reset = LocalIgnoreResetRunData {
-        local_ignore_path: PathBuf::from("C:/CLASSIC/CLASSIC Ignore.yaml"),
-        backup_path: PathBuf::from("C:/CLASSIC/CLASSIC Ignore.yaml.bak"),
-        malformed_identity: YamlDataContentIdentity::from_bytes(b"malformed"),
-        backup_identity: YamlDataContentIdentity::from_bytes(b"malformed"),
-        replacement_identity: YamlDataContentIdentity::from_bytes(b"defaults"),
-    };
+    let reset = local_ignore_reset_run_data();
     let mut data = installed_yaml_data();
     data.local_ignore_state = LocalIgnoreRunState::ResetToDefault;
     data.local_ignore_reset = Some(reset.clone());
@@ -1001,30 +1038,15 @@ fn installed_yaml_data_omits_absent_diagnostic_context() {
 /// produces the exact same sequence embedded by `render_run_result`.
 #[test]
 fn render_installed_yaml_data_matches_run_result_embedded_block() {
-    let main_cache_path = PathBuf::from("C:/Cache/CLASSIC/CLASSIC Main.yaml");
-    let reset = LocalIgnoreResetRunData {
-        local_ignore_path: PathBuf::from("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml"),
-        backup_path: PathBuf::from("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml.bak"),
-        malformed_identity: YamlDataContentIdentity::from_bytes(b"malformed"),
-        backup_identity: YamlDataContentIdentity::from_bytes(b"malformed"),
-        replacement_identity: YamlDataContentIdentity::from_bytes(b"defaults"),
-    };
+    let reset = local_ignore_reset_run_data();
     let mut data = installed_yaml_data();
     data.local_ignore_state = LocalIgnoreRunState::ResetToDefault;
     data.local_ignore_identity = reset.replacement_identity.clone();
     data.local_ignore_reset = Some(reset.clone());
     data.diagnostics = vec![
-        InstalledYamlDataRunDiagnostic::new(
-            Some(InstalledYamlDataRole::Main),
-            Some(InstalledYamlDataProvenance::Updated),
-            Some(main_cache_path.clone()),
-            InstalledYamlDataRunDiagnosticKind::IncompatibleSchema,
-            "updated Main schema 99.0 is incompatible",
-        ),
-        InstalledYamlDataRunDiagnostic::new(
-            None,
-            None,
-            Some(reset.local_ignore_path.clone()),
+        updated_incompatible_schema_diagnostic(InstalledYamlDataRole::Main),
+        local_ignore_diagnostic(
+            reset.local_ignore_path.clone(),
             InstalledYamlDataRunDiagnosticKind::LocalIgnoreReset,
             "Local Ignore was reset to Main defaults",
         ),
@@ -1115,7 +1137,7 @@ fn render_installed_yaml_data_matches_run_result_embedded_block() {
                 Text("- candidate"),
                 Label("updated"),
                 Text("- path"),
-                Path(main_cache_path),
+                Path(PathBuf::from("C:/Cache/CLASSIC/CLASSIC Main.yaml")),
             ],
         },
         DisplayLine {
@@ -1148,32 +1170,20 @@ fn render_installed_yaml_data_warning_is_empty_for_clean_generated_and_recovery_
 
     let mut generated = installed_yaml_data();
     generated.local_ignore_state = LocalIgnoreRunState::Generated;
-    generated
-        .diagnostics
-        .push(InstalledYamlDataRunDiagnostic::new(
-            None,
-            None,
-            Some(PathBuf::from("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml")),
-            InstalledYamlDataRunDiagnosticKind::LocalIgnoreGenerated,
-            "Local Ignore was generated from Main defaults",
-        ));
+    generated.diagnostics.push(local_ignore_diagnostic(
+        "C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml",
+        InstalledYamlDataRunDiagnosticKind::LocalIgnoreGenerated,
+        "Local Ignore was generated from Main defaults",
+    ));
     assert!(render_installed_yaml_data_warning(&generated).is_empty());
 
     let mut paused = installed_yaml_data();
     paused.local_ignore_state = LocalIgnoreRunState::RecoveryRequired;
     paused.local_ignore_reset_available = true;
     paused.diagnostics = vec![
-        InstalledYamlDataRunDiagnostic::new(
-            Some(InstalledYamlDataRole::Main),
-            Some(InstalledYamlDataProvenance::Updated),
-            Some(PathBuf::from("C:/Cache/CLASSIC/CLASSIC Main.yaml")),
-            InstalledYamlDataRunDiagnosticKind::IncompatibleSchema,
-            "updated Main schema 99.0 is incompatible",
-        ),
-        InstalledYamlDataRunDiagnostic::new(
-            None,
-            None,
-            Some(PathBuf::from("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml")),
+        updated_incompatible_schema_diagnostic(InstalledYamlDataRole::Main),
+        local_ignore_diagnostic(
+            "C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml",
             InstalledYamlDataRunDiagnosticKind::Parse,
             "Local Ignore YAML is malformed",
         ),
@@ -1188,33 +1198,20 @@ fn render_installed_yaml_data_warning_reports_degraded_selection_and_excludes_ge
     let mut main_data = installed_yaml_data();
     main_data
         .diagnostics
-        .push(InstalledYamlDataRunDiagnostic::new(
-            Some(InstalledYamlDataRole::Main),
-            Some(InstalledYamlDataProvenance::Updated),
-            Some(PathBuf::from("C:/Cache/CLASSIC/CLASSIC Main.yaml")),
-            InstalledYamlDataRunDiagnosticKind::IncompatibleSchema,
-            "updated Main schema 99.0 is incompatible",
+        .push(updated_incompatible_schema_diagnostic(
+            InstalledYamlDataRole::Main,
         ));
     assert_eq!(
         render_installed_yaml_data_warning(&main_data),
         render_installed_yaml_data(&main_data)
     );
 
-    let game_cache_path = PathBuf::from("C:/Cache/CLASSIC/CLASSIC Fallout4.yaml");
     let mut game_data = installed_yaml_data();
     game_data.local_ignore_state = LocalIgnoreRunState::Generated;
     game_data.diagnostics = vec![
-        InstalledYamlDataRunDiagnostic::new(
-            Some(InstalledYamlDataRole::Game),
-            Some(InstalledYamlDataProvenance::Updated),
-            Some(game_cache_path.clone()),
-            InstalledYamlDataRunDiagnosticKind::IncompatibleSchema,
-            "updated game schema 99.0 is incompatible",
-        ),
-        InstalledYamlDataRunDiagnostic::new(
-            None,
-            None,
-            Some(PathBuf::from("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml")),
+        updated_incompatible_schema_diagnostic(InstalledYamlDataRole::Game),
+        local_ignore_diagnostic(
+            "C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml",
             InstalledYamlDataRunDiagnosticKind::LocalIgnoreGenerated,
             "Local Ignore was generated from Main defaults",
         ),
@@ -1237,7 +1234,7 @@ fn render_installed_yaml_data_warning_reports_degraded_selection_and_excludes_ge
                 Text("- candidate"),
                 Label("updated"),
                 Text("- path"),
-                Path(game_cache_path),
+                Path(PathBuf::from("C:/Cache/CLASSIC/CLASSIC Fallout4.yaml")),
             ],
         }
     );
@@ -1249,25 +1246,18 @@ fn render_installed_yaml_data_warning_reports_degraded_selection_and_excludes_ge
 fn render_installed_yaml_data_warning_respects_proceed_without_ignore() {
     let mut proceeded_clean = installed_yaml_data();
     proceeded_clean.local_ignore_state = LocalIgnoreRunState::ProceedWithoutIgnore;
-    proceeded_clean.diagnostics = vec![InstalledYamlDataRunDiagnostic::new(
-        None,
-        None,
-        Some(PathBuf::from("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml")),
+    proceeded_clean.diagnostics = vec![local_ignore_diagnostic(
+        "C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml",
         InstalledYamlDataRunDiagnosticKind::Parse,
         "Local Ignore YAML is malformed",
     )];
     assert!(render_installed_yaml_data_warning(&proceeded_clean).is_empty());
 
-    let game_cache_path = PathBuf::from("C:/Cache/CLASSIC/CLASSIC Fallout4.yaml");
     let mut proceeded_degraded = proceeded_clean;
     proceeded_degraded
         .diagnostics
-        .push(InstalledYamlDataRunDiagnostic::new(
-            Some(InstalledYamlDataRole::Game),
-            Some(InstalledYamlDataProvenance::Updated),
-            Some(game_cache_path.clone()),
-            InstalledYamlDataRunDiagnosticKind::IncompatibleSchema,
-            "updated game schema 99.0 is incompatible",
+        .push(updated_incompatible_schema_diagnostic(
+            InstalledYamlDataRole::Game,
         ));
 
     let warning = render_installed_yaml_data_warning(&proceeded_degraded);
@@ -1287,7 +1277,7 @@ fn render_installed_yaml_data_warning_respects_proceed_without_ignore() {
                 Text("- candidate"),
                 Label("updated"),
                 Text("- path"),
-                Path(game_cache_path),
+                Path(PathBuf::from("C:/Cache/CLASSIC/CLASSIC Fallout4.yaml")),
             ],
         }
     );
@@ -1298,43 +1288,29 @@ fn render_installed_yaml_data_warning_respects_proceed_without_ignore() {
 /// and retains any concurrent Main/game fallback diagnostic.
 #[test]
 fn render_installed_yaml_data_warning_emits_durable_reset_paths_without_restating_local_ignore() {
-    let main_cache_path = PathBuf::from("C:/Cache/CLASSIC/CLASSIC Main.yaml");
     for include_main_degradation in [false, true] {
-        let reset = LocalIgnoreResetRunData {
-            local_ignore_path: PathBuf::from("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml"),
-            backup_path: PathBuf::from("C:/CLASSIC/CLASSIC Data/CLASSIC Ignore.yaml.bak"),
-            malformed_identity: YamlDataContentIdentity::from_bytes(b"malformed"),
-            backup_identity: YamlDataContentIdentity::from_bytes(b"malformed"),
-            replacement_identity: YamlDataContentIdentity::from_bytes(b"defaults"),
-        };
+        let reset = local_ignore_reset_run_data();
         let mut data = installed_yaml_data();
         data.local_ignore_state = LocalIgnoreRunState::ResetToDefault;
         data.local_ignore_identity = reset.replacement_identity.clone();
         data.local_ignore_reset = Some(reset.clone());
         data.diagnostics = vec![
-            InstalledYamlDataRunDiagnostic::new(
-                None,
-                None,
-                Some(reset.local_ignore_path.clone()),
+            local_ignore_diagnostic(
+                reset.local_ignore_path.clone(),
                 InstalledYamlDataRunDiagnosticKind::Parse,
                 "Local Ignore YAML was malformed before reset",
             ),
-            InstalledYamlDataRunDiagnostic::new(
-                None,
-                None,
-                Some(reset.local_ignore_path.clone()),
+            local_ignore_diagnostic(
+                reset.local_ignore_path.clone(),
                 InstalledYamlDataRunDiagnosticKind::LocalIgnoreReset,
                 "Local Ignore was reset to Main defaults",
             ),
         ];
         if include_main_degradation {
-            data.diagnostics.push(InstalledYamlDataRunDiagnostic::new(
-                Some(InstalledYamlDataRole::Main),
-                Some(InstalledYamlDataProvenance::Updated),
-                Some(main_cache_path.clone()),
-                InstalledYamlDataRunDiagnosticKind::IncompatibleSchema,
-                "updated Main schema 99.0 is incompatible",
-            ));
+            data.diagnostics
+                .push(updated_incompatible_schema_diagnostic(
+                    InstalledYamlDataRole::Main,
+                ));
         }
 
         let warning = render_installed_yaml_data_warning(&data);
@@ -1359,7 +1335,7 @@ fn render_installed_yaml_data_warning_emits_durable_reset_paths_without_restatin
                         Text("- candidate"),
                         Label("updated"),
                         Text("- path"),
-                        Path(main_cache_path.clone()),
+                        Path(PathBuf::from("C:/Cache/CLASSIC/CLASSIC Main.yaml")),
                     ],
                 }
             );
@@ -2223,7 +2199,7 @@ fn rendered_corpus() -> Vec<DisplayLine> {
                 backup_path: PathBuf::from("C:/CLASSIC/CLASSIC Ignore.yaml.bak"),
                 malformed_identity: identity.clone(),
                 backup_identity: identity.clone(),
-                replacement_identity: identity.clone(),
+                replacement_identity: identity,
                 message: "durability unconfirmed".to_string(),
             },
         )),
@@ -2265,13 +2241,7 @@ fn rendered_corpus() -> Vec<DisplayLine> {
         ]
     })
     .collect();
-    let reset_receipt = LocalIgnoreResetRunData {
-        local_ignore_path: PathBuf::from("C:/CLASSIC/CLASSIC Ignore.yaml"),
-        backup_path: PathBuf::from("C:/CLASSIC/CLASSIC Ignore.yaml.bak"),
-        malformed_identity: identity.clone(),
-        backup_identity: identity.clone(),
-        replacement_identity: identity,
-    };
+    let reset_receipt = local_ignore_reset_run_data();
 
     for provenance in [
         InstalledYamlDataProvenance::Updated,
