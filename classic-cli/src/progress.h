@@ -5,7 +5,6 @@
 #include <map>
 #include <mutex>
 #include <string>
-#include <thread>
 
 /// ANSI-based progress display for concurrent crash log scanning.
 ///
@@ -15,20 +14,11 @@ class ProgressDisplay {
 public:
     ProgressDisplay(uint32_t total, const std::string& game);
 
-    /// Called by a worker thread when it begins scanning a log.
-    void report_started(std::thread::id tid, const std::string& log_name);
-
     /// Called when a logical scan-run entry begins scanning a log.
     void report_started(const std::string& key, const std::string& log_name);
 
-    /// Called by a worker thread when it finishes scanning a log.
-    void report_finished(std::thread::id tid);
-
     /// Called when a logical scan-run entry finishes scanning a log.
     void report_finished(const std::string& key);
-
-    /// Called by a worker thread when a scan errors out.
-    void report_error(std::thread::id tid);
 
     /// Called when a logical scan-run entry errors out.
     void report_error(const std::string& key);

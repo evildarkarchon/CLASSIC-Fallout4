@@ -80,8 +80,6 @@ constexpr auto AUDITED_SOURCES = std::to_array<std::string_view>({
     "src/scan_run_cli.h",
     "src/scanner.cpp",
     "src/scanner.h",
-    "src/thread_pool.cpp",
-    "src/thread_pool.h",
     "src/user_settings_action.cpp",
     "src/user_settings_action.h",
     "src/yaml_update.cpp",
