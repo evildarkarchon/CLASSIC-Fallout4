@@ -1,8 +1,11 @@
 #include "app/mainwindow.h"
 #include "app/pathdialog.h"
+#include "app/settingsdialog.h"
 #include "controllers/backupcontroller.h"
 #include "core/guiusersettings.h"
 #include "core/rust_qt_bridge.h"
+#include "core/signalhub.h"
+#include "widgets/reportlistwidget.h"
 
 #include "classic_cxx_bridge/scangame.h"
 
@@ -10,8 +13,14 @@
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
+#include <QSet>
+#include <QSignalSpy>
+#include <QTabWidget>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
 
 namespace {
@@ -160,6 +169,15 @@ private slots:
     void mainwindow_startup_seeds_backup_controller_game_root_without_intake_prompt();
     /// MainWindow startup emits qWarning only for Warning logEntries and stays silent on Info entries.
     void mainwindow_startup_logs_only_warning_startup_entries_via_qwarning();
+    /// Post-startup SignalHub::settingsChanged runs read-only reload, updates downstream state,
+    /// preserves active window geometry, and never re-bootstraps a deleted User Settings document.
+    void mainwindow_reload_is_read_only_and_preserves_active_window_geometry();
+    /// Accepting SettingsDialog emits settingsChanged once without direct reload duplication,
+    /// warning once on degraded User Settings without modifying malformed bytes on disk.
+    void mainwindow_settings_accept_and_reload_warn_once_on_degraded_settings();
+    /// Accepting first-run Game Setup Intake commits paths and refreshes all downstream
+    /// consumers (BackupController and ResultsController) via reloadSettings().
+    void mainwindow_first_run_intake_commit_refreshes_downstream_via_reload_settings();
 };
 
 void GuiUserSettingsTests::open_returns_every_gui_group_from_one_revision()
@@ -1170,6 +1188,301 @@ void GuiUserSettingsTests::mainwindow_startup_logs_only_warning_startup_entries_
                  qPrintable(QStringLiteral("Expected migration failure qWarning, got: ") +
                             capture.warnings.join(QStringLiteral(" | "))));
     }
+}
+
+void GuiUserSettingsTests::mainwindow_reload_is_read_only_and_preserves_active_window_geometry()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QVERIFY(QDir(root.path()).mkpath(QStringLiteral("CLASSIC Data")));
+
+    const QString gameDir = root.filePath(QStringLiteral("GameRoot"));
+    const QString stagingDir = root.filePath(QStringLiteral("StagingMods"));
+    const QString customDir = root.filePath(QStringLiteral("CustomScan"));
+    QVERIFY(QDir().mkpath(gameDir));
+    QVERIFY(QDir().mkpath(stagingDir));
+    QVERIFY(QDir().mkpath(customDir));
+    {
+        QFile report(QDir(customDir).filePath(QStringLiteral("crash-reload-AUTOSCAN.md")));
+        QVERIFY(report.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        report.write("# Crash Report\n");
+    }
+
+    const QString settingsPath = root.filePath(QStringLiteral("CLASSIC Settings.yaml"));
+    QVERIFY(!QFile::exists(settingsPath));
+
+    {
+        MainWindow window(nullptr, root.path(), /*runStartup=*/false);
+        // Startup runs prepareInteractiveStartup once and silently bootstraps the fresh root.
+        QVERIFY(QFile::exists(settingsPath));
+        QCOMPARE(window.size(), QSize(640, 500));
+
+        QLineEdit* stagingEdit = nullptr;
+        QLineEdit* customEdit = nullptr;
+        for (auto* edit : window.findChildren<QLineEdit*>()) {
+            if (edit->placeholderText().contains(QStringLiteral("staging"), Qt::CaseInsensitive)) {
+                stagingEdit = edit;
+            } else if (edit->placeholderText().contains(QStringLiteral("custom scan"), Qt::CaseInsensitive)) {
+                customEdit = edit;
+            }
+        }
+        auto* backupController = window.findChild<BackupController*>();
+        auto* reportListWidget = window.findChild<ReportListWidget*>();
+        auto* reportList = reportListWidget ? reportListWidget->findChild<QListWidget*>() : nullptr;
+        auto* tabWidget = window.findChild<QTabWidget*>();
+        QVERIFY(stagingEdit && customEdit && backupController && reportListWidget && reportList && tabWidget);
+
+        // Resize active window to a distinct unsaved geometry before triggering reload.
+        const QSize activeSize(900, 700);
+        window.resize(activeSize);
+        QCOMPARE(window.size(), activeSize);
+
+        // Update persisted User Settings on disk, keeping disk geometry at 640x500.
+        const auto current = classic::gui::GuiUserSettings::open(root.path());
+        classic::gui::GuiUserSettingsChanges changes;
+        changes.gameRoot = {true, gameDir};
+        changes.modsRoot = {true, stagingDir};
+        changes.customScanInput = {true, customDir};
+        changes.autoSwitchAfterScan = false;
+        const auto committed = classic::gui::GuiUserSettings::commit(root.path(), current.revision, changes);
+        QCOMPARE(committed.status, QStringLiteral("committed"));
+
+        emit SignalHub::instance().settingsChanged();
+        QCoreApplication::processEvents();
+
+        // Reload must preserve active resized geometry while refreshing all downstream consumers.
+        QCOMPARE(window.size(), activeSize);
+        QCOMPARE(QDir::cleanPath(stagingEdit->text()), QDir::cleanPath(stagingDir));
+        QCOMPARE(QDir::cleanPath(customEdit->text()), QDir::cleanPath(customDir));
+        QCOMPARE(QDir::cleanPath(backupController->gameRoot()), QDir::cleanPath(gameDir));
+
+        bool foundCustomReport = false;
+        for (int i = 0; i < reportList->count(); ++i) {
+            if (reportList->item(i)->text().contains(QStringLiteral("crash-reload-AUTOSCAN.md"))) {
+                foundCustomReport = true;
+                break;
+            }
+        }
+        QVERIFY2(foundCustomReport, "reloadSettings() should refresh ResultsController report directories");
+
+        // Confirm autoSwitchAfterScan = false propagated to ResultsController.
+        tabWidget->setCurrentIndex(0);
+        emit SignalHub::instance().scanCompleted();
+        QCoreApplication::processEvents();
+        QCOMPARE(tabWidget->currentIndex(), 0);
+
+        // Clearing Game Folder Path and reloading must also clear BackupController::gameRoot().
+        const auto afterFirst = classic::gui::GuiUserSettings::open(root.path());
+        classic::gui::GuiUserSettingsChanges clearGameRoot;
+        clearGameRoot.gameRoot = {true, std::nullopt};
+        const auto cleared = classic::gui::GuiUserSettings::commit(root.path(), afterFirst.revision, clearGameRoot);
+        QCOMPARE(cleared.status, QStringLiteral("committed"));
+
+        emit SignalHub::instance().settingsChanged();
+        QCoreApplication::processEvents();
+        QCOMPARE(window.size(), activeSize);
+        QVERIFY(backupController->gameRoot().isEmpty());
+
+        // Deleting User Settings and emitting settingsChanged must stay strictly read-only
+        // (never re-bootstrapping CLASSIC Settings.yaml) and keep active window geometry intact.
+        QVERIFY(QFile::remove(settingsPath));
+        QVERIFY(!QFile::exists(settingsPath));
+
+        emit SignalHub::instance().settingsChanged();
+        QCoreApplication::processEvents();
+
+        QVERIFY2(!QFile::exists(settingsPath),
+                 "Post-startup reloadSettings() must never re-bootstrap a deleted User Settings document");
+        QCOMPARE(window.size(), activeSize);
+        QVERIFY(stagingEdit->text().isEmpty());
+        QVERIFY(customEdit->text().isEmpty());
+    }
+
+    QVERIFY2(!QFile::exists(settingsPath),
+             "Closing MainWindow after a missing-document reload must not recreate User Settings");
+}
+
+void GuiUserSettingsTests::mainwindow_settings_accept_and_reload_warn_once_on_degraded_settings()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QVERIFY(QDir(root.path()).mkpath(QStringLiteral("CLASSIC Data")));
+
+    MainWindow window(nullptr, root.path(), /*runStartup=*/false);
+    const QSize activeSize(910, 710);
+    window.resize(activeSize);
+    QCOMPARE(window.size(), activeSize);
+
+    QPushButton* settingsButton = nullptr;
+    for (auto* button : window.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("SETTINGS")) {
+            settingsButton = button;
+            break;
+        }
+    }
+    QVERIFY(settingsButton != nullptr);
+
+    // Externally corrupt User Settings after startup.
+    const QByteArray malformedYaml = QByteArrayLiteral(":::not valid yaml\n[\n");
+    writeSettings(root.path(), malformedYaml);
+
+    bool acceptedSettingsDialog = false;
+    QStringList warningTitles;
+    QSet<QWidget*> dismissedBoxes;
+    QTimer modalDriver;
+    modalDriver.setInterval(10);
+    QObject::connect(&modalDriver, &QTimer::timeout, &window, [&]() {
+        for (QWidget* widget : QApplication::topLevelWidgets()) {
+            if (auto* box = qobject_cast<QMessageBox*>(widget)) {
+                if (!dismissedBoxes.contains(box)) {
+                    dismissedBoxes.insert(box);
+                    warningTitles.append(box->windowTitle());
+                    box->accept();
+                    return;
+                }
+            }
+        }
+        if (!acceptedSettingsDialog) {
+            for (QWidget* widget : QApplication::topLevelWidgets()) {
+                if (auto* dlg = qobject_cast<SettingsDialog*>(widget)) {
+                    acceptedSettingsDialog = true;
+                    dlg->accept();
+                    return;
+                }
+            }
+        }
+    });
+
+    QSignalSpy settingsChangedSpy(&SignalHub::instance(), &SignalHub::settingsChanged);
+    modalDriver.start();
+    QTest::mouseClick(settingsButton, Qt::LeftButton);
+    modalDriver.stop();
+
+    QVERIFY2(acceptedSettingsDialog, "Clicking SETTINGS should open and allow accepting SettingsDialog");
+    QCOMPARE(settingsChangedSpy.count(), 1);
+    QCOMPARE(warningTitles, QStringList{QStringLiteral("User Settings Need Attention")});
+    QCOMPARE(window.size(), activeSize);
+
+    {
+        QFile file(root.filePath(QStringLiteral("CLASSIC Settings.yaml")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), malformedYaml);
+    }
+
+    // Direct SignalHub::settingsChanged on degraded settings also warns exactly once and leaves bytes untouched.
+    warningTitles.clear();
+    dismissedBoxes.clear();
+    modalDriver.start();
+    emit SignalHub::instance().settingsChanged();
+    modalDriver.stop();
+
+    QCOMPARE(warningTitles, QStringList{QStringLiteral("User Settings Need Attention")});
+    QCOMPARE(window.size(), activeSize);
+    {
+        QFile file(root.filePath(QStringLiteral("CLASSIC Settings.yaml")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), malformedYaml);
+    }
+}
+
+void GuiUserSettingsTests::mainwindow_first_run_intake_commit_refreshes_downstream_via_reload_settings()
+{
+    const QString base = makeNonRestrictedTempBase();
+    QTemporaryDir root(base + QStringLiteral("/mw-intake-XXXXXX"));
+    QVERIFY(root.isValid());
+    QVERIFY(QDir(root.path()).mkpath(QStringLiteral("CLASSIC Data")));
+
+    const QString gameDir = root.filePath(QStringLiteral("Fallout4"));
+    const QString docsDir = root.filePath(QStringLiteral("MyGamesFallout4"));
+    const QString restrictedDocs = root.filePath(QStringLiteral("AppData/Fallout4"));
+    const QString customDir = root.filePath(QStringLiteral("LateCustomReports"));
+    QVERIFY(QDir().mkpath(gameDir));
+    QVERIFY(QDir().mkpath(docsDir));
+    QVERIFY(QDir().mkpath(restrictedDocs));
+    // Intentionally leave customDir absent until GameSetupIntakeDialog is open so startup's
+    // initial initResultsReportDir() skips it and only post-commit reloadSettings() discovers it.
+
+    const QString customExe = gameDir + QStringLiteral("/Fallout4.exe");
+    {
+        QFile exe(customExe);
+        QVERIFY(exe.open(QIODevice::WriteOnly));
+        exe.write("stub");
+    }
+
+    const QByteArray initialYaml =
+        QStringLiteral("schema_version: \"1.0\"\n"
+                       "CLASSIC_Settings:\n"
+                       "  Update Check: false\n"
+                       "  Managed Game: Fallout4\n"
+                       "  Game Version: Original\n"
+                       "  Game EXE Path: '%1'\n"
+                       "  Documents Folder Path: '%2'\n"
+                       "  SCAN Custom Path: '%3'\n")
+            .arg(customExe, restrictedDocs, customDir)
+            .toUtf8();
+    writeSettings(root.path(), initialYaml);
+
+    bool handledIntakeDialog = false;
+    QTimer intakeDriver;
+    intakeDriver.setInterval(10);
+    QObject::connect(&intakeDriver, &QTimer::timeout, [&]() {
+        if (handledIntakeDialog) {
+            return;
+        }
+        for (QWidget* widget : QApplication::topLevelWidgets()) {
+            auto* dialog = qobject_cast<GameSetupIntakeDialog*>(widget);
+            if (!dialog) {
+                continue;
+            }
+            auto* docsEdit = dialog->findChild<QLineEdit*>(QStringLiteral("docsFolderEdit"));
+            auto* saveBtn = dialog->findChild<QPushButton*>(QStringLiteral("saveButton"));
+            if (!docsEdit || !saveBtn) {
+                continue;
+            }
+
+            // Create customDir + Autoscan Report right before accepting intake; only a post-commit
+            // reloadSettings() -> applyLoadedSettings() -> initResultsReportDir() will pick it up.
+            QVERIFY(QDir().mkpath(customDir));
+            {
+                QFile report(QDir(customDir).filePath(QStringLiteral("crash-intake-AUTOSCAN.md")));
+                QVERIFY(report.open(QIODevice::WriteOnly | QIODevice::Truncate));
+                report.write("# Intake Report\n");
+            }
+
+            docsEdit->setText(docsDir);
+            QVERIFY(saveBtn->isEnabled());
+            handledIntakeDialog = true;
+            QTest::mouseClick(saveBtn, Qt::LeftButton);
+            return;
+        }
+    });
+
+    intakeDriver.start();
+    MainWindow window(nullptr, root.path(), /*runStartup=*/true);
+    intakeDriver.stop();
+
+    QVERIFY2(handledIntakeDialog, "Expected checkFirstRunPaths() to open GameSetupIntakeDialog");
+
+    auto* backupController = window.findChild<BackupController*>();
+    auto* reportListWidget = window.findChild<ReportListWidget*>();
+    auto* reportList = reportListWidget ? reportListWidget->findChild<QListWidget*>() : nullptr;
+    QVERIFY(backupController && reportListWidget && reportList);
+
+    QCOMPARE(QDir::cleanPath(backupController->gameRoot()), QDir::cleanPath(gameDir));
+
+    const auto reopened = classic::gui::GuiUserSettings::open(root.path());
+    QCOMPARE(QDir::cleanPath(reopened.gameSetup.gameRoot.value_or(QString{})), QDir::cleanPath(gameDir));
+    QCOMPARE(QDir::cleanPath(reopened.gameSetup.documentsRoot.value_or(QString{})), QDir::cleanPath(docsDir));
+
+    bool foundIntakeReport = false;
+    for (int i = 0; i < reportList->count(); ++i) {
+        if (reportList->item(i)->text().contains(QStringLiteral("crash-intake-AUTOSCAN.md"))) {
+            foundIntakeReport = true;
+            break;
+        }
+    }
+    QVERIFY2(foundIntakeReport,
+             "checkFirstRunPaths() commit should route through reloadSettings() so ResultsController refreshes");
 }
 
 #include "test_suite_registry.h"

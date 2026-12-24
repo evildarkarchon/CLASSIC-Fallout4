@@ -62,10 +62,17 @@ private:
     void connectSignals();
     void runStartupWorkflows();
 
-    /// Opens typed Game Setup User Settings, silently applies a required
-    /// migration, offers explicit bootstrap, and refreshes the UI.
-    /// Read-only opens never repair or persist the settings document.
-    void loadSettings();
+    /// Runs single-pass interactive User Settings startup once (Silent Startup Migration,
+    /// Silent Startup Bootstrap, warning forwarding, UI sync, degraded-state notice, and
+    /// initial tab geometry restoration).
+    void loadInitialSettings();
+
+    /// Performs a strictly read-only User Settings reload after startup without running
+    /// migration/bootstrap or resetting active window geometry.
+    void reloadSettings();
+
+    /// Applies the cached `m_guiSettings` snapshot to downstream widgets and controllers.
+    void applyLoadedSettings();
 
     enum class RememberedPath { Staging, CustomScan };
 

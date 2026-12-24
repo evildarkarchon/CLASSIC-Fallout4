@@ -80,7 +80,7 @@ void ScanSettingsWiringTests::mainwindow_sources_initial_policy_from_rust_defaul
 
     const QString sourceText = QString::fromUtf8(file.readAll());
     const QRegularExpression loadRegex(QStringLiteral(
-        R"(void MainWindow::loadSettings\(\)\s*\{\s*m_guiSettings = classic::gui::GuiUserSettings::publishedDefaults\(\);\s*m_updateCheckOnStartup = m_guiSettings\.update\.updateCheck;\s*m_autoSwitchToResultsAfterScan = m_guiSettings\.frontend\.autoSwitchAfterScan;)"));
+        R"(void MainWindow::loadInitialSettings\(\)\s*\{\s*m_guiSettings = classic::gui::GuiUserSettings::publishedDefaults\(\);\s*m_updateCheckOnStartup = m_guiSettings\.update\.updateCheck;\s*m_autoSwitchToResultsAfterScan = m_guiSettings\.frontend\.autoSwitchAfterScan;)"));
     QVERIFY2(loadRegex.match(sourceText).hasMatch(),
              "MainWindow should derive no-root policy from the Rust-owned published-default snapshot");
 }
@@ -275,19 +275,68 @@ void ScanSettingsWiringTests::mainwindow_preserves_legacy_settings_on_failed_mig
              qPrintable(QStringLiteral("Unable to read %1").arg(sourcePath)));
 
     const QString sourceText = QString::fromUtf8(file.readAll());
-    const qsizetype loadStart = sourceText.indexOf(QStringLiteral("void MainWindow::loadSettings()"));
-    const qsizetype loadEnd = sourceText.indexOf(QStringLiteral("\nvoid MainWindow::saveRememberedPath"), loadStart);
-    QVERIFY2(loadStart >= 0 && loadEnd > loadStart, "loadSettings should be readable as one function body");
-    const QString loadBody = sourceText.mid(loadStart, loadEnd - loadStart);
+    const qsizetype initialStart = sourceText.indexOf(QStringLiteral("void MainWindow::loadInitialSettings()"));
+    const qsizetype reloadStart = sourceText.indexOf(QStringLiteral("\nvoid MainWindow::reloadSettings()"), initialStart);
+    const qsizetype applyStart =
+        sourceText.indexOf(QStringLiteral("\nvoid MainWindow::applyLoadedSettings()"), reloadStart);
+    const qsizetype saveStart = sourceText.indexOf(QStringLiteral("\nvoid MainWindow::saveRememberedPath"), applyStart);
+    QVERIFY2(initialStart >= 0 && reloadStart > initialStart && applyStart > reloadStart && saveStart > applyStart,
+             "loadInitialSettings, reloadSettings, and applyLoadedSettings should be readable as distinct functions");
+    const QString initialBody = sourceText.mid(initialStart, reloadStart - initialStart);
+    const QString reloadBody = sourceText.mid(reloadStart, applyStart - reloadStart);
 
     // ADR-0016: The Rust core owns single-pass interactive startup (Silent Startup Migration
     // before Silent Startup Bootstrap, verified backup, and rollback), so MainWindow delegates
-    // to GuiUserSettings::prepareInteractiveStartup once without modal bootstrap prompts or
-    // redundant startup opens.
-    QCOMPARE(loadBody.count(QStringLiteral("GuiUserSettings::prepareInteractiveStartup")), 1);
-    QVERIFY2(!loadBody.contains(QStringLiteral("GameSetupUserSettings::open")) &&
-                 !loadBody.contains(QStringLiteral("GuiUserSettings::open")),
-             "MainWindow::loadSettings should not perform redundant startup open calls");
+    // to GuiUserSettings::prepareInteractiveStartup once at startup without modal bootstrap prompts
+    // or redundant startup opens, while post-startup reloads stay strictly read-only.
+    QCOMPARE(initialBody.count(QStringLiteral("GuiUserSettings::prepareInteractiveStartup")), 1);
+    QVERIFY2(!initialBody.contains(QStringLiteral("GameSetupUserSettings::open")) &&
+                 !initialBody.contains(QStringLiteral("GuiUserSettings::open")),
+             "MainWindow::loadInitialSettings should not perform redundant startup open calls");
+    QVERIFY2(initialBody.contains(QStringLiteral("applyLoadedSettings();")) &&
+                 initialBody.contains(QStringLiteral("restoreTabGeometry(initialTab);")),
+             "MainWindow::loadInitialSettings should apply settings and restore initial tab geometry");
+
+    QCOMPARE(reloadBody.count(QStringLiteral("GuiUserSettings::open")), 1);
+    QVERIFY2(!reloadBody.contains(QStringLiteral("prepareInteractiveStartup")),
+             "MainWindow::reloadSettings must stay strictly read-only and never re-run interactive startup");
+    QVERIFY2(!reloadBody.contains(QStringLiteral("restoreTabGeometry")),
+             "MainWindow::reloadSettings must preserve active window geometry");
+    QVERIFY2(reloadBody.contains(QStringLiteral("applyLoadedSettings();")) &&
+                 reloadBody.contains(QStringLiteral("presentDegradedUserSettings(this, m_guiSettings);")),
+             "MainWindow::reloadSettings should apply reloaded settings and warn once when degraded");
+
+    QVERIFY2(sourceText.contains(
+                 QStringLiteral("connect(m_signalHub, &SignalHub::settingsChanged, this, &MainWindow::reloadSettings);")),
+             "MainWindow::connectSignals should route SignalHub::settingsChanged to reloadSettings()");
+
+    const qsizetype showSettingsStart = sourceText.indexOf(QStringLiteral("void MainWindow::onShowSettings()"));
+    const qsizetype showSettingsEnd = sourceText.indexOf(QStringLiteral("\n}"), showSettingsStart);
+    QVERIFY2(showSettingsStart >= 0 && showSettingsEnd > showSettingsStart,
+             "onShowSettings should be readable as one function body");
+    const QString showSettingsBody = sourceText.mid(showSettingsStart, showSettingsEnd - showSettingsStart);
+    QCOMPARE(showSettingsBody.count(QStringLiteral("emit m_signalHub->settingsChanged();")), 1);
+    QVERIFY2(!showSettingsBody.contains(QStringLiteral("reloadSettings")) &&
+                 !showSettingsBody.contains(QStringLiteral("loadInitialSettings")) &&
+                 !showSettingsBody.contains(QStringLiteral("loadSettings")),
+             "MainWindow::onShowSettings must emit settingsChanged once without calling reload directly");
+
+    const qsizetype saveRememberedEnd = sourceText.indexOf(QStringLiteral("\nvoid MainWindow::initResultsReportDir"), saveStart);
+    QVERIFY2(saveRememberedEnd > saveStart, "saveRememberedPath should be readable as one function body");
+    const QString saveRememberedBody = sourceText.mid(saveStart, saveRememberedEnd - saveStart);
+    QVERIFY2(saveRememberedBody.contains(QStringLiteral("GuiUserSettings::open(m_dataRoot)")) &&
+                 !saveRememberedBody.contains(QStringLiteral("reloadSettings")),
+             "saveRememberedPath should retain its targeted read-only snapshot refresh without resetting focus");
+
+    const qsizetype papyrusToggleStart = sourceText.indexOf(QStringLiteral("void MainWindow::onTogglePapyrusMonitor()"));
+    const qsizetype papyrusToggleEnd =
+        sourceText.indexOf(QStringLiteral("\nvoid MainWindow::startPapyrusWorker"), papyrusToggleStart);
+    QVERIFY2(papyrusToggleStart >= 0 && papyrusToggleEnd > papyrusToggleStart,
+             "onTogglePapyrusMonitor should be readable as one function body");
+    const QString papyrusToggleBody = sourceText.mid(papyrusToggleStart, papyrusToggleEnd - papyrusToggleStart);
+    QVERIFY2(papyrusToggleBody.contains(QStringLiteral("GuiUserSettings::open(m_dataRoot)")),
+             "onTogglePapyrusMonitor should retain its fresh read-only GuiUserSettings::open lookup");
+
     QVERIFY2(!sourceText.contains(QStringLiteral("user_settings_migrate_if_required")),
              "MainWindow should use GuiUserSettings::prepareInteractiveStartup instead of standalone migration");
     QVERIFY2(!sourceText.contains(QStringLiteral("Create User Settings")),

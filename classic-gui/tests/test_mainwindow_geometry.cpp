@@ -250,8 +250,10 @@ void MainWindowGeometryTests::first_run_bootstraps_and_updates_local_yaml()
              "Accepted setup paths should keep iniFolder synchronized with documentsRoot");
     QVERIFY2(firstRunBody.contains(QStringLiteral("if (dialog.exec() != QDialog::Accepted)")),
              "Skipping or cancelling the unified dialog should return before User Settings is written");
-    QVERIFY2(firstRunBody.contains(QStringLiteral("m_guiSettings = classic::gui::GuiUserSettings::open(m_dataRoot)")),
-             "A successful startup-path commit should refresh the same-session GUI snapshot");
+    QVERIFY2(firstRunBody.contains(QStringLiteral("reloadSettings();")),
+             "A successful startup-path commit should route its refresh through reloadSettings()");
+    QVERIFY2(!firstRunBody.contains(QStringLiteral("GuiUserSettings::open")),
+             "checkFirstRunPaths() should delegate its post-commit read-only reload to reloadSettings()");
     QVERIFY2(!firstRunBody.contains(QStringLiteral("CLASSIC_Settings.")),
              "First-run setup should not interpret raw User Settings keys");
 
