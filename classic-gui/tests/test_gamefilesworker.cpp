@@ -1,4 +1,6 @@
 #include "app/mainwindow.h"
+#include "controllers/gamefilescontroller.h"
+#include "core/threadmanager.h"
 #include "workers/gamefilesworker.h"
 #include "workers/scanrunpresentation.h"
 
@@ -46,6 +48,8 @@ private slots:
     void do_scan_reports_non_compliant_dds_and_ba2_textures_in_finished_signal_and_report();
     void do_scan_preserves_display_content_and_report_body_on_write_failure();
     void completion_dialog_renders_core_display_content_and_toggles_file_buttons();
+    void controller_reaps_worker_before_emitting_scan_finished_data();
+    void controller_reaps_worker_before_emitting_scan_finished();
 };
 
 void GameFilesWorkerTests::do_scan_reports_non_compliant_dds_and_ba2_textures_in_finished_signal_and_report()
@@ -278,6 +282,51 @@ void GameFilesWorkerTests::completion_dialog_renders_core_display_content_and_to
     QVERIFY(fatalHeader->text().contains(fatalFailure.headline));
     QVERIFY(!fatalDialog->windowIcon().isNull());
     QCOMPARE(fatalBody->toPlainText(), QStringLiteral("No report content available."));
+}
+
+void GameFilesWorkerTests::controller_reaps_worker_before_emitting_scan_finished_data()
+{
+    QTest::addColumn<bool>("blockReportWrite");
+    QTest::newRow("writable-root") << false;
+    QTest::newRow("write-blocked-root") << true;
+}
+
+void GameFilesWorkerTests::controller_reaps_worker_before_emitting_scan_finished()
+{
+    QFETCH(bool, blockReportWrite);
+
+    QTemporaryDir installRoot;
+    QVERIFY(installRoot.isValid());
+    if (blockReportWrite) {
+        QFile blocker(installRoot.filePath(QStringLiteral("Game Setup Reports")));
+        QVERIFY(blocker.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(blocker.write("blocker") > 0);
+    }
+
+    ThreadManager threadManager;
+    GameFilesController controller(&threadManager);
+
+    int finishedCount = 0;
+    int errorCount = 0;
+    bool runningDuringSignal = true;
+    GameSetupScanDisplayResult observedResult;
+
+    connect(&controller, &GameFilesController::scanFinished, this,
+            [&](const GameSetupScanDisplayResult& result) {
+                ++finishedCount;
+                observedResult = result;
+                runningDuringSignal = threadManager.isRunning(QStringLiteral("game_files_scan"));
+            });
+    connect(&controller, &GameFilesController::scanError, this, [&](const QString&) { ++errorCount; });
+
+    controller.startScan(installRoot.path());
+
+    QTRY_COMPARE_WITH_TIMEOUT(finishedCount, 1, 15000);
+    QCOMPARE(errorCount, 0);
+    QCOMPARE(observedResult.reportWritten, !blockReportWrite);
+    QVERIFY2(!runningDuringSignal,
+             "ThreadManager::isRunning(\"game_files_scan\") must be false when scanFinished reaches listeners");
+    QVERIFY(!threadManager.isRunning(QStringLiteral("game_files_scan")));
 }
 
 #include "test_suite_registry.h"

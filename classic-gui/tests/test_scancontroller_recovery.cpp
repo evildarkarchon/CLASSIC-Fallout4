@@ -7,16 +7,45 @@
 #include <QThread>
 #include <QtTest/QtTest>
 
+#include "app/mainwindow.h"
 #include "controllers/scancontroller.h"
+#include "core/signalhub.h"
+#include "core/threadmanager.h"
 #include "recoverypromptfixture.h"
 #include "workers/scanworker.h"
 
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace {
 
 using Choice = classic::gui::ScanRunLocalIgnoreRecoveryChoice;
+
+struct ScopedQtWarningCapture {
+    inline static QStringList* activeWarnings = nullptr;
+    QtMessageHandler previous = nullptr;
+    QStringList warnings;
+
+    ScopedQtWarningCapture()
+    {
+        activeWarnings = &warnings;
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext&, const QString& msg) {
+            if (type == QtWarningMsg && activeWarnings != nullptr) {
+                activeWarnings->append(msg);
+            }
+        });
+    }
+
+    ~ScopedQtWarningCapture()
+    {
+        qInstallMessageHandler(previous);
+        activeWarnings = nullptr;
+    }
+
+    ScopedQtWarningCapture(const ScopedQtWarningCapture&) = delete;
+    ScopedQtWarningCapture& operator=(const ScopedQtWarningCapture&) = delete;
+};
 
 /// Runs one callable on a separate thread and returns its result.
 ///
@@ -60,6 +89,12 @@ private slots:
     void worker_thread_settlement_marshals_prompt_and_settles_all_outcomes_data();
     /// Verifies a paused ScanWorker on a worker thread prompts on the GUI thread and settles cleanly.
     void worker_thread_settlement_marshals_prompt_and_settles_all_outcomes();
+    /// Supplies every ScanController terminal path (finished, noLogsFound, cancelled, error).
+    void startScan_reaps_worker_before_emitting_each_terminal_signal_data();
+    /// Verifies ScanController quits and reaps its worker before terminal signals reach listeners.
+    void startScan_reaps_worker_before_emitting_each_terminal_signal();
+    /// Verifies MainWindow teardown cancels an active crash scan cooperatively without timeout warnings.
+    void mainwindow_teardown_cancels_active_crash_scan_cooperatively();
 };
 
 void ScanControllerRecoveryTests::missing_prompt_resolves_to_cancel()
@@ -307,6 +342,236 @@ void ScanControllerRecoveryTests::worker_thread_settlement_marshals_prompt_and_s
     } else {
         QVERIFY(!settled->hasLocalIgnoreReset);
         QCOMPARE(finalBytes, malformedIgnore);
+    }
+}
+
+void ScanControllerRecoveryTests::startScan_reaps_worker_before_emitting_each_terminal_signal_data()
+{
+    QTest::addColumn<QString>("terminalPath");
+    QTest::newRow("finished") << QStringLiteral("finished");
+    QTest::newRow("noLogsFound") << QStringLiteral("noLogsFound");
+    QTest::newRow("cancelled") << QStringLiteral("cancelled");
+    QTest::newRow("error") << QStringLiteral("error");
+}
+
+void ScanControllerRecoveryTests::startScan_reaps_worker_before_emitting_each_terminal_signal()
+{
+    QFETCH(QString, terminalPath);
+
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QDir fixture(QStringLiteral(QT_TESTCASE_SOURCEDIR "/../../tests/fixtures/crash_log_scan_run"));
+    const QString databases = root.filePath(QStringLiteral("CLASSIC Data/databases"));
+    const QString documents = root.filePath(QStringLiteral("Documents"));
+    QVERIFY(QDir().mkpath(databases));
+    QVERIFY(QDir().mkpath(documents));
+    QVERIFY(QFile::copy(fixture.filePath(QStringLiteral("CLASSIC Data/databases/CLASSIC Main.yaml")),
+                        QDir(databases).filePath(QStringLiteral("CLASSIC Main.yaml"))));
+    QVERIFY(QFile::copy(fixture.filePath(QStringLiteral("CLASSIC Data/databases/CLASSIC Fallout4.yaml")),
+                        QDir(databases).filePath(QStringLiteral("CLASSIC Fallout4.yaml"))));
+
+    {
+        QFile settingsFile(root.filePath(QStringLiteral("CLASSIC Settings.yaml")));
+        QVERIFY(settingsFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+        const QString yaml = QStringLiteral("schema_version: \"1.0\"\n"
+                                            "CLASSIC_Settings:\n"
+                                            "  Managed Game: Fallout 4\n"
+                                            "  Documents Folder Path: '%1'\n")
+                                 .arg(documents);
+        QCOMPARE(settingsFile.write(yaml.toUtf8()), yaml.toUtf8().size());
+    }
+
+    QStringList targetedInputs;
+    if (terminalPath == QStringLiteral("finished")) {
+        QVERIFY(QFile::copy(fixture.filePath(QStringLiteral("CLASSIC Data/CLASSIC Ignore.yaml")),
+                            root.filePath(QStringLiteral("CLASSIC Data/CLASSIC Ignore.yaml"))));
+        const QString crashLog = root.filePath(QStringLiteral("crash-reap-finished.log"));
+        QVERIFY(QFile::copy(fixture.filePath(QStringLiteral("valid-crash.log")), crashLog));
+        targetedInputs = {crashLog};
+    } else if (terminalPath == QStringLiteral("noLogsFound")) {
+        QVERIFY(QDir().mkpath(root.filePath(QStringLiteral("Crash Logs"))));
+    } else if (terminalPath == QStringLiteral("cancelled")) {
+        const QByteArray malformedIgnore("CLASSIC_Ignore_Fallout4: [unterminated");
+        QFile ignoreFile(root.filePath(QStringLiteral("CLASSIC Data/CLASSIC Ignore.yaml")));
+        QVERIFY(ignoreFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(ignoreFile.write(malformedIgnore), static_cast<qint64>(malformedIgnore.size()));
+        const QString crashLog = root.filePath(QStringLiteral("crash-reap-recovery.log"));
+        QVERIFY(QFile::copy(fixture.filePath(QStringLiteral("valid-crash.log")), crashLog));
+        targetedInputs = {crashLog};
+    } else {
+        // Place a regular file where Standard discovery expects `Crash Logs/` so Rust returns a
+        // deterministic InfrastructureError::Discovery without touching host paths.
+        QFile blocker(root.filePath(QStringLiteral("Crash Logs")));
+        QVERIFY(blocker.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(blocker.write("blocking file") > 0);
+    }
+
+    ThreadManager threadManager;
+    SignalHub& hub = SignalHub::instance();
+    ScanController controller(&hub, &threadManager);
+
+    if (terminalPath == QStringLiteral("cancelled")) {
+        controller.setLocalIgnoreRecoveryPrompt(
+            [](const classic::gui::ScanRunLocalIgnoreRecoveryPresentation&) { return Choice::Cancel; });
+    }
+
+    QObject listenerScope;
+    QString observedTerminal;
+    bool runningDuringControllerSignal = true;
+    bool runningDuringSignalHubSignal = true;
+    int hubTerminalCount = 0;
+
+    auto recordControllerTerminal = [&](const QString& kind) {
+        observedTerminal = kind;
+        runningDuringControllerSignal = threadManager.isRunning(QStringLiteral("crash_scan"));
+    };
+    auto recordHubTerminal = [&]() {
+        ++hubTerminalCount;
+        runningDuringSignalHubSignal = threadManager.isRunning(QStringLiteral("crash_scan"));
+    };
+
+    connect(&controller, &ScanController::scanFinished, &listenerScope,
+            [&](int, int, int, const QString&) { recordControllerTerminal(QStringLiteral("finished")); });
+    connect(&controller, &ScanController::scanNoLogsFound, &listenerScope,
+            [&](const QString&) { recordControllerTerminal(QStringLiteral("noLogsFound")); });
+    connect(&controller, &ScanController::scanCancelled, &listenerScope,
+            [&](const QString&) { recordControllerTerminal(QStringLiteral("cancelled")); });
+    connect(&controller, &ScanController::scanError, &listenerScope,
+            [&](const QString&, const QString&) { recordControllerTerminal(QStringLiteral("error")); });
+
+    connect(&hub, &SignalHub::scanCompleted, &listenerScope, recordHubTerminal);
+    connect(&hub, &SignalHub::scanNoLogsFound, &listenerScope, [&](const QString&) { recordHubTerminal(); });
+    connect(&hub, &SignalHub::scanCancelled, &listenerScope, [&](const QString&) { recordHubTerminal(); });
+    connect(&hub, &SignalHub::scanError, &listenerScope, [&](const QString&) { recordHubTerminal(); });
+
+    controller.startScan(root.path(), targetedInputs);
+
+    QTRY_COMPARE_WITH_TIMEOUT(observedTerminal, terminalPath, 15000);
+    QTRY_COMPARE_WITH_TIMEOUT(hubTerminalCount, 1, 2000);
+    QVERIFY2(!runningDuringControllerSignal,
+             qPrintable(QStringLiteral("ThreadManager::isRunning(\"crash_scan\") must be false during %1")
+                            .arg(terminalPath)));
+    QVERIFY2(!runningDuringSignalHubSignal,
+             qPrintable(QStringLiteral("ThreadManager::isRunning(\"crash_scan\") must be false during SignalHub %1")
+                            .arg(terminalPath)));
+    QVERIFY(!threadManager.isRunning(QStringLiteral("crash_scan")));
+}
+
+void ScanControllerRecoveryTests::mainwindow_teardown_cancels_active_crash_scan_cooperatively()
+{
+    const QDir fixture(QStringLiteral(QT_TESTCASE_SOURCEDIR "/../../tests/fixtures/crash_log_scan_run"));
+
+    // 1. Active scan on a malformed Local Ignore fixture must cancel cooperatively during
+    // MainWindow destruction without prompting, mutating Local Ignore, or hitting a wait timeout.
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString databases = root.filePath(QStringLiteral("CLASSIC Data/databases"));
+        const QString documents = root.filePath(QStringLiteral("Documents"));
+        QVERIFY(QDir().mkpath(databases));
+        QVERIFY(QDir().mkpath(documents));
+        QVERIFY(QFile::copy(fixture.filePath(QStringLiteral("CLASSIC Data/databases/CLASSIC Main.yaml")),
+                            QDir(databases).filePath(QStringLiteral("CLASSIC Main.yaml"))));
+        QVERIFY(QFile::copy(fixture.filePath(QStringLiteral("CLASSIC Data/databases/CLASSIC Fallout4.yaml")),
+                            QDir(databases).filePath(QStringLiteral("CLASSIC Fallout4.yaml"))));
+        const QByteArray malformedIgnore("CLASSIC_Ignore_Fallout4: [unterminated");
+        const QString ignorePath = root.filePath(QStringLiteral("CLASSIC Data/CLASSIC Ignore.yaml"));
+        {
+            QFile ignoreFile(ignorePath);
+            QVERIFY(ignoreFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(ignoreFile.write(malformedIgnore), static_cast<qint64>(malformedIgnore.size()));
+        }
+        {
+            QFile settingsFile(root.filePath(QStringLiteral("CLASSIC Settings.yaml")));
+            QVERIFY(settingsFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+            const QString yaml = QStringLiteral("schema_version: \"1.0\"\n"
+                                                "CLASSIC_Settings:\n"
+                                                "  Update Check: false\n"
+                                                "  Managed Game: Fallout 4\n"
+                                                "  Documents Folder Path: '%1'\n")
+                                     .arg(documents);
+            QCOMPARE(settingsFile.write(yaml.toUtf8()), yaml.toUtf8().size());
+        }
+        const QString crashLog = root.filePath(QStringLiteral("crash-teardown-cancel.log"));
+        QVERIFY(QFile::copy(fixture.filePath(QStringLiteral("valid-crash.log")), crashLog));
+
+        auto window = std::make_unique<MainWindow>(nullptr, root.path(), /*runStartup=*/false);
+        auto* scanController = window->findChild<ScanController*>();
+        auto* threadManager = window->findChild<ThreadManager*>();
+        QVERIFY(scanController != nullptr);
+        QVERIFY(threadManager != nullptr);
+
+        bool promptCalled = false;
+        scanController->setLocalIgnoreRecoveryPrompt(
+            [&promptCalled](const classic::gui::ScanRunLocalIgnoreRecoveryPresentation&) {
+                promptCalled = true;
+                return Choice::ResetToDefault;
+            });
+
+        ScopedQtWarningCapture capture;
+        QElapsedTimer teardownTimer;
+        scanController->startScan(root.path(), {crashLog});
+        teardownTimer.start();
+        window.reset();
+
+        QVERIFY2(teardownTimer.elapsed() < 4000,
+                 qPrintable(QStringLiteral("MainWindow teardown took too long (%1 ms)").arg(teardownTimer.elapsed())));
+        QVERIFY2(!promptCalled, "MainWindow teardown must cancel before prompting for recovery");
+
+        QFile finalIgnore(ignorePath);
+        QVERIFY(finalIgnore.open(QIODevice::ReadOnly));
+        QCOMPARE(finalIgnore.readAll(), malformedIgnore);
+
+        for (const QString& warning : capture.warnings) {
+            QVERIFY2(!warning.contains(QStringLiteral("did not stop within")),
+                     qPrintable(QStringLiteral("Unexpected ThreadManager wait timeout warning: %1").arg(warning)));
+        }
+    }
+
+    // 2. Active normal scan tears down cleanly on MainWindow destruction without deadlocking or timing out.
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString databases = root.filePath(QStringLiteral("CLASSIC Data/databases"));
+        const QString documents = root.filePath(QStringLiteral("Documents"));
+        QVERIFY(QDir().mkpath(databases));
+        QVERIFY(QDir().mkpath(documents));
+        QVERIFY(QFile::copy(fixture.filePath(QStringLiteral("CLASSIC Data/databases/CLASSIC Main.yaml")),
+                            QDir(databases).filePath(QStringLiteral("CLASSIC Main.yaml"))));
+        QVERIFY(QFile::copy(fixture.filePath(QStringLiteral("CLASSIC Data/databases/CLASSIC Fallout4.yaml")),
+                            QDir(databases).filePath(QStringLiteral("CLASSIC Fallout4.yaml"))));
+        QVERIFY(QFile::copy(fixture.filePath(QStringLiteral("CLASSIC Data/CLASSIC Ignore.yaml")),
+                            root.filePath(QStringLiteral("CLASSIC Data/CLASSIC Ignore.yaml"))));
+        {
+            QFile settingsFile(root.filePath(QStringLiteral("CLASSIC Settings.yaml")));
+            QVERIFY(settingsFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+            const QString yaml = QStringLiteral("schema_version: \"1.0\"\n"
+                                                "CLASSIC_Settings:\n"
+                                                "  Update Check: false\n"
+                                                "  Managed Game: Fallout 4\n"
+                                                "  Documents Folder Path: '%1'\n")
+                                     .arg(documents);
+            QCOMPARE(settingsFile.write(yaml.toUtf8()), yaml.toUtf8().size());
+        }
+        const QString crashLog = root.filePath(QStringLiteral("crash-teardown-normal.log"));
+        QVERIFY(QFile::copy(fixture.filePath(QStringLiteral("valid-crash.log")), crashLog));
+
+        auto window = std::make_unique<MainWindow>(nullptr, root.path(), /*runStartup=*/false);
+        auto* scanController = window->findChild<ScanController*>();
+        QVERIFY(scanController != nullptr);
+
+        ScopedQtWarningCapture capture;
+        QElapsedTimer teardownTimer;
+        scanController->startScan(root.path(), {crashLog});
+        teardownTimer.start();
+        window.reset();
+
+        QVERIFY2(teardownTimer.elapsed() < 4000,
+                 qPrintable(QStringLiteral("MainWindow teardown took too long (%1 ms)").arg(teardownTimer.elapsed())));
+        for (const QString& warning : capture.warnings) {
+            QVERIFY2(!warning.contains(QStringLiteral("did not stop within")),
+                     qPrintable(QStringLiteral("Unexpected ThreadManager wait timeout warning: %1").arg(warning)));
+        }
     }
 }
 

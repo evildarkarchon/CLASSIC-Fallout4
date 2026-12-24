@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -55,6 +57,9 @@ signals:
     void error(const QString& headline, const QString& richText);
 
 private:
+    friend class GuiScanRunObserver;
+
+    std::atomic<bool> m_cancelRequested{false};
     rust::Box<classic::scanner::ScanRunCancellation> m_cancellation;
     classic::gui::ScanRunLocalIgnoreRecoveryPrompt m_localIgnoreRecoveryPrompt;
 };

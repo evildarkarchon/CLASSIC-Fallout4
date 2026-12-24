@@ -30,20 +30,24 @@ void ThreadManager::stopWorker(const QString& name)
     if (it == m_workers.end()) {
         return;
     }
+    WorkerEntry entry = it.value();
+    m_workers.erase(it);
+
     qDebug() << "ThreadManager: stopping worker" << name;
-    if (it->thread && it->thread->isRunning()) {
-        it->thread->quit();
-        if (!it->thread->wait(5000)) {
-            qWarning() << "ThreadManager: worker" << name << "did not stop within 5s, terminated";
-            it->thread->terminate();
-            it->thread->wait();
+    if (entry.thread) {
+        if (entry.thread->isRunning()) {
+            entry.thread->quit();
+        }
+        if (!entry.thread->wait(5000)) {
+            qWarning() << "ThreadManager: worker" << name
+                       << "did not stop within 5s, waiting for clean shutdown";
+            entry.thread->wait();
         }
     }
-    delete it->worker;
-    if (it->thread) {
-        it->thread->deleteLater();
+    delete entry.worker;
+    if (entry.thread) {
+        entry.thread->deleteLater();
     }
-    m_workers.erase(it);
 }
 
 void ThreadManager::stopAll()

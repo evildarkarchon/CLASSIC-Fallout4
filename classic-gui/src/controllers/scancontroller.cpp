@@ -68,7 +68,7 @@ classic::gui::ScanRunLocalIgnoreRecoveryPrompt ScanController::makeLocalIgnoreRe
 
 void ScanController::startScan(const QString& installationRoot, const QStringList& targetedInputs)
 {
-    if (m_scanning) {
+    if (m_scanning || !m_threadManager) {
         return;
     }
 
@@ -87,7 +87,7 @@ void ScanController::startScan(const QString& installationRoot, const QStringLis
     // connection is queued, so the run does not wait for the user to read them.
     connect(worker, &ScanWorker::launchWarning, this, &ScanController::scanWarning);
     connect(worker, &ScanWorker::progressDetailed, this, &ScanController::scanProgress);
-    connect(
+    m_discoveryConnection = connect(
         worker, &ScanWorker::discoveryCompleted, this,
         [this](int total, const QString& warning, const QStringList& reportDirectories) {
             emit scanDiscovered(total);
@@ -105,9 +105,12 @@ void ScanController::startScan(const QString& installationRoot, const QStringLis
     connect(worker, &ScanWorker::cancelled, this, &ScanController::onWorkerCancelled);
     connect(worker, &ScanWorker::error, this, &ScanController::onWorkerError);
 
-    // Start the worker thread and invoke doScan once the thread is running
-    connect(thread, &QThread::started, worker,
-            [worker, installationRoot, targetedInputs]() { worker->doScan(installationRoot, targetedInputs); });
+    // Start the worker thread and invoke doScan once the thread is running; quit the thread's
+    // event loop as soon as this one-shot task returns so it never stays parked idle.
+    connect(thread, &QThread::started, worker, [worker, thread, installationRoot, targetedInputs]() {
+        worker->doScan(installationRoot, targetedInputs);
+        thread->quit();
+    });
 
     m_threadManager->startWorker(QStringLiteral("crash_scan"), thread, worker);
 }
@@ -115,6 +118,8 @@ void ScanController::startScan(const QString& installationRoot, const QStringLis
 void ScanController::cancelScan()
 {
     if (m_scanning && m_currentWorker) {
+        QObject::disconnect(m_discoveryConnection);
+        m_discoveryConnection = {};
         m_currentWorker->requestCancel();
     }
 }
@@ -123,6 +128,10 @@ void ScanController::onWorkerFinished(int total, int success, int errors, const 
 {
     m_scanning = false;
     m_currentWorker = nullptr;
+    m_discoveryConnection = {};
+    if (m_threadManager) {
+        m_threadManager->stopWorker(QStringLiteral("crash_scan"));
+    }
     emit scanFinished(total, success, errors, headline);
     if (m_signalHub) {
         emit m_signalHub->scanCompleted();
@@ -133,6 +142,10 @@ void ScanController::onWorkerNoLogsFound(const QString& headline)
 {
     m_scanning = false;
     m_currentWorker = nullptr;
+    m_discoveryConnection = {};
+    if (m_threadManager) {
+        m_threadManager->stopWorker(QStringLiteral("crash_scan"));
+    }
     emit scanNoLogsFound(headline);
     if (m_signalHub) {
         emit m_signalHub->scanNoLogsFound(headline);
@@ -143,6 +156,10 @@ void ScanController::onWorkerCancelled(const QString& headline)
 {
     m_scanning = false;
     m_currentWorker = nullptr;
+    m_discoveryConnection = {};
+    if (m_threadManager) {
+        m_threadManager->stopWorker(QStringLiteral("crash_scan"));
+    }
     emit scanCancelled(headline);
     if (m_signalHub) {
         emit m_signalHub->scanCancelled(headline);
@@ -153,6 +170,10 @@ void ScanController::onWorkerError(const QString& headline, const QString& richT
 {
     m_scanning = false;
     m_currentWorker = nullptr;
+    m_discoveryConnection = {};
+    if (m_threadManager) {
+        m_threadManager->stopWorker(QStringLiteral("crash_scan"));
+    }
     emit scanError(headline, richText);
     if (m_signalHub) {
         emit m_signalHub->scanError(headline);

@@ -67,6 +67,8 @@ private slots:
     void settings_dialog_sources_limits_options_and_path_absoluteness_from_core();
     /// Verifies retired SignalHub dependencies, dead controller signals/getters, and no-op Results slot stay gone.
     void controllers_and_dialogs_retire_dead_signalhub_and_unused_seams();
+    /// Verifies GameFilesController error path reaps its worker and MainWindow cancels scans before thread teardown.
+    void controllers_and_mainwindow_reap_oneshot_workers_and_cancel_on_teardown();
 };
 
 void ScanSettingsWiringTests::mainwindow_sources_initial_policy_from_rust_defaults()
@@ -1115,6 +1117,39 @@ void ScanSettingsWiringTests::controllers_and_dialogs_retire_dead_signalhub_and_
     QVERIFY(!mainWindowHeader.isEmpty());
     QVERIFY2(!mainWindowHeader.contains(QStringLiteral("FeatureContext")),
              "MainWindow header must not retain dead FeatureContext forward declaration");
+}
+
+void ScanSettingsWiringTests::controllers_and_mainwindow_reap_oneshot_workers_and_cancel_on_teardown()
+{
+    const auto readGuiFile = [](const QString& relativePath) -> QString {
+        const QString fullPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../") + relativePath;
+        QFile file(fullPath);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            return {};
+        }
+        return QString::fromUtf8(file.readAll());
+    };
+
+    const QString gameFilesSource = readGuiFile(QStringLiteral("src/controllers/gamefilescontroller.cpp"));
+    QVERIFY(!gameFilesSource.isEmpty());
+    const qsizetype errorSlotStart = gameFilesSource.indexOf(QStringLiteral("void GameFilesController::onWorkerError("));
+    QVERIFY2(errorSlotStart >= 0, "GameFilesController::onWorkerError must exist");
+    const QString errorSlotBody = gameFilesSource.mid(errorSlotStart);
+    const qsizetype stopPos = errorSlotBody.indexOf(QStringLiteral("m_threadManager->stopWorker(QStringLiteral(\"game_files_scan\"))"));
+    const qsizetype emitPos = errorSlotBody.indexOf(QStringLiteral("emit scanError("));
+    QVERIFY2(stopPos >= 0 && emitPos > stopPos,
+             "GameFilesController::onWorkerError must reap game_files_scan before emitting scanError");
+
+    const QString mainWindowSource = readGuiFile(QStringLiteral("src/app/mainwindow.cpp"));
+    QVERIFY(!mainWindowSource.isEmpty());
+    const qsizetype dtorStart = mainWindowSource.indexOf(QStringLiteral("MainWindow::~MainWindow()"));
+    const qsizetype dtorEnd = mainWindowSource.indexOf(QStringLiteral("\nvoid MainWindow::initializeControllers()"), dtorStart);
+    QVERIFY2(dtorStart >= 0 && dtorEnd > dtorStart, "MainWindow::~MainWindow() should be readable as one function body");
+    const QString dtorBody = mainWindowSource.mid(dtorStart, dtorEnd - dtorStart);
+    const qsizetype cancelPos = dtorBody.indexOf(QStringLiteral("m_scanController->cancelScan()"));
+    const qsizetype stopAllPos = dtorBody.indexOf(QStringLiteral("m_threadManager->stopAll()"));
+    QVERIFY2(cancelPos >= 0 && stopAllPos > cancelPos,
+             "MainWindow::~MainWindow() must call m_scanController->cancelScan() before m_threadManager->stopAll()");
 }
 
 #include "test_suite_registry.h"

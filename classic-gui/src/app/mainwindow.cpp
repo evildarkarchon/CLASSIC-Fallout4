@@ -208,11 +208,21 @@ MainWindow::MainWindow(QWidget* parent, const QString& dataRootOverride, bool ru
 
 MainWindow::~MainWindow()
 {
+    if (m_scanController) {
+        m_scanController->cancelScan();
+        m_scanController->disconnect(this);
+    }
     if (m_papyrusDialog || (m_threadManager && m_threadManager->isRunning(QStringLiteral("papyrus")))) {
         stopPapyrusMonitoring();
     }
     if (m_geometryInitialized && m_lastTabIndex >= 0) {
         saveTabGeometry(m_lastTabIndex);
+    }
+    if (m_scanController) {
+        QCoreApplication::removePostedEvents(m_scanController, QEvent::MetaCall);
+    }
+    if (m_threadManager) {
+        m_threadManager->stopAll();
     }
 }
 

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QMetaObject>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 
@@ -70,6 +72,7 @@ private:
     bool m_scanning = false;
     SignalHub* m_signalHub = nullptr;
     ThreadManager* m_threadManager = nullptr;
-    ScanWorker* m_currentWorker = nullptr;
+    QPointer<ScanWorker> m_currentWorker;
+    QMetaObject::Connection m_discoveryConnection;
     classic::gui::ScanRunLocalIgnoreRecoveryPrompt m_localIgnoreRecoveryPrompt;
 };
