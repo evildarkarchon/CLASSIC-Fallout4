@@ -66,7 +66,6 @@ target_include_directories(classic_cxx_bridge PUBLIC
 # Bridge-free primitives shared by `classic-cli`, `classic-cli-tests`, and
 # `classic-cli-bridge-tests`.
 add_library(classic-cli-common STATIC
-    src/thread_pool.cpp
     src/progress.cpp
 )
 target_include_directories(classic-cli-common PUBLIC src/)
@@ -192,7 +191,7 @@ include(CPack)
 # ── Unit Tests (Catch2) ──────────────────────────────────────────────
 # Only built when Catch2 is available. Two test executables:
 #   - classic-cli-tests: bridge-free unit and source-audit tests for
-#     ThreadPool / Progress / app-update wiring / display-label audit.
+#     Progress / app-update wiring / display-label audit.
 #     Fast to build, no Rust link dependency.
 #   - classic-cli-bridge-tests: tests that exercise the Rust CXX bridge FFI
 #     (including CliArgs backed by `classic::settings`, User Settings, scan
@@ -203,7 +202,6 @@ if(BUILD_TESTING AND Catch2_FOUND)
     enable_testing()
 
     add_executable(classic-cli-tests
-        tests/test_thread_pool.cpp
         tests/test_progress.cpp
         tests/test_app_update_wiring.cpp
         # Reads CLI sources as text rather than linking them, so it belongs here

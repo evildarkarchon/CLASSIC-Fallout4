@@ -53,11 +53,11 @@
     .\build_cli.ps1 -Package
     .\build_cli.ps1 -Compiler clang-cl
     .\build_cli.ps1 -Debug -Compiler clang-cl
-    .\build_cli.ps1 -Test -CTestName "ThreadPool executes all enqueued tasks"
-    .\build_cli.ps1 -Test -CTestName "ThreadPool executes all enqueued tasks","Yaml update bridge returns status"
+    .\build_cli.ps1 -Test -CTestName "ProgressDisplay tracking"
+    .\build_cli.ps1 -Test -CTestName "ProgressDisplay tracking","CliArgs defaults"
     .\build_cli.ps1 -Test -CTestArgs @('--repeat', 'until-fail:2')
     .\build_cli.ps1 -Test -IntegrationTestName help,version
-    .\build_cli.ps1 -Test -TestOnly -CTestName "ThreadPool executes all enqueued tasks"
+    .\build_cli.ps1 -Test -TestOnly -CTestName "ProgressDisplay tracking"
 #>
 
 param(
