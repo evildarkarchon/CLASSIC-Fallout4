@@ -26,7 +26,6 @@
 
 class QThread;
 class QCloseEvent;
-class SignalHub;
 class UpdateWorker;
 class YamlUpdateWorker;
 
@@ -34,7 +33,7 @@ class SettingsDialog : public QDialog {
     Q_OBJECT
 
 public:
-    explicit SettingsDialog(const QString& installationRoot, SignalHub* signalHub, QWidget* parent = nullptr);
+    explicit SettingsDialog(const QString& installationRoot, QWidget* parent = nullptr);
     ~SettingsDialog() override;
 
 protected:
@@ -103,7 +102,6 @@ private slots:
 
 private:
     QString m_installationRoot;
-    SignalHub* m_signalHub;
     classic::gui::GuiUserSettingsSnapshot m_settingsSnapshot;
 
     // General tab

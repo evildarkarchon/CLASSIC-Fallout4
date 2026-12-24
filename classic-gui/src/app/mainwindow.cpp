@@ -198,7 +198,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& dataRootOverride, bool ru
     setAcceptDrops(true);
     setupUi();
     loadStylesheet();
-    loadSettings();
+    loadInitialSettings();
     initializeControllers();
     connectSignals();
     if (runStartup) {
@@ -208,11 +208,27 @@ MainWindow::MainWindow(QWidget* parent, const QString& dataRootOverride, bool ru
 
 MainWindow::~MainWindow()
 {
+    if (m_scanController) {
+        m_scanController->cancelScan();
+        m_scanController->disconnect(this);
+    }
+    if (m_backupController) {
+        m_backupController->disconnect(this);
+    }
     if (m_papyrusDialog || (m_threadManager && m_threadManager->isRunning(QStringLiteral("papyrus")))) {
         stopPapyrusMonitoring();
     }
     if (m_geometryInitialized && m_lastTabIndex >= 0) {
         saveTabGeometry(m_lastTabIndex);
+    }
+    if (m_scanController) {
+        QCoreApplication::removePostedEvents(m_scanController, QEvent::MetaCall);
+    }
+    if (m_backupController) {
+        QCoreApplication::removePostedEvents(m_backupController, QEvent::MetaCall);
+    }
+    if (m_threadManager) {
+        m_threadManager->stopAll();
     }
 }
 
@@ -225,9 +241,8 @@ void MainWindow::initializeControllers()
         [this](const classic::gui::ScanRunLocalIgnoreRecoveryPresentation& recovery) {
             return classic::gui::promptLocalIgnoreRecoveryChoice(this, recovery);
         });
-    m_gameFilesController = new GameFilesController(m_signalHub, m_threadManager, this);
-    m_backupController =
-        new BackupController(m_guiSettings.gameSetup.gameRoot.value_or(QString()), m_signalHub, this);
+    m_gameFilesController = new GameFilesController(m_threadManager, this);
+    m_backupController = new BackupController(m_threadManager, this);
     m_resultsController =
         new ResultsController(m_signalHub, m_tabWidget, m_reportList, m_markdownViewer, m_reportMetadata, this);
     m_resultsController->setAutoSwitchToResults(m_autoSwitchToResultsAfterScan);
@@ -474,6 +489,10 @@ void MainWindow::setupFileBackupTab()
         auto* btnRestore = new QPushButton(QStringLiteral("RESTORE"));
         auto* btnRemove = new QPushButton(QStringLiteral("REMOVE"));
 
+        btnBackup->setObjectName(QStringLiteral("btnBackup_") + backupType);
+        btnRestore->setObjectName(QStringLiteral("btnRestore_") + backupType);
+        btnRemove->setObjectName(QStringLiteral("btnRemove_") + backupType);
+
         // Fixed button widths for consistent layout
         btnBackup->setFixedHeight(32);
         btnRestore->setFixedHeight(32);
@@ -483,22 +502,35 @@ void MainWindow::setupFileBackupTab()
         layout->addWidget(btnRestore);
         layout->addWidget(btnRemove);
 
-        // Connect buttons to BackupController with the backup type
-        connect(btnBackup, &QPushButton::clicked, this,
-                [this, backupType]() { m_backupController->backup(backupType); });
-        connect(btnRestore, &QPushButton::clicked, this,
-                [this, backupType]() { m_backupController->restore(backupType); });
-        connect(btnRemove, &QPushButton::clicked, this,
-                [this, backupType]() { m_backupController->remove(backupType); });
+        m_backupActionButtons.append(btnBackup);
+        m_backupActionButtons.append(btnRestore);
+        m_backupActionButtons.append(btnRemove);
+
+        // Connect buttons to BackupController with the live User Settings gameRoot snapshot
+        connect(btnBackup, &QPushButton::clicked, this, [this, backupType]() {
+            if (m_backupController) {
+                m_backupController->backup(m_guiSettings.gameSetup.gameRoot.value_or(QString{}), backupType);
+            }
+        });
+        connect(btnRestore, &QPushButton::clicked, this, [this, backupType]() {
+            if (m_backupController) {
+                m_backupController->restore(m_guiSettings.gameSetup.gameRoot.value_or(QString{}), backupType);
+            }
+        });
+        connect(btnRemove, &QPushButton::clicked, this, [this, backupType]() {
+            if (m_backupController) {
+                m_backupController->remove(m_guiSettings.gameSetup.gameRoot.value_or(QString{}), backupType);
+            }
+        });
 
         return group;
     };
 
     // ── 4 Backup sections ─────────────────────────────────────────
-    mainLayout->addWidget(createBackupSection(QStringLiteral("Script Extender (XSE)"), QStringLiteral("xse")));
-    mainLayout->addWidget(createBackupSection(QStringLiteral("ReShade"), QStringLiteral("reshade")));
-    mainLayout->addWidget(createBackupSection(QStringLiteral("Vulkan"), QStringLiteral("vulkan")));
-    mainLayout->addWidget(createBackupSection(QStringLiteral("ENB"), QStringLiteral("enb")));
+    for (const auto& target : BackupController::kBackupTargets) {
+        mainLayout->addWidget(
+            createBackupSection(QString::fromLatin1(target.displayName), QString::fromLatin1(target.id)));
+    }
 
     // ── Spacer ────────────────────────────────────────────────────
     mainLayout->addStretch();
@@ -506,8 +538,10 @@ void MainWindow::setupFileBackupTab()
     // ── Open Backups Folder button ────────────────────────────────
     {
         auto* btnOpenBackups = new QPushButton(QStringLiteral("OPEN CLASSIC BACKUPS"));
+        btnOpenBackups->setObjectName(QStringLiteral("btnOpenClassicBackups"));
         btnOpenBackups->setFixedHeight(36);
         mainLayout->addWidget(btnOpenBackups);
+        m_backupActionButtons.append(btnOpenBackups);
 
         connect(btnOpenBackups, &QPushButton::clicked, this, &MainWindow::onOpenBackupsFolder);
     }
@@ -648,8 +682,8 @@ void MainWindow::connectSignals()
     // Settings button
     connect(m_btnSettings, &QPushButton::clicked, this, &MainWindow::onShowSettings);
 
-    // Re-read settings when they change (e.g. from SettingsDialog)
-    connect(m_signalHub, &SignalHub::settingsChanged, this, &MainWindow::loadSettings);
+    // Re-read settings read-only when they change (e.g. from SettingsDialog)
+    connect(m_signalHub, &SignalHub::settingsChanged, this, &MainWindow::reloadSettings);
 
     // GameFilesController → MainWindow
     connect(m_gameFilesController, &GameFilesController::scanProgress, this, &MainWindow::onScanProgress);
@@ -657,6 +691,7 @@ void MainWindow::connectSignals()
     connect(m_gameFilesController, &GameFilesController::scanError, this, &MainWindow::onGameFilesScanError);
 
     // BackupController → MainWindow
+    connect(m_backupController, &BackupController::operationStarted, this, &MainWindow::onBackupStarted);
     connect(m_backupController, &BackupController::operationCompleted, this, &MainWindow::onBackupCompleted);
     connect(m_backupController, &BackupController::operationError, this, &MainWindow::onBackupError);
 
@@ -715,7 +750,7 @@ void MainWindow::connectSignals()
 
 // ── Settings persistence ───────────────────────────────────────────
 
-void MainWindow::loadSettings()
+void MainWindow::loadInitialSettings()
 {
     m_guiSettings = classic::gui::GuiUserSettings::publishedDefaults();
     m_updateCheckOnStartup = m_guiSettings.update.updateCheck;
@@ -724,7 +759,7 @@ void MainWindow::loadSettings()
     m_dataRoot = m_dataRootOverride.isEmpty() ? findDataRoot() : m_dataRootOverride;
     if (m_dataRoot.isEmpty()) {
         m_dataDir = QString();
-        syncPapyrusMonitorWithSettings();
+        applyLoadedSettings();
         return;
     }
     m_dataDir = m_dataRoot + QStringLiteral("/CLASSIC Data");
@@ -733,16 +768,7 @@ void MainWindow::loadSettings()
         auto startup = classic::gui::GuiUserSettings::prepareInteractiveStartup(m_dataRoot);
         logInteractiveStartupOutcomes(startup);
         m_guiSettings = std::move(startup.snapshot);
-        m_updateCheckOnStartup = m_guiSettings.update.updateCheck;
-        m_autoSwitchToResultsAfterScan = m_guiSettings.frontend.autoSwitchAfterScan;
-        m_editStagingFolder->setText(m_guiSettings.gameSetup.modsRoot.value_or(QString{}));
-        m_editCustomFolder->setText(m_guiSettings.scan.customScanInput.value_or(QString{}));
-        if (m_guiSettings.gameSetup.gameRoot.has_value() && m_backupController) {
-            m_backupController->setGameRoot(*m_guiSettings.gameSetup.gameRoot);
-        }
-        if (m_resultsController) {
-            m_resultsController->setAutoSwitchToResults(m_autoSwitchToResultsAfterScan);
-        }
+        applyLoadedSettings();
         presentDegradedUserSettings(this, m_guiSettings);
     } catch (const std::exception& e) {
         setStatusMessage(QStringLiteral("Settings load failed: ") + QString::fromUtf8(e.what()));
@@ -755,13 +781,44 @@ void MainWindow::loadSettings()
     restoreTabGeometry(initialTab);
     m_lastTabIndex = initialTab;
     m_geometryInitialized = true;
+}
 
-    // Keep results directory watching in sync when settings are reloaded
-    // (e.g. after Settings dialog changes).
+void MainWindow::reloadSettings()
+{
+    m_dataRoot = m_dataRootOverride.isEmpty() ? findDataRoot() : m_dataRootOverride;
+    if (m_dataRoot.isEmpty()) {
+        m_dataDir = QString();
+        m_guiSettings = classic::gui::GuiUserSettings::publishedDefaults();
+        applyLoadedSettings();
+        return;
+    }
+    m_dataDir = m_dataRoot + QStringLiteral("/CLASSIC Data");
+
+    try {
+        m_guiSettings = classic::gui::GuiUserSettings::open(m_dataRoot);
+        applyLoadedSettings();
+        presentDegradedUserSettings(this, m_guiSettings);
+    } catch (const std::exception& e) {
+        setStatusMessage(QStringLiteral("Settings load failed: ") + QString::fromUtf8(e.what()));
+    } catch (...) {
+        setStatusMessage(QStringLiteral("Settings load failed: unknown error"));
+    }
+}
+
+void MainWindow::applyLoadedSettings()
+{
+    m_updateCheckOnStartup = m_guiSettings.update.updateCheck;
+    m_autoSwitchToResultsAfterScan = m_guiSettings.frontend.autoSwitchAfterScan;
+    if (m_editStagingFolder) {
+        m_editStagingFolder->setText(m_guiSettings.gameSetup.modsRoot.value_or(QString{}));
+    }
+    if (m_editCustomFolder) {
+        m_editCustomFolder->setText(m_guiSettings.scan.customScanInput.value_or(QString{}));
+    }
     if (m_resultsController) {
+        m_resultsController->setAutoSwitchToResults(m_autoSwitchToResultsAfterScan);
         initResultsReportDir();
     }
-
     syncPapyrusMonitorWithSettings();
 }
 
@@ -902,16 +959,9 @@ void MainWindow::checkFirstRunPaths()
         const auto outcome =
             classic::gui::GuiUserSettings::commit(m_dataRoot, classic::toQString(plan.base_revision), changes);
         if (outcome.status == QStringLiteral("committed")) {
-            // Accepted startup paths must immediately feed later scan launches and remembered-path
-            // actions from the exact revision Rust published, not the pre-intake startup snapshot.
-            m_guiSettings = classic::gui::GuiUserSettings::open(m_dataRoot);
-            if (m_backupController) {
-                const QString committedGameRoot =
-                    m_guiSettings.gameSetup.gameRoot.value_or(classic::toQString(normalized.game_root));
-                if (!committedGameRoot.isEmpty()) {
-                    m_backupController->setGameRoot(committedGameRoot);
-                }
-            }
+            // Accepted startup paths must immediately refresh the same-session snapshot and
+            // all downstream consumers from the exact revision Rust published.
+            reloadSettings();
             return;
         }
 
@@ -1174,14 +1224,8 @@ void MainWindow::onScanGameFiles()
 
     m_btnScanGameFiles->setEnabled(false);
     m_btnScanGameFiles->setText(QStringLiteral("SCANNING..."));
+    m_gameFilesScanInProgress = true;
     setStatusMessage(QStringLiteral("Scanning game files..."));
-
-    // Keep the backup controller synchronized when a game root is configured,
-    // without blocking Game Setup Intake from reporting missing paths.
-    const QString savedGameRoot = m_guiSettings.gameSetup.gameRoot.value_or(QString{}).trimmed();
-    if (m_backupController && !savedGameRoot.isEmpty()) {
-        m_backupController->setGameRoot(QDir::cleanPath(savedGameRoot));
-    }
 
     m_gameFilesController->startScan(m_dataRoot);
 }
@@ -1273,9 +1317,8 @@ void MainWindow::onScanCompleted(int total, int success, int errors, const QStri
 
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
     m_crashScanInProgress = false;
+    restoreProgressBarIfIdle();
     m_crashScanTotalLogs = total;
     m_crashScanLogsCompleted = total;
     initResultsReportDir();
@@ -1294,9 +1337,8 @@ void MainWindow::onScanCancelled(const QString& headline)
 {
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
     m_crashScanInProgress = false;
+    restoreProgressBarIfIdle();
     initResultsReportDir();
     setStatusMessage(QStringLiteral("%1 (%2s)")
                          .arg(headline)
@@ -1307,9 +1349,8 @@ void MainWindow::onScanNoLogsFound(const QString& headline)
 {
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
     m_crashScanInProgress = false;
+    restoreProgressBarIfIdle();
     initResultsReportDir();
     setStatusMessage(headline);
 }
@@ -1318,9 +1359,8 @@ void MainWindow::onScanError(const QString& headline, const QString& richText)
 {
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
     m_crashScanInProgress = false;
+    restoreProgressBarIfIdle();
     initResultsReportDir();
     setStatusMessage(QStringLiteral("Scan failed after %1s: %2")
                          .arg(format_elapsed_seconds(m_crashScanTimer))
@@ -1359,9 +1399,8 @@ void MainWindow::onScanInstalledYamlDataResolved(
 
 void MainWindow::onShowSettings()
 {
-    SettingsDialog dlg(m_dataRoot, m_signalHub, this);
+    SettingsDialog dlg(m_dataRoot, this);
     if (dlg.exec() == QDialog::Accepted) {
-        loadSettings();
         emit m_signalHub->settingsChanged();
     }
 }
@@ -1438,8 +1477,8 @@ void MainWindow::onGameFilesScanFinished(const GameSetupScanDisplayResult& resul
 {
     m_btnScanGameFiles->setEnabled(true);
     m_btnScanGameFiles->setText(QStringLiteral("SCAN GAME FILES"));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
+    m_gameFilesScanInProgress = false;
+    restoreProgressBarIfIdle();
 
     setStatusMessage(result.headline);
 
@@ -1453,8 +1492,8 @@ void MainWindow::onGameFilesScanError(const QString& message)
 {
     m_btnScanGameFiles->setEnabled(true);
     m_btnScanGameFiles->setText(QStringLiteral("SCAN GAME FILES"));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
+    m_gameFilesScanInProgress = false;
+    restoreProgressBarIfIdle();
     setStatusMessage(QStringLiteral("Game files scan failed: ") + message);
 
     QMessageBox::critical(this, QStringLiteral("Game Files Scan Error"), message);
@@ -1462,13 +1501,56 @@ void MainWindow::onGameFilesScanError(const QString& message)
 
 // ── Backup operation slots ─────────────────────────────────────────
 
+bool MainWindow::hasActiveScan() const
+{
+    return m_crashScanInProgress || m_gameFilesScanInProgress;
+}
+
+void MainWindow::restoreProgressBarIfIdle()
+{
+    if (hasActiveScan()) {
+        return;
+    }
+    if (m_backupInProgress) {
+        m_progressBar->setRange(0, 0);
+    } else {
+        m_progressBar->setRange(0, 100);
+        m_progressBar->setValue(0);
+    }
+}
+
+void MainWindow::setBackupControlsEnabled(bool enabled)
+{
+    for (QPushButton* button : m_backupActionButtons) {
+        if (button) {
+            button->setEnabled(enabled);
+        }
+    }
+}
+
+void MainWindow::onBackupStarted(const QString& statusMessage)
+{
+    m_backupInProgress = true;
+    setBackupControlsEnabled(false);
+    if (!hasActiveScan()) {
+        m_progressBar->setRange(0, 0);
+        setStatusMessage(statusMessage);
+    }
+}
+
 void MainWindow::onBackupCompleted(const QString& message)
 {
+    m_backupInProgress = false;
+    setBackupControlsEnabled(true);
+    restoreProgressBarIfIdle();
     setStatusMessage(message);
 }
 
 void MainWindow::onBackupError(const QString& error)
 {
+    m_backupInProgress = false;
+    setBackupControlsEnabled(true);
+    restoreProgressBarIfIdle();
     setStatusMessage(QStringLiteral("Backup error: ") + error);
     QMessageBox::warning(this, QStringLiteral("Backup Error"), error);
 }
@@ -1477,7 +1559,7 @@ void MainWindow::onOpenBackupsFolder()
 {
     try {
         const auto prepared = classic::files::prepare_open_backups_dir(
-            classic::toRustString(m_backupController ? m_backupController->gameRoot() : QString()),
+            classic::toRustString(m_guiSettings.gameSetup.gameRoot.value_or(QString{})),
             classic::toRustString(m_dataRoot));
         const QString backupDir = classic::toQString(prepared);
         if (backupDir.isEmpty()) {
@@ -1526,6 +1608,12 @@ void MainWindow::checkForUpdates(bool explicitCheck)
     // when actionable.
     connect(worker, &UpdateWorker::updateCheckCompleted, this,
             [this, explicitCheck](const AppUpdateDisplayResult& result) {
+                // Reap the one-shot worker thread immediately on completion before any modal
+                // QMessageBox dialogs execute.
+                if (m_threadManager) {
+                    m_threadManager->stopWorker(QStringLiteral("updateCheck"));
+                }
+
                 if (explicitCheck) {
                     m_btnCheckUpdates->setEnabled(true);
                     m_btnCheckUpdates->setText(QStringLiteral("CHECK UPDATES"));
@@ -1573,14 +1661,15 @@ void MainWindow::checkForUpdates(bool explicitCheck)
                     setStatusMessage(result.headline);
                     QMessageBox::information(this, title, body);
                 }
-
-                // Clean up the worker thread
-                m_threadManager->stopWorker(QStringLiteral("updateCheck"));
             });
 
-    // Start the background check via ThreadManager
+    // Start the background check via ThreadManager and quit the worker thread's event loop
+    // immediately on return so it never stays parked idle.
     QString currentVersion = QApplication::applicationVersion();
-    connect(thread, &QThread::started, worker, [worker, currentVersion]() { worker->checkForUpdates(currentVersion); });
+    connect(thread, &QThread::started, worker, [worker, thread, currentVersion]() {
+        worker->checkForUpdates(currentVersion);
+        thread->quit();
+    });
 
     m_threadManager->startWorker(QStringLiteral("updateCheck"), thread, worker);
 }

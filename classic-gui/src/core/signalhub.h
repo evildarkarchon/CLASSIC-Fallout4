@@ -11,14 +11,11 @@ public:
 
 signals:
     void scanStarted();
-    void scanProgress(float percent, const QString& status);
     void scanCompleted();
     void scanNoLogsFound(const QString& message);
     void scanCancelled(const QString& message);
     void scanError(const QString& message);
     void settingsChanged();
-    void gameChanged(const QString& game);
-    void fileWatchTriggered(const QString& path);
 
 private:
     explicit SignalHub(QObject* parent = nullptr);

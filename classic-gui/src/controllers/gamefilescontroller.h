@@ -5,7 +5,6 @@
 #include <QObject>
 #include <QString>
 
-class SignalHub;
 class ThreadManager;
 
 /// Controller that orchestrates Game Setup Intake and canonical Game Setup Report publishing.
@@ -16,17 +15,13 @@ class GameFilesController : public QObject {
     Q_OBJECT
 
 public:
-    explicit GameFilesController(SignalHub* signalHub, ThreadManager* threadManager, QObject* parent = nullptr);
+    explicit GameFilesController(ThreadManager* threadManager, QObject* parent = nullptr);
 
     /// Start a settings-backed Game Setup scan and canonical report write in a background thread.
     /// @param classicRoot CLASSIC Installation Root used by Rust.
     void startScan(const QString& classicRoot);
 
-    /// @return true if a scan is currently in progress.
-    bool isScanning() const;
-
 signals:
-    void scanStarted();
     void scanProgress(float percent, const QString& status);
     void scanFinished(const GameSetupScanDisplayResult& result);
     void scanError(const QString& message);
@@ -37,6 +32,5 @@ private slots:
 
 private:
     bool m_scanning = false;
-    SignalHub* m_signalHub = nullptr;
     ThreadManager* m_threadManager = nullptr;
 };

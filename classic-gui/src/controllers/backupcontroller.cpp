@@ -1,56 +1,103 @@
 #include "backupcontroller.h"
-#include "core/rust_qt_bridge.h"
-#include "core/signalhub.h"
+#include "core/threadmanager.h"
 
-#include "classic_cxx_bridge/files.h"
-#include "rust/cxx.h"
+#include <QThread>
 
-BackupController::BackupController(const QString& gameRoot, SignalHub* signalHub, QObject* parent)
+namespace {
+
+QString formatOperationStartedMessage(BackupWorker::Operation operation, const QString& backupType)
+{
+    const QString target = BackupController::targetDisplayName(backupType);
+    switch (operation) {
+    case BackupWorker::Operation::Create:
+        return target.isEmpty() ? QStringLiteral("Creating backup...")
+                                : QStringLiteral("Creating %1 backup...").arg(target);
+    case BackupWorker::Operation::Restore:
+        return target.isEmpty() ? QStringLiteral("Restoring backup...")
+                                : QStringLiteral("Restoring %1 backup...").arg(target);
+    case BackupWorker::Operation::Remove:
+        return target.isEmpty() ? QStringLiteral("Removing backup...")
+                                : QStringLiteral("Removing %1 backup...").arg(target);
+    }
+    return QStringLiteral("Running backup operation...");
+}
+
+} // namespace
+
+QString BackupController::targetDisplayName(const QString& backupType)
+{
+    const QString normalized = backupType.trimmed().toLower();
+    for (const auto& target : kBackupTargets) {
+        if (normalized == QLatin1String(target.id)) {
+            return QString::fromLatin1(target.displayName);
+        }
+    }
+    return backupType.trimmed();
+}
+
+BackupController::BackupController(ThreadManager* threadManager, QObject* parent)
     : QObject(parent)
-    , m_gameRoot(gameRoot)
-    , m_signalHub(signalHub)
+    , m_threadManager(threadManager)
 {
 }
 
-QString BackupController::gameRoot() const
+void BackupController::backup(const QString& gameRoot, const QString& backupType)
 {
-    return m_gameRoot;
+    startOperation(BackupWorker::Operation::Create, gameRoot, backupType);
 }
 
-void BackupController::setGameRoot(const QString& gameRoot)
+void BackupController::restore(const QString& gameRoot, const QString& backupType)
 {
-    m_gameRoot = gameRoot;
+    startOperation(BackupWorker::Operation::Restore, gameRoot, backupType);
 }
 
-void BackupController::backup(const QString& backupType)
+void BackupController::remove(const QString& gameRoot, const QString& backupType)
 {
-    try {
-        const auto message = classic::files::create_game_backup(classic::toRustString(m_gameRoot),
-                                                                classic::toRustString(backupType));
-        emit operationCompleted(classic::toQString(message));
-    } catch (const rust::Error& e) {
-        emit operationError(QString::fromUtf8(e.what()));
+    startOperation(BackupWorker::Operation::Remove, gameRoot, backupType);
+}
+
+void BackupController::startOperation(BackupWorker::Operation operation, const QString& gameRoot,
+                                      const QString& backupType)
+{
+    if (m_busy || !m_threadManager) {
+        return;
+    }
+
+    m_busy = true;
+    emit operationStarted(formatOperationStartedMessage(operation, backupType));
+
+    auto* worker = new BackupWorker();
+    auto* thread = new QThread();
+
+    connect(worker, &BackupWorker::completed, this, &BackupController::onWorkerCompleted);
+    connect(worker, &BackupWorker::error, this, &BackupController::onWorkerError);
+
+    // Invoke the one-shot backup operation once the thread is running and quit its event loop
+    // immediately on return so the worker thread never stays parked idle.
+    connect(thread, &QThread::started, worker, [worker, thread, operation, gameRoot, backupType]() {
+        worker->runOperation(operation, gameRoot, backupType);
+        thread->quit();
+    });
+
+    m_threadManager->startWorker(QStringLiteral("backup_operation"), thread, worker);
+}
+
+void BackupController::finishOperation()
+{
+    m_busy = false;
+    if (m_threadManager) {
+        m_threadManager->stopWorker(QStringLiteral("backup_operation"));
     }
 }
 
-void BackupController::restore(const QString& backupType)
+void BackupController::onWorkerCompleted(const QString& message)
 {
-    try {
-        const auto message = classic::files::restore_game_backup(classic::toRustString(m_gameRoot),
-                                                                 classic::toRustString(backupType));
-        emit operationCompleted(classic::toQString(message));
-    } catch (const rust::Error& e) {
-        emit operationError(QString::fromUtf8(e.what()));
-    }
+    finishOperation();
+    emit operationCompleted(message);
 }
 
-void BackupController::remove(const QString& backupType)
+void BackupController::onWorkerError(const QString& error)
 {
-    try {
-        const auto message = classic::files::remove_game_backup(classic::toRustString(m_gameRoot),
-                                                                classic::toRustString(backupType));
-        emit operationCompleted(classic::toQString(message));
-    } catch (const rust::Error& e) {
-        emit operationError(QString::fromUtf8(e.what()));
-    }
+    finishOperation();
+    emit operationError(error);
 }

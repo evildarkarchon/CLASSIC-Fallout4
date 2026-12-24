@@ -1,12 +1,10 @@
 #include "gamefilescontroller.h"
-#include "core/signalhub.h"
 #include "core/threadmanager.h"
 
 #include <QThread>
 
-GameFilesController::GameFilesController(SignalHub* signalHub, ThreadManager* threadManager, QObject* parent)
+GameFilesController::GameFilesController(ThreadManager* threadManager, QObject* parent)
     : QObject(parent)
-    , m_signalHub(signalHub)
     , m_threadManager(threadManager)
 {
     qRegisterMetaType<GameSetupScanDisplayResult>("GameSetupScanDisplayResult");
@@ -14,12 +12,11 @@ GameFilesController::GameFilesController(SignalHub* signalHub, ThreadManager* th
 
 void GameFilesController::startScan(const QString& classicRoot)
 {
-    if (m_scanning) {
+    if (m_scanning || !m_threadManager) {
         return;
     }
 
     m_scanning = true;
-    emit scanStarted();
 
     // Create worker and thread (same pattern as ScanController)
     auto* worker = new GameFilesWorker();
@@ -30,25 +27,22 @@ void GameFilesController::startScan(const QString& classicRoot)
     connect(worker, &GameFilesWorker::finished, this, &GameFilesController::onWorkerFinished);
     connect(worker, &GameFilesWorker::error, this, &GameFilesController::onWorkerError);
 
-    // Relay progress to SignalHub for global UI updates
-    if (m_signalHub) {
-        connect(worker, &GameFilesWorker::progress, m_signalHub, &SignalHub::scanProgress);
-    }
-
-    // Start the worker thread; invoke doScan once the thread is running
-    connect(thread, &QThread::started, worker, [worker, classicRoot]() { worker->doScan(classicRoot); });
+    // Start the worker thread; invoke doScan once the thread is running and quit its event loop
+    // as soon as this one-shot task returns so it never stays parked idle.
+    connect(thread, &QThread::started, worker, [worker, thread, classicRoot]() {
+        worker->doScan(classicRoot);
+        thread->quit();
+    });
 
     m_threadManager->startWorker(QStringLiteral("game_files_scan"), thread, worker);
-}
-
-bool GameFilesController::isScanning() const
-{
-    return m_scanning;
 }
 
 void GameFilesController::onWorkerFinished(const GameSetupScanDisplayResult& result)
 {
     m_scanning = false;
+    if (m_threadManager) {
+        m_threadManager->stopWorker(QStringLiteral("game_files_scan"));
+    }
     // Game Setup Reports are displayed in their own dialog rather than routed into Results (ADR-0025).
     emit scanFinished(result);
 }
@@ -56,5 +50,8 @@ void GameFilesController::onWorkerFinished(const GameSetupScanDisplayResult& res
 void GameFilesController::onWorkerError(const QString& message)
 {
     m_scanning = false;
+    if (m_threadManager) {
+        m_threadManager->stopWorker(QStringLiteral("game_files_scan"));
+    }
     emit scanError(message);
 }

@@ -103,7 +103,7 @@ QPushButton* findButton(SettingsDialog& dialog, const QString& text)
 class TestableSettingsDialog final : public SettingsDialog {
 public:
     explicit TestableSettingsDialog(const QString& dataDir)
-        : SettingsDialog(dataDir, nullptr)
+        : SettingsDialog(dataDir)
     {
     }
 
@@ -149,7 +149,7 @@ void SettingsDialogBehaviorTests::cancel_discards_widget_changes_without_writing
     QTemporaryDir root;
     QVERIFY(root.isValid());
     writeSettings(root.path(), dialogSettings());
-    SettingsDialog dialog(root.path(), nullptr);
+    SettingsDialog dialog(root.path());
     auto* fcx = dialog.findChild<QCheckBox*>(QStringLiteral("settings.fcxMode"));
     auto* cancel = dialog.findChild<QPushButton*>(QStringLiteral("settings.cancelButton"));
     QVERIFY(fcx);
@@ -168,7 +168,7 @@ void SettingsDialogBehaviorTests::ok_commits_visible_settings_through_the_typed_
     QTemporaryDir root;
     QVERIFY(root.isValid());
     writeSettings(root.path(), dialogSettings());
-    SettingsDialog dialog(root.path(), nullptr);
+    SettingsDialog dialog(root.path());
     auto* version = dialog.findChild<QComboBox*>(QStringLiteral("settings.gameVersion"));
     auto* updateSource = dialog.findChild<QComboBox*>(QStringLiteral("settings.updateSource"));
     auto* updateCheck = dialog.findChild<QCheckBox*>(QStringLiteral("settings.updateCheck"));
@@ -243,7 +243,7 @@ void SettingsDialogBehaviorTests::ok_bootstraps_missing_settings_with_the_select
 {
     QTemporaryDir root;
     QVERIFY(root.isValid());
-    SettingsDialog dialog(root.path(), nullptr);
+    SettingsDialog dialog(root.path());
     auto* version = dialog.findChild<QComboBox*>(QStringLiteral("settings.gameVersion"));
     auto* gameRoot = dialog.findChild<QLineEdit*>(QStringLiteral("settings.gameRoot"));
     auto* documentsRoot = dialog.findChild<QLineEdit*>(QStringLiteral("settings.documentsRoot"));
@@ -276,7 +276,7 @@ void SettingsDialogBehaviorTests::ok_normalizes_executable_for_non_fallout4_mana
     skyrimSettings.replace("Game EXE Path: C:/Games/Fallout4/Fallout4.exe", "Game EXE Path: null");
     writeSettings(root.path(), skyrimSettings);
 
-    SettingsDialog dialog(root.path(), nullptr);
+    SettingsDialog dialog(root.path());
     auto* gameRoot = dialog.findChild<QLineEdit*>(QStringLiteral("settings.gameRoot"));
     auto* ok = dialog.findChild<QPushButton*>(QStringLiteral("settings.okButton"));
     QVERIFY(gameRoot);
@@ -296,7 +296,7 @@ void SettingsDialogBehaviorTests::validation_failure_keeps_the_original_document
     QTemporaryDir root;
     QVERIFY(root.isValid());
     writeSettings(root.path(), dialogSettings());
-    SettingsDialog dialog(root.path(), nullptr);
+    SettingsDialog dialog(root.path());
     auto* destination = dialog.findChild<QLineEdit*>(QStringLiteral("settings.unsolvedLogsDestination"));
     auto* updateCheck = dialog.findChild<QCheckBox*>(QStringLiteral("settings.updateCheck"));
     auto* ok = dialog.findChild<QPushButton*>(QStringLiteral("settings.okButton"));
@@ -320,7 +320,7 @@ void SettingsDialogBehaviorTests::concurrent_change_surfaces_conflict_and_preser
     QTemporaryDir root;
     QVERIFY(root.isValid());
     writeSettings(root.path(), dialogSettings());
-    SettingsDialog dialog(root.path(), nullptr);
+    SettingsDialog dialog(root.path());
     const auto opened = classic::gui::GuiUserSettings::open(root.path());
     classic::gui::GuiUserSettingsChanges external;
     external.maxConcurrentScans = 4;
@@ -353,7 +353,7 @@ void SettingsDialogBehaviorTests::vr_dialog_shows_legacy_formid_rows_and_reports
                                                  "  FormID Databases:\n"
                                                  "    Fallout4VR:\n"
                                                  "      - databases/Legacy VR FormIDs.db\n"));
-    SettingsDialog dialog(root.path(), nullptr);
+    SettingsDialog dialog(root.path());
     auto* databases = dialog.findChild<QListWidget*>(QStringLiteral("settings.formIdDatabases"));
     auto* ok = dialog.findChild<QPushButton*>(QStringLiteral("settings.okButton"));
     QVERIFY(databases);
@@ -405,7 +405,7 @@ void SettingsDialogBehaviorTests::reset_uses_rust_owned_defaults_and_clears_depe
     QTemporaryDir root;
     QVERIFY(root.isValid());
     writeSettings(root.path(), dialogSettings());
-    SettingsDialog dialog(root.path(), nullptr);
+    SettingsDialog dialog(root.path());
     auto* reset = dialog.findChild<QPushButton*>(QStringLiteral("settings.resetButton"));
     auto* ok = dialog.findChild<QPushButton*>(QStringLiteral("settings.okButton"));
     auto* moveUnsolved = dialog.findChild<QCheckBox*>(QStringLiteral("settings.moveUnsolvedLogs"));
@@ -445,7 +445,7 @@ void SettingsDialogBehaviorTests::rollback_requires_a_fresh_update_check_before_
     QTemporaryDir root;
     QVERIFY(root.isValid());
     writeSettings(root.path(), dialogSettings());
-    SettingsDialog dialog(root.path(), nullptr);
+    SettingsDialog dialog(root.path());
     auto* apply = findButton(dialog, QStringLiteral("Apply Data Updates"));
     QVERIFY(apply);
 
@@ -479,7 +479,7 @@ void SettingsDialogBehaviorTests::update_handlers_render_display_content_and_res
     QTemporaryDir root;
     QVERIFY(root.isValid());
     writeSettings(root.path(), dialogSettings());
-    SettingsDialog dialog(root.path(), nullptr);
+    SettingsDialog dialog(root.path());
     auto* apply = findButton(dialog, QStringLiteral("Apply Data Updates"));
     auto* checkNow = findButton(dialog, QStringLiteral("Check for Updates Now"));
     QVERIFY(apply);
@@ -530,7 +530,7 @@ void SettingsDialogBehaviorTests::controls_populate_from_core_validation_metadat
     QTemporaryDir root;
     QVERIFY(root.isValid());
     writeSettings(root.path(), dialogSettings());
-    SettingsDialog dialog(root.path(), nullptr);
+    SettingsDialog dialog(root.path());
 
     const auto metadata = classic::gui::GuiUserSettings::validationMetadata();
     auto* version = dialog.findChild<QComboBox*>(QStringLiteral("settings.gameVersion"));
@@ -563,7 +563,7 @@ void SettingsDialogBehaviorTests::ok_accepts_unix_proton_unsolved_logs_destinati
     QTemporaryDir root;
     QVERIFY(root.isValid());
     writeSettings(root.path(), dialogSettings());
-    SettingsDialog dialog(root.path(), nullptr);
+    SettingsDialog dialog(root.path());
     auto* destination = dialog.findChild<QLineEdit*>(QStringLiteral("settings.unsolvedLogsDestination"));
     auto* ok = dialog.findChild<QPushButton*>(QStringLiteral("settings.okButton"));
     QVERIFY(destination);
@@ -589,7 +589,7 @@ void SettingsDialogBehaviorTests::legacy_ae_yaml_opens_as_anniversary_edition_wi
     aeSettings.replace("Game Version: Original", "Game Version: AE");
     writeSettings(root.path(), aeSettings);
 
-    SettingsDialog dialog(root.path(), nullptr);
+    SettingsDialog dialog(root.path());
     auto* version = dialog.findChild<QComboBox*>(QStringLiteral("settings.gameVersion"));
     auto* ok = dialog.findChild<QPushButton*>(QStringLiteral("settings.okButton"));
     QVERIFY(version);

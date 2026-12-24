@@ -16,6 +16,7 @@
 #include <QStatusBar>
 #include <QStringList>
 #include <QTabWidget>
+#include <QVector>
 
 class QDragEnterEvent;
 class QDragMoveEvent;
@@ -27,7 +28,6 @@ class GameFilesController;
 class BackupController;
 class ResultsController;
 class ThreadManager;
-struct FeatureContext;
 class ReportListWidget;
 class MarkdownViewer;
 class ReportMetadataWidget;
@@ -63,10 +63,17 @@ private:
     void connectSignals();
     void runStartupWorkflows();
 
-    /// Opens typed Game Setup User Settings, silently applies a required
-    /// migration, offers explicit bootstrap, and refreshes the UI.
-    /// Read-only opens never repair or persist the settings document.
-    void loadSettings();
+    /// Runs single-pass interactive User Settings startup once (Silent Startup Migration,
+    /// Silent Startup Bootstrap, warning forwarding, UI sync, degraded-state notice, and
+    /// initial tab geometry restoration).
+    void loadInitialSettings();
+
+    /// Performs a strictly read-only User Settings reload after startup without running
+    /// migration/bootstrap or resetting active window geometry.
+    void reloadSettings();
+
+    /// Applies the cached `m_guiSettings` snapshot to downstream widgets and controllers.
+    void applyLoadedSettings();
 
     enum class RememberedPath { Staging, CustomScan };
 
@@ -98,6 +105,9 @@ private:
     void startPapyrusWorker(const QString& logPath);
     void stopPapyrusMonitoring(const QString& statusMessage = QStringLiteral("Papyrus monitoring stopped"));
     void syncPapyrusMonitorWithSettings();
+    void setBackupControlsEnabled(bool enabled);
+    bool hasActiveScan() const;
+    void restoreProgressBarIfIdle();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -132,6 +142,7 @@ private slots:
     void onShowSettings();
     void onGameFilesScanFinished(const GameSetupScanDisplayResult& result);
     void onGameFilesScanError(const QString& message);
+    void onBackupStarted(const QString& statusMessage);
     void onBackupCompleted(const QString& message);
     void onBackupError(const QString& error);
     void onOpenBackupsFolder();
@@ -156,6 +167,9 @@ private:
     QPushButton* m_btnPapyrusMonitor = nullptr;
     QPushButton* m_btnExit = nullptr;
     AdaptiveProgressBar* m_progressBar = nullptr;
+
+    // File Backup tab action buttons (12 BACKUP/RESTORE/REMOVE + OPEN CLASSIC BACKUPS)
+    QVector<QPushButton*> m_backupActionButtons;
 
     // Controllers
     ScanController* m_scanController = nullptr;
@@ -196,6 +210,8 @@ private:
     int m_crashScanTotalLogs = 0;
     int m_crashScanLogsCompleted = 0;
     bool m_crashScanInProgress = false;
+    bool m_gameFilesScanInProgress = false;
+    bool m_backupInProgress = false;
 
     // Per-tab window geometry
     int m_lastTabIndex = -1;

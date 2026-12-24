@@ -77,11 +77,11 @@ endif()
 message(STATUS
     "classic-gui tests: QT_PLUGIN_PATH=${_classic_gui_qt_plugins_dir}, QT_QPA_PLATFORM=${CLASSIC_GUI_TEST_QPA_PLATFORM}")
 
-# Consolidate the 21 Qt Test suites into two runner executables while keeping
+# Consolidate the 22 Qt Test suites into two runner executables while keeping
 # every individual CTest name and per-suite process isolation:
 #   - classic-gui-unit-tests: bridge-free widget/core/audit tests (no Rust link)
 #   - classic-gui-bridge-tests: all bridge-linked tests, linking `classic-gui-core`
-#     (and therefore `classic_cpp_bridge.lib`) once instead of 13 separate times.
+#     (and therefore `classic_cpp_bridge.lib`) once instead of 14 separate times.
 function(register_classic_gui_qt_suite runner suite_name)
     add_test(NAME ${suite_name} COMMAND ${runner} --suite ${suite_name})
     set_tests_properties(${suite_name} PROPERTIES
@@ -164,6 +164,7 @@ add_executable(classic-gui-bridge-tests
     test_yaml_update_bridge.cpp
     test_gamefilesworker.cpp
     test_papyrusmonitor.cpp
+    test_backupcontroller.cpp
 )
 
 target_include_directories(classic-gui-bridge-tests PRIVATE
@@ -205,6 +206,7 @@ foreach(_bridge_suite IN ITEMS
     classic-gui-test-yaml-update-bridge
     classic-gui-test-gamefilesworker
     classic-gui-test-papyrusmonitor
+    classic-gui-test-backupcontroller
 )
     register_classic_gui_qt_suite(classic-gui-bridge-tests ${_bridge_suite})
 endforeach()

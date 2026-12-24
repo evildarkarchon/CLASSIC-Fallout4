@@ -1,11 +1,17 @@
 #pragma once
 
+#include <QMetaObject>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+#include <memory>
+
 #include "workers/scanrunpresentation.h"
 
+class QThread;
 class SignalHub;
 class ThreadManager;
 class ScanWorker;
@@ -15,6 +21,7 @@ class ScanController : public QObject {
 
 public:
     explicit ScanController(SignalHub* signalHub, ThreadManager* threadManager, QObject* parent = nullptr);
+    ~ScanController() override;
 
     /// Installs the GUI-thread prompt used to choose how a paused Local Ignore recovery continues.
     void setLocalIgnoreRecoveryPrompt(classic::gui::ScanRunLocalIgnoreRecoveryPrompt prompt);
@@ -27,7 +34,6 @@ public:
     /// itself; the GUI resolves none of them for a Crash Log Scan.
     void startScan(const QString& installationRoot, const QStringList& targetedInputs = {});
     void cancelScan();
-    bool isScanning() const;
 
     /// Builds the prompt handed to a ScanWorker so a paused recovery is decided on the GUI thread.
     ///
@@ -39,9 +45,7 @@ public:
     [[nodiscard]] classic::gui::ScanRunLocalIgnoreRecoveryPrompt makeLocalIgnoreRecoveryPrompt();
 
 signals:
-    void scanStarted();
     void scanDiscovered(int totalLogs);
-    void scanConcurrencySelected(int concurrency);
     void scanLogScanned(int index, bool success, const QString& logPath);
     /// Relays a completed run's counts together with Rust's pre-projected single-row headline.
     void scanFinished(int total, int success, int errors, const QString& headline);
@@ -63,6 +67,8 @@ private slots:
     void onWorkerError(const QString& headline, const QString& richText);
 
 private:
+    struct GuiDispatchGate;
+
     /// Runs the configured recovery prompt on the controller's GUI thread, defaulting safely to cancellation.
     ///
     /// The presentation is passed through untouched: the controller marshals the run's question, it
@@ -70,9 +76,23 @@ private:
     [[nodiscard]] classic::gui::ScanRunLocalIgnoreRecoveryChoice
     requestLocalIgnoreRecoveryChoice(const classic::gui::ScanRunLocalIgnoreRecoveryPresentation& recovery) const;
 
+    /// Returns the active run's abortable GUI-dispatch gate, allocating a fresh one when idle.
+    [[nodiscard]] std::shared_ptr<GuiDispatchGate> ensureGuiDispatchGate();
+
+    /// Dispatches `work` to `controller`'s GUI thread via `Qt::QueuedConnection` and waits on `gate`
+    /// until `work` finishes or `gate` is aborted by cancellation/teardown.
+    static bool dispatchToGuiThreadAbortable(const QPointer<ScanController>& controller, QThread* targetThread,
+                                             const std::shared_ptr<GuiDispatchGate>& gate,
+                                             std::function<void()> work);
+
+    /// Resets active scan bookkeeping and reaps the one-shot worker thread before emitting terminal signals.
+    void finishWorkerRun();
+
     bool m_scanning = false;
     SignalHub* m_signalHub = nullptr;
     ThreadManager* m_threadManager = nullptr;
-    ScanWorker* m_currentWorker = nullptr;
+    QPointer<ScanWorker> m_currentWorker;
+    QMetaObject::Connection m_discoveryConnection;
+    std::shared_ptr<GuiDispatchGate> m_guiDispatchGate;
     classic::gui::ScanRunLocalIgnoreRecoveryPrompt m_localIgnoreRecoveryPrompt;
 };

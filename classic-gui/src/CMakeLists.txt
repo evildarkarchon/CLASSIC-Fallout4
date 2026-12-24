@@ -11,8 +11,6 @@ add_library(classic-gui-core STATIC
     app/mainwindow.cpp
     app/localignorerecoveryprompt.h
     app/localignorerecoveryprompt.cpp
-    app/errordialog.h
-    app/errordialog.cpp
     app/settingsdialog.h
     app/settingsdialog.cpp
     app/aboutdialog.h
@@ -28,14 +26,14 @@ add_library(classic-gui-core STATIC
     core/rust_qt_bridge.h
     core/signalhub.h
     core/signalhub.cpp
-    core/featurecontext.h
-    core/featurecontext.cpp
     core/threadmanager.h
     core/threadmanager.cpp
     core/guiusersettings.h
     core/guiusersettings.cpp
 
     # Workers (QThread worker objects)
+    workers/backupworker.h
+    workers/backupworker.cpp
     workers/scanworker.h
     workers/scanworker.cpp
     workers/scanlaunch.h

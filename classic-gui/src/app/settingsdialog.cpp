@@ -20,7 +20,6 @@
 
 #include "core/guiusersettings.h"
 #include "core/rust_qt_bridge.h"
-#include "core/signalhub.h"
 #include "widgets/toggleswitch.h"
 #include "workers/updateworker.h"
 #include "workers/yamlupdateworker.h"
@@ -158,10 +157,9 @@ QString formatYamlRollbackDisplay(const YamlRollbackResult& result)
 
 // ── Construction ───────────────────────────────────────────────────
 
-SettingsDialog::SettingsDialog(const QString& installationRoot, SignalHub* signalHub, QWidget* parent)
+SettingsDialog::SettingsDialog(const QString& installationRoot, QWidget* parent)
     : QDialog(parent)
     , m_installationRoot(installationRoot)
-    , m_signalHub(signalHub)
 {
     // Register the update result structs with Qt's meta system so queued
     // signals across worker threads can marshal them. Safe to call repeatedly

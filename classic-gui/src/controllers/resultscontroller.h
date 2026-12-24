@@ -31,7 +31,6 @@ private slots:
     void onReportSelected(const QString& filePath);
     void onDeleteReport(const QString& filePath);
     void onOpenFolder(const QString& filePath);
-    void onCopyAll();
     void onScanStarted();
     void onScanCompleted();
     void onScanError(const QString& message);

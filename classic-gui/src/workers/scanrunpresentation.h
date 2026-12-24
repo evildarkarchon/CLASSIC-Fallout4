@@ -33,7 +33,7 @@ enum class ScanRunLocalIgnoreRecoveryChoice {
 /// One Local Ignore recovery decision as Rust describes it, projected into Qt-owned values.
 ///
 /// A copy rather than a view onto the bridged envelope, and free of any `rust::Box`: this rides a
-/// `Qt::BlockingQueuedConnection` from the worker thread to the GUI thread, so it must be copyable
+/// queued cross-thread dispatch from the worker thread to the GUI thread, so it must be copyable
 /// and must carry nothing the worker still owns.
 struct ScanRunRecoveryDecisionPresentation {
     /// The decision to hand back when this option is chosen.

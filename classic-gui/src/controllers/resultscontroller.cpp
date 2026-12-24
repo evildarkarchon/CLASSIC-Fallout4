@@ -32,7 +32,6 @@ ResultsController::ResultsController(SignalHub* signalHub, QTabWidget* tabWidget
     connect(m_reportList, &ReportListWidget::refreshRequested, this, &ResultsController::refreshReports);
     connect(m_reportList, &ReportListWidget::deleteRequested, this, &ResultsController::onDeleteReport);
     connect(m_reportList, &ReportListWidget::openFolderRequested, this, &ResultsController::onOpenFolder);
-    connect(m_markdownViewer, &MarkdownViewer::copyAllRequested, this, &ResultsController::onCopyAll);
 
     // SignalHub scan lifecycle
     if (m_signalHub) {
@@ -190,13 +189,6 @@ void ResultsController::onOpenFolder(const QString& filePath)
     if (!openDir.isEmpty()) {
         openFolderInFileBrowser(openDir);
     }
-}
-
-void ResultsController::onCopyAll()
-{
-    // The MarkdownViewer already copies to clipboard in its own handler.
-    // This slot exists so the controller is aware the action happened,
-    // e.g. for future status bar feedback.
 }
 
 void ResultsController::onScanStarted()

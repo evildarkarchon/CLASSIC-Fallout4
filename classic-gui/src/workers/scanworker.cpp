@@ -79,8 +79,10 @@ GuiScanRunObserver::on_scan_run_event(const classic::scanner::ScanRunContractEve
         case EventKind::DiscoveryCompleted:
             completed = 0;
             total = static_cast<int>(event.discovery.accepted_logs.size());
-            Q_EMIT m_worker.discoveryCompleted(total, classic::gui::formatScanRunRejections(event),
-                                               classic::gui::scanRunReportDirectories(event.discovery));
+            if (!m_worker.m_cancelRequested.load(std::memory_order_acquire)) {
+                Q_EMIT m_worker.discoveryCompleted(total, classic::gui::formatScanRunRejections(event),
+                                                   classic::gui::scanRunReportDirectories(event.discovery));
+            }
             break;
         case EventKind::EffectiveConcurrencySelected:
             Q_EMIT m_worker.effectiveConcurrencySelected(static_cast<int>(event.effective_concurrency));
@@ -116,6 +118,7 @@ ScanWorker::ScanWorker(classic::gui::ScanRunLocalIgnoreRecoveryPrompt localIgnor
 void ScanWorker::requestCancel()
 {
     qDebug() << "ScanWorker: cancellation requested";
+    m_cancelRequested.store(true, std::memory_order_release);
     scanner::scan_run_cancellation_cancel(*m_cancellation);
 }
 
@@ -171,7 +174,7 @@ void ScanWorker::doScan(const QString& installationRoot, const QStringList& targ
                 // Rendering happens here rather than in the dialog because the bridged envelope
                 // cannot cross the hop to the GUI thread: `presentScanRunExecution` above has already
                 // turned it into copyable Qt values carrying no `rust::Box`, which is what makes the
-                // `Qt::BlockingQueuedConnection` in `makeLocalIgnoreRecoveryPrompt` legal.
+                // queued cross-thread dispatch in `makeLocalIgnoreRecoveryPrompt` legal.
                 //
                 // A worker with no prompt is a non-interactive caller; it falls through with no
                 // decision, which refuses to choose for the user exactly as a dismissed dialog does.

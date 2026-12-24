@@ -250,15 +250,21 @@ void MainWindowGeometryTests::first_run_bootstraps_and_updates_local_yaml()
              "Accepted setup paths should keep iniFolder synchronized with documentsRoot");
     QVERIFY2(firstRunBody.contains(QStringLiteral("if (dialog.exec() != QDialog::Accepted)")),
              "Skipping or cancelling the unified dialog should return before User Settings is written");
-    QVERIFY2(firstRunBody.contains(QStringLiteral("m_guiSettings = classic::gui::GuiUserSettings::open(m_dataRoot)")),
-             "A successful startup-path commit should refresh the same-session GUI snapshot");
+    QVERIFY2(firstRunBody.contains(QStringLiteral("reloadSettings();")),
+             "A successful startup-path commit should route its refresh through reloadSettings()");
+    QVERIFY2(!firstRunBody.contains(QStringLiteral("GuiUserSettings::open")),
+             "checkFirstRunPaths() should delegate its post-commit read-only reload to reloadSettings()");
     QVERIFY2(!firstRunBody.contains(QStringLiteral("CLASSIC_Settings.")),
              "First-run setup should not interpret raw User Settings keys");
 
     const QString initControllersBody = extractFunctionBody(QStringLiteral("initializeControllers()"));
     QVERIFY2(!initControllersBody.isEmpty(), "Could not locate MainWindow::initializeControllers()");
-    QVERIFY2(initControllersBody.contains(QStringLiteral("m_guiSettings.gameSetup.gameRoot")),
-             "initializeControllers should seed BackupController with saved gameRoot from startup settings");
+    QVERIFY2(initControllersBody.contains(QStringLiteral("new BackupController(m_threadManager, this)")),
+             "initializeControllers should construct stateless BackupController with ThreadManager");
+    QVERIFY2(!initControllersBody.contains(QStringLiteral("m_guiSettings.gameSetup.gameRoot")),
+             "initializeControllers must not seed cached gameRoot into BackupController");
+    QVERIFY2(!sourceText.contains(QStringLiteral("setGameRoot(")),
+             "MainWindow must not keep partial setGameRoot synchronization sites");
 }
 
 void MainWindowGeometryTests::manual_path_dialog_validates_before_accepting()

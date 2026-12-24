@@ -142,7 +142,6 @@ Qt keeps no C++ progress model or phase-weight table. `classic-scan-presentation
 `ScanController` never receives a raw bridge event. It relays presentation-ready worker signals:
 
 - `scanDiscovered(total)`
-- `scanConcurrencySelected(concurrency)`
 - `scanProgress(percent, status, completed, total)`
 - `scanLogScanned(discoveryIndex, success, path)`
 - `scanFinished(...)`, `scanNoLogsFound(...)`, `scanCancelled(...)`, or `scanError(...)`
@@ -150,7 +149,7 @@ Qt keeps no C++ progress model or phase-weight table. `classic-scan-presentation
 
 `MainWindow::onCrashScanProgress(...)` updates its displayed count monotonically from structured completed/total values, then formats percent, elapsed time, counts, and event status. `onCrashScanDiscovered(...)` initializes the accepted-log total. The main window does not infer a log count from percentage and does not see raw observer tags.
 
-`SignalHub` receives only coarse lifecycle presentation: start, two-field progress, completion, no-logs, cancellation, and error. Final-contract discovery indices and typed terminal data stay on the worker/controller path.
+`SignalHub` receives only coarse lifecycle presentation: start, completion, no-logs, cancellation, and error. Final-contract discovery indices and typed terminal data stay on the worker/controller path.
 
 ---
 

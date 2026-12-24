@@ -5,6 +5,35 @@
 #include <limits>
 #include <string>
 #include <thread>
+#include <vector>
+
+namespace {
+
+template <typename T>
+concept HasStringKeyProgressOverloads =
+    requires(T& progress, const std::string& key, const std::string& log_name) {
+        progress.report_started(key, log_name);
+        progress.report_finished(key);
+        progress.report_error(key);
+    };
+
+template <typename T>
+concept HasThreadIdReportStarted =
+    requires(T& progress, std::thread::id tid, const std::string& log_name) {
+        progress.report_started(tid, log_name);
+    };
+
+template <typename T>
+concept HasThreadIdReportFinished = requires(T& progress, std::thread::id tid) {
+    progress.report_finished(tid);
+};
+
+template <typename T>
+concept HasThreadIdReportError = requires(T& progress, std::thread::id tid) {
+    progress.report_error(tid);
+};
+
+} // namespace
 
 TEST_CASE("ProgressDisplay construction", "[progress]") {
     ProgressDisplay progress(10, "Fallout4");
@@ -14,40 +43,40 @@ TEST_CASE("ProgressDisplay construction", "[progress]") {
 
 TEST_CASE("ProgressDisplay tracking", "[progress]") {
     ProgressDisplay progress(5, "Fallout4");
-    auto tid = std::this_thread::get_id();
 
     SECTION("report_finished increments completed count") {
-        progress.report_started(tid, "crash-01.log");
-        progress.report_finished(tid);
+        progress.report_started("0", "crash-01.log");
+        progress.report_finished("0");
         REQUIRE(progress.completed() == 1);
         REQUIRE(progress.errors() == 0);
     }
 
     SECTION("report_error increments both completed and error counts") {
-        progress.report_started(tid, "crash-02.log");
-        progress.report_error(tid);
+        progress.report_started("0", "crash-02.log");
+        progress.report_error("0");
         REQUIRE(progress.completed() == 1);
         REQUIRE(progress.errors() == 1);
     }
 
     SECTION("multiple completions accumulate") {
         for (int i = 0; i < 5; ++i) {
-            progress.report_started(tid, "crash-0" + std::to_string(i) + ".log");
-            progress.report_finished(tid);
+            const std::string key = std::to_string(i);
+            progress.report_started(key, "crash-0" + key + ".log");
+            progress.report_finished(key);
         }
         REQUIRE(progress.completed() == 5);
         REQUIRE(progress.errors() == 0);
     }
 
     SECTION("mixed successes and errors") {
-        progress.report_started(tid, "crash-01.log");
-        progress.report_finished(tid);
+        progress.report_started("0", "crash-01.log");
+        progress.report_finished("0");
 
-        progress.report_started(tid, "crash-02.log");
-        progress.report_error(tid);
+        progress.report_started("1", "crash-02.log");
+        progress.report_error("1");
 
-        progress.report_started(tid, "crash-03.log");
-        progress.report_finished(tid);
+        progress.report_started("2", "crash-03.log");
+        progress.report_finished("2");
 
         REQUIRE(progress.completed() == 3);
         REQUIRE(progress.errors() == 1);
@@ -66,6 +95,13 @@ TEST_CASE("ProgressDisplay tracks logical scan entries", "[progress]") {
     REQUIRE(progress.errors() == 1);
 }
 
+TEST_CASE("ProgressDisplay exposes only string-keyed lifecycle overloads", "[progress]") {
+    REQUIRE(HasStringKeyProgressOverloads<ProgressDisplay>);
+    REQUIRE_FALSE(HasThreadIdReportStarted<ProgressDisplay>);
+    REQUIRE_FALSE(HasThreadIdReportFinished<ProgressDisplay>);
+    REQUIRE_FALSE(HasThreadIdReportError<ProgressDisplay>);
+}
+
 TEST_CASE("ProgressDisplay thread safety", "[progress]") {
     constexpr uint32_t total = 100;
     ProgressDisplay progress(total, "Skyrim");
@@ -77,16 +113,16 @@ TEST_CASE("ProgressDisplay thread safety", "[progress]") {
 
     for (int w = 0; w < num_workers; ++w) {
         workers.emplace_back([&progress, w, tasks_per_worker] {
-            auto tid = std::this_thread::get_id();
             for (int i = 0; i < tasks_per_worker; ++i) {
+                const std::string key = std::to_string(w * tasks_per_worker + i);
                 std::string name = "crash-w" + std::to_string(w) + "-" + std::to_string(i) + ".log";
-                progress.report_started(tid, name);
+                progress.report_started(key, name);
                 // Simulate brief work
                 std::this_thread::yield();
                 if (i % 10 == 9) {
-                    progress.report_error(tid);
+                    progress.report_error(key);
                 } else {
-                    progress.report_finished(tid);
+                    progress.report_finished(key);
                 }
             }
         });
@@ -108,11 +144,10 @@ TEST_CASE("ProgressDisplay render and finish", "[progress]") {
     // We just verify they don't crash -- output validation
     // is handled by the PowerShell integration tests.
     ProgressDisplay progress(3, "Fallout4");
-    auto tid = std::this_thread::get_id();
 
-    progress.report_started(tid, "crash-01.log");
+    progress.report_started("0", "crash-01.log");
     progress.render();
-    progress.report_finished(tid);
+    progress.report_finished("0");
     progress.render();
     progress.finish();
 

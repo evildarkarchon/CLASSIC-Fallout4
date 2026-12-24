@@ -365,7 +365,7 @@ void PapyrusMonitorTests::mainwindow_rekeys_and_stops_on_signal_hub_settings_cha
     QCOMPARE(labelText(dialog, QStringLiteral("lblPapyrusErrors")), QStringLiteral("1"));
 
     // Change resolved path to explicit Papyrus Log Path B and emit settingsChanged twice
-    // (mirroring MainWindow::onShowSettings). Counters reset and monitor re-keys cleanly onto B.
+    // to verify repeated reload idempotency. Counters reset and monitor re-keys cleanly onto B.
     writeSettingsYaml(installRoot.path(), docsRoot.path(), logPathB);
     emit SignalHub::instance().settingsChanged();
     emit SignalHub::instance().settingsChanged();

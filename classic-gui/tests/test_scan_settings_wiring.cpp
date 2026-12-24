@@ -65,6 +65,10 @@ private slots:
     void gui_consumes_pre_projected_status_line_and_headline_without_html_stripping();
     /// Verifies SettingsDialog sources limits, options, and path absoluteness from core without dead AE aliases.
     void settings_dialog_sources_limits_options_and_path_absoluteness_from_core();
+    /// Verifies retired SignalHub dependencies, dead controller signals/getters, and no-op Results slot stay gone.
+    void controllers_and_dialogs_retire_dead_signalhub_and_unused_seams();
+    /// Verifies GameFilesController error path reaps its worker and MainWindow cancels scans before thread teardown.
+    void controllers_and_mainwindow_reap_oneshot_workers_and_cancel_on_teardown();
 };
 
 void ScanSettingsWiringTests::mainwindow_sources_initial_policy_from_rust_defaults()
@@ -76,7 +80,7 @@ void ScanSettingsWiringTests::mainwindow_sources_initial_policy_from_rust_defaul
 
     const QString sourceText = QString::fromUtf8(file.readAll());
     const QRegularExpression loadRegex(QStringLiteral(
-        R"(void MainWindow::loadSettings\(\)\s*\{\s*m_guiSettings = classic::gui::GuiUserSettings::publishedDefaults\(\);\s*m_updateCheckOnStartup = m_guiSettings\.update\.updateCheck;\s*m_autoSwitchToResultsAfterScan = m_guiSettings\.frontend\.autoSwitchAfterScan;)"));
+        R"(void MainWindow::loadInitialSettings\(\)\s*\{\s*m_guiSettings = classic::gui::GuiUserSettings::publishedDefaults\(\);\s*m_updateCheckOnStartup = m_guiSettings\.update\.updateCheck;\s*m_autoSwitchToResultsAfterScan = m_guiSettings\.frontend\.autoSwitchAfterScan;)"));
     QVERIFY2(loadRegex.match(sourceText).hasMatch(),
              "MainWindow should derive no-root policy from the Rust-owned published-default snapshot");
 }
@@ -271,19 +275,68 @@ void ScanSettingsWiringTests::mainwindow_preserves_legacy_settings_on_failed_mig
              qPrintable(QStringLiteral("Unable to read %1").arg(sourcePath)));
 
     const QString sourceText = QString::fromUtf8(file.readAll());
-    const qsizetype loadStart = sourceText.indexOf(QStringLiteral("void MainWindow::loadSettings()"));
-    const qsizetype loadEnd = sourceText.indexOf(QStringLiteral("\nvoid MainWindow::saveRememberedPath"), loadStart);
-    QVERIFY2(loadStart >= 0 && loadEnd > loadStart, "loadSettings should be readable as one function body");
-    const QString loadBody = sourceText.mid(loadStart, loadEnd - loadStart);
+    const qsizetype initialStart = sourceText.indexOf(QStringLiteral("void MainWindow::loadInitialSettings()"));
+    const qsizetype reloadStart = sourceText.indexOf(QStringLiteral("\nvoid MainWindow::reloadSettings()"), initialStart);
+    const qsizetype applyStart =
+        sourceText.indexOf(QStringLiteral("\nvoid MainWindow::applyLoadedSettings()"), reloadStart);
+    const qsizetype saveStart = sourceText.indexOf(QStringLiteral("\nvoid MainWindow::saveRememberedPath"), applyStart);
+    QVERIFY2(initialStart >= 0 && reloadStart > initialStart && applyStart > reloadStart && saveStart > applyStart,
+             "loadInitialSettings, reloadSettings, and applyLoadedSettings should be readable as distinct functions");
+    const QString initialBody = sourceText.mid(initialStart, reloadStart - initialStart);
+    const QString reloadBody = sourceText.mid(reloadStart, applyStart - reloadStart);
 
     // ADR-0016: The Rust core owns single-pass interactive startup (Silent Startup Migration
     // before Silent Startup Bootstrap, verified backup, and rollback), so MainWindow delegates
-    // to GuiUserSettings::prepareInteractiveStartup once without modal bootstrap prompts or
-    // redundant startup opens.
-    QCOMPARE(loadBody.count(QStringLiteral("GuiUserSettings::prepareInteractiveStartup")), 1);
-    QVERIFY2(!loadBody.contains(QStringLiteral("GameSetupUserSettings::open")) &&
-                 !loadBody.contains(QStringLiteral("GuiUserSettings::open")),
-             "MainWindow::loadSettings should not perform redundant startup open calls");
+    // to GuiUserSettings::prepareInteractiveStartup once at startup without modal bootstrap prompts
+    // or redundant startup opens, while post-startup reloads stay strictly read-only.
+    QCOMPARE(initialBody.count(QStringLiteral("GuiUserSettings::prepareInteractiveStartup")), 1);
+    QVERIFY2(!initialBody.contains(QStringLiteral("GameSetupUserSettings::open")) &&
+                 !initialBody.contains(QStringLiteral("GuiUserSettings::open")),
+             "MainWindow::loadInitialSettings should not perform redundant startup open calls");
+    QVERIFY2(initialBody.contains(QStringLiteral("applyLoadedSettings();")) &&
+                 initialBody.contains(QStringLiteral("restoreTabGeometry(initialTab);")),
+             "MainWindow::loadInitialSettings should apply settings and restore initial tab geometry");
+
+    QCOMPARE(reloadBody.count(QStringLiteral("GuiUserSettings::open")), 1);
+    QVERIFY2(!reloadBody.contains(QStringLiteral("prepareInteractiveStartup")),
+             "MainWindow::reloadSettings must stay strictly read-only and never re-run interactive startup");
+    QVERIFY2(!reloadBody.contains(QStringLiteral("restoreTabGeometry")),
+             "MainWindow::reloadSettings must preserve active window geometry");
+    QVERIFY2(reloadBody.contains(QStringLiteral("applyLoadedSettings();")) &&
+                 reloadBody.contains(QStringLiteral("presentDegradedUserSettings(this, m_guiSettings);")),
+             "MainWindow::reloadSettings should apply reloaded settings and warn once when degraded");
+
+    QVERIFY2(sourceText.contains(
+                 QStringLiteral("connect(m_signalHub, &SignalHub::settingsChanged, this, &MainWindow::reloadSettings);")),
+             "MainWindow::connectSignals should route SignalHub::settingsChanged to reloadSettings()");
+
+    const qsizetype showSettingsStart = sourceText.indexOf(QStringLiteral("void MainWindow::onShowSettings()"));
+    const qsizetype showSettingsEnd = sourceText.indexOf(QStringLiteral("\n}"), showSettingsStart);
+    QVERIFY2(showSettingsStart >= 0 && showSettingsEnd > showSettingsStart,
+             "onShowSettings should be readable as one function body");
+    const QString showSettingsBody = sourceText.mid(showSettingsStart, showSettingsEnd - showSettingsStart);
+    QCOMPARE(showSettingsBody.count(QStringLiteral("emit m_signalHub->settingsChanged();")), 1);
+    QVERIFY2(!showSettingsBody.contains(QStringLiteral("reloadSettings")) &&
+                 !showSettingsBody.contains(QStringLiteral("loadInitialSettings")) &&
+                 !showSettingsBody.contains(QStringLiteral("loadSettings")),
+             "MainWindow::onShowSettings must emit settingsChanged once without calling reload directly");
+
+    const qsizetype saveRememberedEnd = sourceText.indexOf(QStringLiteral("\nvoid MainWindow::initResultsReportDir"), saveStart);
+    QVERIFY2(saveRememberedEnd > saveStart, "saveRememberedPath should be readable as one function body");
+    const QString saveRememberedBody = sourceText.mid(saveStart, saveRememberedEnd - saveStart);
+    QVERIFY2(saveRememberedBody.contains(QStringLiteral("GuiUserSettings::open(m_dataRoot)")) &&
+                 !saveRememberedBody.contains(QStringLiteral("reloadSettings")),
+             "saveRememberedPath should retain its targeted read-only snapshot refresh without resetting focus");
+
+    const qsizetype papyrusToggleStart = sourceText.indexOf(QStringLiteral("void MainWindow::onTogglePapyrusMonitor()"));
+    const qsizetype papyrusToggleEnd =
+        sourceText.indexOf(QStringLiteral("\nvoid MainWindow::startPapyrusWorker"), papyrusToggleStart);
+    QVERIFY2(papyrusToggleStart >= 0 && papyrusToggleEnd > papyrusToggleStart,
+             "onTogglePapyrusMonitor should be readable as one function body");
+    const QString papyrusToggleBody = sourceText.mid(papyrusToggleStart, papyrusToggleEnd - papyrusToggleStart);
+    QVERIFY2(papyrusToggleBody.contains(QStringLiteral("GuiUserSettings::open(m_dataRoot)")),
+             "onTogglePapyrusMonitor should retain its fresh read-only GuiUserSettings::open lookup");
+
     QVERIFY2(!sourceText.contains(QStringLiteral("user_settings_migrate_if_required")),
              "MainWindow should use GuiUserSettings::prepareInteractiveStartup instead of standalone migration");
     QVERIFY2(!sourceText.contains(QStringLiteral("Create User Settings")),
@@ -374,13 +427,18 @@ void ScanSettingsWiringTests::mainwindow_handles_not_published_without_error_dia
              qPrintable(QStringLiteral("Unable to read %1").arg(sourcePath)));
 
     const QString sourceText = QString::fromUtf8(file.readAll());
-    const qsizetype branchStart = sourceText.indexOf(QStringLiteral("} else if (explicitCheck) {"));
+    const qsizetype fnStart = sourceText.indexOf(QStringLiteral("void MainWindow::checkForUpdates("));
+    const qsizetype fnEnd = sourceText.indexOf(QStringLiteral("\nvoid MainWindow::onTogglePapyrusMonitor()"), fnStart);
+    QVERIFY2(fnStart >= 0 && fnEnd > fnStart, "MainWindow::checkForUpdates() should be readable as one function body");
+    const QString fnBody = sourceText.mid(fnStart, fnEnd - fnStart);
+
+    const qsizetype branchStart = fnBody.indexOf(QStringLiteral("} else if (explicitCheck) {"));
     QVERIFY2(branchStart >= 0, "MainWindow should handle non-actionable outcomes only on explicitCheck");
 
-    const qsizetype branchEnd = sourceText.indexOf(QStringLiteral("m_threadManager->stopWorker"), branchStart);
-    QVERIFY2(branchEnd > branchStart, "non-actionable explicitCheck branch should terminate before worker cleanup");
+    const qsizetype branchEnd = fnBody.indexOf(QStringLiteral("});"), branchStart);
+    QVERIFY2(branchEnd > branchStart, "non-actionable explicitCheck branch should terminate cleanly inside completion handler");
 
-    const QString branch = sourceText.mid(branchStart, branchEnd - branchStart);
+    const QString branch = fnBody.mid(branchStart, branchEnd - branchStart);
     QVERIFY2(branch.contains(QStringLiteral("QMessageBox::information")),
              "explicit non-actionable checks (including not_published) should show an informational dialog");
     QVERIFY2(!branch.contains(QStringLiteral("QMessageBox::warning")),
@@ -1042,6 +1100,140 @@ void ScanSettingsWiringTests::settings_dialog_sources_limits_options_and_path_ab
              "SettingsDialog must not keep a hardcoded gameVersionStrings table");
     QVERIFY2(!source.contains(QStringLiteral("\"AE\"")),
              "SettingsDialog must not keep the dead AE read alias");
+}
+
+void ScanSettingsWiringTests::controllers_and_dialogs_retire_dead_signalhub_and_unused_seams()
+{
+    const auto readGuiFile = [](const QString& relativePath) -> QString {
+        const QString fullPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../") + relativePath;
+        QFile file(fullPath);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            return {};
+        }
+        return QString::fromUtf8(file.readAll());
+    };
+
+    const QString scanControllerHeader = readGuiFile(QStringLiteral("src/controllers/scancontroller.h"));
+    const QString scanControllerSource = readGuiFile(QStringLiteral("src/controllers/scancontroller.cpp"));
+    QVERIFY(!scanControllerHeader.isEmpty() && !scanControllerSource.isEmpty());
+    QVERIFY2(!scanControllerHeader.contains(QStringLiteral("isScanning")) &&
+                 !scanControllerSource.contains(QStringLiteral("isScanning")),
+             "ScanController must not retain dead isScanning() getter");
+    QVERIFY2(!scanControllerHeader.contains(QStringLiteral("scanStarted")) &&
+                 !scanControllerSource.contains(QStringLiteral("emit scanStarted();")),
+             "ScanController must not retain dead local scanStarted() signal");
+    QVERIFY2(!scanControllerHeader.contains(QStringLiteral("scanConcurrencySelected")) &&
+                 !scanControllerSource.contains(QStringLiteral("scanConcurrencySelected")),
+             "ScanController must not retain dead scanConcurrencySelected signal or relay");
+    QVERIFY2(!scanControllerSource.contains(QStringLiteral("&SignalHub::scanProgress")),
+             "ScanController must not relay progress to retired SignalHub::scanProgress");
+    QVERIFY2(scanControllerHeader.contains(QStringLiteral("void cancelScan();")),
+             "ScanController::cancelScan() must remain intact");
+
+    const QString gameFilesHeader = readGuiFile(QStringLiteral("src/controllers/gamefilescontroller.h"));
+    const QString gameFilesSource = readGuiFile(QStringLiteral("src/controllers/gamefilescontroller.cpp"));
+    QVERIFY(!gameFilesHeader.isEmpty() && !gameFilesSource.isEmpty());
+    QVERIFY2(!gameFilesHeader.contains(QStringLiteral("SignalHub")) &&
+                 !gameFilesSource.contains(QStringLiteral("SignalHub")) &&
+                 !gameFilesSource.contains(QStringLiteral("signalhub.h")),
+             "GameFilesController must not depend on SignalHub");
+    QVERIFY2(!gameFilesHeader.contains(QStringLiteral("isScanning")) &&
+                 !gameFilesSource.contains(QStringLiteral("isScanning")),
+             "GameFilesController must not retain dead isScanning() getter");
+    QVERIFY2(!gameFilesHeader.contains(QStringLiteral("scanStarted")) &&
+                 !gameFilesSource.contains(QStringLiteral("scanStarted")),
+             "GameFilesController must not retain dead scanStarted() signal");
+
+    const QString backupHeader = readGuiFile(QStringLiteral("src/controllers/backupcontroller.h"));
+    const QString backupSource = readGuiFile(QStringLiteral("src/controllers/backupcontroller.cpp"));
+    QVERIFY(!backupHeader.isEmpty() && !backupSource.isEmpty());
+    QVERIFY2(!backupHeader.contains(QStringLiteral("SignalHub")) &&
+                 !backupSource.contains(QStringLiteral("SignalHub")) &&
+                 !backupSource.contains(QStringLiteral("signalhub.h")),
+             "BackupController must not depend on SignalHub");
+
+    const QString settingsHeader = readGuiFile(QStringLiteral("src/app/settingsdialog.h"));
+    const QString settingsSource = readGuiFile(QStringLiteral("src/app/settingsdialog.cpp"));
+    QVERIFY(!settingsHeader.isEmpty() && !settingsSource.isEmpty());
+    QVERIFY2(!settingsHeader.contains(QStringLiteral("SignalHub")) &&
+                 !settingsSource.contains(QStringLiteral("SignalHub")) &&
+                 !settingsSource.contains(QStringLiteral("signalhub.h")),
+             "SettingsDialog must not depend on SignalHub");
+
+    const QString resultsHeader = readGuiFile(QStringLiteral("src/controllers/resultscontroller.h"));
+    const QString resultsSource = readGuiFile(QStringLiteral("src/controllers/resultscontroller.cpp"));
+    QVERIFY(!resultsHeader.isEmpty() && !resultsSource.isEmpty());
+    QVERIFY2(!resultsHeader.contains(QStringLiteral("onCopyAll")) &&
+                 !resultsSource.contains(QStringLiteral("onCopyAll")),
+             "ResultsController must not retain empty onCopyAll slot or connection");
+
+    const QString mainWindowHeader = readGuiFile(QStringLiteral("src/app/mainwindow.h"));
+    QVERIFY(!mainWindowHeader.isEmpty());
+    QVERIFY2(!mainWindowHeader.contains(QStringLiteral("FeatureContext")),
+             "MainWindow header must not retain dead FeatureContext forward declaration");
+}
+
+void ScanSettingsWiringTests::controllers_and_mainwindow_reap_oneshot_workers_and_cancel_on_teardown()
+{
+    const auto readGuiFile = [](const QString& relativePath) -> QString {
+        const QString fullPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../") + relativePath;
+        QFile file(fullPath);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            return {};
+        }
+        return QString::fromUtf8(file.readAll());
+    };
+
+    const QString gameFilesSource = readGuiFile(QStringLiteral("src/controllers/gamefilescontroller.cpp"));
+    QVERIFY(!gameFilesSource.isEmpty());
+    const qsizetype errorSlotStart = gameFilesSource.indexOf(QStringLiteral("void GameFilesController::onWorkerError("));
+    QVERIFY2(errorSlotStart >= 0, "GameFilesController::onWorkerError must exist");
+    const QString errorSlotBody = gameFilesSource.mid(errorSlotStart);
+    const qsizetype stopPos = errorSlotBody.indexOf(QStringLiteral("m_threadManager->stopWorker(QStringLiteral(\"game_files_scan\"))"));
+    const qsizetype emitPos = errorSlotBody.indexOf(QStringLiteral("emit scanError("));
+    QVERIFY2(stopPos >= 0 && emitPos > stopPos,
+             "GameFilesController::onWorkerError must reap game_files_scan before emitting scanError");
+
+    const QString mainWindowSource = readGuiFile(QStringLiteral("src/app/mainwindow.cpp"));
+    QVERIFY(!mainWindowSource.isEmpty());
+    const qsizetype dtorStart = mainWindowSource.indexOf(QStringLiteral("MainWindow::~MainWindow()"));
+    const qsizetype dtorEnd = mainWindowSource.indexOf(QStringLiteral("\nvoid MainWindow::initializeControllers()"), dtorStart);
+    QVERIFY2(dtorStart >= 0 && dtorEnd > dtorStart, "MainWindow::~MainWindow() should be readable as one function body");
+    const QString dtorBody = mainWindowSource.mid(dtorStart, dtorEnd - dtorStart);
+    const qsizetype cancelPos = dtorBody.indexOf(QStringLiteral("m_scanController->cancelScan()"));
+    const qsizetype stopAllPos = dtorBody.indexOf(QStringLiteral("m_threadManager->stopAll()"));
+    QVERIFY2(cancelPos >= 0 && stopAllPos > cancelPos,
+             "MainWindow::~MainWindow() must call m_scanController->cancelScan() before m_threadManager->stopAll()");
+
+    const QString scanControllerSource = readGuiFile(QStringLiteral("src/controllers/scancontroller.cpp"));
+    QVERIFY(!scanControllerSource.isEmpty());
+    QVERIFY2(!scanControllerSource.contains(QStringLiteral("BlockingQueuedConnection")),
+             "ScanController must use an abortable wait gate instead of BlockingQueuedConnection");
+
+    const qsizetype updateStart = mainWindowSource.indexOf(QStringLiteral("void MainWindow::checkForUpdates("));
+    const qsizetype updateEnd =
+        mainWindowSource.indexOf(QStringLiteral("\nvoid MainWindow::onTogglePapyrusMonitor()"), updateStart);
+    QVERIFY2(updateStart >= 0 && updateEnd > updateStart,
+             "MainWindow::checkForUpdates() should be readable as one function body");
+    const QString updateBody = mainWindowSource.mid(updateStart, updateEnd - updateStart);
+
+    const qsizetype completionStart = updateBody.indexOf(QStringLiteral("&UpdateWorker::updateCheckCompleted"));
+    const qsizetype startedConnectPos = updateBody.indexOf(QStringLiteral("&QThread::started"), completionStart);
+    QVERIFY2(completionStart >= 0 && startedConnectPos > completionStart,
+             "MainWindow::checkForUpdates() should wire updateCheckCompleted before QThread::started");
+
+    const QString completionHandler = updateBody.mid(completionStart, startedConnectPos - completionStart);
+    const qsizetype updateStopPos =
+        completionHandler.indexOf(QStringLiteral("m_threadManager->stopWorker(QStringLiteral(\"updateCheck\"))"));
+    const qsizetype firstDialogPos = completionHandler.indexOf(QStringLiteral("QMessageBox::"));
+    QVERIFY2(updateStopPos >= 0 && firstDialogPos > updateStopPos,
+             "MainWindow::checkForUpdates() must reap updateCheck immediately on completion before any modal QMessageBox");
+
+    const QString startedHandler = updateBody.mid(startedConnectPos);
+    const qsizetype checkCallPos = startedHandler.indexOf(QStringLiteral("worker->checkForUpdates(currentVersion);"));
+    const qsizetype quitCallPos = startedHandler.indexOf(QStringLiteral("thread->quit();"));
+    QVERIFY2(checkCallPos >= 0 && quitCallPos > checkCallPos,
+             "MainWindow::checkForUpdates() QThread::started lambda must call thread->quit() immediately after checkForUpdates()");
 }
 
 #include "test_suite_registry.h"
