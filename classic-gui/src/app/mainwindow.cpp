@@ -198,7 +198,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& dataRootOverride, bool ru
     setAcceptDrops(true);
     setupUi();
     loadStylesheet();
-    loadSettings();
+    loadInitialSettings();
     initializeControllers();
     connectSignals();
     if (runStartup) {
@@ -647,8 +647,8 @@ void MainWindow::connectSignals()
     // Settings button
     connect(m_btnSettings, &QPushButton::clicked, this, &MainWindow::onShowSettings);
 
-    // Re-read settings when they change (e.g. from SettingsDialog)
-    connect(m_signalHub, &SignalHub::settingsChanged, this, &MainWindow::loadSettings);
+    // Re-read settings read-only when they change (e.g. from SettingsDialog)
+    connect(m_signalHub, &SignalHub::settingsChanged, this, &MainWindow::reloadSettings);
 
     // GameFilesController → MainWindow
     connect(m_gameFilesController, &GameFilesController::scanProgress, this, &MainWindow::onScanProgress);
@@ -714,7 +714,7 @@ void MainWindow::connectSignals()
 
 // ── Settings persistence ───────────────────────────────────────────
 
-void MainWindow::loadSettings()
+void MainWindow::loadInitialSettings()
 {
     m_guiSettings = classic::gui::GuiUserSettings::publishedDefaults();
     m_updateCheckOnStartup = m_guiSettings.update.updateCheck;
@@ -723,7 +723,7 @@ void MainWindow::loadSettings()
     m_dataRoot = m_dataRootOverride.isEmpty() ? findDataRoot() : m_dataRootOverride;
     if (m_dataRoot.isEmpty()) {
         m_dataDir = QString();
-        syncPapyrusMonitorWithSettings();
+        applyLoadedSettings();
         return;
     }
     m_dataDir = m_dataRoot + QStringLiteral("/CLASSIC Data");
@@ -732,16 +732,7 @@ void MainWindow::loadSettings()
         auto startup = classic::gui::GuiUserSettings::prepareInteractiveStartup(m_dataRoot);
         logInteractiveStartupOutcomes(startup);
         m_guiSettings = std::move(startup.snapshot);
-        m_updateCheckOnStartup = m_guiSettings.update.updateCheck;
-        m_autoSwitchToResultsAfterScan = m_guiSettings.frontend.autoSwitchAfterScan;
-        m_editStagingFolder->setText(m_guiSettings.gameSetup.modsRoot.value_or(QString{}));
-        m_editCustomFolder->setText(m_guiSettings.scan.customScanInput.value_or(QString{}));
-        if (m_guiSettings.gameSetup.gameRoot.has_value() && m_backupController) {
-            m_backupController->setGameRoot(*m_guiSettings.gameSetup.gameRoot);
-        }
-        if (m_resultsController) {
-            m_resultsController->setAutoSwitchToResults(m_autoSwitchToResultsAfterScan);
-        }
+        applyLoadedSettings();
         presentDegradedUserSettings(this, m_guiSettings);
     } catch (const std::exception& e) {
         setStatusMessage(QStringLiteral("Settings load failed: ") + QString::fromUtf8(e.what()));
@@ -754,13 +745,47 @@ void MainWindow::loadSettings()
     restoreTabGeometry(initialTab);
     m_lastTabIndex = initialTab;
     m_geometryInitialized = true;
+}
 
-    // Keep results directory watching in sync when settings are reloaded
-    // (e.g. after Settings dialog changes).
+void MainWindow::reloadSettings()
+{
+    m_dataRoot = m_dataRootOverride.isEmpty() ? findDataRoot() : m_dataRootOverride;
+    if (m_dataRoot.isEmpty()) {
+        m_dataDir = QString();
+        m_guiSettings = classic::gui::GuiUserSettings::publishedDefaults();
+        applyLoadedSettings();
+        return;
+    }
+    m_dataDir = m_dataRoot + QStringLiteral("/CLASSIC Data");
+
+    try {
+        m_guiSettings = classic::gui::GuiUserSettings::open(m_dataRoot);
+        applyLoadedSettings();
+        presentDegradedUserSettings(this, m_guiSettings);
+    } catch (const std::exception& e) {
+        setStatusMessage(QStringLiteral("Settings load failed: ") + QString::fromUtf8(e.what()));
+    } catch (...) {
+        setStatusMessage(QStringLiteral("Settings load failed: unknown error"));
+    }
+}
+
+void MainWindow::applyLoadedSettings()
+{
+    m_updateCheckOnStartup = m_guiSettings.update.updateCheck;
+    m_autoSwitchToResultsAfterScan = m_guiSettings.frontend.autoSwitchAfterScan;
+    if (m_editStagingFolder) {
+        m_editStagingFolder->setText(m_guiSettings.gameSetup.modsRoot.value_or(QString{}));
+    }
+    if (m_editCustomFolder) {
+        m_editCustomFolder->setText(m_guiSettings.scan.customScanInput.value_or(QString{}));
+    }
+    if (m_backupController) {
+        m_backupController->setGameRoot(m_guiSettings.gameSetup.gameRoot.value_or(QString{}));
+    }
     if (m_resultsController) {
+        m_resultsController->setAutoSwitchToResults(m_autoSwitchToResultsAfterScan);
         initResultsReportDir();
     }
-
     syncPapyrusMonitorWithSettings();
 }
 
@@ -901,16 +926,9 @@ void MainWindow::checkFirstRunPaths()
         const auto outcome =
             classic::gui::GuiUserSettings::commit(m_dataRoot, classic::toQString(plan.base_revision), changes);
         if (outcome.status == QStringLiteral("committed")) {
-            // Accepted startup paths must immediately feed later scan launches and remembered-path
-            // actions from the exact revision Rust published, not the pre-intake startup snapshot.
-            m_guiSettings = classic::gui::GuiUserSettings::open(m_dataRoot);
-            if (m_backupController) {
-                const QString committedGameRoot =
-                    m_guiSettings.gameSetup.gameRoot.value_or(classic::toQString(normalized.game_root));
-                if (!committedGameRoot.isEmpty()) {
-                    m_backupController->setGameRoot(committedGameRoot);
-                }
-            }
+            // Accepted startup paths must immediately refresh the same-session snapshot and
+            // all downstream consumers from the exact revision Rust published.
+            reloadSettings();
             return;
         }
 
@@ -1360,7 +1378,6 @@ void MainWindow::onShowSettings()
 {
     SettingsDialog dlg(m_dataRoot, this);
     if (dlg.exec() == QDialog::Accepted) {
-        loadSettings();
         emit m_signalHub->settingsChanged();
     }
 }
