@@ -65,6 +65,8 @@ private slots:
     void gui_consumes_pre_projected_status_line_and_headline_without_html_stripping();
     /// Verifies SettingsDialog sources limits, options, and path absoluteness from core without dead AE aliases.
     void settings_dialog_sources_limits_options_and_path_absoluteness_from_core();
+    /// Verifies retired SignalHub dependencies, dead controller signals/getters, and no-op Results slot stay gone.
+    void controllers_and_dialogs_retire_dead_signalhub_and_unused_seams();
 };
 
 void ScanSettingsWiringTests::mainwindow_sources_initial_policy_from_rust_defaults()
@@ -1042,6 +1044,77 @@ void ScanSettingsWiringTests::settings_dialog_sources_limits_options_and_path_ab
              "SettingsDialog must not keep a hardcoded gameVersionStrings table");
     QVERIFY2(!source.contains(QStringLiteral("\"AE\"")),
              "SettingsDialog must not keep the dead AE read alias");
+}
+
+void ScanSettingsWiringTests::controllers_and_dialogs_retire_dead_signalhub_and_unused_seams()
+{
+    const auto readGuiFile = [](const QString& relativePath) -> QString {
+        const QString fullPath = QStringLiteral(QT_TESTCASE_SOURCEDIR "/../") + relativePath;
+        QFile file(fullPath);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            return {};
+        }
+        return QString::fromUtf8(file.readAll());
+    };
+
+    const QString scanControllerHeader = readGuiFile(QStringLiteral("src/controllers/scancontroller.h"));
+    const QString scanControllerSource = readGuiFile(QStringLiteral("src/controllers/scancontroller.cpp"));
+    QVERIFY(!scanControllerHeader.isEmpty() && !scanControllerSource.isEmpty());
+    QVERIFY2(!scanControllerHeader.contains(QStringLiteral("isScanning")) &&
+                 !scanControllerSource.contains(QStringLiteral("isScanning")),
+             "ScanController must not retain dead isScanning() getter");
+    QVERIFY2(!scanControllerHeader.contains(QStringLiteral("scanStarted")) &&
+                 !scanControllerSource.contains(QStringLiteral("emit scanStarted();")),
+             "ScanController must not retain dead local scanStarted() signal");
+    QVERIFY2(!scanControllerHeader.contains(QStringLiteral("scanConcurrencySelected")) &&
+                 !scanControllerSource.contains(QStringLiteral("scanConcurrencySelected")),
+             "ScanController must not retain dead scanConcurrencySelected signal or relay");
+    QVERIFY2(!scanControllerSource.contains(QStringLiteral("&SignalHub::scanProgress")),
+             "ScanController must not relay progress to retired SignalHub::scanProgress");
+    QVERIFY2(scanControllerHeader.contains(QStringLiteral("void cancelScan();")),
+             "ScanController::cancelScan() must remain intact");
+
+    const QString gameFilesHeader = readGuiFile(QStringLiteral("src/controllers/gamefilescontroller.h"));
+    const QString gameFilesSource = readGuiFile(QStringLiteral("src/controllers/gamefilescontroller.cpp"));
+    QVERIFY(!gameFilesHeader.isEmpty() && !gameFilesSource.isEmpty());
+    QVERIFY2(!gameFilesHeader.contains(QStringLiteral("SignalHub")) &&
+                 !gameFilesSource.contains(QStringLiteral("SignalHub")) &&
+                 !gameFilesSource.contains(QStringLiteral("signalhub.h")),
+             "GameFilesController must not depend on SignalHub");
+    QVERIFY2(!gameFilesHeader.contains(QStringLiteral("isScanning")) &&
+                 !gameFilesSource.contains(QStringLiteral("isScanning")),
+             "GameFilesController must not retain dead isScanning() getter");
+    QVERIFY2(!gameFilesHeader.contains(QStringLiteral("scanStarted")) &&
+                 !gameFilesSource.contains(QStringLiteral("scanStarted")),
+             "GameFilesController must not retain dead scanStarted() signal");
+
+    const QString backupHeader = readGuiFile(QStringLiteral("src/controllers/backupcontroller.h"));
+    const QString backupSource = readGuiFile(QStringLiteral("src/controllers/backupcontroller.cpp"));
+    QVERIFY(!backupHeader.isEmpty() && !backupSource.isEmpty());
+    QVERIFY2(!backupHeader.contains(QStringLiteral("SignalHub")) &&
+                 !backupSource.contains(QStringLiteral("SignalHub")) &&
+                 !backupSource.contains(QStringLiteral("signalhub.h")),
+             "BackupController must not depend on SignalHub");
+
+    const QString settingsHeader = readGuiFile(QStringLiteral("src/app/settingsdialog.h"));
+    const QString settingsSource = readGuiFile(QStringLiteral("src/app/settingsdialog.cpp"));
+    QVERIFY(!settingsHeader.isEmpty() && !settingsSource.isEmpty());
+    QVERIFY2(!settingsHeader.contains(QStringLiteral("SignalHub")) &&
+                 !settingsSource.contains(QStringLiteral("SignalHub")) &&
+                 !settingsSource.contains(QStringLiteral("signalhub.h")),
+             "SettingsDialog must not depend on SignalHub");
+
+    const QString resultsHeader = readGuiFile(QStringLiteral("src/controllers/resultscontroller.h"));
+    const QString resultsSource = readGuiFile(QStringLiteral("src/controllers/resultscontroller.cpp"));
+    QVERIFY(!resultsHeader.isEmpty() && !resultsSource.isEmpty());
+    QVERIFY2(!resultsHeader.contains(QStringLiteral("onCopyAll")) &&
+                 !resultsSource.contains(QStringLiteral("onCopyAll")),
+             "ResultsController must not retain empty onCopyAll slot or connection");
+
+    const QString mainWindowHeader = readGuiFile(QStringLiteral("src/app/mainwindow.h"));
+    QVERIFY(!mainWindowHeader.isEmpty());
+    QVERIFY2(!mainWindowHeader.contains(QStringLiteral("FeatureContext")),
+             "MainWindow header must not retain dead FeatureContext forward declaration");
 }
 
 #include "test_suite_registry.h"

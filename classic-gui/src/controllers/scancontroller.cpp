@@ -73,7 +73,6 @@ void ScanController::startScan(const QString& installationRoot, const QStringLis
     }
 
     m_scanning = true;
-    emit scanStarted();
     if (m_signalHub) {
         emit m_signalHub->scanStarted();
     }
@@ -98,7 +97,6 @@ void ScanController::startScan(const QString& installationRoot, const QStringLis
             emit scanReportDirectoriesResolved(reportDirectories);
         },
         Qt::BlockingQueuedConnection);
-    connect(worker, &ScanWorker::effectiveConcurrencySelected, this, &ScanController::scanConcurrencySelected);
     connect(worker, &ScanWorker::reportDirectoriesResolved, this, &ScanController::scanReportDirectoriesResolved);
     connect(worker, &ScanWorker::installedYamlDataResolved, this, &ScanController::scanInstalledYamlDataResolved);
     connect(worker, &ScanWorker::logScanned, this, &ScanController::scanLogScanned);
@@ -106,11 +104,6 @@ void ScanController::startScan(const QString& installationRoot, const QStringLis
     connect(worker, &ScanWorker::noLogsFound, this, &ScanController::onWorkerNoLogsFound);
     connect(worker, &ScanWorker::cancelled, this, &ScanController::onWorkerCancelled);
     connect(worker, &ScanWorker::error, this, &ScanController::onWorkerError);
-
-    // Relay progress to SignalHub
-    if (m_signalHub) {
-        connect(worker, &ScanWorker::progress, m_signalHub, &SignalHub::scanProgress);
-    }
 
     // Start the worker thread and invoke doScan once the thread is running
     connect(thread, &QThread::started, worker,
@@ -124,11 +117,6 @@ void ScanController::cancelScan()
     if (m_scanning && m_currentWorker) {
         m_currentWorker->requestCancel();
     }
-}
-
-bool ScanController::isScanning() const
-{
-    return m_scanning;
 }
 
 void ScanController::onWorkerFinished(int total, int success, int errors, const QString& headline)

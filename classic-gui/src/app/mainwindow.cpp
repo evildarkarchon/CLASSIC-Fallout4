@@ -225,9 +225,8 @@ void MainWindow::initializeControllers()
         [this](const classic::gui::ScanRunLocalIgnoreRecoveryPresentation& recovery) {
             return classic::gui::promptLocalIgnoreRecoveryChoice(this, recovery);
         });
-    m_gameFilesController = new GameFilesController(m_signalHub, m_threadManager, this);
-    m_backupController =
-        new BackupController(m_guiSettings.gameSetup.gameRoot.value_or(QString()), m_signalHub, this);
+    m_gameFilesController = new GameFilesController(m_threadManager, this);
+    m_backupController = new BackupController(m_guiSettings.gameSetup.gameRoot.value_or(QString()), this);
     m_resultsController =
         new ResultsController(m_signalHub, m_tabWidget, m_reportList, m_markdownViewer, m_reportMetadata, this);
     m_resultsController->setAutoSwitchToResults(m_autoSwitchToResultsAfterScan);
@@ -1359,7 +1358,7 @@ void MainWindow::onScanInstalledYamlDataResolved(
 
 void MainWindow::onShowSettings()
 {
-    SettingsDialog dlg(m_dataRoot, m_signalHub, this);
+    SettingsDialog dlg(m_dataRoot, this);
     if (dlg.exec() == QDialog::Accepted) {
         loadSettings();
         emit m_signalHub->settingsChanged();

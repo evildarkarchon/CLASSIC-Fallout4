@@ -1,14 +1,12 @@
 #include "backupcontroller.h"
 #include "core/rust_qt_bridge.h"
-#include "core/signalhub.h"
 
 #include "classic_cxx_bridge/files.h"
 #include "rust/cxx.h"
 
-BackupController::BackupController(const QString& gameRoot, SignalHub* signalHub, QObject* parent)
+BackupController::BackupController(const QString& gameRoot, QObject* parent)
     : QObject(parent)
     , m_gameRoot(gameRoot)
-    , m_signalHub(signalHub)
 {
 }
 

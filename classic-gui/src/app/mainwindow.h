@@ -27,7 +27,6 @@ class GameFilesController;
 class BackupController;
 class ResultsController;
 class ThreadManager;
-struct FeatureContext;
 class ReportListWidget;
 class MarkdownViewer;
 class ReportMetadataWidget;

@@ -27,7 +27,6 @@ public:
     /// itself; the GUI resolves none of them for a Crash Log Scan.
     void startScan(const QString& installationRoot, const QStringList& targetedInputs = {});
     void cancelScan();
-    bool isScanning() const;
 
     /// Builds the prompt handed to a ScanWorker so a paused recovery is decided on the GUI thread.
     ///
@@ -39,9 +38,7 @@ public:
     [[nodiscard]] classic::gui::ScanRunLocalIgnoreRecoveryPrompt makeLocalIgnoreRecoveryPrompt();
 
 signals:
-    void scanStarted();
     void scanDiscovered(int totalLogs);
-    void scanConcurrencySelected(int concurrency);
     void scanLogScanned(int index, bool success, const QString& logPath);
     /// Relays a completed run's counts together with Rust's pre-projected single-row headline.
     void scanFinished(int total, int success, int errors, const QString& headline);

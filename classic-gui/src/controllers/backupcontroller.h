@@ -3,8 +3,6 @@
 #include <QObject>
 #include <QString>
 
-class SignalHub;
-
 /// Controller for game-target file backup, restore, and remove operations.
 ///
 /// Thin Qt wrapper over the stateless `classic::files::*_game_backup` bridge
@@ -18,9 +16,8 @@ class BackupController : public QObject {
 public:
     /// Create a backup controller for the given game root directory.
     /// @param gameRoot Root directory of the game installation.
-    /// @param signalHub Optional SignalHub for global event routing.
     /// @param parent Qt parent object.
-    explicit BackupController(const QString& gameRoot, SignalHub* signalHub = nullptr, QObject* parent = nullptr);
+    explicit BackupController(const QString& gameRoot, QObject* parent = nullptr);
 
     /// @return The game root path this controller was initialized with.
     QString gameRoot() const;
@@ -47,5 +44,4 @@ signals:
 
 private:
     QString m_gameRoot;
-    SignalHub* m_signalHub = nullptr;
 };
