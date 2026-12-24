@@ -427,13 +427,18 @@ void ScanSettingsWiringTests::mainwindow_handles_not_published_without_error_dia
              qPrintable(QStringLiteral("Unable to read %1").arg(sourcePath)));
 
     const QString sourceText = QString::fromUtf8(file.readAll());
-    const qsizetype branchStart = sourceText.indexOf(QStringLiteral("} else if (explicitCheck) {"));
+    const qsizetype fnStart = sourceText.indexOf(QStringLiteral("void MainWindow::checkForUpdates("));
+    const qsizetype fnEnd = sourceText.indexOf(QStringLiteral("\nvoid MainWindow::onTogglePapyrusMonitor()"), fnStart);
+    QVERIFY2(fnStart >= 0 && fnEnd > fnStart, "MainWindow::checkForUpdates() should be readable as one function body");
+    const QString fnBody = sourceText.mid(fnStart, fnEnd - fnStart);
+
+    const qsizetype branchStart = fnBody.indexOf(QStringLiteral("} else if (explicitCheck) {"));
     QVERIFY2(branchStart >= 0, "MainWindow should handle non-actionable outcomes only on explicitCheck");
 
-    const qsizetype branchEnd = sourceText.indexOf(QStringLiteral("m_threadManager->stopWorker"), branchStart);
-    QVERIFY2(branchEnd > branchStart, "non-actionable explicitCheck branch should terminate before worker cleanup");
+    const qsizetype branchEnd = fnBody.indexOf(QStringLiteral("});"), branchStart);
+    QVERIFY2(branchEnd > branchStart, "non-actionable explicitCheck branch should terminate cleanly inside completion handler");
 
-    const QString branch = sourceText.mid(branchStart, branchEnd - branchStart);
+    const QString branch = fnBody.mid(branchStart, branchEnd - branchStart);
     QVERIFY2(branch.contains(QStringLiteral("QMessageBox::information")),
              "explicit non-actionable checks (including not_published) should show an informational dialog");
     QVERIFY2(!branch.contains(QStringLiteral("QMessageBox::warning")),
@@ -1199,6 +1204,36 @@ void ScanSettingsWiringTests::controllers_and_mainwindow_reap_oneshot_workers_an
     const qsizetype stopAllPos = dtorBody.indexOf(QStringLiteral("m_threadManager->stopAll()"));
     QVERIFY2(cancelPos >= 0 && stopAllPos > cancelPos,
              "MainWindow::~MainWindow() must call m_scanController->cancelScan() before m_threadManager->stopAll()");
+
+    const QString scanControllerSource = readGuiFile(QStringLiteral("src/controllers/scancontroller.cpp"));
+    QVERIFY(!scanControllerSource.isEmpty());
+    QVERIFY2(!scanControllerSource.contains(QStringLiteral("BlockingQueuedConnection")),
+             "ScanController must use an abortable wait gate instead of BlockingQueuedConnection");
+
+    const qsizetype updateStart = mainWindowSource.indexOf(QStringLiteral("void MainWindow::checkForUpdates("));
+    const qsizetype updateEnd =
+        mainWindowSource.indexOf(QStringLiteral("\nvoid MainWindow::onTogglePapyrusMonitor()"), updateStart);
+    QVERIFY2(updateStart >= 0 && updateEnd > updateStart,
+             "MainWindow::checkForUpdates() should be readable as one function body");
+    const QString updateBody = mainWindowSource.mid(updateStart, updateEnd - updateStart);
+
+    const qsizetype completionStart = updateBody.indexOf(QStringLiteral("&UpdateWorker::updateCheckCompleted"));
+    const qsizetype startedConnectPos = updateBody.indexOf(QStringLiteral("&QThread::started"), completionStart);
+    QVERIFY2(completionStart >= 0 && startedConnectPos > completionStart,
+             "MainWindow::checkForUpdates() should wire updateCheckCompleted before QThread::started");
+
+    const QString completionHandler = updateBody.mid(completionStart, startedConnectPos - completionStart);
+    const qsizetype updateStopPos =
+        completionHandler.indexOf(QStringLiteral("m_threadManager->stopWorker(QStringLiteral(\"updateCheck\"))"));
+    const qsizetype firstDialogPos = completionHandler.indexOf(QStringLiteral("QMessageBox::"));
+    QVERIFY2(updateStopPos >= 0 && firstDialogPos > updateStopPos,
+             "MainWindow::checkForUpdates() must reap updateCheck immediately on completion before any modal QMessageBox");
+
+    const QString startedHandler = updateBody.mid(startedConnectPos);
+    const qsizetype checkCallPos = startedHandler.indexOf(QStringLiteral("worker->checkForUpdates(currentVersion);"));
+    const qsizetype quitCallPos = startedHandler.indexOf(QStringLiteral("thread->quit();"));
+    QVERIFY2(checkCallPos >= 0 && quitCallPos > checkCallPos,
+             "MainWindow::checkForUpdates() QThread::started lambda must call thread->quit() immediately after checkForUpdates()");
 }
 
 #include "test_suite_registry.h"

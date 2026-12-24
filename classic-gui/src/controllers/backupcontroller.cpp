@@ -5,31 +5,13 @@
 
 namespace {
 
-QString backupTargetDisplayName(const QString& backupType)
-{
-    const QString normalized = backupType.trimmed().toLower();
-    if (normalized == QStringLiteral("xse")) {
-        return QStringLiteral("Script Extender (XSE)");
-    }
-    if (normalized == QStringLiteral("reshade")) {
-        return QStringLiteral("ReShade");
-    }
-    if (normalized == QStringLiteral("vulkan")) {
-        return QStringLiteral("Vulkan");
-    }
-    if (normalized == QStringLiteral("enb")) {
-        return QStringLiteral("ENB");
-    }
-    return backupType.trimmed();
-}
-
 QString formatOperationStartedMessage(BackupWorker::Operation operation, const QString& backupType)
 {
-    const QString target = backupTargetDisplayName(backupType);
+    const QString target = BackupController::targetDisplayName(backupType);
     switch (operation) {
     case BackupWorker::Operation::Create:
-        return target.isEmpty() ? QStringLiteral("Backing up files...")
-                                : QStringLiteral("Backing up %1...").arg(target);
+        return target.isEmpty() ? QStringLiteral("Creating backup...")
+                                : QStringLiteral("Creating %1 backup...").arg(target);
     case BackupWorker::Operation::Restore:
         return target.isEmpty() ? QStringLiteral("Restoring backup...")
                                 : QStringLiteral("Restoring %1 backup...").arg(target);
@@ -41,6 +23,17 @@ QString formatOperationStartedMessage(BackupWorker::Operation operation, const Q
 }
 
 } // namespace
+
+QString BackupController::targetDisplayName(const QString& backupType)
+{
+    const QString normalized = backupType.trimmed().toLower();
+    for (const auto& target : kBackupTargets) {
+        if (normalized == QLatin1String(target.id)) {
+            return QString::fromLatin1(target.displayName);
+        }
+    }
+    return backupType.trimmed();
+}
 
 BackupController::BackupController(ThreadManager* threadManager, QObject* parent)
     : QObject(parent)
@@ -89,20 +82,22 @@ void BackupController::startOperation(BackupWorker::Operation operation, const Q
     m_threadManager->startWorker(QStringLiteral("backup_operation"), thread, worker);
 }
 
-void BackupController::onWorkerCompleted(const QString& message)
+void BackupController::finishOperation()
 {
     m_busy = false;
     if (m_threadManager) {
         m_threadManager->stopWorker(QStringLiteral("backup_operation"));
     }
+}
+
+void BackupController::onWorkerCompleted(const QString& message)
+{
+    finishOperation();
     emit operationCompleted(message);
 }
 
 void BackupController::onWorkerError(const QString& error)
 {
-    m_busy = false;
-    if (m_threadManager) {
-        m_threadManager->stopWorker(QStringLiteral("backup_operation"));
-    }
+    finishOperation();
     emit operationError(error);
 }

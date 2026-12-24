@@ -174,7 +174,7 @@ void ScanWorker::doScan(const QString& installationRoot, const QStringList& targ
                 // Rendering happens here rather than in the dialog because the bridged envelope
                 // cannot cross the hop to the GUI thread: `presentScanRunExecution` above has already
                 // turned it into copyable Qt values carrying no `rust::Box`, which is what makes the
-                // `Qt::BlockingQueuedConnection` in `makeLocalIgnoreRecoveryPrompt` legal.
+                // queued cross-thread dispatch in `makeLocalIgnoreRecoveryPrompt` legal.
                 //
                 // A worker with no prompt is a non-interactive caller; it falls through with no
                 // decision, which refuses to choose for the user exactly as a dismissed dialog does.

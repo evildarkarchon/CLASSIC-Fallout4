@@ -527,10 +527,10 @@ void MainWindow::setupFileBackupTab()
     };
 
     // ── 4 Backup sections ─────────────────────────────────────────
-    mainLayout->addWidget(createBackupSection(QStringLiteral("Script Extender (XSE)"), QStringLiteral("xse")));
-    mainLayout->addWidget(createBackupSection(QStringLiteral("ReShade"), QStringLiteral("reshade")));
-    mainLayout->addWidget(createBackupSection(QStringLiteral("Vulkan"), QStringLiteral("vulkan")));
-    mainLayout->addWidget(createBackupSection(QStringLiteral("ENB"), QStringLiteral("enb")));
+    for (const auto& target : BackupController::kBackupTargets) {
+        mainLayout->addWidget(
+            createBackupSection(QString::fromLatin1(target.displayName), QString::fromLatin1(target.id)));
+    }
 
     // ── Spacer ────────────────────────────────────────────────────
     mainLayout->addStretch();
@@ -1608,6 +1608,12 @@ void MainWindow::checkForUpdates(bool explicitCheck)
     // when actionable.
     connect(worker, &UpdateWorker::updateCheckCompleted, this,
             [this, explicitCheck](const AppUpdateDisplayResult& result) {
+                // Reap the one-shot worker thread immediately on completion before any modal
+                // QMessageBox dialogs execute.
+                if (m_threadManager) {
+                    m_threadManager->stopWorker(QStringLiteral("updateCheck"));
+                }
+
                 if (explicitCheck) {
                     m_btnCheckUpdates->setEnabled(true);
                     m_btnCheckUpdates->setText(QStringLiteral("CHECK UPDATES"));
@@ -1655,14 +1661,15 @@ void MainWindow::checkForUpdates(bool explicitCheck)
                     setStatusMessage(result.headline);
                     QMessageBox::information(this, title, body);
                 }
-
-                // Clean up the worker thread
-                m_threadManager->stopWorker(QStringLiteral("updateCheck"));
             });
 
-    // Start the background check via ThreadManager
+    // Start the background check via ThreadManager and quit the worker thread's event loop
+    // immediately on return so it never stays parked idle.
     QString currentVersion = QApplication::applicationVersion();
-    connect(thread, &QThread::started, worker, [worker, currentVersion]() { worker->checkForUpdates(currentVersion); });
+    connect(thread, &QThread::started, worker, [worker, thread, currentVersion]() {
+        worker->checkForUpdates(currentVersion);
+        thread->quit();
+    });
 
     m_threadManager->startWorker(QStringLiteral("updateCheck"), thread, worker);
 }

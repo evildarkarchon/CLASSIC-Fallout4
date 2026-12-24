@@ -8,7 +8,25 @@
 #include <QPointer>
 #include <QThread>
 
+#include <condition_variable>
+#include <exception>
+#include <mutex>
 #include <utility>
+
+struct ScanController::GuiDispatchGate {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool aborted = false;
+
+    void abort()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            aborted = true;
+        }
+        cv.notify_all();
+    }
+};
 
 ScanController::ScanController(SignalHub* signalHub, ThreadManager* threadManager, QObject* parent)
     : QObject(parent)
@@ -17,6 +35,13 @@ ScanController::ScanController(SignalHub* signalHub, ThreadManager* threadManage
 {
     qRegisterMetaType<classic::gui::ScanRunInstalledYamlDataPresentation>(
         "classic::gui::ScanRunInstalledYamlDataPresentation");
+}
+
+ScanController::~ScanController()
+{
+    if (m_guiDispatchGate) {
+        m_guiDispatchGate->abort();
+    }
 }
 
 void ScanController::setLocalIgnoreRecoveryPrompt(classic::gui::ScanRunLocalIgnoreRecoveryPrompt prompt)
@@ -33,36 +58,110 @@ classic::gui::ScanRunLocalIgnoreRecoveryChoice ScanController::requestLocalIgnor
     return m_localIgnoreRecoveryPrompt(recovery);
 }
 
+std::shared_ptr<ScanController::GuiDispatchGate> ScanController::ensureGuiDispatchGate()
+{
+    if (m_scanning && m_guiDispatchGate) {
+        return m_guiDispatchGate;
+    }
+    if (m_guiDispatchGate) {
+        std::lock_guard<std::mutex> lock(m_guiDispatchGate->mutex);
+        if (!m_guiDispatchGate->aborted) {
+            return m_guiDispatchGate;
+        }
+    }
+    m_guiDispatchGate = std::make_shared<GuiDispatchGate>();
+    return m_guiDispatchGate;
+}
+
+bool ScanController::dispatchToGuiThreadAbortable(const QPointer<ScanController>& controller, QThread* targetThread,
+                                                  const std::shared_ptr<GuiDispatchGate>& gate,
+                                                  std::function<void()> work)
+{
+    if (!gate) {
+        return false;
+    }
+
+    std::unique_lock<std::mutex> lock(gate->mutex);
+    if (gate->aborted || !controller) {
+        return false;
+    }
+
+    // Load-bearing, not an optimisation: waiting for a queued dispatch onto the current thread
+    // would self-deadlock, which is exactly the case in single-threaded tests driving this seam.
+    if (QThread::currentThread() == targetThread) {
+        lock.unlock();
+        work();
+        return true;
+    }
+
+    struct CallState {
+        bool completed = false;
+        std::exception_ptr exception;
+    };
+    auto call = std::make_shared<CallState>();
+
+    // Enqueue while holding `gate->mutex` so `gate->abort()` is strictly ordered either before
+    // this enqueue (causing the early return above) or after it (waking `cv.wait` immediately).
+    // `gate->mutex` is never held while `work()` runs on the GUI thread.
+    const bool invoked = QMetaObject::invokeMethod(
+        controller.data(),
+        [controller, gate, call, work = std::move(work)]() mutable {
+            {
+                std::lock_guard<std::mutex> guiLock(gate->mutex);
+                if (gate->aborted || !controller) {
+                    return;
+                }
+            }
+            std::exception_ptr caught;
+            try {
+                work();
+            } catch (...) {
+                caught = std::current_exception();
+            }
+            {
+                std::lock_guard<std::mutex> guiLock(gate->mutex);
+                call->exception = caught;
+                call->completed = true;
+            }
+            gate->cv.notify_all();
+        },
+        Qt::QueuedConnection);
+
+    if (!invoked) {
+        return false;
+    }
+
+    gate->cv.wait(lock, [&gate, &call]() { return gate->aborted || call->completed; });
+    if (gate->aborted || !call->completed) {
+        return false;
+    }
+    const std::exception_ptr exception = call->exception;
+    lock.unlock();
+    if (exception) {
+        std::rethrow_exception(exception);
+    }
+    return true;
+}
+
 classic::gui::ScanRunLocalIgnoreRecoveryPrompt ScanController::makeLocalIgnoreRecoveryPrompt()
 {
-    return [controller = QPointer<ScanController>(this)](
+    auto gate = ensureGuiDispatchGate();
+    QThread* const targetThread = thread();
+    return [controller = QPointer<ScanController>(this), targetThread, gate = std::move(gate)](
                const classic::gui::ScanRunLocalIgnoreRecoveryPresentation& recovery) {
         using Choice = classic::gui::ScanRunLocalIgnoreRecoveryChoice;
-        if (!controller) {
-            return Choice::Cancel;
-        }
-        // Load-bearing, not an optimisation: `Qt::BlockingQueuedConnection` self-deadlocks when the
-        // source and target threads are the same, which is exactly the case in a single-threaded
-        // test that drives this seam directly.
-        if (QThread::currentThread() == controller->thread()) {
-            return controller->requestLocalIgnoreRecoveryChoice(recovery);
-        }
-
-        Choice choice = Choice::Cancel;
         // Keep the Rust pending recovery and observer on the worker stack while the GUI owns the modal
         // prompt. The payload is captured by value and carries only Qt-owned copies — no
-        // continuation and no `rust::Box` — which is what makes copying it across the hop safe.
-        // No metatype registration is needed because this is the functor overload of
-        // `invokeMethod` rather than the string-based one.
-        const bool invoked = QMetaObject::invokeMethod(
-            controller.data(),
-            [controller, recovery, &choice]() {
+        // continuation and no `rust::Box` — and `choice` lives in a `shared_ptr` so an early abort
+        // wakeup can never leave the GUI lambda writing into a returned worker stack frame.
+        auto choice = std::make_shared<Choice>(Choice::Cancel);
+        const bool completed = dispatchToGuiThreadAbortable(
+            controller, targetThread, gate, [controller, recovery, choice]() {
                 if (controller) {
-                    choice = controller->requestLocalIgnoreRecoveryChoice(recovery);
+                    *choice = controller->requestLocalIgnoreRecoveryChoice(recovery);
                 }
-            },
-            Qt::BlockingQueuedConnection);
-        return invoked ? choice : Choice::Cancel;
+            });
+        return completed ? *choice : Choice::Cancel;
     };
 }
 
@@ -73,6 +172,10 @@ void ScanController::startScan(const QString& installationRoot, const QStringLis
     }
 
     m_scanning = true;
+    m_guiDispatchGate = std::make_shared<GuiDispatchGate>();
+    const auto runGate = m_guiDispatchGate;
+    QThread* const guiThread = thread();
+
     if (m_signalHub) {
         emit m_signalHub->scanStarted();
     }
@@ -87,16 +190,26 @@ void ScanController::startScan(const QString& installationRoot, const QStringLis
     // connection is queued, so the run does not wait for the user to read them.
     connect(worker, &ScanWorker::launchWarning, this, &ScanController::scanWarning);
     connect(worker, &ScanWorker::progressDetailed, this, &ScanController::scanProgress);
+    // Run discovery completion on the worker thread and wait on the run's abortable GUI gate so
+    // report directory baselines seed before scanning proceeds while cancelScan()/teardown can
+    // unblock the worker immediately without deadlocking `ThreadManager::stopAll()`.
     m_discoveryConnection = connect(
-        worker, &ScanWorker::discoveryCompleted, this,
-        [this](int total, const QString& warning, const QStringList& reportDirectories) {
-            emit scanDiscovered(total);
-            if (!warning.isEmpty()) {
-                emit scanWarning(warning);
-            }
-            emit scanReportDirectoriesResolved(reportDirectories);
+        worker, &ScanWorker::discoveryCompleted, worker,
+        [controller = QPointer<ScanController>(this), guiThread, runGate](int total, const QString& warning,
+                                                                          const QStringList& reportDirectories) {
+            dispatchToGuiThreadAbortable(
+                controller, guiThread, runGate, [controller, total, warning, reportDirectories]() {
+                    if (!controller) {
+                        return;
+                    }
+                    emit controller->scanDiscovered(total);
+                    if (!warning.isEmpty()) {
+                        emit controller->scanWarning(warning);
+                    }
+                    emit controller->scanReportDirectoriesResolved(reportDirectories);
+                });
         },
-        Qt::BlockingQueuedConnection);
+        Qt::DirectConnection);
     connect(worker, &ScanWorker::reportDirectoriesResolved, this, &ScanController::scanReportDirectoriesResolved);
     connect(worker, &ScanWorker::installedYamlDataResolved, this, &ScanController::scanInstalledYamlDataResolved);
     connect(worker, &ScanWorker::logScanned, this, &ScanController::scanLogScanned);
@@ -117,6 +230,9 @@ void ScanController::startScan(const QString& installationRoot, const QStringLis
 
 void ScanController::cancelScan()
 {
+    if (m_guiDispatchGate) {
+        m_guiDispatchGate->abort();
+    }
     if (m_scanning && m_currentWorker) {
         QObject::disconnect(m_discoveryConnection);
         m_discoveryConnection = {};
@@ -124,14 +240,20 @@ void ScanController::cancelScan()
     }
 }
 
-void ScanController::onWorkerFinished(int total, int success, int errors, const QString& headline)
+void ScanController::finishWorkerRun()
 {
     m_scanning = false;
     m_currentWorker = nullptr;
     m_discoveryConnection = {};
+    m_guiDispatchGate.reset();
     if (m_threadManager) {
         m_threadManager->stopWorker(QStringLiteral("crash_scan"));
     }
+}
+
+void ScanController::onWorkerFinished(int total, int success, int errors, const QString& headline)
+{
+    finishWorkerRun();
     emit scanFinished(total, success, errors, headline);
     if (m_signalHub) {
         emit m_signalHub->scanCompleted();
@@ -140,12 +262,7 @@ void ScanController::onWorkerFinished(int total, int success, int errors, const 
 
 void ScanController::onWorkerNoLogsFound(const QString& headline)
 {
-    m_scanning = false;
-    m_currentWorker = nullptr;
-    m_discoveryConnection = {};
-    if (m_threadManager) {
-        m_threadManager->stopWorker(QStringLiteral("crash_scan"));
-    }
+    finishWorkerRun();
     emit scanNoLogsFound(headline);
     if (m_signalHub) {
         emit m_signalHub->scanNoLogsFound(headline);
@@ -154,12 +271,7 @@ void ScanController::onWorkerNoLogsFound(const QString& headline)
 
 void ScanController::onWorkerCancelled(const QString& headline)
 {
-    m_scanning = false;
-    m_currentWorker = nullptr;
-    m_discoveryConnection = {};
-    if (m_threadManager) {
-        m_threadManager->stopWorker(QStringLiteral("crash_scan"));
-    }
+    finishWorkerRun();
     emit scanCancelled(headline);
     if (m_signalHub) {
         emit m_signalHub->scanCancelled(headline);
@@ -168,12 +280,7 @@ void ScanController::onWorkerCancelled(const QString& headline)
 
 void ScanController::onWorkerError(const QString& headline, const QString& richText)
 {
-    m_scanning = false;
-    m_currentWorker = nullptr;
-    m_discoveryConnection = {};
-    if (m_threadManager) {
-        m_threadManager->stopWorker(QStringLiteral("crash_scan"));
-    }
+    finishWorkerRun();
     emit scanError(headline, richText);
     if (m_signalHub) {
         emit m_signalHub->scanError(headline);

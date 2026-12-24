@@ -6,8 +6,12 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+#include <memory>
+
 #include "workers/scanrunpresentation.h"
 
+class QThread;
 class SignalHub;
 class ThreadManager;
 class ScanWorker;
@@ -17,6 +21,7 @@ class ScanController : public QObject {
 
 public:
     explicit ScanController(SignalHub* signalHub, ThreadManager* threadManager, QObject* parent = nullptr);
+    ~ScanController() override;
 
     /// Installs the GUI-thread prompt used to choose how a paused Local Ignore recovery continues.
     void setLocalIgnoreRecoveryPrompt(classic::gui::ScanRunLocalIgnoreRecoveryPrompt prompt);
@@ -62,6 +67,8 @@ private slots:
     void onWorkerError(const QString& headline, const QString& richText);
 
 private:
+    struct GuiDispatchGate;
+
     /// Runs the configured recovery prompt on the controller's GUI thread, defaulting safely to cancellation.
     ///
     /// The presentation is passed through untouched: the controller marshals the run's question, it
@@ -69,10 +76,23 @@ private:
     [[nodiscard]] classic::gui::ScanRunLocalIgnoreRecoveryChoice
     requestLocalIgnoreRecoveryChoice(const classic::gui::ScanRunLocalIgnoreRecoveryPresentation& recovery) const;
 
+    /// Returns the active run's abortable GUI-dispatch gate, allocating a fresh one when idle.
+    [[nodiscard]] std::shared_ptr<GuiDispatchGate> ensureGuiDispatchGate();
+
+    /// Dispatches `work` to `controller`'s GUI thread via `Qt::QueuedConnection` and waits on `gate`
+    /// until `work` finishes or `gate` is aborted by cancellation/teardown.
+    static bool dispatchToGuiThreadAbortable(const QPointer<ScanController>& controller, QThread* targetThread,
+                                             const std::shared_ptr<GuiDispatchGate>& gate,
+                                             std::function<void()> work);
+
+    /// Resets active scan bookkeeping and reaps the one-shot worker thread before emitting terminal signals.
+    void finishWorkerRun();
+
     bool m_scanning = false;
     SignalHub* m_signalHub = nullptr;
     ThreadManager* m_threadManager = nullptr;
     QPointer<ScanWorker> m_currentWorker;
     QMetaObject::Connection m_discoveryConnection;
+    std::shared_ptr<GuiDispatchGate> m_guiDispatchGate;
     classic::gui::ScanRunLocalIgnoreRecoveryPrompt m_localIgnoreRecoveryPrompt;
 };

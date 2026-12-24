@@ -5,6 +5,8 @@
 #include <QObject>
 #include <QString>
 
+#include <array>
+
 class ThreadManager;
 
 /// Controller for asynchronous, stateless game-target file backup, restore, and remove operations.
@@ -19,6 +21,23 @@ class BackupController : public QObject {
     Q_OBJECT
 
 public:
+    struct BackupTargetDescriptor {
+        const char* id;
+        const char* displayName;
+    };
+
+    /// Canonical order and display titles of the 4 game-target backup categories
+    /// recognized by `classic::files::*_game_backup`.
+    static constexpr std::array<BackupTargetDescriptor, 4> kBackupTargets{{
+        {"xse", "Script Extender (XSE)"},
+        {"reshade", "ReShade"},
+        {"vulkan", "Vulkan"},
+        {"enb", "ENB"},
+    }};
+
+    /// Returns the canonical display title for `backupType`, or the trimmed input if unknown.
+    [[nodiscard]] static QString targetDisplayName(const QString& backupType);
+
     /// Create an asynchronous backup controller backed by `threadManager`.
     /// @param threadManager Shared worker thread lifecycle manager.
     /// @param parent Qt parent object.
@@ -50,6 +69,7 @@ private slots:
 
 private:
     void startOperation(BackupWorker::Operation operation, const QString& gameRoot, const QString& backupType);
+    void finishOperation();
 
     bool m_busy = false;
     ThreadManager* m_threadManager = nullptr;

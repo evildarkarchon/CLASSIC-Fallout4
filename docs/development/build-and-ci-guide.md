@@ -67,7 +67,7 @@ pwsh -ExecutionPolicy Bypass -File classic-gui/build_gui.ps1 -Package
 
 - Never run C++ tests by invoking test binaries or raw `ctest` directly (`AGENTS.md` rule 9).
 - `-TestOnly` verifies the completed build marker's compiler, preset, and Git revision before running the wrapper's selected tests; it skips configure and build. Run a normal build/test through the matching wrapper first.
-- Both wrappers run CTest in parallel (`--parallel <ProcessorCount>`) unless `-CTestArgs` explicitly passes `-j`/`--parallel`. `classic-gui` links all 21 Qt Test suites into two runner executables (`classic-gui-unit-tests` and `classic-gui-bridge-tests`) while preserving every individual `classic-gui-test-*` CTest name and per-suite process isolation.
+- Both wrappers run CTest in parallel (`--parallel <ProcessorCount>`) unless `-CTestArgs` explicitly passes `-j`/`--parallel`. `classic-gui` links all 22 Qt Test suites into two runner executables (`classic-gui-unit-tests` and `classic-gui-bridge-tests`) while preserving every individual `classic-gui-test-*` CTest name and per-suite process isolation.
 - Native CI (`ci-cpp.yml`) fetches the pinned Corrosion source once in its `corrosion-source` job and reuses that archive via `CLASSIC_CORROSION_SOURCE_DIR` across compiler jobs; ordinary local builds retain FetchContent (`GIT_SHALLOW TRUE`).
 - CLI integration scenarios read crash-log fixtures from the tracked `sample_logs/FO4` directory.
 

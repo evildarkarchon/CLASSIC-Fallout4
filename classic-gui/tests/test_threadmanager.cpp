@@ -8,45 +8,11 @@
 #include <atomic>
 
 #include "core/threadmanager.h"
+#include "qt_test_helpers.h"
 
 namespace {
 
-struct ScopedWarningCapture {
-    inline static QStringList* activeWarnings = nullptr;
-    inline static std::atomic<bool>* activeReleaseFlag = nullptr;
-    inline static QString activeNeedle;
-
-    QtMessageHandler previous = nullptr;
-    QStringList warnings;
-
-    ScopedWarningCapture(std::atomic<bool>* releaseFlag = nullptr, QString needle = {})
-    {
-        activeWarnings = &warnings;
-        activeReleaseFlag = releaseFlag;
-        activeNeedle = std::move(needle);
-        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext&, const QString& msg) {
-            if (type == QtWarningMsg) {
-                if (activeWarnings != nullptr) {
-                    activeWarnings->append(msg);
-                }
-                if (activeReleaseFlag != nullptr && !activeNeedle.isEmpty() && msg.contains(activeNeedle)) {
-                    activeReleaseFlag->store(true, std::memory_order_release);
-                }
-            }
-        });
-    }
-
-    ~ScopedWarningCapture()
-    {
-        qInstallMessageHandler(previous);
-        activeWarnings = nullptr;
-        activeReleaseFlag = nullptr;
-        activeNeedle.clear();
-    }
-
-    ScopedWarningCapture(const ScopedWarningCapture&) = delete;
-    ScopedWarningCapture& operator=(const ScopedWarningCapture&) = delete;
-};
+using classic::gui::test::ScopedQtWarningCapture;
 
 class OneShotTestWorker : public QObject {
     Q_OBJECT
@@ -213,7 +179,7 @@ void ThreadManagerTests::stopWorker_waits_cleanly_past_warning_timeout_without_t
         thread->quit();
     });
 
-    ScopedWarningCapture capture(&allowExit, QStringLiteral("slow_worker"));
+    ScopedQtWarningCapture capture(&allowExit, QStringLiteral("slow_worker"));
     manager.startWorker(QStringLiteral("slow_worker"), thread, worker);
     QTRY_VERIFY_WITH_TIMEOUT(enteredWork.load(std::memory_order_acquire), 2000);
 
