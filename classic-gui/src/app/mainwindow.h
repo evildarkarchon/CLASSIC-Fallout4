@@ -16,6 +16,7 @@
 #include <QStatusBar>
 #include <QStringList>
 #include <QTabWidget>
+#include <QVector>
 
 class QDragEnterEvent;
 class QDragMoveEvent;
@@ -104,6 +105,9 @@ private:
     void startPapyrusWorker(const QString& logPath);
     void stopPapyrusMonitoring(const QString& statusMessage = QStringLiteral("Papyrus monitoring stopped"));
     void syncPapyrusMonitorWithSettings();
+    void setBackupControlsEnabled(bool enabled);
+    bool hasActiveScan() const;
+    void restoreProgressBarIfIdle();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -138,6 +142,7 @@ private slots:
     void onShowSettings();
     void onGameFilesScanFinished(const GameSetupScanDisplayResult& result);
     void onGameFilesScanError(const QString& message);
+    void onBackupStarted(const QString& statusMessage);
     void onBackupCompleted(const QString& message);
     void onBackupError(const QString& error);
     void onOpenBackupsFolder();
@@ -162,6 +167,9 @@ private:
     QPushButton* m_btnPapyrusMonitor = nullptr;
     QPushButton* m_btnExit = nullptr;
     AdaptiveProgressBar* m_progressBar = nullptr;
+
+    // File Backup tab action buttons (12 BACKUP/RESTORE/REMOVE + OPEN CLASSIC BACKUPS)
+    QVector<QPushButton*> m_backupActionButtons;
 
     // Controllers
     ScanController* m_scanController = nullptr;
@@ -202,6 +210,8 @@ private:
     int m_crashScanTotalLogs = 0;
     int m_crashScanLogsCompleted = 0;
     bool m_crashScanInProgress = false;
+    bool m_gameFilesScanInProgress = false;
+    bool m_backupInProgress = false;
 
     // Per-tab window geometry
     int m_lastTabIndex = -1;

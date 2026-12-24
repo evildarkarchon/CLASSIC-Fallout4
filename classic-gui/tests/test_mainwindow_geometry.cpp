@@ -259,8 +259,12 @@ void MainWindowGeometryTests::first_run_bootstraps_and_updates_local_yaml()
 
     const QString initControllersBody = extractFunctionBody(QStringLiteral("initializeControllers()"));
     QVERIFY2(!initControllersBody.isEmpty(), "Could not locate MainWindow::initializeControllers()");
-    QVERIFY2(initControllersBody.contains(QStringLiteral("m_guiSettings.gameSetup.gameRoot")),
-             "initializeControllers should seed BackupController with saved gameRoot from startup settings");
+    QVERIFY2(initControllersBody.contains(QStringLiteral("new BackupController(m_threadManager, this)")),
+             "initializeControllers should construct stateless BackupController with ThreadManager");
+    QVERIFY2(!initControllersBody.contains(QStringLiteral("m_guiSettings.gameSetup.gameRoot")),
+             "initializeControllers must not seed cached gameRoot into BackupController");
+    QVERIFY2(!sourceText.contains(QStringLiteral("setGameRoot(")),
+             "MainWindow must not keep partial setGameRoot synchronization sites");
 }
 
 void MainWindowGeometryTests::manual_path_dialog_validates_before_accepting()

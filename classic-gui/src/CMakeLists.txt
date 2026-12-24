@@ -32,6 +32,8 @@ add_library(classic-gui-core STATIC
     core/guiusersettings.cpp
 
     # Workers (QThread worker objects)
+    workers/backupworker.h
+    workers/backupworker.cpp
     workers/scanworker.h
     workers/scanworker.cpp
     workers/scanlaunch.h

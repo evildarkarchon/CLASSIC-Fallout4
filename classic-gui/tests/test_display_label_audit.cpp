@@ -151,6 +151,8 @@ constexpr auto AUDITED_SOURCES = std::to_array<std::string_view>({
     "src/widgets/reportmetadatawidget.h",
     "src/widgets/toggleswitch.cpp",
     "src/widgets/toggleswitch.h",
+    "src/workers/backupworker.cpp",
+    "src/workers/backupworker.h",
     "src/workers/gamefilesworker.cpp",
     "src/workers/gamefilesworker.h",
     "src/workers/papyrusworker.cpp",

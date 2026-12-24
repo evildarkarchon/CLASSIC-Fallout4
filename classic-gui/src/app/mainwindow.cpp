@@ -212,6 +212,9 @@ MainWindow::~MainWindow()
         m_scanController->cancelScan();
         m_scanController->disconnect(this);
     }
+    if (m_backupController) {
+        m_backupController->disconnect(this);
+    }
     if (m_papyrusDialog || (m_threadManager && m_threadManager->isRunning(QStringLiteral("papyrus")))) {
         stopPapyrusMonitoring();
     }
@@ -220,6 +223,9 @@ MainWindow::~MainWindow()
     }
     if (m_scanController) {
         QCoreApplication::removePostedEvents(m_scanController, QEvent::MetaCall);
+    }
+    if (m_backupController) {
+        QCoreApplication::removePostedEvents(m_backupController, QEvent::MetaCall);
     }
     if (m_threadManager) {
         m_threadManager->stopAll();
@@ -236,7 +242,7 @@ void MainWindow::initializeControllers()
             return classic::gui::promptLocalIgnoreRecoveryChoice(this, recovery);
         });
     m_gameFilesController = new GameFilesController(m_threadManager, this);
-    m_backupController = new BackupController(m_guiSettings.gameSetup.gameRoot.value_or(QString()), this);
+    m_backupController = new BackupController(m_threadManager, this);
     m_resultsController =
         new ResultsController(m_signalHub, m_tabWidget, m_reportList, m_markdownViewer, m_reportMetadata, this);
     m_resultsController->setAutoSwitchToResults(m_autoSwitchToResultsAfterScan);
@@ -483,6 +489,10 @@ void MainWindow::setupFileBackupTab()
         auto* btnRestore = new QPushButton(QStringLiteral("RESTORE"));
         auto* btnRemove = new QPushButton(QStringLiteral("REMOVE"));
 
+        btnBackup->setObjectName(QStringLiteral("btnBackup_") + backupType);
+        btnRestore->setObjectName(QStringLiteral("btnRestore_") + backupType);
+        btnRemove->setObjectName(QStringLiteral("btnRemove_") + backupType);
+
         // Fixed button widths for consistent layout
         btnBackup->setFixedHeight(32);
         btnRestore->setFixedHeight(32);
@@ -492,13 +502,26 @@ void MainWindow::setupFileBackupTab()
         layout->addWidget(btnRestore);
         layout->addWidget(btnRemove);
 
-        // Connect buttons to BackupController with the backup type
-        connect(btnBackup, &QPushButton::clicked, this,
-                [this, backupType]() { m_backupController->backup(backupType); });
-        connect(btnRestore, &QPushButton::clicked, this,
-                [this, backupType]() { m_backupController->restore(backupType); });
-        connect(btnRemove, &QPushButton::clicked, this,
-                [this, backupType]() { m_backupController->remove(backupType); });
+        m_backupActionButtons.append(btnBackup);
+        m_backupActionButtons.append(btnRestore);
+        m_backupActionButtons.append(btnRemove);
+
+        // Connect buttons to BackupController with the live User Settings gameRoot snapshot
+        connect(btnBackup, &QPushButton::clicked, this, [this, backupType]() {
+            if (m_backupController) {
+                m_backupController->backup(m_guiSettings.gameSetup.gameRoot.value_or(QString{}), backupType);
+            }
+        });
+        connect(btnRestore, &QPushButton::clicked, this, [this, backupType]() {
+            if (m_backupController) {
+                m_backupController->restore(m_guiSettings.gameSetup.gameRoot.value_or(QString{}), backupType);
+            }
+        });
+        connect(btnRemove, &QPushButton::clicked, this, [this, backupType]() {
+            if (m_backupController) {
+                m_backupController->remove(m_guiSettings.gameSetup.gameRoot.value_or(QString{}), backupType);
+            }
+        });
 
         return group;
     };
@@ -515,8 +538,10 @@ void MainWindow::setupFileBackupTab()
     // ── Open Backups Folder button ────────────────────────────────
     {
         auto* btnOpenBackups = new QPushButton(QStringLiteral("OPEN CLASSIC BACKUPS"));
+        btnOpenBackups->setObjectName(QStringLiteral("btnOpenClassicBackups"));
         btnOpenBackups->setFixedHeight(36);
         mainLayout->addWidget(btnOpenBackups);
+        m_backupActionButtons.append(btnOpenBackups);
 
         connect(btnOpenBackups, &QPushButton::clicked, this, &MainWindow::onOpenBackupsFolder);
     }
@@ -666,6 +691,7 @@ void MainWindow::connectSignals()
     connect(m_gameFilesController, &GameFilesController::scanError, this, &MainWindow::onGameFilesScanError);
 
     // BackupController → MainWindow
+    connect(m_backupController, &BackupController::operationStarted, this, &MainWindow::onBackupStarted);
     connect(m_backupController, &BackupController::operationCompleted, this, &MainWindow::onBackupCompleted);
     connect(m_backupController, &BackupController::operationError, this, &MainWindow::onBackupError);
 
@@ -788,9 +814,6 @@ void MainWindow::applyLoadedSettings()
     }
     if (m_editCustomFolder) {
         m_editCustomFolder->setText(m_guiSettings.scan.customScanInput.value_or(QString{}));
-    }
-    if (m_backupController) {
-        m_backupController->setGameRoot(m_guiSettings.gameSetup.gameRoot.value_or(QString{}));
     }
     if (m_resultsController) {
         m_resultsController->setAutoSwitchToResults(m_autoSwitchToResultsAfterScan);
@@ -1201,14 +1224,8 @@ void MainWindow::onScanGameFiles()
 
     m_btnScanGameFiles->setEnabled(false);
     m_btnScanGameFiles->setText(QStringLiteral("SCANNING..."));
+    m_gameFilesScanInProgress = true;
     setStatusMessage(QStringLiteral("Scanning game files..."));
-
-    // Keep the backup controller synchronized when a game root is configured,
-    // without blocking Game Setup Intake from reporting missing paths.
-    const QString savedGameRoot = m_guiSettings.gameSetup.gameRoot.value_or(QString{}).trimmed();
-    if (m_backupController && !savedGameRoot.isEmpty()) {
-        m_backupController->setGameRoot(QDir::cleanPath(savedGameRoot));
-    }
 
     m_gameFilesController->startScan(m_dataRoot);
 }
@@ -1300,9 +1317,8 @@ void MainWindow::onScanCompleted(int total, int success, int errors, const QStri
 
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
     m_crashScanInProgress = false;
+    restoreProgressBarIfIdle();
     m_crashScanTotalLogs = total;
     m_crashScanLogsCompleted = total;
     initResultsReportDir();
@@ -1321,9 +1337,8 @@ void MainWindow::onScanCancelled(const QString& headline)
 {
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
     m_crashScanInProgress = false;
+    restoreProgressBarIfIdle();
     initResultsReportDir();
     setStatusMessage(QStringLiteral("%1 (%2s)")
                          .arg(headline)
@@ -1334,9 +1349,8 @@ void MainWindow::onScanNoLogsFound(const QString& headline)
 {
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
     m_crashScanInProgress = false;
+    restoreProgressBarIfIdle();
     initResultsReportDir();
     setStatusMessage(headline);
 }
@@ -1345,9 +1359,8 @@ void MainWindow::onScanError(const QString& headline, const QString& richText)
 {
     m_btnScanCrashLogs->setEnabled(true);
     m_btnScanCrashLogs->setText(QStringLiteral("SCAN CRASH LOGS"));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
     m_crashScanInProgress = false;
+    restoreProgressBarIfIdle();
     initResultsReportDir();
     setStatusMessage(QStringLiteral("Scan failed after %1s: %2")
                          .arg(format_elapsed_seconds(m_crashScanTimer))
@@ -1464,8 +1477,8 @@ void MainWindow::onGameFilesScanFinished(const GameSetupScanDisplayResult& resul
 {
     m_btnScanGameFiles->setEnabled(true);
     m_btnScanGameFiles->setText(QStringLiteral("SCAN GAME FILES"));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
+    m_gameFilesScanInProgress = false;
+    restoreProgressBarIfIdle();
 
     setStatusMessage(result.headline);
 
@@ -1479,8 +1492,8 @@ void MainWindow::onGameFilesScanError(const QString& message)
 {
     m_btnScanGameFiles->setEnabled(true);
     m_btnScanGameFiles->setText(QStringLiteral("SCAN GAME FILES"));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
+    m_gameFilesScanInProgress = false;
+    restoreProgressBarIfIdle();
     setStatusMessage(QStringLiteral("Game files scan failed: ") + message);
 
     QMessageBox::critical(this, QStringLiteral("Game Files Scan Error"), message);
@@ -1488,13 +1501,56 @@ void MainWindow::onGameFilesScanError(const QString& message)
 
 // ── Backup operation slots ─────────────────────────────────────────
 
+bool MainWindow::hasActiveScan() const
+{
+    return m_crashScanInProgress || m_gameFilesScanInProgress;
+}
+
+void MainWindow::restoreProgressBarIfIdle()
+{
+    if (hasActiveScan()) {
+        return;
+    }
+    if (m_backupInProgress) {
+        m_progressBar->setRange(0, 0);
+    } else {
+        m_progressBar->setRange(0, 100);
+        m_progressBar->setValue(0);
+    }
+}
+
+void MainWindow::setBackupControlsEnabled(bool enabled)
+{
+    for (QPushButton* button : m_backupActionButtons) {
+        if (button) {
+            button->setEnabled(enabled);
+        }
+    }
+}
+
+void MainWindow::onBackupStarted(const QString& statusMessage)
+{
+    m_backupInProgress = true;
+    setBackupControlsEnabled(false);
+    if (!hasActiveScan()) {
+        m_progressBar->setRange(0, 0);
+        setStatusMessage(statusMessage);
+    }
+}
+
 void MainWindow::onBackupCompleted(const QString& message)
 {
+    m_backupInProgress = false;
+    setBackupControlsEnabled(true);
+    restoreProgressBarIfIdle();
     setStatusMessage(message);
 }
 
 void MainWindow::onBackupError(const QString& error)
 {
+    m_backupInProgress = false;
+    setBackupControlsEnabled(true);
+    restoreProgressBarIfIdle();
     setStatusMessage(QStringLiteral("Backup error: ") + error);
     QMessageBox::warning(this, QStringLiteral("Backup Error"), error);
 }
@@ -1503,7 +1559,7 @@ void MainWindow::onOpenBackupsFolder()
 {
     try {
         const auto prepared = classic::files::prepare_open_backups_dir(
-            classic::toRustString(m_backupController ? m_backupController->gameRoot() : QString()),
+            classic::toRustString(m_guiSettings.gameSetup.gameRoot.value_or(QString{})),
             classic::toRustString(m_dataRoot));
         const QString backupDir = classic::toQString(prepared);
         if (backupDir.isEmpty()) {

@@ -1,12 +1,17 @@
 #pragma once
 
+#include "workers/backupworker.h"
+
 #include <QObject>
 #include <QString>
 
-/// Controller for game-target file backup, restore, and remove operations.
+class ThreadManager;
+
+/// Controller for asynchronous, stateless game-target file backup, restore, and remove operations.
 ///
-/// Thin Qt wrapper over the stateless `classic::files::*_game_backup` bridge
-/// functions for the 4 backup categories (XSE, ReShade, Vulkan, ENB).
+/// Thin Qt wrapper over `BackupWorker` and `ThreadManager` delegating to the stateless
+/// `classic::files::*_game_backup` bridge functions for the 4 backup categories
+/// (XSE, ReShade, Vulkan, ENB) per ADR-0026.
 ///
 /// Backup type strings recognized by the CXX bridge: "xse",
 /// "reshade", "vulkan", "enb".
@@ -14,34 +19,38 @@ class BackupController : public QObject {
     Q_OBJECT
 
 public:
-    /// Create a backup controller for the given game root directory.
-    /// @param gameRoot Root directory of the game installation.
+    /// Create an asynchronous backup controller backed by `threadManager`.
+    /// @param threadManager Shared worker thread lifecycle manager.
     /// @param parent Qt parent object.
-    explicit BackupController(const QString& gameRoot, QObject* parent = nullptr);
-
-    /// @return The game root path this controller was initialized with.
-    QString gameRoot() const;
-
-    /// Update the game root path (e.g. after settings change).
-    void setGameRoot(const QString& gameRoot);
+    explicit BackupController(ThreadManager* threadManager, QObject* parent = nullptr);
 
 public slots:
-    /// Create a backup of the specified type.
-    void backup(const QString& backupType);
+    /// Create a backup of the specified type under `gameRoot`.
+    void backup(const QString& gameRoot, const QString& backupType);
 
-    /// Restore a backup of the specified type.
-    void restore(const QString& backupType);
+    /// Restore a backup of the specified type into `gameRoot`.
+    void restore(const QString& gameRoot, const QString& backupType);
 
-    /// Remove a backup of the specified type.
-    void remove(const QString& backupType);
+    /// Remove a backup of the specified type under `gameRoot`.
+    void remove(const QString& gameRoot, const QString& backupType);
 
 signals:
+    /// Emitted when an asynchronous backup/restore/remove operation starts.
+    void operationStarted(const QString& statusMessage);
+
     /// Emitted after a successful backup/restore/remove operation.
     void operationCompleted(const QString& message);
 
     /// Emitted when an operation fails with an error.
     void operationError(const QString& error);
 
+private slots:
+    void onWorkerCompleted(const QString& message);
+    void onWorkerError(const QString& error);
+
 private:
-    QString m_gameRoot;
+    void startOperation(BackupWorker::Operation operation, const QString& gameRoot, const QString& backupType);
+
+    bool m_busy = false;
+    ThreadManager* m_threadManager = nullptr;
 };
